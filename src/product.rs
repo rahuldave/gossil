@@ -526,11 +526,18 @@ pub fn entry() -> std::process::ExitCode {
         );
     }
     if args.first().is_some_and(|arg| arg == "vcs")
-        && args
-            .get(1)
-            .is_some_and(|arg| arg == "add" || arg == "status")
+        && args.get(1).is_some_and(|arg| {
+            ["add", "rm", "forget", "status"]
+                .iter()
+                .any(|name| arg == *name)
+        })
     {
-        return crate::vcs_tracking::run(&args[2..], args[1] == "add").map_or_else(
+        let verb = match args[1].to_str() {
+            Some("add") => crate::vcs_tracking::Verb::Add,
+            Some("status") => crate::vcs_tracking::Verb::Status,
+            _ => crate::vcs_tracking::Verb::Remove,
+        };
+        return crate::vcs_tracking::run(&args[2..], verb).map_or_else(
             |error| failed(&*error),
             |()| std::process::ExitCode::SUCCESS,
         );
@@ -693,6 +700,8 @@ mod tests {
             "open",
             "info",
             "add",
+            "rm",
+            "forget",
             "status",
             "scope",
             "commit",

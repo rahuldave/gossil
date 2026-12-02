@@ -43,7 +43,7 @@ own user name:
 ```text
 $ echo hello > README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	"README.txt"
 $ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path README.txt
 Selected scopes: 1
@@ -196,7 +196,7 @@ the history and the tracked files:
 ```text
 $ echo notes > NOTES.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	"NOTES.txt"
 R	private	"README.txt"
 $ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path NOTES.txt
@@ -208,7 +208,7 @@ $ gos v timeline --repository ~/demo/demo.gossil --checkout work
 {"hash":"4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true}
 {"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 R	private	"NOTES.txt"
 R	private	"README.txt"
 ```

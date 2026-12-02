@@ -134,6 +134,30 @@ pub(in crate::storage::repository) fn open_root_budget(
     open_root(path, device, inode)
 }
 
+/// Say whether anything is at a tracked path, before a command reads it.
+///
+/// Status marks a tracked path with nothing at it as missing, and commit refuses it
+/// with the name of the path. A leaf of any kind counts as present, so a capture
+/// gives its own refusal of a symlink or a special file.
+/// # Arguments
+/// * `root` - Retained registered root descriptor.
+/// * `path` - Exact relative tracked path.
+/// * `limits` - Finite path and component bounds.
+/// # Returns
+/// `false` when the leaf or a directory of the path is absent, or when a directory of
+/// the path is now a file, and `true` otherwise.
+/// # Errors
+/// Refuses an invalid path, a symlink in place of a directory of the path, and every
+/// other filesystem failure.
+pub(in crate::storage::repository) fn present(
+    root: &OpenedRoot,
+    path: &str,
+    limits: TrackingLimits,
+) -> Result<bool, StorageError> {
+    checked_path(path, limits)?;
+    root.holds(path)
+}
+
 /// Capture a regular descriptor without adopting neighboring or special files.
 /// # Arguments
 /// * `root` - Retained registered root descriptor and ancestry.

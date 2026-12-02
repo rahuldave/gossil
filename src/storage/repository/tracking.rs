@@ -44,12 +44,26 @@ pub struct PendingAdd {
     pub executable: bool,
 }
 
+/// One tracked row as `rm`, `add`, status and commit read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TrackedRow {
+    /// Exact tracked relative pathname.
+    pub(super) path: String,
+    /// Whether the path is in the current check-in, so its row names stored content.
+    pub(super) recorded: bool,
+    /// Whether `rm` marked the path, so the next commit leaves it out.
+    pub(super) removed: bool,
+}
+
 impl LocalOwnerRepository {
     /// Persist an explicit batch without changing working bytes or creating a check-in.
     ///
     /// Repeated calls retain earlier paths. A batch containing only tracked paths
     /// is a checked no-op, preserving native rows and pending version even after
     /// working edits. A batch introducing paths advances pending version once.
+    /// An add of a path that [`LocalOwnerRepository::remove_files`] marked clears the
+    /// mark, so the path is tracked again with its scope. That also advances the
+    /// pending version once.
     /// No frozen staging snapshot or shared/private scope selection is created.
     /// # Examples
     /// ```no_run
@@ -127,8 +141,9 @@ impl LocalOwnerRepository {
             let protected = tx.tracking_protected_paths()?;
             let protected: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
             tx.charge_tracking_inventory(checkout, &mut budget).await?;
-            let existing = tx.read_tracking_inventory(checkout,tracking,false).await?;
+            let existing = tx.read_tracking_rows(checkout,tracking).await?;
             let known: BTreeSet<&str> = existing.iter().map(|entry|entry.path.as_str()).collect();
+            let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
             let folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
             for path in paths {
                 if !known.contains(path) && folded_alias(&folded, &path.to_ascii_lowercase()) {
@@ -148,14 +163,23 @@ impl LocalOwnerRepository {
             let rid = tx.query_bound("SELECT rid FROM blob WHERE uuid=?1",vec![Value::Text(before.combined_head.as_ref().unwrap_or(&before.shared_head).clone())]).await?;
             let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
             let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
+            let mut restored = 0usize;
             for (path,mode,mtime,_) in &captures {
+                // Fossil add.c add_one_file: an add of a path that rm marked keeps its row
+                // and clears `deleted`, so the path is tracked again.
+                if removed.contains(path) {
+                    budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(256)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
+                    require_one_row(tx.execute_bound("UPDATE g_vfile SET deleted=0 WHERE checkout_id=?1 AND pathname=?2 AND deleted<>0",vec![Value::Text(checkout.into()),Value::Text((*path).into())]).await?)?;
+                    restored += 1;
+                    continue;
+                }
                 if known.contains(path) { continue; }
                 budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(512)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
                 // Fossil add.c add_one_file: vid=current checkout, rid=mrid=0,
                 // chnged=deleted=islink=0. No content or event row is produced.
                 tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(*rid),Value::Integer(*mode),Value::Integer(*mtime),Value::Text((*path).into())]).await?;
             }
-            if total > existing.len() {
+            if total > existing.len() || restored > 0 {
             let pending = before.pending_version.checked_add(1).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
@@ -166,6 +190,234 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await
         }.await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
+    }
+
+    /// Stop tracking files, as `fossil rm` and `fossil forget` do, and leave each file on disk.
+    ///
+    /// A recorded path keeps its row with `deleted=1` until the next commit, which
+    /// leaves it out of the manifest and then drops the row. A path that was added and
+    /// never committed loses its row and its scope at once, as in Fossil. A path that is
+    /// already marked is a checked no-op.
+    ///
+    /// If one path is not tracked, the method refuses the whole batch, as `git rm`
+    /// does. Fossil skips such a path silently. A batch that changes a
+    /// row advances the pending version once. When the last row goes before the first
+    /// commit, the pending version returns to 0, the value of a checkout that tracks
+    /// nothing, because the state is then the same as before the first add.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
+    /// async fn untrack(owner: &mut LocalOwnerRepository, view: &CheckoutView,
+    ///     admission: AdmissionLimits, tracking: TrackingLimits) -> Result<CheckoutView, StorageError> {
+    ///     owner.remove_files(&view.checkout_id, &["notes/old.md"], view, admission, tracking).await
+    /// }
+    /// ```
+    /// # Arguments
+    /// * `checkout` - Exact registered native checkout identity.
+    /// * `paths` - Exact tracked paths, relative to the registered root.
+    /// * `wanted` - Expected complete checkout snapshot from this owner.
+    /// * `limits` - Complete native admission bounds.
+    /// * `tracking` - Complete inventory and pathname bounds.
+    /// # Returns
+    /// The updated checkout view after the single transaction commits.
+    /// # Errors
+    /// Refuses stale views, unsupported state, invalid or repeated paths, an untracked
+    /// path, exhausted bounds and SQL failures atomically.
+    pub async fn remove_files(
+        &mut self,
+        checkout: &str,
+        paths: &[&str],
+        wanted: &CheckoutView,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<CheckoutView, StorageError> {
+        if paths.is_empty() {
+            return Err(StorageError::state("tracking batch count limit"));
+        }
+        if paths.len() > tracking.paths {
+            return Err(StorageError::state(format!(
+                "rm names {} paths, more than the {} paths that one command may name",
+                paths.len(),
+                tracking.paths
+            )));
+        }
+        // Ceilings bound each file and row, not the whole command.
+        let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
+        let mut unique = BTreeSet::new();
+        for path in paths {
+            // A path never has usize::MAX bytes; the ceiling then refuses the charge.
+            budget.charge_decoded(path.len().saturating_add(128))?;
+            capture::checked_path(path, tracking)?;
+            if !unique.insert(*path) {
+                return Err(StorageError::state("duplicate tracking path"));
+            }
+        }
+        let mut tx = self.store.begin_write().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget).await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget).await?;
+            tx.require_recording_empty_tables().await?;
+            let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut budget).await?;
+            if &before != wanted {
+                return Err(StorageError::state("tracking checkout changed"));
+            }
+            tx.charge_tracking_inventory(checkout, &mut budget).await?;
+            let rows = tx.read_tracking_rows(checkout, tracking).await?;
+            let by_path: std::collections::BTreeMap<&str, &TrackedRow> =
+                rows.iter().map(|row| (row.path.as_str(), row)).collect();
+            // Check the whole batch before the first write.
+            for path in paths {
+                if !by_path.contains_key(path) {
+                    return Err(StorageError::state(format!(
+                        "cannot remove {path:?}: it is not tracked"
+                    )));
+                }
+            }
+            let (mut changed, mut dropped) = (false, false);
+            for path in paths {
+                let row = by_path[path];
+                if row.removed {
+                    continue;
+                }
+                budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n| n.checked_add(512)).ok_or_else(|| StorageError::state("tracking SQL work overflow"))?)?;
+                let args = || vec![Value::Text(checkout.into()), Value::Text((*path).into())];
+                if row.recorded {
+                    // Fossil add.c delete_cmd: UPDATE vfile SET deleted=1.
+                    require_one_row(tx.execute_bound("UPDATE g_vfile SET deleted=1 WHERE checkout_id=?1 AND pathname=?2 AND deleted=0 AND rid<>0", args()).await?)?;
+                } else {
+                    // Fossil add.c delete_cmd: DELETE FROM vfile WHERE rid=0 AND deleted.
+                    require_one_row(tx.execute_bound("DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND deleted=0 AND rid=0", args()).await?)?;
+                    tx.execute_bound("DELETE FROM g_path_scope WHERE checkout_id=?1 AND path=?2", args()).await?;
+                    dropped = true;
+                }
+                changed = true;
+            }
+            if dropped {
+                tx.compact_tracking_ids(checkout).await?;
+            }
+            if changed {
+                let empty = tx.query_bound("SELECT NOT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1)", vec![Value::Text(checkout.into())]).await? == vec![vec![Value::Integer(1)]];
+                let pending = if before.generation == 0 && empty {
+                    0
+                } else {
+                    before.pending_version.checked_add(1).ok_or_else(|| StorageError::state("tracking pending counter exhausted"))?
+                };
+                require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'", vec![Value::Integer(i64::try_from(pending).map_err(|_| StorageError::state("tracking pending counter exhausted"))?), Value::Text(checkout.into()), Value::Integer(i64::try_from(before.generation).map_err(|_| StorageError::state("tracking generation exhausted"))?), Value::Integer(i64::try_from(before.pending_version).map_err(|_| StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
+            }
+            tx.check_recording_state(&self.principal, limits, &mut budget).await?;
+            tx.read_checkout_view_budgeted(&self.principal, checkout, &mut budget).await
+        }
+        .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
+    }
+
+    /// List the tracked paths that `rm` marked and the next commit leaves out.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `limits` - Native admission ceilings of one artifact and one row.
+    /// * `tracking` - Complete inventory and pathname ceilings.
+    /// # Returns
+    /// The marked paths in exact pathname order.
+    /// # Errors
+    /// Refuses a changed owner, malformed rows and exhausted work.
+    /// # Examples
+    /// ```no_run
+    /// async fn inspect(owner: &mut gossil::storage::LocalOwnerRepository,
+    ///     limits: gossil::storage::AdmissionLimits, tracking: gossil::storage::TrackingLimits) {
+    ///     for path in owner.removed_paths("work", limits, tracking).await.unwrap() { println!("D {path}"); }
+    /// }
+    /// ```
+    pub async fn removed_paths(
+        &mut self,
+        checkout: &str,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<Vec<String>, StorageError> {
+        // Ceilings bound each row, not the whole command.
+        let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
+        let mut tx = self.store.begin_write().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
+                .await?;
+            tx.read_checkout_view_budgeted(&self.principal, checkout, &mut budget)
+                .await?;
+            tx.charge_tracking_inventory(checkout, &mut budget).await?;
+            let rows = tx.read_tracking_rows(checkout, tracking).await?;
+            Ok(rows
+                .into_iter()
+                .filter(|row| row.removed)
+                .map(|row| row.path)
+                .collect())
+        }
+        .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
+    }
+
+    /// List the tracked paths with nothing at them in the checkout, as Fossil's status
+    /// marks MISSING.
+    ///
+    /// It looks at each path that `rm` did not mark, without following a symlink, and
+    /// reads no byte. A commit refuses while one of these paths stays missing.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `limits` - Native admission ceilings of one artifact and one row.
+    /// * `tracking` - Complete inventory and pathname ceilings.
+    /// # Returns
+    /// The missing paths in exact pathname order.
+    /// # Errors
+    /// Refuses a changed owner or root, malformed rows, a symlink in place of a directory
+    /// of a tracked path, filesystem failures other than an absent path, and exhausted
+    /// work. A regular file in place of a directory of the path counts as missing.
+    /// # Examples
+    /// ```no_run
+    /// async fn inspect(owner: &mut gossil::storage::LocalOwnerRepository,
+    ///     limits: gossil::storage::AdmissionLimits, tracking: gossil::storage::TrackingLimits) {
+    ///     for path in owner.missing_paths("work", limits, tracking).await.unwrap() { println!("! {path}"); }
+    /// }
+    /// ```
+    pub async fn missing_paths(
+        &mut self,
+        checkout: &str,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<Vec<String>, StorageError> {
+        // Ceilings bound each row, not the whole command.
+        let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
+        let mut tx = self.store.begin_write().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
+                .await?;
+            let view = tx
+                .read_checkout_view_budgeted(&self.principal, checkout, &mut budget)
+                .await?;
+            tx.charge_tracking_inventory(checkout, &mut budget).await?;
+            let rows = tx.read_tracking_rows(checkout, tracking).await?;
+            let root = tx
+                .open_tracking_root(checkout, &view.registered_root, &mut budget)
+                .await?;
+            let mut missing = Vec::new();
+            for row in rows.into_iter().filter(|row| !row.removed) {
+                if !capture::present(&root, &row.path, tracking)? {
+                    missing.push(row.path);
+                }
+            }
+            Ok(missing)
+        }
+        .await;
         let result = tx.record(result);
         tx.commit().await?;
         result
@@ -215,6 +467,9 @@ impl LocalOwnerRepository {
     }
 
     /// List every admitted tracked path, including recorded files and pending additions.
+    ///
+    /// It also lists the recorded paths that [`LocalOwnerRepository::remove_files`]
+    /// marked, until the next commit drops them.
     /// # Arguments
     /// * `checkout` - Exact admitted checkout identity.
     /// * `limits` - Native admission ceilings of one artifact and one row.
@@ -340,6 +595,93 @@ impl WriteTransaction<'_> {
             .protected_paths()
     }
 
+    /// Open the registered root of a checkout through its stored device and inode.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `root` - The registered root of the admitted view.
+    /// * `budget` - Shared operation ledger.
+    /// # Returns
+    /// The retained root descriptor.
+    /// # Errors
+    /// Refuses a missing or malformed binding, a changed root and exhausted work.
+    pub(super) async fn open_tracking_root(
+        &mut self,
+        checkout: &str,
+        root: &Path,
+        budget: &mut crate::storage::content::Budget,
+    ) -> Result<capture::OpenedRoot, StorageError> {
+        let bindings = self
+            .query_bound(
+                "SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",
+                vec![Value::Text(checkout.into())],
+            )
+            .await?;
+        let [row] = bindings.as_slice() else {
+            return Err(StorageError::state("tracking owner binding unavailable"));
+        };
+        let [Value::Text(device), Value::Text(inode)] = row.as_slice() else {
+            return Err(StorageError::state("tracking owner binding invalid"));
+        };
+        let number = |value: &str| {
+            value
+                .parse::<u64>()
+                .map_err(|e| StorageError::caused("tracking root identity invalid", e))
+        };
+        capture::open_root_budget(root, number(device)?, number(inode)?, budget)
+    }
+
+    /// Number the rows of a checkout again from 1, in their old order, after a row goes.
+    ///
+    /// Admission requires the IDs of a checkout to run from 1 without a gap. The IDs
+    /// are local to the checkout, and no manifest or other table names them. The first
+    /// update makes every ID negative, so the second never meets an ID that it has not
+    /// moved yet.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// # Returns
+    /// Success after both updates.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn compact_tracking_ids(
+        &mut self,
+        checkout: &str,
+    ) -> Result<(), StorageError> {
+        self.execute_bound(
+            "UPDATE g_vfile SET id=-id WHERE checkout_id=?1",
+            vec![Value::Text(checkout.into())],
+        )
+        .await?;
+        self.execute_bound(
+            "UPDATE g_vfile SET id=r.n FROM (SELECT id AS old,row_number() OVER (ORDER BY id DESC) AS n FROM g_vfile WHERE checkout_id=?1) AS r WHERE g_vfile.checkout_id=?1 AND g_vfile.id=r.old",
+            vec![Value::Text(checkout.into())],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Read each tracked row of a checkout with its content and removal state.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `limits` - Finite path and inventory bounds.
+    /// # Returns
+    /// Validated rows in exact pathname order.
+    /// # Errors
+    /// Refuses malformed rows, invalid paths, provider and allocation failures.
+    pub(super) async fn read_tracking_rows(
+        &mut self,
+        checkout: &str,
+        limits: TrackingLimits,
+    ) -> Result<Vec<TrackedRow>, StorageError> {
+        self.preflight_tracking_inventory(checkout, limits).await?;
+        let rows = self
+            .query_bound(
+                "SELECT CAST(pathname AS BLOB),isexe,rid,deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
+                vec![Value::Text(checkout.into())],
+            )
+            .await?;
+        rows.iter().map(|row| tracked_row(row, limits)).collect()
+    }
+
     /// Decode a complete native inventory only after scalar and retained-text preflight.
     /// # Arguments
     /// * `checkout` - Exact registered checkout whose complete inventory is decoded.
@@ -356,21 +698,20 @@ impl WriteTransaction<'_> {
         self.read_tracking_inventory(checkout, limits, true).await
     }
 
-    /// Read all tracked paths for add membership or only native pending additions.
+    /// Check the limits, the types and the sizes of a tracked inventory before a reader
+    /// retains its paths.
     /// # Arguments
-    /// * `checkout` - Exact admitted checkout identity.
-    /// * `limits` - Finite path and inventory bounds.
-    /// * `pending_only` - Select zero-RID additions when true.
+    /// * `checkout` - Exact registered checkout.
+    /// * `limits` - Finite inventory count, pathname and component bounds.
     /// # Returns
-    /// Validated selected paths in canonical order.
+    /// Success when every row fits the bounds.
     /// # Errors
-    /// Refuses malformed rows, invalid paths, provider and allocation failures.
-    async fn read_tracking_inventory(
+    /// Refuses zero limits, malformed path and mode types, oversized text and SQL failures.
+    async fn preflight_tracking_inventory(
         &mut self,
         checkout: &str,
         limits: TrackingLimits,
-        pending_only: bool,
-    ) -> Result<Vec<PendingAdd>, StorageError> {
+    ) -> Result<(), StorageError> {
         if limits.paths == 0
             || limits.path_bytes == 0
             || limits.components == 0
@@ -388,6 +729,25 @@ impl WriteTransaction<'_> {
         {
             return Err(StorageError::state("tracking inventory text limit"));
         }
+        Ok(())
+    }
+
+    /// Read all tracked paths for add membership or only native pending additions.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `limits` - Finite path and inventory bounds.
+    /// * `pending_only` - Select zero-RID additions when true.
+    /// # Returns
+    /// Validated selected paths in canonical order.
+    /// # Errors
+    /// Refuses malformed rows, invalid paths, provider and allocation failures.
+    async fn read_tracking_inventory(
+        &mut self,
+        checkout: &str,
+        limits: TrackingLimits,
+        pending_only: bool,
+    ) -> Result<Vec<PendingAdd>, StorageError> {
+        self.preflight_tracking_inventory(checkout, limits).await?;
         let rows = self
             .query_bound(
                 "SELECT CAST(pathname AS BLOB),isexe FROM g_vfile WHERE checkout_id=?1 AND (?2=0 OR (rid=0 AND mrid=0)) ORDER BY pathname",
@@ -512,6 +872,20 @@ fn charge_tracking_rows(
     budget.charge_decoded(charge)
 }
 
+/// Require that one statement changed exactly one tracked row.
+/// # Arguments
+/// * `changed` - Provider-reported affected row count.
+/// # Returns
+/// Success for exactly one changed row.
+/// # Errors
+/// Refuses zero or several rows, which means another writer changed the checkout.
+fn require_one_row(changed: u64) -> Result<(), StorageError> {
+    if changed != 1 {
+        return Err(StorageError::state("tracking checkout changed"));
+    }
+    Ok(())
+}
+
 /// Require one guarded checkout counter update.
 /// # Arguments
 /// * `changed` - Provider-reported affected row count.
@@ -524,6 +898,31 @@ fn require_pending_update(changed: u64) -> Result<(), StorageError> {
         return Err(StorageError::state("tracking checkout changed"));
     }
     Ok(())
+}
+
+/// Decode one exact tracked row: its path, mode, RID and removal mark.
+/// # Arguments
+/// * `row` - The path as a BLOB, `isexe`, `rid` and `deleted`.
+/// * `limits` - Finite path bounds.
+/// # Returns
+/// The path, and whether it is recorded and marked removed.
+/// # Errors
+/// Refuses another shape, a negative RID, a mark other than 0 or 1, a marked row that
+/// was never recorded, and an invalid path or mode.
+fn tracked_row(row: &[Value], limits: TrackingLimits) -> Result<TrackedRow, StorageError> {
+    let [path, mode, Value::Integer(rid), Value::Integer(removed)] = row else {
+        return Err(StorageError::state("tracking inventory invalid"));
+    };
+    // `fossil rm` marks only a recorded row, and deletes the row of a pending addition.
+    if *rid < 0 || !matches!(removed, 0 | 1) || (*removed == 1 && *rid == 0) {
+        return Err(StorageError::state("tracking inventory invalid"));
+    }
+    let entry = pending_add_from_row(&[path.clone(), mode.clone()], limits)?;
+    Ok(TrackedRow {
+        path: entry.path,
+        recorded: *rid != 0,
+        removed: *removed == 1,
+    })
 }
 
 /// Decode one bounded exact raw pathname/provider mode result.
@@ -654,6 +1053,85 @@ mod boundary_controls {
             );
             tx.rollback().await.unwrap();
         }
+    }
+    /// Decode tracked rows exactly, and refuse a forged removal mark, a negative RID and
+    /// another shape.
+    /// # Panics
+    /// Panics if a decoder accepts a malformed row or decodes a valid one wrongly.
+    #[test]
+    fn tracked_rows_and_single_updates_are_exact() {
+        let row = |rid, deleted| {
+            vec![
+                Value::Blob(b"a".to_vec()),
+                Value::Integer(0),
+                Value::Integer(rid),
+                Value::Integer(deleted),
+            ]
+        };
+        let decoded = |rid, deleted| {
+            let row = tracked_row(&row(rid, deleted), limits()).unwrap();
+            (row.path, row.recorded, row.removed)
+        };
+        assert_eq!(decoded(0, 0), ("a".into(), false, false));
+        assert_eq!(decoded(5, 0), ("a".into(), true, false));
+        assert_eq!(decoded(5, 1), ("a".into(), true, true));
+        for bad in [row(-1, 0), row(0, 1), row(5, 2), row(5, -1), vec![]] {
+            assert_eq!(
+                tracked_row(&bad, limits()).unwrap_err().operation,
+                "tracking inventory invalid"
+            );
+        }
+        assert!(require_one_row(1).is_ok());
+        for count in [0, 2] {
+            assert_eq!(
+                require_one_row(count).unwrap_err().operation,
+                "tracking checkout changed"
+            );
+        }
+    }
+    /// Refuse a missing or malformed owner binding before opening a root.
+    /// # Panics
+    /// Panics if fixture SQL fails or a bad binding opens a root.
+    #[tokio::test]
+    async fn tracking_root_refuses_bad_owner_bindings() {
+        use crate::storage::{Limits, LocalStore};
+        let mut store = LocalStore::open_inner(":memory:", false).await.unwrap();
+        let mut tx = store.begin_write().await.unwrap();
+        tx.execute("CREATE TABLE g_checkout_owner(checkout_id TEXT,root_device,root_inode)")
+            .await
+            .unwrap();
+        let mut work = crate::storage::content::Budget::new(Limits {
+            max_stored_bytes: 16,
+            max_output_bytes: 16,
+            max_chain_depth: 1,
+            max_total_stored_bytes: 16,
+            max_total_decoded_bytes: 8192,
+        })
+        .unwrap();
+        for (insert, expected) in [
+            (None, "tracking owner binding unavailable"),
+            (Some("1,2"), "tracking owner binding invalid"),
+            (Some("'x','2'"), "tracking root identity invalid"),
+            (Some("'1','x'"), "tracking root identity invalid"),
+        ] {
+            tx.execute("DELETE FROM g_checkout_owner").await.unwrap();
+            if let Some(values) = insert {
+                tx.execute(&format!(
+                    "INSERT INTO g_checkout_owner VALUES('work',{values})"
+                ))
+                .await
+                .unwrap();
+            }
+            assert_eq!(
+                tx.open_tracking_root("work", Path::new("/"), &mut work)
+                    .await
+                    .err()
+                    .unwrap()
+                    .operation,
+                expected
+            );
+        }
+        tx.rollback().await.unwrap();
     }
     /// Refuse ambiguous update counts and malformed pending-row shapes or modes.
     /// # Panics

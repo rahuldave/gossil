@@ -104,7 +104,9 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
     std::fs::write(home.join("root").join(file), format!("{comment}\n")).unwrap();
     let added = vcs(home, &["add", "--path", file]);
     assert!(
-        added.starts_with("Tracked paths (A: pending addition, R: recorded):\n"),
+        added.starts_with(
+            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n"
+        ),
         "{added}"
     );
     assert!(
@@ -463,7 +465,7 @@ fn demo() -> Demo {
     assert_eq!(rows[2]["private"], false);
     assert_eq!(
         vcs(home, &["status"]),
-        "Tracked paths (A: pending addition, R: recorded):\n\
+        "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n\
          R\tprivate\t\"NOTES.txt\"\n\
          R\tprivate\t\"README.txt\"\n"
     );

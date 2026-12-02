@@ -317,7 +317,7 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         assert!(status.status.success());
         assert_eq!(
             String::from_utf8(status.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded):\nR\tprivate\t\"first\"\n"
+            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nR\tprivate\t\"first\"\n"
         );
         let mut noop_flags = commit_flags();
         noop_flags[8] = "2099-01-01T00:00:02";
@@ -398,7 +398,7 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         assert!(status.status.success());
         assert_eq!(
             String::from_utf8(status.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded):\nR\tprivate\t\"first\"\nA\tunselected\t\"second\"\n"
+            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nR\tprivate\t\"first\"\nA\tunselected\t\"second\"\n"
         );
         let added = state(&repo);
         assert!(
@@ -599,7 +599,7 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
     assert!(status.status.success());
     assert_eq!(
         String::from_utf8(status.stdout).unwrap(),
-        "Tracked paths (A: pending addition, R: recorded):\nA\tshared\t\"shared-note\"\n"
+        "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nA\tshared\t\"shared-note\"\n"
     );
     let refused = invoke(binary, home, &root, &repo, "commit", &complete);
     assert!(!refused.status.success());

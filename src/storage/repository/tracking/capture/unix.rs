@@ -109,6 +109,19 @@ pub(super) fn name(value: &[u8]) -> Result<CString, StorageError> {
 /// # Returns
 /// Owned read-only directory descriptor with matching basename spelling.
 fn directory_at(parent: &File, child: &CStr) -> Result<File, StorageError> {
+    let file = open_directory(parent, child).map_err(io)?;
+    exact_spelling(&file, child)?;
+    Ok(file)
+}
+/// Open one directory edge without following its final symlink, and keep the raw error.
+/// # Arguments
+/// * `parent` - Open descriptor of the directory containing the child.
+/// * `child` - Exact NUL-terminated child directory name.
+/// # Returns
+/// Owned read-only directory descriptor, before any spelling check.
+/// # Errors
+/// Returns the original `openat` error, such as `ENOENT` for an absent child.
+fn open_directory(parent: &File, child: &CStr) -> std::io::Result<File> {
     // SAFETY: Borrowed parent and child CStr stay live through openat; DIRECTORY and NOFOLLOW
     // request a directory without following its final symlink.
     let fd = unsafe {
@@ -119,14 +132,48 @@ fn directory_at(parent: &File, child: &CStr) -> Result<File, StorageError> {
         )
     };
     if fd < 0 {
-        Err(io(std::io::Error::last_os_error()))
+        Err(std::io::Error::last_os_error())
     } else {
         // SAFETY: openat returned a nonnegative, newly owned descriptor; this is its only
-        // transfer into File, which also closes it if the spelling check fails.
-        let file = unsafe { File::from_raw_fd(fd) };
-        exact_spelling(&file, child)?;
-        Ok(file)
+        // transfer into File, which closes it on every later error path.
+        Ok(unsafe { File::from_raw_fd(fd) })
     }
+}
+/// Give the mode of one directory entry, without following a symlink.
+/// # Arguments
+/// * `parent` - The open directory that holds the entry.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The `st_mode` of the entry.
+/// # Errors
+/// Returns the error of `fstatat`.
+fn entry_mode(parent: &File, child: &CStr) -> std::io::Result<libc::mode_t> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the descriptor and the name stay live through the call, and fstatat
+    // writes one whole stat record into the buffer when it returns 0.
+    let result = unsafe {
+        libc::fstatat(
+            parent.as_raw_fd(),
+            child.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fstatat returned 0, so it wrote the whole record.
+    Ok(unsafe { stat.assume_init() }.st_mode)
+}
+/// Say whether an error of a lookup means that nothing is at the path.
+/// # Arguments
+/// * `error` - The error of an `openat` or `fstatat` call.
+/// # Returns
+/// Whether the call failed with `ENOENT`, or with `ENOTDIR` because a directory of the
+/// path is now a file. A caller that opens a directory checks first that the entry is
+/// not a symlink, which also gives `ENOTDIR` on Linux.
+fn absent(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR))
 }
 /// Traverse a bounded normalized absolute path and retain each directory identity.
 /// # Errors
@@ -223,6 +270,45 @@ impl OpenedRoot {
             return Err(StorageError::state("registered root or ancestor replaced"));
         }
         Ok(())
+    }
+    /// Say whether anything is at a tracked path, without following a symlink.
+    ///
+    /// It walks the directories of the path from the root, as a capture does, and looks
+    /// at the leaf with `fstatat` and `AT_SYMLINK_NOFOLLOW`. It reads no byte and does
+    /// not check the identity of the root again. A leaf of any kind counts as present,
+    /// so the capture that follows gives its own refusal of a symlink or a directory.
+    /// # Arguments
+    /// * `path` - Already validated relative file path.
+    /// # Returns
+    /// `false` when a directory of the path or the leaf is absent, or when a directory
+    /// of the path is now a file, and `true` otherwise.
+    /// # Errors
+    /// Refuses every other filesystem failure, such as a symlink in place of a
+    /// directory of the path or a denied search.
+    pub(super) fn holds(&self, path: &str) -> Result<bool, StorageError> {
+        let mut current = self.directory.try_clone().map_err(io)?;
+        let (directories, leaf) = path.rsplit_once('/').unwrap_or(("", path));
+        for part in directories.split('/').filter(|part| !part.is_empty()) {
+            let child = name(part.as_bytes())?;
+            current = match open_directory(&current, &child) {
+                Ok(next) => next,
+                // Linux gives ENOTDIR for a symlink too, under O_NOFOLLOW, so look at
+                // the entry before calling it a file in place of a directory.
+                Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
+                    return match entry_mode(&current, &child) {
+                        Ok(mode) if mode & libc::S_IFMT != libc::S_IFLNK => Ok(false),
+                        _ => Err(io(error)),
+                    };
+                }
+                Err(error) if absent(&error) => return Ok(false),
+                Err(error) => return Err(io(error)),
+            };
+        }
+        match entry_mode(&current, &name(leaf.as_bytes())?) {
+            Ok(_) => Ok(true),
+            Err(error) if absent(&error) => Ok(false),
+            Err(error) => Err(io(error)),
+        }
     }
     /// Retain no-follow directory edges for an already validated relative file path.
     /// # Errors

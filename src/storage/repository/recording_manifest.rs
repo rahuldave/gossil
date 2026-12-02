@@ -153,7 +153,6 @@ pub(super) fn build_private_manifest(
     if spec.comment.len() > max
         || spec.comment.contains(&b'[')
         || spec.actor.is_empty()
-        || spec.files.is_empty()
         || spec.date.len() > 30
     {
         return Err(StorageError::state("unsupported private manifest grammar"));
@@ -549,9 +548,10 @@ mod tests {
 
     #[test]
     /// Reject unsupported full-tree path, mode and content identity forms.
+    /// An empty tree is valid, so a check-in can remove the last file.
     /// # Panics
     /// Panics if fixture setup fails or the asserted manifest contract differs.
-    fn rejects_empty_duplicate_unordered_bad_mode_and_hash_trees() {
+    fn rejects_duplicate_unordered_bad_mode_and_hash_trees() {
         let good = files()[0];
         let duplicate = [good, good];
         let unordered = [ManifestFile { path: "z", ..good }, good];
@@ -571,8 +571,7 @@ mod tests {
             ..good
         }];
         for files in [
-            &[][..],
-            &duplicate,
+            &duplicate[..],
             &unordered,
             &bad_mode,
             &negative_mode,
@@ -585,6 +584,18 @@ mod tests {
             assert!(build_private_manifest(&spec(files), &mut work, 4096).is_err());
             work.charge_decoded(10000).unwrap();
         }
+    }
+
+    #[test]
+    /// A check-in that removes the last tracked file holds no F card, like the empty
+    /// shared root. The commit tests parse and replay such a check-in.
+    /// # Panics
+    /// Panics if the empty tree is refused or its bytes hold a file card.
+    fn empty_tree_has_no_file_card() {
+        let bytes = build_private_manifest(&spec(&[]), &mut budget(10000), 4096).unwrap();
+        assert!(bytes.starts_with(b"C "));
+        assert!(!bytes.windows(3).any(|w| w == b"\nF "));
+        assert!(bytes.windows(3).any(|w| w == b"\nP "));
     }
 
     #[test]
