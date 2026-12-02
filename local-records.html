@@ -121,6 +121,9 @@ the closed saved form, and <code>DeclaredBudgets::FIELDS</code> lists its field 
 ceiling is valid and at most the ceiling of the current caller. So a saved
 declaration can narrow a later operation and never widen it. The check grants
 no authority over a journal or a recipe.</p>
+<p>The field <code>chain_depth</code> of <code>DeclaredBudgets</code> is always <code>u32::MAX</code>, because no
+ceiling bounds the length of a delta chain. The field stays so that the saved form
+keeps its shape.</p>
 <p><code>codec</code> derives the <code>CodecLimits</code> of the operation from the recipe bytes and the
 parser ceilings. It caps the depth at 127. <code>root</code> gives the unchanged
 <a href="api/storage.html#AdmissionLimits"><code>AdmissionLimits</code></a> of the content and the parser.</p>
@@ -190,7 +193,8 @@ phantom, and they replace a delta whose baseline is missing. The put removes
 the old delta row and the phantom row.</li>
 <li>An orphan, a delta or a required typed record that waits on the phantom stops
 that replacement.</li>
-<li>A read verifies the size and the full name of each link of a delta chain.</li>
+<li>A read verifies the size and the full name of each link of a delta chain. No
+ceiling bounds the length of the chain.</li>
 <li>In a read, a missing, phantom or shunned baseline makes the content unavailable.</li>
 </ul>
 <p>The constant <code>NEWEST_CATALOG</code> in <code>schema.rs</code> names the newest catalog, which is

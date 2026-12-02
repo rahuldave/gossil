@@ -11,9 +11,12 @@ Use LocalOwnerRepository for admitted native content and explicit finite limits.
 </section>
 <section id="Limits" class="level2">
 <h2 class="anchored" data-anchor-id="Limits">struct Limits</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/content.rs#L12" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/content.rs#L21" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> Limits</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Finite caller-selected limits; no implicit unbounded fallback exists.</p>
+<p>No limit bounds the length of a delta chain, as in Fossil. A chain ends at a full
+artifact, and a chain that comes back to one of its own artifacts is refused, so a
+read takes at most one step for each <code>blob</code> row.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -33,11 +36,6 @@ Use LocalOwnerRepository for admitted native content and explicit finite limits.
 <td><code>max_output_bytes</code></td>
 <td>u32</td>
 <td>Largest decoded envelope or reconstructed blob; at most i32::MAX.</td>
-</tr>
-<tr>
-<td><code>max_chain_depth</code></td>
-<td>u32</td>
-<td>Largest number of distinct RIDs traversed in one chain; positive.</td>
 </tr>
 <tr>
 <td><code>max_total_stored_bytes</code></td>
@@ -684,7 +682,7 @@ paths, conflicting choices, corrupt inventories, counter overflow and SQL failur
 </section>
 <section id="LocalOwnerRepository.recorded_timeline_page" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline_page">LocalOwnerRepository::recorded_timeline_page</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L106" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L113" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline_page</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -703,10 +701,15 @@ entry when <code>limit</code> is 0, as the <code>--offset</code> and <code>--lim
 the current check-in to the end of the page, and reads the event row of each
 entry of the page. Each manifest has the ceilings of one artifact, and each row
 the ceilings of one row. The read has no parser or content ceiling on the whole
-chain, so its cost follows <code>offset</code> and <code>limit</code>, not the length of the history.
-The page keeps each manifest that it walks, and the parse of each, up to 1 GiB
+chain.</p>
+<p>Fossil stores each manifest full or as a delta of the next newer one.
+In that form, the cost of the read follows <code>offset</code> and <code>limit</code>, and not the
+length of the history. A manifest that is a delta at the end of a long chain
+costs one step for each link, as in Fossil.</p>
+<p>The page keeps each manifest that it walks, and the parse of each, up to 1 GiB
 in all. The first manifest, the current check-in, does not count toward that
-ceiling, so only the older manifests count toward it.</p>
+ceiling, so only the older manifests count toward it. The content cache of the
+chain reader, at most 256,000,000 bytes, does not count toward it either.</p>
 <p>The read refuses an event whose user or comment is not the U or C card of its
 manifest. When the walk reaches the shared root, it also refuses a chain whose
 length is not the generation of the checkout. It reads no file content, makes

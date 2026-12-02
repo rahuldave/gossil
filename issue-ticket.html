@@ -107,13 +107,16 @@ fingerprint must name the receipt of the selected check-in, and open refuses an 
 belong to the issue and that an index reaches. The rows are its artifact, ticket, change row, event, tag, tag row,
 private mark, typed row and, for a task, its project. It does not claim that no other row in the
 repository names the issue. Only the full proof, <code>gos v verify</code> without <code>--issue</code>, makes that claim.</p>
-<p>It then checks that each table that the full proof keeps empty in every repository has no row, for example <code>delta</code>,
+<p>It then checks that each table that the full proof keeps empty in every repository has no row, for example
 <code>cherrypick</code>, <code>g_gest_notes</code> and <code>g_gest_relationships</code>. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with <code>unsupported nonempty catalog6 table:</code> and the name
 of the table. A repository with no checkout must also keep <code>unsent</code>, <code>filename</code>, <code>mlink</code>, <code>plink</code>,
 <code>g_path_scope</code>, <code>g_project_binding</code> and <code>g_checkout_project</code> empty. The proof does not check those
 seven whole tables. It refuses only an <code>unsent</code>, <code>mlink</code> or <code>plink</code> row that names the issue, as the next
 paragraphs say, and only the full proof refuses every other row there.</p>
+<p>The <code>delta</code> table may hold rows. The proof reads the artifact through the one chain reader, which
+reads it whether Fossil stores it full or as a delta. Only the full proof checks every chain, as
+<a href="native-storage.html#delta-storage">delta storage</a> says.</p>
 <p>The <code>tkt-K</code> tag must then have one <code>tagxref</code> row. The RID of that row must name a
 private blob with a local receive record. The proof does not look for another blob with the same
 receipt, because no index reaches such a blob. The full proof refuses a shared receipt.</p>
@@ -276,7 +279,7 @@ check-ins and 3 issues. A parser input ceiling of 64 bytes makes <code>verify</c
 <code>find_issue</code> refuses the prefixes <code>&quot;&quot;</code>, <code>&quot;a&quot;</code> and 33 letters with <code>invalid issue ID prefix</code>. No step
 changes a byte.</p>
 <p>Most cases of <code>the_issue_proof_refuses_each_row_that_names_its_artifact</code> add one row that names the
-task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</code>, <code>delta</code>, <code>cherrypick</code>, <code>g_gest_notes</code> or
+task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</code>, <code>cherrypick</code>, <code>g_gest_notes</code> or
 <code>g_gest_relationships</code> row makes the proof of the task refuse with the message of that nonempty table.
 An <code>mlink</code> row with the artifact as its <code>mid</code>, <code>fid</code> or <code>pid</code> makes it refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
 <code>g_public_receipt</code> row with the hash of the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
