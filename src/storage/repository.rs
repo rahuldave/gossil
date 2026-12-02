@@ -179,7 +179,7 @@ impl SharedView<'_> {
         native_name: &str,
         limits: Limits,
     ) -> Result<Vec<u8>, StorageError> {
-        let mut tx = self.repository.store.begin_write().await?;
+        let mut tx = self.repository.store.begin_read().await?;
         let mut c4_work = if self.repository.admission.content_limits.is_some() {
             Some(super::content::Budget::new(limits)?)
         } else {
@@ -380,7 +380,9 @@ impl LocalOwnerRepository {
         initialization::check_sidecars(path)?;
         identity.observe()?;
         cleanup.engine_opening();
-        let mut store = LocalStore::open_observed(path, true, Some(identity.clone())).await?;
+        let mut store =
+            LocalStore::open_observed(path, true, Some(identity.clone()), super::Access::Write)
+                .await?;
         let mut tx = store.begin_write().await?;
         let result = async {
             if native.is_some() { tx.install_schema_catalog6().await?; } else { tx.install_schema().await?; }
@@ -485,7 +487,53 @@ impl LocalOwnerRepository {
         path: impl AsRef<Path>,
         admission_limits: AdmissionLimits,
     ) -> Result<Self, StorageError> {
-        let path = path.as_ref();
+        Self::open_with(path.as_ref(), admission_limits, super::Access::Write).await
+    }
+    /// Open an existing repository for a command that only reads.
+    ///
+    /// The open makes the checks of [`Self::open`] inside one deferred read
+    /// transaction, and keeps that transaction until the owner is dropped. So every
+    /// later method of the owner reads the same snapshot, also while another process
+    /// commits. In WAL mode the snapshot waits for no writer, and no writer waits for
+    /// it. The open changes no journal mode and writes nothing. Each method that would
+    /// write refuses with `a read command cannot write to the repository`.
+    /// # Arguments
+    /// * `path` - Existing local database under operating-system owner authority.
+    /// * `admission_limits` - Explicit finite root decode and parser budgets.
+    /// # Returns
+    /// An admitted owner that holds one read snapshot of this file.
+    /// # Examples
+    /// ```no_run
+    /// async fn read(path: &std::path::Path, limits: gossil::storage::AdmissionLimits) {
+    ///     let mut owner = gossil::storage::LocalOwnerRepository::open_read_only(path, limits)
+    ///         .await
+    ///         .unwrap();
+    ///     owner.verify(limits).await.unwrap();
+    /// }
+    /// ```
+    /// # Errors
+    /// Gives the refusals of [`Self::open`], and `database is locked` when the snapshot
+    /// cannot begin within the busy timeout.
+    pub async fn open_read_only(
+        path: impl AsRef<Path>,
+        admission_limits: AdmissionLimits,
+    ) -> Result<Self, StorageError> {
+        Self::open_with(path.as_ref(), admission_limits, super::Access::Read).await
+    }
+    /// Open an existing repository for writes or for one read snapshot.
+    /// # Arguments
+    /// * `path` - Existing local database under operating-system owner authority.
+    /// * `admission_limits` - Explicit finite root decode and parser budgets.
+    /// * `access` - Whether the owner may write, or reads one snapshot.
+    /// # Returns
+    /// An admitted owner bound to this file, its repository and its stored local owner.
+    /// # Errors
+    /// Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.
+    async fn open_with(
+        path: &Path,
+        admission_limits: AdmissionLimits,
+        access: super::Access,
+    ) -> Result<Self, StorageError> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -503,8 +551,9 @@ impl LocalOwnerRepository {
         precheck_catalog(path)
             .await
             .map_err(|error| error.naming_repository(path))?;
-        let mut store = LocalStore::open_observed(path, true, Some(identity.clone())).await?;
-        let mut tx = store.begin_write().await?;
+        let mut store =
+            LocalStore::open_observed(path, true, Some(identity.clone()), access).await?;
+        let mut tx = store.begin_read().await?;
         let result = async {
             // A stock `fossil rebuild` keeps the Fossil tables and drops every `g_` table.
             if tx.query_bound(LOST_TABLES, vec![]).await? == vec![vec![Value::Integer(0), Value::Integer(1)]] {
@@ -615,7 +664,7 @@ impl LocalOwnerRepository {
         native_name: &str,
         limits: Limits,
     ) -> Result<Vec<u8>, StorageError> {
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         if self.admission.content_limits.is_some() {
             let mut work = super::content::Budget::new(limits)?;
             let result = async {

@@ -96,10 +96,14 @@ Id prefix must contain only characters k-z, found 'L'
 The command exits with 74 when open, its checks or the proof of the task refuse the repository, or
 when the command cannot write the output.
 
-Both commands take the write lock of the repository, as every issue command does. A read can wait for
-that lock past its timeout of 15 seconds and refuse with `database is locked`. Then the command opens the repository
-again and tries once more. After a second refusal, it exits with 74. A commit of another process between
-two commands needs no retry, because each command checks what it reads in its own transaction.
+Both commands take no write lock. Each of them opens the repository in one read transaction, which
+SQLite calls deferred, and keeps it until the command ends. So the open, the checks and the read all see
+one snapshot of the repository, also while another process commits.
+
+Every repository of Gossil uses WAL, the write-ahead log of SQLite. In WAL mode a read waits for no
+writer, and many reads run at the same time. A read meets `database is locked` only when it waits 15 seconds for SQLite to recover or close the
+log of another process. Then the command opens the repository again and tries once more. After a second
+refusal, it exits with 74. The [CLI guide](cli.md#read-commands-beside-a-writer) gives the details.
 
 ## Text output
 
@@ -172,10 +176,12 @@ changed.
 `tests/issue_task_cli.rs` also reads back the tasks that `gos i task create` stores, through
 both commands in each form. It compares the listed IDs with the stored IDs as a set.
 
-A further test in that file holds the write lock from another connection for 7 seconds. A `task list`
-and a `task show` that start meanwhile both exit with 0 and print the task. Each gets the lock within the busy
-timeout of 15 seconds. The unit test of `crate::vcs_open::retry_locked` checks the one retry after a
-timeout. The test then runs a `task create` and a `task list` at the same time, and both exit with 0.
+A further test in that file holds the write lock from another connection. A `task list` and a
+`task show` that start meanwhile both exit with 0 and print the task before the test releases the lock.
+The unit test of `crate::vcs_open::retry_locked` checks the one retry after a timeout. The test then runs
+a `task create` and a `task list` at the same time, and both exit with 0. `tests/read_snapshot_cli.rs`
+runs every read command beside a held write lock and beside a commit, and checks that none of them
+changes a byte of the repository.
 
 The unit controls in `tests/support/product_issue_read.rs` check the parsers, the lookup, the selection
 and the exact bytes of each printer. Further controls build a catalog 6 repository through the library,

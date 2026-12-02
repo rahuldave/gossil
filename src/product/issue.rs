@@ -123,7 +123,7 @@ pub(crate) fn limits() -> IssueLimits {
     }
 }
 
-/// The text inside the storage refusal of a command that waited for the write lock past its timeout.
+/// The text inside the storage refusal of a command that waited for a lock past its busy timeout.
 pub(crate) const LOCKED: &str = crate::vcs_open::LOCKED;
 
 /// Say whether a failure is one that a second attempt may get past.
@@ -216,6 +216,32 @@ pub(crate) fn creation(command: &str) -> Result<Creation, IssueFailure> {
 /// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`].
 /// Maps every other failure with [`IssueFailure::from_error`].
 pub(crate) async fn open_issue_repository() -> Result<IssueRepository, IssueFailure> {
+    open_issue(false).await
+}
+
+/// Open the repository of an issue command that only reads.
+///
+/// It makes the checks of [`open_issue_repository`] through
+/// [`crate::vcs_open::admit_existing_read`]. The owner keeps one read snapshot, so
+/// `task list` and `task show` read one state of the repository and take no write
+/// lock. Each write through the owner is refused.
+/// # Returns
+/// The admitted read-only owner, the checkout view and the bound project, if any.
+/// # Errors
+/// Gives the refusals of [`open_issue_repository`].
+pub(crate) async fn open_issue_repository_read() -> Result<IssueRepository, IssueFailure> {
+    open_issue(true).await
+}
+
+/// Open the repository of an issue command, for writes or for one read snapshot.
+/// # Arguments
+/// * `read` - Open with [`crate::vcs_open::admit_existing_read`].
+/// # Returns
+/// The admitted owner, the checkout view and the bound project, if any.
+/// # Errors
+/// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`].
+/// Maps every other failure with [`IssueFailure::from_error`].
+async fn open_issue(read: bool) -> Result<IssueRepository, IssueFailure> {
     let fail = |error: Box<dyn std::error::Error>| IssueFailure::from_error(&*error);
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)
@@ -224,10 +250,13 @@ pub(crate) async fn open_issue_repository() -> Result<IssueRepository, IssueFail
         return Err(IssueFailure::new(78, NOT_OPEN));
     };
     let repository = locator.path().map_err(|error| fail(error.into()))?;
-    let (mut owner, view) =
-        crate::vcs_open::admit_existing(repository, locator.checkout_id.clone())
-            .await
-            .map_err(fail)?;
+    let checkout = locator.checkout_id.clone();
+    let admitted = if read {
+        crate::vcs_open::admit_existing_read(repository, checkout).await
+    } else {
+        crate::vcs_open::admit_existing(repository, checkout).await
+    };
+    let (mut owner, view) = admitted.map_err(fail)?;
     let project = owner
         .bound_project(&view.checkout_id, limits())
         .await

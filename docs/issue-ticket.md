@@ -358,10 +358,9 @@ also creates a task in each of the four forms. Then it checks that `gos i task l
 four, and that `gos i task show --json` shows the stored ID, title and priority of each. It runs two
 `task create` commands at the same time, four times, and requires that both exit with 0.
 
-A further test in `tests/issue_task_cli.rs` holds the write lock for 7 seconds. A `task list` and a
-`task show` that start meanwhile wait for the lock. Each gets it within the busy timeout of 15 seconds,
-the time that a connection waits for a held lock, and exits with 0. Then the test runs a `task create`
-beside a `task list`.
+A further test in `tests/issue_task_cli.rs` holds the write lock. A `task list` and a `task show` that
+start meanwhile take no write lock, so both exit with 0 before the test releases it. Then the test runs a
+`task create` beside a `task list`.
 
 The unit tests of `src/product/issue_task.rs` inject a failure after each write step of a new task. Then
 they check that every byte of the repository stays unchanged (GEST-T08).

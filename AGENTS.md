@@ -85,7 +85,11 @@ an issue command through the published locator, and `IssueFailure` maps errors
 to the CLI-05 statuses 78 and 74. `retry_locked` in `src/vcs_open.rs` runs
 each command that opens an existing repository, except `vcs open`, a second
 time after a `database is locked` refusal, which comes after the busy timeout
-of 15,000 ms. `issue task create` writes
+of 15,000 ms. The read commands `info`, `status`, `timeline`, `log`, `verify`,
+`task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
+It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
+read takes no write lock and writes nothing. `just read-lock-oracle` reads such
+a repository with stock Fossil. `issue task create` writes
 one private task in the bound project. It refuses the Gest options that this
 build lacks with status 69. It refuses a `[` and a task artifact over the
 artifact ceiling of 2,147,418,109 bytes with status 64.

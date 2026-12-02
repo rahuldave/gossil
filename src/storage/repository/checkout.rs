@@ -288,7 +288,7 @@ impl LocalOwnerRepository {
                 .and_then(|n| n.checked_add(8192))
                 .ok_or_else(|| StorageError::state("checkout operation work overflow"))?,
         )?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -349,7 +349,7 @@ impl LocalOwnerRepository {
                 .ok_or_else(|| StorageError::state("checkout root work overflow"))?,
         )?;
         let (root, metadata) = real_directory(root, limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.require_native_checkout().await?;

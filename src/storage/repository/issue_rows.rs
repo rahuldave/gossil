@@ -178,7 +178,7 @@ impl LocalOwnerRepository {
             return Err(StorageError::state("invalid issue ID prefix"));
         }
         let mut budget = Budget::new(limits.content)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;

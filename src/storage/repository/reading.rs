@@ -130,7 +130,7 @@ impl LocalOwnerRepository {
         };
         // A limit of 0 has no end, as in Fossil.
         let limit = if limit == 0 { usize::MAX } else { limit };
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut work)
                 .await?;

@@ -347,18 +347,21 @@ The command never reads stdin and never opens an editor. Gest reads the title or
 the description from stdin or from `$EDITOR` when they are missing. This build
 refuses a missing title and stores an empty description.
 
-Each command checks what it reads and writes in its own transaction. So a
-command sees each commit that another command made after the open, and needs no
-second open for it. A command can wait for the write lock longer than its
-timeout and refuse with `database is locked`. Every issue command takes that
-lock, the two read commands included.
+`init` and `task create` check what they read and write in their own
+transaction. So each of them sees each commit that another command made after
+the open, and needs no second open for it. Each of them can wait for the write
+lock longer than its timeout and refuse with `database is locked`.
 
-A command waits up to 15 seconds for the lock. Fossil sets the same timeout, but
+A write waits up to 15 seconds for the lock. Fossil sets the same timeout, but
 a `fossil commit` behind a held lock fails at once. The refusal
-`database is locked` comes before the commit. After it, `init`, `task create`,
-`task list` and `task show` open the repository again and try once more. So a
-command waits up to about 30 seconds in all. A second refusal gives 74, so many commands
-at once can still fail.
+`database is locked` comes before the commit. After it, `init` and `task create`
+open the repository again and try once more. So a write waits up to about 30
+seconds in all. A second refusal gives 74, so many writes at once can still fail.
+
+`task list` and `task show` take no write lock. They read one snapshot of the
+repository from their open to their end, as the
+[read commands](#read-commands-beside-a-writer) section says. So they answer at
+once beside a writer, and many of them run at the same time.
 
 This build has these limits:
 
@@ -424,11 +427,12 @@ It accepts `-j` or `--json`, `--no-color` and `--no-pager`. It refuses `-q` or
 [issue read guide](issue-read.md#find-a-task-by-prefix) gives the search and the
 output.
 
-While other commands write, a read can wait too long for the lock, as a write
-can. Then `task list` and `task show` open the repository again and read once
-more. They print the output only after the read succeeds, so a second try does
-not print it twice. A second
-refusal gives 74.
+A read does not wait for a writer. It meets `database is locked` only while
+SQLite recovers or closes the log of another process, as the
+[read commands](#read-commands-beside-a-writer) section says. Then `task list`
+and `task show` open the repository again and read once more. They print the
+output only after the read succeeds, so a second try does not print it twice. A
+second refusal gives 74.
 
 The two read commands exit with these statuses of CLI-05:
 
@@ -1005,7 +1009,7 @@ and disk size of each case.
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
 | Memory of one `timeline` page | 1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with `this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit` | No memory ceiling | No memory ceiling |
-| Wait for a held write lock | 15,000 ms, then one retry, about 30 s in all | Sets 15,000 ms, but `fossil commit` behind a held lock fails at once | Fails at once on `index.lock` |
+| Wait for a held write lock | A write waits 15,000 ms, then one retry, about 30 s in all; a read command does not wait | Sets 15,000 ms; `fossil timeline` answers at once, but `fossil commit` behind a held lock fails at once | `git commit` fails at once on `index.lock`; a read takes no lock |
 
 A commit holds the whole file in memory, as Fossil does. Git streams a file of
 more than 512 MiB, its `core.bigFileThreshold`.
@@ -1059,7 +1063,7 @@ Open, `verify` and every command that reads a repository check the catalog marke
 before they set any SQLite pragma that writes to the file. So a plain SQLite file, a
 stock Fossil repository or a file at an older catalog keeps every byte, and its header too.
 
-Each command waits up to 15 seconds for the write lock that another process
+Each command that writes waits up to 15 seconds for the write lock that another process
 holds. When the wait ends with `database is locked`, the transaction that waited is
 rolled back. Every command that opens an existing repository then opens it again and tries
 once more, except `vcs open`. A first registration of `vcs open` makes the
@@ -1068,9 +1072,46 @@ incomplete marker. `vcs init` makes a new file, which no other process holds. A
 second refusal returns the usual failure status of the command.
 
 `vcs add` adds the files in one transaction. Then it reads the list that it
-prints in three more transactions. When one of those three waits the full 15
+prints in five more transactions. When one of those five waits the full 15
 seconds, the files are already added. The second attempt is still safe, because
 add skips each path that is already tracked.
+
+### Read commands beside a writer
+
+`info`, `status`, `timeline`, `log`, `verify`, `task list` and `task show` write
+nothing. Each of them opens the repository in one read transaction, which SQLite
+calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
+repository. A commit of another process after the open stays unseen, so a proof
+or a page never mixes two states. Every repository of Gossil uses WAL, the
+write-ahead log of SQLite. In WAL mode a read waits for no writer, no writer
+waits for a read, and many reads run at the same time.
+
+A read command changes no byte of the repository. It sets no journal mode, and
+SQLite refuses each write of the command, because the command sets
+`PRAGMA query_only`. When another tool has set the rollback journal on the
+repository, a read command reads it in that mode. There, a write and a read can
+each wait a short time for the other, within the timeout. The next command that
+writes sets WAL again.
+
+A read meets `database is locked` in two cases only, each after a wait of 15
+seconds. In one, SQLite recovers the log of a process that crashed. In the other,
+the last connection of another process closes the log. The command then reads
+once more from the start, as a write does. It never prints a part of a result.
+
+A second refusal returns the usual failure status of the command. That status is
+1 for `info`, `status` and `timeline`, and 74 for `verify`, `task list` and
+`task show`.
+
+A read keeps its snapshot until it ends. So while a long `verify` runs beside
+commits, the log grows past its snapshot. When the last connection closes, SQLite
+moves the log into the repository file and deletes the log.
+
+Fossil also reads in a deferred transaction and writes after `BEGIN IMMEDIATE`.
+But `fossil timeline` runs each query in its own transaction, so it can mix two
+states. The first `fossil timeline` on a repository of Gossil also stores the
+setting `hash-policy`. The store is a write, so that first run waits for a held
+write lock.
+Git reads its objects and references with no lock.
 
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
 drops each `g_` table. A repository that holds Fossil tables but no Gossil

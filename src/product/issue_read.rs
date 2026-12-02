@@ -13,10 +13,10 @@
 //!
 //! [`run_list`] and [`run_show`] are that caller for `gos i task list` and
 //! `gos i task show`. They parse the arguments, open the repository of the checkout
-//! through [`open_issue_repository`], require its bound project, run the handler into
-//! a buffer, write the buffer to stdout and print each failure on stderr. They do the
-//! open and the read inside [`retry_locked`], so they try once more after `database is
-//! locked`.
+//! through [`open_issue_repository_read`], require its bound project, run the handler
+//! into a buffer, write the buffer to stdout and print each failure on stderr. The open
+//! and the read share one read snapshot and take no write lock. They run inside
+//! [`retry_locked`], so they try once more after `database is locked`.
 //!
 //! The JSON output follows the envelopes of the pinned Gest source. The text output
 //! is provisional. It is plain and stable, but it is not Gest's styled table.
@@ -24,7 +24,9 @@
 //! ## Recommendations
 //! Keep the selection rules here equal to Gest `repo::task::all` and
 //! `repo::resolve::resolve_id`, so that the IDs and filters mean the same thing.
-use super::issue::{IssueFailure, IssueRepository, limits, open_issue_repository, retry_locked};
+use super::issue::{
+    IssueFailure, IssueRepository, limits, open_issue_repository_read, retry_locked,
+};
 use crate::gest_model::primitives::{Id, TaskStatus};
 use crate::gest_model::task::Model;
 use crate::gest_task_values::TaskValues;
@@ -869,7 +871,7 @@ pub(super) fn run_list(args: &[OsString]) -> ExitCode {
         .map_err(usage_failure)
         .and_then(|options| {
             block_on(async move {
-                let bytes = list_with(open_issue_repository, &options).await?;
+                let bytes = list_with(open_issue_repository_read, &options).await?;
                 write_out(&bytes)
             })
         });
@@ -977,7 +979,7 @@ pub(super) fn run_show(args: &[OsString]) -> ExitCode {
         .map_err(usage_failure)
         .and_then(|options| {
             block_on(async move {
-                let bytes = show_with(open_issue_repository, &options).await?;
+                let bytes = show_with(open_issue_repository_read, &options).await?;
                 write_out(&bytes)
             })
         });

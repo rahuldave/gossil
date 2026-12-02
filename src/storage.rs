@@ -1,5 +1,7 @@
 //! Sole-connection local storage. File opens verify WAL, foreign keys, FULL and a
-//! busy timeout of 15,000 ms.
+//! busy timeout of 15,000 ms. A write begins with `BEGIN IMMEDIATE`, and a read with
+//! `BEGIN DEFERRED` under `PRAGMA query_only`, so in WAL mode a read waits for no
+//! writer. A store opened for reading holds one snapshot for its whole life.
 //! Unexpected owner destruction poisons the store and closes its connection.
 //! Local SQL blocks its current poll; cancellation after COMMIT cannot undo it.
 //!
@@ -64,7 +66,9 @@ use std::{fmt, path::Path, sync::Arc, time::Duration};
 /// fails at once, so only Gossil waits.
 ///
 /// A command that still finds the lock held then fails with `database is locked`,
-/// and [`crate::vcs_open::retry_locked`] runs it once more.
+/// and [`crate::vcs_open::retry_locked`] runs it once more. A read takes no write
+/// lock. In WAL mode it waits only while SQLite recovers or closes the log, and
+/// within this same timeout.
 pub(crate) const BUSY_TIMEOUT_MS: u64 = 15_000;
 
 /// An operation failure, with a separate checked-cleanup failure when present.
@@ -290,6 +294,30 @@ pub(crate) async fn open_native_database(
     Ok(Builder::new_local(uri).flags(flags).build().await?)
 }
 
+/// Says whether a store may write, or holds one read snapshot for its whole life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// The store sets WAL, and each transaction is a read or the one writer.
+    Write,
+    /// The store changes no journal mode, and its open begins one deferred read
+    /// transaction that lasts until the store is dropped. Every read of the store sees
+    /// that one snapshot, and every write is refused.
+    Read,
+}
+
+/// Says how a transaction began, and so how it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// `BEGIN IMMEDIATE`, the one writer of the database. `COMMIT` ends it.
+    Write,
+    /// `BEGIN DEFERRED` under `PRAGMA query_only`. `ROLLBACK` ends it, and the end
+    /// clears `query_only`.
+    Read,
+    /// A read inside the snapshot of an [`Access::Read`] store. It begins and ends no
+    /// transaction of SQLite, and the snapshot stays open after it.
+    Nested,
+}
+
 /// A configured local database with exactly one unexposed connection.
 pub struct LocalStore {
     /// Sole connection, absent while a mutation owns it or after poisoning.
@@ -298,6 +326,8 @@ pub struct LocalStore {
     poisoned: bool,
     /// Cooperative pathname expectation for repository constructors.
     identity: Option<FileIdentity>,
+    /// Whether the connection holds the read snapshot of an [`Access::Read`] store.
+    snapshot: bool,
 }
 impl Drop for LocalStore {
     /// Observe before releasing the safe provider; this does not certify engine disposal.
@@ -344,21 +374,30 @@ impl LocalStore {
     /// Returns an input error for an embedded NUL, engine errors for opening or
     /// configuration failures, or a state error when required settings differ.
     async fn open_inner(path: impl AsRef<Path>, file: bool) -> Result<Self, StorageError> {
-        Self::open_observed(path.as_ref(), file, None).await
+        Self::open_observed(path.as_ref(), file, None, Access::Write).await
     }
     /// Open with cooperative regular-file observations before and after engine entry.
+    ///
+    /// A write store sets WAL. A read store changes no journal mode: it accepts WAL,
+    /// and the rollback journal of a file whose mode another tool changed. It then
+    /// begins its one snapshot, under `PRAGMA query_only`, so no statement of the store
+    /// can write.
     /// # Arguments
     /// * `path` - Literal database filename.
     /// * `file` - Require file WAL configuration.
     /// * `identity` - Previously captured regular-file identity.
+    /// * `access` - Whether the store may write, or reads one snapshot.
     /// # Returns
-    /// A configured store retaining the optional identity.
+    /// A configured store retaining the optional identity. A read store holds its
+    /// snapshot.
     /// # Errors
-    /// Retains pathname, configuration and engine failures.
+    /// Retains pathname, configuration and engine failures. A snapshot that cannot
+    /// begin within the busy timeout gives `database is locked`.
     async fn open_observed(
         path: &Path,
         file: bool,
         identity: Option<FileIdentity>,
+        access: Access,
     ) -> Result<Self, StorageError> {
         if let Some(expected) = &identity {
             expected.observe()?;
@@ -380,12 +419,25 @@ impl LocalStore {
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
         connection.execute("PRAGMA foreign_keys=ON", ()).await?;
         connection.execute("PRAGMA synchronous=FULL", ()).await?;
-        let journal = if file { "wal" } else { "memory" };
-        if file {
+        let read = access == Access::Read;
+        if file && !read {
             materialize(&connection, "PRAGMA journal_mode=WAL").await?;
         }
+        let modes: &[&str] = match (file, read) {
+            (false, _) => &["memory"],
+            (true, false) => &["wal"],
+            (true, true) => &["wal", "delete"],
+        };
+        let journal = materialize(&connection, "PRAGMA journal_mode").await?;
+        if !modes
+            .iter()
+            .any(|mode| journal == vec![vec![Value::Text((*mode).into())]])
+        {
+            return Err(StorageError::state(
+                "configuration disagreement: PRAGMA journal_mode",
+            ));
+        }
         for (sql, expected) in [
-            ("PRAGMA journal_mode", Value::Text(journal.into())),
             ("PRAGMA foreign_keys", Value::Integer(1)),
             ("PRAGMA synchronous", Value::Integer(2)),
             (
@@ -402,11 +454,45 @@ impl LocalStore {
         if let Some(expected) = &identity {
             expected.observe()?;
         }
-        Ok(Self {
+        let mut store = Self {
             connection: Some(connection),
             poisoned: false,
             identity,
-        })
+            snapshot: false,
+        };
+        if read {
+            store.begin_snapshot().await?;
+        }
+        Ok(store)
+    }
+    /// Begin the one read snapshot of an [`Access::Read`] store.
+    ///
+    /// The store sets `PRAGMA query_only` and begins a deferred transaction. Its first
+    /// read takes the snapshot of SQLite, so a commit of another process after it stays
+    /// unseen until the store is dropped. In WAL mode the snapshot waits for no writer.
+    /// # Returns
+    /// Nothing, once the snapshot is taken.
+    /// # Errors
+    /// Gives the engine failure, such as `database is locked` after the busy timeout.
+    /// A failure poisons the store and drops its connection.
+    async fn begin_snapshot(&mut self) -> Result<(), StorageError> {
+        let connection = self
+            .connection
+            .as_ref()
+            .ok_or_else(|| StorageError::state("store poisoned"))?;
+        let begun = async {
+            connection.execute("PRAGMA query_only=1", ()).await?;
+            connection.execute("BEGIN DEFERRED", ()).await?;
+            materialize(connection, "SELECT count(*) FROM sqlite_schema").await?;
+            Ok::<_, StorageError>(())
+        }
+        .await;
+        if begun.is_err() {
+            self.poisoned = true;
+            drop(self.connection.take());
+        }
+        self.snapshot = begun.is_ok();
+        begun
     }
     /// Report whether unexpected destruction or failed cleanup prevents reuse.
     /// # Returns
@@ -419,6 +505,7 @@ impl LocalStore {
     /// The sole write owner after SQLite acquired its write reservation.
     /// # Errors
     /// Returns an error for a poisoned store or failed BEGIN; failed BEGIN poisons it.
+    /// A store that holds a read snapshot refuses every write, and stays usable.
     /// # Examples
     /// A second owner cannot borrow the store while the first owner remains active.
     /// ```compile_fail
@@ -429,21 +516,61 @@ impl LocalStore {
     /// }
     /// ```
     pub async fn begin_write(&mut self) -> Result<WriteTransaction<'_>, StorageError> {
+        if self.snapshot {
+            return Err(StorageError::state(READ_ONLY));
+        }
+        let mut owner = self.owner(Kind::Write)?;
+        owner.execute("BEGIN IMMEDIATE").await?;
+        Ok(owner)
+    }
+    /// Begin a transaction that reads and never writes.
+    ///
+    /// Outside a snapshot, it sets `PRAGMA query_only` and issues `BEGIN DEFERRED`. In
+    /// WAL mode such a read waits for no writer, and no writer waits for it. Inside
+    /// the snapshot of an [`Access::Read`] store, it begins nothing and reads that
+    /// snapshot. Either way SQLite refuses each write of the owner.
+    /// # Returns
+    /// The sole owner of the connection, for reads only.
+    /// # Errors
+    /// Returns an error for a poisoned store or a failed BEGIN; a failed BEGIN poisons it.
+    pub(crate) async fn begin_read(&mut self) -> Result<WriteTransaction<'_>, StorageError> {
+        let kind = if self.snapshot {
+            Kind::Nested
+        } else {
+            Kind::Read
+        };
+        let mut owner = self.owner(kind)?;
+        if kind == Kind::Read {
+            owner.execute("PRAGMA query_only=1").await?;
+            owner.execute("BEGIN DEFERRED").await?;
+        }
+        Ok(owner)
+    }
+    /// Lend the sole connection to a new transaction owner.
+    /// # Arguments
+    /// * `kind` - How the transaction begins and ends.
+    /// # Returns
+    /// The owner, which begins no SQL transaction itself.
+    /// # Errors
+    /// Refuses a poisoned store.
+    fn owner(&mut self, kind: Kind) -> Result<WriteTransaction<'_>, StorageError> {
         let connection = self
             .connection
             .take()
             .ok_or_else(|| StorageError::state("store poisoned"))?;
-        let mut owner = WriteTransaction {
+        Ok(WriteTransaction {
             store: self,
             connection: Some(connection),
             failure: None,
+            kind,
             #[cfg(test)]
             fail_control: None,
-        };
-        owner.execute("BEGIN IMMEDIATE").await?;
-        Ok(owner)
+        })
     }
 }
+
+/// The refusal of a write through a store that holds a read snapshot.
+pub(crate) const READ_ONLY: &str = "a read command cannot write to the repository";
 /// Own an exclusive write boundary without exposing a connection, statement or lazy result.
 ///
 /// # Examples
@@ -465,6 +592,8 @@ pub struct WriteTransaction<'a> {
     connection: Option<Connection>,
     /// First failure, retained even when an internal caller catches its result.
     failure: Option<StorageError>,
+    /// How the transaction began, and so how it ends.
+    kind: Kind,
     #[cfg(test)]
     /// Narrow control-result failure seam; it does not simulate disk failure.
     fail_control: Option<&'static str>,
@@ -619,30 +748,63 @@ impl WriteTransaction<'_> {
         self.connection().execute(sql, ()).await?;
         Ok(())
     }
-    /// Confirm idle state before restoring the sole connection.
+    /// Confirm the expected state before restoring the sole connection.
+    ///
+    /// A write or a read must leave no transaction active. A nested read must leave
+    /// the snapshot of its store active.
     /// # Returns
     /// Success after restoration, or an inconsistent-state error.
     /// # Errors
-    /// Returns a state error if SQLite still reports an active transaction.
+    /// Returns a state error if SQLite still reports an active transaction, or if the
+    /// snapshot of a nested read ended.
     fn restore(&mut self) -> Result<(), StorageError> {
-        if !self.connection().is_autocommit() {
+        let idle = self.connection().is_autocommit();
+        if self.kind == Kind::Nested && idle {
+            return Err(StorageError::state("the read snapshot ended early"));
+        }
+        if self.kind != Kind::Nested && !idle {
             return Err(StorageError::state("termination left transaction active"));
         }
         self.store.connection = self.connection.take();
         Ok(())
     }
-    /// Roll back when active and confirm idle state before reuse.
+    /// End the transaction as its kind requires, then restore the connection.
+    ///
+    /// A write commits. A read rolls back, so it can never keep a change, and then
+    /// clears `query_only`. A nested read ends nothing.
     /// # Returns
-    /// Success after confirmed idle restoration, or a cleanup failure.
+    /// Success after restoration.
+    /// # Errors
+    /// Returns the engine error of the end, or an inconsistent-state error.
+    async fn finish(&mut self) -> Result<(), StorageError> {
+        match self.kind {
+            Kind::Write => self.control("COMMIT").await?,
+            Kind::Read => {
+                self.control("ROLLBACK").await?;
+                self.control("PRAGMA query_only=0").await?;
+            }
+            Kind::Nested => {}
+        }
+        self.restore()
+    }
+    /// Roll back when active and confirm the expected state before reuse.
+    ///
+    /// A nested read rolls back nothing, because the snapshot belongs to its store.
+    /// # Returns
+    /// Success after confirmed restoration, or a cleanup failure.
     /// # Errors
     /// Returns the rollback engine error or an inconsistent-state error.
     async fn cleanup(&mut self) -> Result<(), StorageError> {
-        if !self.connection().is_autocommit() {
+        if self.kind != Kind::Nested && !self.connection().is_autocommit() {
             self.control("ROLLBACK").await?;
+        }
+        if self.kind == Kind::Read {
+            self.control("PRAGMA query_only=0").await?;
         }
         self.restore()
     }
     /// Commit all changes while preserving independent operation and cleanup causes.
+    /// A read owner ends its read instead. It rolls back, so it keeps no change.
     /// # Returns
     /// The commit succeeds only after COMMIT and confirmed idle restoration.
     /// # Errors
@@ -673,7 +835,7 @@ impl WriteTransaction<'_> {
         let outcome = if let Some(error) = self.failure.take() {
             Err(error)
         } else {
-            self.control("COMMIT").await.and_then(|()| self.restore())
+            self.finish().await
         };
         match outcome {
             Ok(()) => Ok(()),
@@ -1497,6 +1659,229 @@ mod tests {
         let mut store = LocalStore::open(&path).await.unwrap();
         store.begin_write().await.unwrap().commit().await.unwrap();
         assert!(path.is_file());
+    }
+
+    /// Open a store that holds one read snapshot of a file.
+    /// # Arguments
+    /// * `path` - The database file.
+    /// # Returns
+    /// The read store.
+    async fn reader(path: &Path) -> LocalStore {
+        LocalStore::open_observed(path, true, None, Access::Read)
+            .await
+            .unwrap()
+    }
+
+    /// A read store reads one snapshot for its whole life. A commit of another store
+    /// runs beside it without waiting, and the reader sees the old state until it is
+    /// dropped. A new reader sees the new state.
+    /// # Panics
+    /// Panics if the writer waits, or a reader sees a mixed or a later state.
+    #[tokio::test]
+    async fn a_read_store_keeps_one_snapshot_while_another_store_commits() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        let mut writer = LocalStore::open(&path).await.unwrap();
+        fixture(&mut writer).await;
+        let mut tx = writer.begin_write().await.unwrap();
+        tx.execute("INSERT INTO parent VALUES(1,'old',NULL)")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut old = reader(&path).await;
+        // The writer gives up at once if it has to wait for the reader.
+        writer
+            .connection
+            .as_ref()
+            .unwrap()
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        let mut tx = writer.begin_write().await.unwrap();
+        tx.execute("INSERT INTO parent VALUES(2,'new',NULL)")
+            .await
+            .unwrap();
+        tx.execute("UPDATE parent SET name='changed' WHERE id=1")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        for _ in 0..2 {
+            let mut tx = old.begin_read().await.unwrap();
+            assert_eq!(
+                tx.query("SELECT id,name FROM parent ORDER BY id")
+                    .await
+                    .unwrap(),
+                vec![vec![Value::Integer(1), Value::Text("old".into())]]
+            );
+            tx.commit().await.unwrap();
+        }
+        assert!(!old.is_poisoned());
+        let mut new = reader(&path).await;
+        let mut tx = new.begin_read().await.unwrap();
+        assert_eq!(
+            tx.query("SELECT id,name FROM parent ORDER BY id")
+                .await
+                .unwrap(),
+            vec![
+                vec![Value::Integer(1), Value::Text("changed".into())],
+                vec![Value::Integer(2), Value::Text("new".into())]
+            ]
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    /// A read store refuses each write and stays usable. `begin_write` refuses before
+    /// it takes the connection, and SQLite refuses a write statement inside a read.
+    /// # Panics
+    /// Panics if a write passes or the refusal poisons the store.
+    #[tokio::test]
+    async fn a_read_store_refuses_every_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        let mut writer = LocalStore::open(&path).await.unwrap();
+        fixture(&mut writer).await;
+        drop(writer);
+        let mut store = reader(&path).await;
+        assert_eq!(
+            store.begin_write().await.err().unwrap().operation,
+            READ_ONLY
+        );
+        assert!(!store.is_poisoned());
+        let mut tx = store.begin_read().await.unwrap();
+        let error = tx
+            .execute("INSERT INTO parent VALUES(1,'forbidden',NULL)")
+            .await
+            .unwrap_err();
+        assert!(error.operation.contains("readonly"), "{}", error.operation);
+        assert_eq!(tx.commit().await.unwrap_err().operation, error.operation);
+        assert!(!store.is_poisoned());
+        let mut tx = store.begin_read().await.unwrap();
+        assert_eq!(
+            tx.query("SELECT count(*) FROM parent").await.unwrap(),
+            vec![vec![Value::Integer(0)]]
+        );
+        tx.commit().await.unwrap();
+        drop(store);
+        let mut store = LocalStore::open(&path).await.unwrap();
+        assert_eq!(
+            read(&mut store, "SELECT count(*) FROM parent").await,
+            vec![vec![Value::Integer(0)]]
+        );
+    }
+
+    /// A read transaction of a write store waits for no writer, sees no change of the
+    /// writer, and refuses a write. Its end clears `query_only`, so a later write of the
+    /// same store passes.
+    /// # Panics
+    /// Panics if the read waits, sees the open change, writes, or blocks a later write.
+    #[tokio::test]
+    async fn a_read_beside_a_held_writer_neither_waits_nor_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        let mut writer = LocalStore::open(&path).await.unwrap();
+        fixture(&mut writer).await;
+        let mut store = LocalStore::open(&path).await.unwrap();
+        // The read gives up at once if it has to wait for the writer.
+        store
+            .connection
+            .as_ref()
+            .unwrap()
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        let mut held = writer.begin_write().await.unwrap();
+        held.execute("INSERT INTO parent VALUES(1,'open',NULL)")
+            .await
+            .unwrap();
+        let mut tx = store.begin_read().await.unwrap();
+        assert_eq!(
+            tx.query("SELECT count(*) FROM parent").await.unwrap(),
+            vec![vec![Value::Integer(0)]]
+        );
+        assert!(
+            tx.execute("DELETE FROM parent")
+                .await
+                .unwrap_err()
+                .operation
+                .contains("readonly")
+        );
+        assert!(tx.rollback().await.is_err());
+        assert!(!store.is_poisoned());
+        held.commit().await.unwrap();
+        let mut tx = store.begin_write().await.unwrap();
+        tx.execute("INSERT INTO parent VALUES(2,'later',NULL)")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            read(&mut store, "SELECT count(*) FROM parent").await,
+            vec![vec![Value::Integer(2)]]
+        );
+        assert_eq!(
+            read(&mut store, "PRAGMA query_only").await,
+            vec![vec![Value::Integer(0)]]
+        );
+    }
+
+    /// A read store changes no journal mode. It reads a file in the rollback journal
+    /// mode as it is, and a later write store sets WAL again.
+    /// # Panics
+    /// Panics if the reader changes the mode or refuses the file.
+    #[tokio::test]
+    async fn a_read_store_keeps_the_journal_mode_that_it_finds() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        let mut writer = LocalStore::open(&path).await.unwrap();
+        fixture(&mut writer).await;
+        drop(writer);
+        let database = Builder::new_local(&path).build().await.unwrap();
+        let other = database.connect().unwrap();
+        materialize(&other, "PRAGMA journal_mode=DELETE")
+            .await
+            .unwrap();
+        drop(other);
+        let bytes = std::fs::read(&path).unwrap();
+        let mut store = reader(&path).await;
+        let mut tx = store.begin_read().await.unwrap();
+        assert_eq!(
+            tx.query("PRAGMA journal_mode").await.unwrap(),
+            vec![vec![Value::Text("delete".into())]]
+        );
+        tx.commit().await.unwrap();
+        drop(store);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let mut store = LocalStore::open(&path).await.unwrap();
+        assert_eq!(
+            read(&mut store, "PRAGMA journal_mode").await,
+            vec![vec![Value::Text("wal".into())]]
+        );
+    }
+
+    /// A read inside the snapshot that finds the snapshot ended refuses and poisons the
+    /// store, and a snapshot that cannot begin poisons the store.
+    /// # Panics
+    /// Panics if an ended snapshot passes, or a failed one leaves a usable store.
+    #[tokio::test]
+    async fn a_lost_or_failed_snapshot_poisons_the_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        drop(LocalStore::open(&path).await.unwrap());
+        let mut store = reader(&path).await;
+        let mut tx = store.begin_read().await.unwrap();
+        tx.execute("ROLLBACK").await.unwrap();
+        assert_eq!(
+            tx.commit().await.unwrap_err().operation,
+            "the read snapshot ended early"
+        );
+        assert!(store.is_poisoned());
+        assert!(store.begin_read().await.is_err());
+        assert_eq!(
+            store.begin_snapshot().await.unwrap_err().operation,
+            "store poisoned"
+        );
+        let mut store = reader(&path).await;
+        // A second BEGIN inside the snapshot fails, as a snapshot that cannot begin does.
+        assert!(store.begin_snapshot().await.is_err());
+        assert!(store.is_poisoned());
+        assert!(store.connection.is_none());
     }
 }
 
