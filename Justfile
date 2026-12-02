@@ -137,6 +137,17 @@ commit-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test commit_capacity stock_fossil_reads_a_thousand_file_checkin -- --ignored --exact
 
+# Run rm, a missing file and a re-add in gos and in the pinned Fossil reference, compare the file list of each check-in and the states of status, and read the gos repository with stock Fossil; exit 5 means not-run.
+remove-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_remove_cli stock_fossil_matches_removals -- --ignored --exact
+
 # Compare the JSON of task list and task show with a reference gest for the same two tasks; exit 5 means not-run.
 issue-read-oracle:
     #!/usr/bin/env bash

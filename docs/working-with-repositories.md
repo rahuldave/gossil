@@ -32,7 +32,7 @@ Use a disposable folder and copies of files, and keep Git
 as the source authority.
 
 These commands require that preview's installed `gos` or `gossil` executable.
-The source CLI supports `init`, native `open`, add, status, scope and private
+The source CLI supports `init`, native `open`, add, rm, status, scope and private
 commit with the [explicit source grammar](cli.md#select-scopes-and-record-private-files).
 Its [timeline and log grammar](cli.md#read-recorded-ancestry) differs
 from the preview. It accepts `-n` or `--limit` and `--offset`, but not `--json`. The source also
@@ -203,7 +203,8 @@ Also distinguish recording a removal or rename from changing the file on disk.
 Fossil's [remove](https://fossil-scm.org/home/help?cmd=rm) and
 [move](https://fossil-scm.org/home/help?cmd=mv) commands have options and settings
 that control disk effects. Check those effects before using Fossil itself.
-Gossil will need its own command reference when these operations ship.
+[`gos v rm`](cli.md#stop-tracking-files) stops tracking a file at the next
+commit and never deletes it from disk. Gossil has no move command yet.
 
 ## Use branches and review merges
 
@@ -306,9 +307,10 @@ output path. Compare the restored bytes before replacing a file.
 ## Current source recording
 
 The [add and status commands](cli.md#add-explicit-paths-and-inspect-pending-additions)
-track exact paths and show pending additions or recorded paths with their actual
-scope. Add stores no file bytes. New paths remain unselected until `vcs scope`
-or a library caller makes an explicit scope choice.
+track exact paths and show pending additions, recorded paths, pending removals
+and missing files with their actual scope. [`rm`](cli.md#stop-tracking-files)
+stops tracking a file at the next commit. Add stores no file bytes. New paths
+remain unselected until `vcs scope` or a library caller makes an explicit scope choice.
 
 The [private recording API](native-storage.md#private-recording-library) requires
 immutable private scope for every tracked path. Supply the complete tracked set

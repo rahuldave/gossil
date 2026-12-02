@@ -5,7 +5,7 @@ and has three delta file diagnostics. The prepared source also has a
 [glob diagnostic](#inspect-a-fossil-glob-list), with a
 [focused source checkpoint](glob.md#current-source-status). This source checkout also has
 [explicit add and tracked status](#add-explicit-paths-and-inspect-pending-additions),
-plus [scope selection and private recording](#select-scopes-and-record-private-files)
+[`rm` to stop tracking files](#stop-tracking-files), plus [scope selection and private recording](#select-scopes-and-record-private-files)
 and [recorded ancestry in pages](#read-recorded-ancestry).
 `gos` is an alias for `gossil`, and `v` is an alias for `vcs`.
 The [`issue` group](#issue-commands), or `i`, recognises each Gest command.
@@ -657,7 +657,8 @@ so a failed command does not imply that nothing committed.
 
 This source checkout provides `vcs add` and `vcs status` at the initial root
 or an admitted private recorded head. Add records tracking metadata. Status lists
-all tracked paths, their pending or recorded state, and their actual scope.
+all tracked paths, their state, and their actual scope. The state is a pending
+addition, a recorded path, a pending removal or a missing file.
 Use the separate scope and commit commands below to select scopes and record files.
 
 First, use `vcs open` to publish or recover the locator.
@@ -726,21 +727,34 @@ snapshot, a check-in or a recording receipt.
 Both commands print the complete tracked inventory in pathname order:
 
 ```text
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	"notes/plan.md"
 A	unselected	"notes/review.md"
 ```
 
-Each row starts with `A` for a pending addition or `R` for a recorded path.
-A tab separates the state, scope and path. Scope is `unselected`, `shared` or
+Each row starts with one state letter:
+
+| State | Meaning |
+|---|---|
+| `A` | A pending addition: the next commit records the path for the first time |
+| `R` | A recorded path |
+| `D` | A pending removal: `rm` marked the path, and the next commit leaves it out |
+| `!` | A missing file: the path is tracked, but there is nothing at it, or a directory on its path is now a file |
+
+When a path has more than one state, status shows `D` before `!`, and `!`
+before `A`, as `fossil status` does. A tab
+separates the state, scope and path. Scope is `unselected`, `shared` or
 `private`. The path uses Rust debug-string syntax with quotes and escapes.
 
 A selected scope assigns a path to shared or owner-local private history.
 `unselected` means that no choice has been stored.
 Empty status prints only the heading.
 
-Status does not discover untracked files or report modified, missing, removed
-or renamed files. It does not reread working file content.
+Status does not discover untracked files or report modified or renamed files.
+It reads no working file content, and looks only at whether each tracked path
+still holds something. Status does not mark a symlink, a directory or a special
+file at a tracked path as `!`, and commit refuses such a path as before. Fossil
+shows such a path as `NOT_A_FILE`.
 An output failure returns status 1, and an add may already have committed.
 
 New paths have unselected scope. Add grants no recording or sync authority.
@@ -748,6 +762,61 @@ The [library API](native-storage.md#private-recording-library) can persist expli
 immutable scopes and record all tracked files when every scope is private.
 The scope and commit commands below use that API, including rereading files
 edited after add.
+
+## Stop tracking files
+
+`vcs rm`, or its alias `vcs forget`, stops tracking files at the next commit, as
+`fossil rm` does. It leaves each file on disk.
+
+```sh
+/path/to/gos v rm --repository /absolute/history.gossil --checkout work --path notes/review.md
+```
+
+`rm` takes the grammar of `add`, with `--repository` and `--checkout` exactly once
+and `--path PATH` once for each file. It prints the status table, as `add` does.
+Both executable names and both group aliases accept `rm` and `forget`.
+
+| Path | What `rm` does |
+|---|---|
+| A recorded path | Marks it `D`. The next commit leaves it out of the manifest, and drops its row and its scope |
+| A pending addition | Drops its row and its scope at once, as `fossil rm` does |
+| A path that is already `D` | Nothing; the command passes |
+| A missing file | As for a recorded path, so `rm` clears a missing file before a commit |
+| An untracked path | Refuses the whole command with `cannot remove "PATH": it is not tracked`, and changes nothing |
+
+A command that changes a row advances `pending_version` once. If `rm` drops
+the last row before the first commit, `pending_version` returns to 0, because
+the checkout is then as it was at registration.
+
+`add` of a path that is `D` tracks it again, with its scope, as `fossil add`
+does. After the commit that removed a path, its scope is gone. An `add` then
+makes the path `unselected` again, and you choose its scope before the next commit.
+
+A commit whose only change is a removal records a check-in, and does not print
+`No changes`. A commit that removes every tracked file records a manifest with
+no file, as Fossil does. The check-in is a normal Fossil manifest that leaves
+the path out. Stock Fossil reads it, and `fossil rebuild` makes the same
+`mlink` rows that Gossil writes. `just remove-oracle` runs the same steps in
+the pinned Fossil and compares the file list of each check-in.
+
+`gos v rm` differs from Fossil in these ways:
+
+- `fossil rm` skips an untracked path in silence. `gos v rm` refuses it, as
+  `git rm` does, so a mistyped path is not taken for a removal.
+- `fossil rm` of a directory removes the tracked files below it. `gos v rm`
+  names files only. It refuses a directory that is not itself a tracked path,
+  so each removal names the file that it removes.
+- `fossil rm` has `--hard` and `--soft`, and can delete the file. `gos v rm`
+  never deletes a working file, so a removal cannot lose the content of a file
+  that no check-in holds.
+- `fossil rm` takes the paths as positional arguments, and prints a `DELETED`
+  line for each path. `gos v rm` takes `--path PATH` and prints the status
+  table, as `gos v add` does. So both commands share one grammar and one
+  output, and the output shows the state that the next commit records.
+- When a symlink stands in place of a directory of a tracked path, status
+  fails. `add` and `rm` then commit their change and fail afterwards, when they
+  print the status table. Gossil opens the checkout without following a
+  symlink, so it cannot tell whether the path is missing.
 
 ## Select scopes and record private files
 
@@ -794,11 +863,20 @@ requested paths, including choices already stored unchanged.
 | `--comment TEXT` | Explicit nonempty comment, at most 1048576 UTF-8 bytes |
 | `--date-override DATE` | Explicit native date text, at most 64 UTF-8 bytes |
 
-Commit requires a nonempty tracked set with a stored private scope for every
-path. An unselected, shared or mixed set is refused before mutation. The command
-reads the complete tracked inventory and current checkout view. The library
+Commit requires at least one tracked path, and a stored private scope for every
+path, including a path that `rm` marked. An unselected, shared or mixed set is
+refused before mutation. The command reads the complete tracked inventory and current checkout view. The library
 checks all seven view fields and reauthenticates owner, root, provider and scope.
 No caller-supplied replacement authority is accepted.
+
+A tracked file that is missing from disk stops the commit before it reads any
+file, as in Fossil. The refusal names each missing path and the remedy:
+
+```text
+the tracked file "notes/review.md" is missing from the checkout; restore it, or run gos v rm to stop tracking it
+```
+
+Before 0.20.0, the same commit failed with `checkout filesystem syscall failed`.
 
 Every commit rereads current bytes and executable modes. An edit needs no second
 add. Saving a file alone creates no history. Mode-only changes count as changes,
@@ -871,7 +949,7 @@ and disk size of each case.
 | Warning for a large file | A line on stderr above 20,000,000 bytes, and no question; a commit warns only for a file whose content changed | A question above 20,000,000 bytes | None |
 | Size of one manifest, task or other artifact | 2,147,418,109 bytes; a larger manifest is refused with `the check-in manifest of N files needs M bytes, more than the 2147418109 bytes of one manifest` | The ceiling of one stored value | No ceiling |
 | Cards and entries of one artifact | 1,073,709,054, half the artifact ceiling, so they never bind first | No ceiling | Not applicable |
-| Tracked files and paths in one `add` or `scope` | 1,073,709,054; a command that names more paths is refused with `add names more than the M paths that one command may name` or `scope names more than the M paths that one command may name`, and an add that makes the checkout track more is refused with `the checkout would track N files, more than the M files that one checkout may track` | No ceiling | No ceiling |
+| Tracked files and paths in one `add`, `rm` or `scope` | 1,073,709,054; a command that names more paths is refused with `add names more than the M paths that one command may name`, with `rm` or `scope` in place of `add` for those commands, and an add that makes the checkout track more is refused with `the checkout would track N files, more than the M files that one checkout may track` | No ceiling | No ceiling |
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
 | Memory of one `timeline` page | 1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with `this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit` | No memory ceiling | No memory ceiling |
@@ -900,10 +978,10 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 ```
 
 Use either executable with either group name for initialization, native open,
-add/status, scope/commit, info, timeline/log, verify, the three delta diagnostics and
+add/rm/forget/status, scope/commit, info, timeline/log, verify, the three delta diagnostics and
 the prepared glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
-Add and status use `gos v`, and the other command usage messages use `gossil vcs`.
+Add, rm and status use `gos v`, and the other command usage messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
 
 ## Exit status and errors
@@ -1030,9 +1108,9 @@ accepts them, and each fails with status 2, as the [help section](#get-help)
 says. This build recognises the Gest commands other than `init`, `task create`, `task list` and
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
-three delta diagnostics, the prepared glob diagnostic, native open, add/status,
+three delta diagnostics, the prepared glob diagnostic, native open, add/rm/status,
 scope/commit, info, timeline/log and verify. Shared
-recording, changing scopes, removal, rename, materialization, sync and Gest
+recording, changing scopes, rename, materialization, sync and Gest
 record associations remain unsupported.
 
 ## Read recorded ancestry

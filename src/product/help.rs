@@ -8,7 +8,7 @@
 //!
 //! Usage lines keep the fixed `gossil vcs` spelling for every executable and
 //! group alias. Most usage errors of the commands use the same spelling. The
-//! usage error of `add` and `status` uses `gos v` instead.
+//! usage error of `add`, `rm` and `status` uses `gos v` instead.
 use std::ffi::OsStr;
 
 /// Describes one command of the `vcs` group by its names, its usage and what it does.
@@ -50,9 +50,15 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["rm", "forget"],
+        usage: "Usage: gossil vcs rm|forget --repository REPO --checkout ID --path PATH [--path PATH ...]",
+        summary: "Stop tracking files at the next commit, and leave them on disk",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["status"],
         usage: "Usage: gossil vcs status --repository REPO --checkout ID",
-        summary: "List the tracked files, their state and their scope",
+        summary: "List the tracked files, their state, such as removed or missing, and their scope",
         own_help: false,
     },
     VcsCommand {

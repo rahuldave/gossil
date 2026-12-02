@@ -9,8 +9,10 @@ This page compares that intended design with Git's available behavior.
 The source CLI initializes empty repositories without a checkout, registers or
 reopens one native checkout and offers three delta diagnostics. It also supports
 [explicit add and status](cli.md#add-explicit-paths-and-inspect-pending-additions)
-without recording file content. Status distinguishes pending and recorded paths
-and shows their actual scope.
+without recording file content. Status marks pending additions, recorded paths,
+pending removals and missing files, and shows their actual scope.
+[`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit and
+leaves it on disk, as `fossil rm` does by default.
 
 The Rust library has typed converters for Gest tasks, projects, authors, artifacts,
 iterations, tags, notes, relationships, entity tags and iteration tasks. It also has a

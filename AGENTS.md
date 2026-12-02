@@ -118,12 +118,17 @@ The private recording library requires the complete tracked set, immutable
 private scopes and all seven expected checkout facts. It reads, hashes and stores
 one working file at a time, under ceilings for each file, artifact and row,
 preserves the empty shared root, and admits exact
-private history projections. Working files remain unchanged. Existing CLI status
-prints A/R and actual scope.
+private history projections. Working files remain unchanged. CLI status
+prints A, R, D (pending removal) or ! (missing) and the actual scope.
 
-Both executable and group aliases accept `scope`
-and `commit` with explicit repository, checkout and scope selections. Commit
+Both executable and group aliases accept `rm`, with the alias `forget`, `scope`
+and `commit` with explicit repository, checkout and scope selections. `rm`
+marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
+a pending addition at once; it never deletes a working file. Commit
 requires private scope, all tracked paths and explicit actor, comment and date.
+It leaves each marked path out of the manifest, drops its row and scope, and
+refuses a missing tracked file by name. `just remove-oracle` compares rm and
+commit with the pinned Fossil.
 Broader crosslinks, shared recording, sync and Gest integration remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete

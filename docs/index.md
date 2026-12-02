@@ -83,7 +83,9 @@ See [development](development-plan.md) for current limits and contribution steps
 ## Tracking and private recording
 
 The source [add and status commands](cli.md#add-explicit-paths-and-inspect-pending-additions)
-enroll exact paths and list pending or recorded paths with their stored scope.
+enroll exact paths and list each tracked path with its state and stored scope.
+The state is a pending addition, a recorded path, a pending removal or a missing
+file. [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.
 
 The [private recording library](native-storage.md#private-recording-library)

@@ -153,7 +153,17 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                 let tracked = owner
                     .tracked_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
                     .await?;
-                let paths: Vec<&str> = tracked.iter().map(String::as_str).collect();
+                // A path that `rm` marked is left out of the check-in.
+                let removed: std::collections::BTreeSet<String> = owner
+                    .removed_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
+                    .await?
+                    .into_iter()
+                    .collect();
+                let paths: Vec<&str> = tracked
+                    .iter()
+                    .filter(|path| !removed.contains(*path))
+                    .map(String::as_str)
+                    .collect();
                 let outcome = owner
                     .commit_private_tracked_files(
                         &view.checkout_id,

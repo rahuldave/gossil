@@ -1,13 +1,39 @@
-//! Adapt native add and tracked status to bounded explicit commands.
+//! Adapt native add, rm and tracked status to bounded explicit commands.
 //!
 //! ## Recommendations
 //! Run `vcs open` to establish or recover the locator first. Add explicit regular
-//! files, choose scopes explicitly through the library, and inspect recorded versus pending paths.
+//! files, stop tracking files with `rm`, choose scopes explicitly through the
+//! library, and inspect recorded, pending, removed and missing paths.
 use crate::storage::TrackingLimits;
 use crate::vcs_open::tracking_limits as limits;
 use std::{ffi::OsString, path::PathBuf};
 /// Preserve storage, locator and I/O causes through the command boundary.
 type Error = Box<dyn std::error::Error>;
+/// Head the status table, and give the meaning of each state letter.
+const HEADING: &str =
+    "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):";
+/// Name the tracking command that the product entry dispatched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verb {
+    /// `add`: track explicit files.
+    Add,
+    /// `rm`, also named `forget`: stop tracking explicit files, and leave them on disk.
+    Remove,
+    /// `status`: list the tracked files.
+    Status,
+}
+impl Verb {
+    /// Give the canonical name of the command, for its messages.
+    /// # Returns
+    /// `add`, `rm` or `status`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Remove => "rm",
+            Self::Status => "status",
+        }
+    }
+}
 /// Explicit selections and bounded UTF-8 relative paths.
 #[derive(Clone)]
 struct Options {
@@ -20,14 +46,15 @@ struct Options {
 }
 /// Parse exact long options; reject unsupported status paths and ambiguous selections.
 /// # Arguments
-/// * `args` - Command suffix after the selected add/status verb.
-/// * `add` - Whether explicit repeated path options are required and permitted.
+/// * `args` - Command suffix after the selected add, rm or status verb.
+/// * `verb` - The command. `add` and `rm` require repeated path options, and `status` refuses them.
 /// * `limits` - The path ceilings.
 /// # Returns
 /// Explicit selectors with bounded owned path strings.
 /// # Errors
 /// Refuses unknown/duplicate selectors, missing values, non-UTF-8 identities/paths and bounds.
-fn options(args: &[OsString], add: bool, limits: TrackingLimits) -> Result<Options, Error> {
+fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Options, Error> {
+    let add = verb != Verb::Status;
     let mut repository = None;
     let mut checkout = None;
     let mut paths = Vec::new();
@@ -48,17 +75,18 @@ fn options(args: &[OsString], add: bool, limits: TrackingLimits) -> Result<Optio
                 return Err("tracking path limit".into());
             }
             if paths.len() >= limits.paths {
-                return Err(too_many_paths("add", limits.paths).into());
+                return Err(too_many_paths(verb.name(), limits.paths).into());
             }
             paths.push(text.to_owned());
         } else {
             return Err(
-                "Usage: gos v add|status --repository REPO --checkout ID [--path PATH ...]".into(),
+                "Usage: gos v add|rm|status --repository REPO --checkout ID [--path PATH ...]"
+                    .into(),
             );
         }
     }
     if add && paths.is_empty() {
-        return Err("add requires at least one --path PATH".into());
+        return Err(format!("{} requires at least one --path PATH", verb.name()).into());
     }
     Ok(Options {
         repository: repository.ok_or("tracking requires --repository REPO")?,
@@ -76,27 +104,38 @@ pub(crate) fn too_many_paths(command: &str, ceiling: usize) -> String {
     format!("{command} names more than the {ceiling} paths that one command may name")
 }
 
-/// Authenticate the locator/native binding, then enroll paths or list tracked status.
+/// Authenticate the locator/native binding, then enroll or remove paths, and list tracked status.
 /// # Arguments
-/// * `args` - Exact command suffix after add/status.
-/// * `add` - Whether to enroll requested paths before listing.
+/// * `args` - Exact command suffix after add, rm or status.
+/// * `verb` - The command, which enrolls or removes the requested paths before listing, or only lists.
 /// # Returns
 /// Success after complete tracked state and actual scope output completes.
 /// # Errors
 /// Propagates exact grammar, admission, capture, transaction and output failures.
-/// A failed output after add cannot undo its committed enrollment.
+/// A failed output after add or rm cannot undo its committed change.
 /// # Panics
 /// Panics if invoked within an already running Tokio runtime.
-pub(crate) fn run(args: &[OsString], add: bool) -> Result<(), Error> {
-    let options = options(args, add, limits())?;
+pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
+    let options = options(args, verb, limits())?;
     let attempt = || {
         let options = options.clone();
         async move {
             let (mut owner, view) =
                 crate::vcs_open::admit_existing(options.repository, options.checkout).await?;
             let mut warnings = Vec::new();
-            if add {
-                let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
+            let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
+            if verb == Verb::Remove {
+                owner
+                    .remove_files(
+                        &view.checkout_id,
+                        &paths,
+                        &view,
+                        crate::vcs_open::limits(),
+                        limits(),
+                    )
+                    .await?;
+            }
+            if verb == Verb::Add {
                 owner
                     .add_files(
                         &view.checkout_id,
@@ -117,29 +156,44 @@ pub(crate) fn run(args: &[OsString], add: bool) -> Result<(), Error> {
             let scopes = owner
                 .path_scopes(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
-            Ok::<_, Error>((paths, entries, scopes, warnings))
+            let removed = owner
+                .removed_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
+                .await?;
+            let missing = owner
+                .missing_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
+                .await?;
+            Ok::<_, Error>((paths, entries, scopes, removed, missing, warnings))
         }
     };
-    let (paths, entries, scopes, warnings) = tokio::runtime::Builder::new_current_thread()
-        .build()?
-        .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-            crate::vcs_open::is_locked(&**error)
-        }))?;
+    let (paths, entries, scopes, removed, missing, warnings) =
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
+                crate::vcs_open::is_locked(&**error)
+            }))?;
     for warning in warnings {
         eprintln!("{warning}");
     }
     use std::io::Write;
     let mut output = std::io::stdout().lock();
-    writeln!(output, "Tracked paths (A: pending addition, R: recorded):")?;
+    writeln!(output, "{HEADING}")?;
     // Sets keep the status of many files linear in their count.
     let pending: std::collections::BTreeSet<&str> =
         entries.iter().map(|entry| entry.path.as_str()).collect();
+    let removed: std::collections::BTreeSet<&str> = removed.iter().map(String::as_str).collect();
+    let missing: std::collections::BTreeSet<&str> = missing.iter().map(String::as_str).collect();
     let chosen: std::collections::BTreeMap<&str, crate::storage::PathScope> = scopes
         .iter()
         .map(|entry| (entry.path.as_str(), entry.scope))
         .collect();
     for path in paths {
-        let state = if pending.contains(path.as_str()) {
+        // Fossil checkin.c status_report: a removal comes first, then a missing file,
+        // then an addition.
+        let state = if removed.contains(path.as_str()) {
+            "D"
+        } else if missing.contains(path.as_str()) {
+            "!"
+        } else if pending.contains(path.as_str()) {
             "A"
         } else {
             "R"
@@ -162,7 +216,9 @@ mod tests {
     #[test]
     fn grammar_is_explicit_and_bounded() {
         let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
-        let options = |args: &[OsString], add| options(args, add, limits());
+        let options = |args: &[OsString], add: bool| {
+            options(args, if add { Verb::Add } else { Verb::Status }, limits())
+        };
         let base = ["--repository", "repo", "--checkout", "work"];
         assert!(options(&args(&base), false).is_ok());
         assert!(options(&args(&base), true).is_err());
@@ -189,6 +245,35 @@ mod tests {
             "b",
         ]);
         assert_eq!(options(&valid, true).unwrap().paths, ["a", "b"]);
+        // rm takes the grammar of add, and names itself in its refusals.
+        assert_eq!(
+            super::options(&valid, Verb::Remove, limits())
+                .unwrap()
+                .paths,
+            ["a", "b"]
+        );
+        assert_eq!(
+            super::options(&args(&base), Verb::Remove, limits())
+                .err()
+                .unwrap()
+                .to_string(),
+            "rm requires at least one --path PATH"
+        );
+        assert_eq!(
+            super::options(
+                &args(&["--repository", "repo", "--checkout", "work", "--root", "r"]),
+                Verb::Remove,
+                limits()
+            )
+            .err()
+            .unwrap()
+            .to_string(),
+            "Usage: gos v add|rm|status --repository REPO --checkout ID [--path PATH ...]"
+        );
+        assert_eq!(
+            [Verb::Add, Verb::Remove, Verb::Status].map(Verb::name),
+            ["add", "rm", "status"]
+        );
     }
     /// A command names as many paths as the ceiling, and one more is refused with a
     /// plain message.
@@ -206,11 +291,18 @@ mod tests {
         for index in 0..3 {
             args.extend([OsString::from("--path"), format!("file-{index}").into()]);
         }
-        assert_eq!(options(&args, true, small).unwrap().paths.len(), 3);
+        assert_eq!(options(&args, Verb::Add, small).unwrap().paths.len(), 3);
         args.extend([OsString::from("--path"), OsString::from("one-more")]);
         assert_eq!(
-            options(&args, true, small).err().unwrap().to_string(),
+            options(&args, Verb::Add, small).err().unwrap().to_string(),
             "add names more than the 3 paths that one command may name"
+        );
+        assert_eq!(
+            options(&args, Verb::Remove, small)
+                .err()
+                .unwrap()
+                .to_string(),
+            "rm names more than the 3 paths that one command may name"
         );
     }
     /// Refuse empty, oversized or NUL-containing IDs and oversized path arguments.
@@ -223,7 +315,7 @@ mod tests {
         };
         for id in [String::new(), "x".repeat(1025), "a\0b".to_owned()] {
             assert_eq!(
-                options(&args(&id, "file"), true, limits())
+                options(&args(&id, "file"), Verb::Add, limits())
                     .err()
                     .unwrap()
                     .to_string(),
@@ -231,7 +323,7 @@ mod tests {
             );
         }
         assert_eq!(
-            options(&args("work", &"x".repeat(4097)), true, limits())
+            options(&args("work", &"x".repeat(4097)), Verb::Remove, limits())
                 .err()
                 .unwrap()
                 .to_string(),
