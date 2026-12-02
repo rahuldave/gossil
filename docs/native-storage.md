@@ -277,9 +277,10 @@ Catalog1 stores loose private content bytes without a file tree. Catalog6
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
-UTF-8 without NUL. The comment is UTF-8 with no NUL or literal left bracket.
-Fossil's comment format uses left brackets to start links. Excluding them keeps
-the backlink table outside this bounded family. No alternative escape for a literal left bracket is supported.
+UTF-8 without NUL. The comment is UTF-8 with no NUL, and it may hold `[`.
+Fossil's comment format uses `[` to start a link, and Fossil fills the
+`backlink` table from a link to a hash. Gossil builds no backlinks yet. The
+recorder writes no `backlink` row, so the table stays empty.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
 be strictly later than every parent, including under native SQL date conversion.
@@ -631,8 +632,8 @@ A version from the cache must still match the name and the size of its row.
 The cache makes the common walks linear. A walk from the newest version to the
 oldest finds the next newer version in the cache at each step, so it applies one
 delta per version. A walk from the oldest version to the newest finds a cached
-version at most eight steps away. A chain of N versions then costs about N
-applications of a delta, or 8N in the second order. A walk in an order that
+version at most eight steps away. So a chain of N versions costs about N
+applications of a delta in the first order, and about 8N in the second. A walk in an order that
 defeats the cache costs at most N steps for each read. In the worst case, it costs
 N squared steps over all the reads, as in Fossil.
 

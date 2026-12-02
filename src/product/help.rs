@@ -176,10 +176,10 @@ const INIT_DETAILS: &str = "\nCreate the Gest project of the open checkout that 
 const TASK_CREATE_DETAILS: &str = "\nCreate a private task in the Gest project of the open checkout that holds the\n\
      current directory, as one private task ticket, in one transaction. Run gos i init\n\
      first. This build never reads stdin and never opens an editor, so a missing\n\
-     description is empty. A [ in the title, the description or the metadata exits\n\
-     with status 64, and so does a task over 2,147,418,109 bytes. Tasks of this build\n\
-     have no undo history. The cost of task create does not grow with the count of\n\
-     tasks; see docs/cli.md.\n\n\
+     description is empty. The command stores the text as written, a [ included.\n\
+     A task over 2,147,418,109 bytes exits with status 64. Tasks of this build have\n\
+     no undo history. The cost of task create does not grow with the count of tasks;\n\
+     see docs/cli.md.\n\n\
      Options:\n\
      \x20 -d, --description <DESCRIPTION>  The task description\n\
      \x20 -m, --metadata <KEY=VALUE>       Set a metadata key=value pair (repeatable; supports dot-paths and scalar inference)\n\

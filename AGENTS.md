@@ -85,10 +85,14 @@ an issue command through the published locator, and `IssueFailure` maps errors
 to the CLI-05 statuses 78 and 74. `retry_locked` in `src/vcs_open.rs` runs
 each command that opens an existing repository, except `vcs open`, a second
 time after a `database is locked` refusal, which comes after the busy timeout
-of 15,000 ms. `issue task create` writes
-one private task in the bound project. It refuses the Gest options that this
-build lacks with status 69. It refuses a `[` and a task artifact over the
-artifact ceiling of 2,147,418,109 bytes with status 64.
+of 15,000 ms.
+
+`issue task create` writes one private task in the bound project. It refuses
+the Gest options that this build lacks with status 69. It refuses a task artifact over the artifact
+ceiling of 2,147,418,109 bytes with status 64. Task text and check-in comments
+may hold `[`, stored as written. Backlinks are not built yet, so Gossil writes no
+`backlink` row, and `just issue-ticket-interop` records what stock Fossil does
+with such text.
 
 Native local storage supports checkout-free initialization, then one library
 checkout registration at the empty root. Open checks only the facts whose cost
@@ -338,7 +342,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.22.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.22.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.21.0
 was released with its own tag, from `v0.10.0` to `v0.21.0`.
 

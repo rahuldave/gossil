@@ -142,8 +142,8 @@ of the table. A repository with no checkout must also keep `unsent`, `filename`,
 seven whole tables. It refuses only an `unsent`, `mlink` or `plink` row that names the issue, as the next
 paragraphs say, and only the full proof refuses every other row there.
 
-The `delta` table may hold rows. The proof reads the artifact through the one chain reader, which
-reads it whether Fossil stores it full or as a delta. Only the full proof checks every chain, as
+The `delta` table may hold rows. The proof reads the artifact through the chain reader that every
+command uses, so it reads the artifact whether Fossil stores it full or as a delta. Only the full proof checks every chain, as
 [delta storage](native-storage.md#delta-storage) says.
 
 The `tkt-K` tag must then have one `tagxref` row. The RID of that row must name a
@@ -193,6 +193,38 @@ Tag IDs above 12 follow the order of the writes. When a ticket comes before the 
 ticket takes `tagid` 13, and the first check-in gives its branch tag the next free number. When the
 first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.
 
+## Link forms in the text
+
+A J value may hold `[`, and the writer stores it as written. Fossil reads `[` in ticket text as the
+start of a wiki link. Gossil has no port of that code yet, so the writer writes no `backlink` row.
+`gos v verify` and the `vcs` commands that write, such as `add` and `commit`, still require an
+empty `backlink` table. So do `gos v verify --issue` and `gos i task show`. They refuse every
+`backlink` row, whichever issue it names.
+
+Fossil makes these rows in `backlink_extract` of `src/backlink.c`. It makes a row only for a link
+whose target is 4 or more hexadecimal digits, alone or after `/info/`. Examples are `[abcdef1234]`
+and `[/info/abcd]`. A link to a wiki page, as in `[wiki page]`, makes no row. Neither does a URL,
+as in `[https://x|label]`, or a Markdown link. The ticket schema of Gossil sets no `mimetype`, so
+Fossil reads the ticket text as wiki text and not as Markdown.
+
+The ignored test `stock_fossil_reads_bracket_text` in `tests/bracket_text_cli.rs` stores a check-in
+comment and a task with each of these forms. With Fossil 2.29, the test gave these results:
+
+| Command of stock Fossil | Result |
+|---|---|
+| `fossil test-integrity --parse` | 0 errors. |
+| `fossil timeline` | Lists the check-in and the ticket. It renders the comment as wiki text, so `[https://x\|label]` shows as `label`. |
+| `fossil ticket show` | Each J value byte for byte. |
+| `fossil push` to a clone | Sends no private artifact. The repository keeps an empty `backlink`, and `gos v verify` passes. |
+| `fossil clone --private` | The clone holds one `backlink` row for each hash link of the comment and of the ticket. |
+| `fossil rebuild` of a copy | Fills `backlink` and drops the Gossil tables. Gossil refuses the copy with status 78. |
+| `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported nonempty catalog6 table: backlink`. |
+
+The command of the last row is an administrative command. So is `fossil test-ticket-rebuild`, which
+writes the same rows. Both commands make `gos v verify` refuse the repository even when no ticket
+text holds `[`, because they write the event time of each ticket again. Commands that only read, and
+a push, change no `backlink` row.
+
 ## Shapes that the writer refuses
 
 The writer accepts one complete task or project creation for each ticket ID. It refuses each other shape
@@ -202,7 +234,6 @@ as not supported in this build, and the refusal leaves every table unchanged:
 - a task whose Gest ID a project holds, or a project whose Gest ID a task holds
 - a change to a ticket, a ticket attachment or an artifact that is not a ticket
 - an artifact that the emitter does not write again byte for byte, for example one with an unknown field
-- a J value that contains `[`, because Gossil has no port of the Markdown backlinks of Fossil
 - a request with a scope other than private
 
 ## Limits of this build
@@ -413,11 +444,15 @@ writes a task and a project, then requires these results of stock Fossil:
 1. `fossil test-integrity --parse` reports 0 errors.
 2. `fossil ticket show` returns each J value byte for byte.
 3. `fossil test-ticket-rebuild all` and `fossil rebuild` each write the same ticket, change, event, tag,
-   private, unclustered, unsent and backlink rows as Gossil.
+   private, unclustered, unsent and backlink rows as Gossil. The text of these tickets holds no
+   hash link, so the `backlink` table stays empty.
 
 It then writes check-ins with `gos` and an issue between them. On that repository, stock Fossil must
 report 0 errors from `fossil test-integrity --parse`. It must list both check-ins and the new ticket in
 `fossil timeline`, and show the ticket in `fossil ticket show`. `just catalog-interop` runs this check too.
+
+The recipe also runs the ignored test `stock_fossil_reads_bracket_text` of the section
+[Link forms in the text](#link-forms-in-the-text).
 
 Last, the recipe runs the ignored test `stock_fossil_reads_a_repository_after_issue_init` in
 `tests/issue_init_cli.rs`. The test runs `gos v init`, `gos v open`, `gos i init`, `gos i task create`,
