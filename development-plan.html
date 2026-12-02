@@ -100,7 +100,7 @@ checkpoint remain separate work.</p>
 <section id="contributor-setup" class="level2">
 <h2 class="anchored" data-anchor-id="contributor-setup">Contributor setup</h2>
 <p>Install Rust with Cargo through rustup, and install Git, Just, uv and the
-<code>jlog</code> command recorder. <code>rust-toolchain.toml</code> pins Rust 1.95.0 with
+<code>jlog</code> command recorder. <code>rust-toolchain.toml</code> pins Rust 1.100.0 with
 clippy, rustfmt and llvm-tools-preview. CI uses the same compiler, so a local
 <code>just lint</code> gives the same lints as CI. Run <code>rustup toolchain install</code> in the
 checkout to install that toolchain. Do not set <code>RUSTUP_TOOLCHAIN</code>, because the
@@ -137,7 +137,7 @@ rustdoc with private items and fails on each warning. So <code>just typecheck</c
 <code>just check</code> with it, fails on a broken intra-doc link. A broken intra-doc link is
 a link in a doc comment that rustdoc cannot resolve to an item.</p>
 <p><code>just test</code> first runs nine focused Python installer controls. Next it runs
-<code>scripts/check-ci-config.py</code> and the 78 tests of that checker in
+<code>scripts/check-ci-config.py</code> and the 51 tests of that checker in
 <code>scripts/test_ci_config.py</code>. Then it runs the Rust unit tests through the
 installed coverage workflow. <code>just integration</code> uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.</p>
@@ -151,30 +151,25 @@ win, because nextest takes each setting from the first override that matches.</p
 <code>=</code>, regex or glob. The filter joins its terms with <code>|</code> or <code>or</code> only. It must
 name <code>test(plan_cli_and_evidence)</code> and <code>binary(conformance)</code>, the tests that
 must run alone.</p>
-<p>Each <code>test(NAME)</code> must name a function with the attribute
-<code>#[test]</code> or <code>#[tokio::test]</code> in <code>src/</code> or <code>tests/</code>. Each <code>binary(NAME)</code> must
-name a test target as <code>Cargo.toml</code> names it. A file <code>tests/NAME.rs</code> gives a
-target with the stem of the file, NAME, unless a <code>[[test]]</code> entry renames it.
-For example, an entry renames <code>tests/glob.rs</code> to <code>glob_port</code>, so the stem
-<code>glob</code> does not count. With <code>autotests = false</code>, no stem counts.</p>
-<p>nextest accepts, with no message, a <code>test()</code> term that matches no test, so a
-renamed test would drop out of the filter in silence. The checker catches the
-renamed test. A test inside a <code>//</code> comment or a <code>/* */</code> comment does not count,
-and <code>/* */</code> comments nest, as in Rust.
-A test that a Rust string literal writes out does count, because the checker
-does not parse Rust strings.</p>
+<p>The checker does not check that each name is a test. nextest stops with an
+error on a <code>binary(NAME)</code> that names no test target. A renamed test would leave a
+<code>test(NAME)</code> that matches no test. With <code>JNPROFILE_RUST_NEXTEST=1</code>, the
+<code>integration</code> step of jnprofile-rust then fails.</p>
 <p>The checker reads each workflow, <code>*.yml</code> or <code>*.yaml</code>. Each install script that
 a workflow fetches from <code>raw.githubusercontent.com</code>, in any letter case, must
 come over <code>https</code> at a full commit hash. Each time the host appears, the
 workflow must write out the whole URL, as
 <code>https://raw.githubusercontent.com/OWNER/REPO/HASH/</code>. So a URL that takes its
-ref from a variable or an expression fails.</p>
+ref from a variable or an expression fails. A <code>..</code> or a <code>%2e</code> after the hash,
+in any letter case, fails too, because a path such as <code>HASH/../main/</code> leads to
+a branch.</p>
 <p>Each step must be under a job line that is a plain name at an indent of two
 spaces, below the line <code>jobs:</code>. Each item of a list must be <code>- KEY:</code> or
 <code>- VALUE</code>, with one space after the dash, so a step in another form fails. Each
 line that names <code>actions/cache</code>, in any letter case, must be a bare
-<code>uses: actions/cache@vN</code>, <code>uses: actions/cache/restore@vN</code> or
-<code>uses: actions/cache/save@vN</code>, with no quotes and no comment.</p>
+<code>uses: actions/cache@HASH</code>, <code>uses: actions/cache/restore@HASH</code> or
+<code>uses: actions/cache/save@HASH</code>, where HASH is the full commit hash. The line
+may have no quotes and no comment.</p>
 <p>In each job with a cache step, the step with the id <code>rust</code> must come before the
 cache steps. It must have no <code>if:</code> condition and no <code>continue-on-error:</code>, and it
 must write the runner image to its outputs. The line that writes the image must
@@ -185,18 +180,16 @@ line <code>key:</code>. No line of the step may hold a comment.</p>
 <code>${{ steps.rust.outputs.image }}</code>. The checker finds the lines of that block by
 their indent. The save step may instead reuse the primary key of an earlier
 restore step with the id <code>rust-cache</code> in its job.</p>
-<p>Last, the checker checks the release workflow. The workflow must restore the
-cache, and it may have no <code>defaults:</code> or <code>working-directory:</code> line. The
-workflow must also remove the coverage stamp of each restored cache. The coverage stamp is the file
-<code>target/llvm-cov-target/jnprofile-rust-build.txt</code>. A step that holds only a
-<code>name</code> and <code>run:</code> must remove it. That step must come after each restore, and
-before the next restore or step that runs <code>just</code> in the same job.</p>
-<p>The checker counts a step as one that runs <code>just</code> when the word <code>just</code> appears
-anywhere in its <code>run</code> line. The word counts even in quotes or after a path.</p>
+<p>Last, the checker checks that the release workflow, <code>release.yml</code>, exists.
+That workflow no longer removes the coverage stamp
+<code>target/llvm-cov-target/jnprofile-rust-build.txt</code> after the restore. The stamp
+names the commit of its build, and the checkout has the whole history. So the
+coverage build cleans only the packages that changed since that commit.</p>
 <p>With <code>JNPROFILE_RUST_NEXTEST=1</code> set, <code>just integration</code> runs its tests through
 <code>cargo llvm-cov nextest</code>, which runs several test binaries at once. The
-job <code>check</code> of the release workflow sets the variable. That mode needs nextest,
-which <code>cargo install cargo-nextest --locked</code> installs.
+job <code>ci</code> of the check workflow and the job <code>check</code> of the release workflow set
+the variable. That mode needs nextest, which
+<code>cargo install cargo-nextest --locked</code> installs.
 <code>.config/nextest.toml</code> names the tests that must run alone, with no other test
 beside them.</p>
 <p>In a fix round, run <code>just quick</code> and <code>just integration-changed</code>. <code>just quick</code>
@@ -482,7 +475,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.19.0, and version 0.18.1 was released as <code>v0.18.1</code>. The <code>libsql-ffi</code>
+0.19.1, and version 0.19.0 was released as <code>v0.19.0</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

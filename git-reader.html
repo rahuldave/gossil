@@ -528,7 +528,7 @@ features <a href="api/content_hash.html#sha1"><code>sha1</code></a> and <code>sh
 </tbody>
 </table>
 </div>
-<p>The crates build on Rust 1.95, the toolchain of the development host, and they need Rust
+<p>The crates build on Rust 1.100, the toolchain that <code>rust-toolchain.toml</code> pins, and they need Rust
 1.88 or later. <code>Cargo.lock</code> grows from 127 to 188 packages, so the crates add 61
 packages for all targets. Some of them build only on Windows or on embedded
 targets. On macOS, <code>just git-reader-packages</code> counts 53 packages that only the
