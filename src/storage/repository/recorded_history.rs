@@ -132,8 +132,9 @@ impl RecordedHistory {
 /// Check one recorded check-in against its parent, as replay writes it.
 ///
 /// The check-in must take a later receipt and a later date than its parent, must
-/// change a file, must keep every file of its parent, and must be the canonical
-/// manifest of its own parents, files, user, comment, date and branch. The full
+/// change a file, and must be the canonical manifest of its own parents, files,
+/// user, comment, date and branch. A file of the parent that the check-in leaves out
+/// is a removal, as after `fossil rm`. The full
 /// proof checks each check-in this way, and a commit checks its parent.
 /// # Arguments
 /// * `first` - True when the parent is the shared root.
@@ -186,15 +187,8 @@ pub(super) fn check_recorded_commit(
             "recording unchanged historical commit unsupported",
         ));
     }
-    // No deletion or rename authority exists in this family.
-    let paths: BTreeSet<&str> = commit.files.iter().map(|f| f.path.as_str()).collect();
-    if previous
-        .files
-        .iter()
-        .any(|old| !paths.contains(old.path.as_str()))
-    {
-        return Err(StorageError::state("recording deletion unsupported"));
-    }
+    // A path of the parent that the check-in leaves out is a removal, as after
+    // `fossil rm`. Each manifest is a full baseline, so a removal needs no card.
     let shared = ManifestParent {
         hash: &shared.hash,
         date: &shared.date,
@@ -422,7 +416,7 @@ fn require_empty_shared_root(root: &crate::artifact::ParsedArtifact) -> Result<(
 
 /// Retain ordered borrowed names of newly added files after complete row validation.
 /// # Arguments
-/// * `rows` - Exact four-column tracked facts already checked by `tracked_facts`.
+/// * `rows` - Exact five-column tracked facts already checked by `tracked_facts`.
 /// * `work` - Borrowed ledger charged for every row before retaining references.
 /// # Returns
 /// Names whose native content identity is zero, in the original row order.
@@ -440,7 +434,7 @@ fn collect_pending_references<'a>(
     Ok(rows
         .iter()
         .filter_map(|row| match row.as_slice() {
-            [_, Value::Text(path), Value::Integer(0), _] => Some(path),
+            [_, Value::Text(path), Value::Integer(0), _, _] => Some(path),
             _ => None,
         })
         .collect())
@@ -750,11 +744,13 @@ struct TrackedFacts<'a> {
     rid: &'a i64,
     /// Native executable mode.
     mode: &'a i64,
+    /// 1 when `rm` marked the path for the next commit, else 0.
+    removed: &'a i64,
 }
 
 /// Decode one fixed tracked row without coercion or allocation.
 /// # Arguments
-/// * `row` - ID, pathname, content identity and executable-mode values.
+/// * `row` - ID, pathname, content identity, executable-mode and removal values.
 /// # Returns
 /// Borrowed typed facts for the unchanged namespace and manifest checks.
 /// # Errors
@@ -765,6 +761,7 @@ fn tracked_facts(row: &[Value]) -> Result<TrackedFacts<'_>, StorageError> {
         Value::Text(path),
         Value::Integer(rid),
         Value::Integer(mode),
+        Value::Integer(removed),
     ] = row
     else {
         return Err(StorageError::state("recording tracked row type"));
@@ -774,6 +771,7 @@ fn tracked_facts(row: &[Value]) -> Result<TrackedFacts<'_>, StorageError> {
         path,
         rid,
         mode,
+        removed,
     })
 }
 
@@ -1342,6 +1340,26 @@ impl WriteTransaction<'_> {
                     .entry(rid)
                     .or_insert((file.hash.clone(), receipt));
             }
+            // Fossil manifest.c add_mlink: a file of the primary parent that the child
+            // leaves out gets one row with fid=0 and mperm=0. The shared root has no
+            // file, so the second parent adds no removal row.
+            let kept: BTreeSet<&str> = commit.files.iter().map(|f| f.path.as_str()).collect();
+            for old in previous
+                .files
+                .iter()
+                .filter(|old| !kept.contains(old.path.as_str()))
+            {
+                expected_mlink.push([
+                    commit.rid,
+                    0,
+                    previous.rid,
+                    old.rid,
+                    names[&old.path],
+                    0,
+                    0,
+                    0,
+                ]);
+            }
             unsent.insert(commit.rid);
             referenced.insert(commit.rid, (commit.hash.clone(), commit.receipt));
             expected_events.push(vec![
@@ -1687,7 +1705,8 @@ impl WriteTransaction<'_> {
     /// * `limits` - Complete finite inventory/path ceilings.
     /// * `work` - Shared operation allowance.
     /// # Returns
-    /// Success for all recorded rows plus zero-RID new additions and partial scopes.
+    /// Success for all recorded rows, some of them marked removed, plus zero-RID new
+    /// additions and partial scopes.
     /// # Errors
     /// Rejects unsupported scalar/null fields, missing tree entries, orphan scopes,
     /// aliases, foreign rows, duplicate IDs, pending paths and exhausted bounds.
@@ -1700,13 +1719,13 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
-        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted<>0 OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL)",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
+        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL)",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
         if bad != 0 {
             return Err(StorageError::state("recording unsupported tracked state"));
         }
         let rows = bounded_rows(
             self,
-            "SELECT id,pathname,rid,isexe FROM g_vfile ORDER BY id",
+            "SELECT id,pathname,rid,isexe,deleted FROM g_vfile ORDER BY id",
             vec![],
             limits.parser.entries,
             limits.parser.input_bytes,
@@ -1722,6 +1741,7 @@ impl WriteTransaction<'_> {
         };
         let mut names = BTreeSet::new();
         let mut recorded = BTreeSet::new();
+        let mut any_removed = false;
         let by_path: BTreeMap<&str, &RecordedFile> = selected
             .files
             .iter()
@@ -1733,6 +1753,7 @@ impl WriteTransaction<'_> {
                 path,
                 rid,
                 mode,
+                removed,
             } = tracked_facts(row)?;
             if *id != index as i64 + 1 {
                 return Err(StorageError::state("recording tracked row identity"));
@@ -1744,11 +1765,14 @@ impl WriteTransaction<'_> {
             }
             names.insert(folded);
             let prior = by_path.get(path.as_str());
+            // A row that `rm` marked names a file of the current check-in. An added
+            // path that `rm` names loses its row at once, as in Fossil.
             match prior {
                 Some(file) if *rid == file.rid && *mode == file.mode => {
                     recorded.insert(path.clone());
+                    any_removed |= *removed != 0;
                 }
-                None if *rid == 0 => (),
+                None if *rid == 0 && *removed == 0 => (),
                 _ => return Err(StorageError::state("recording tracked/manifest mismatch")),
             }
         }
@@ -1771,9 +1795,12 @@ impl WriteTransaction<'_> {
                 .checked_add(2)
                 .and_then(|n| n.checked_add(i64::from(!new_paths.is_empty())))
                 .and_then(|n| n.checked_add(i64::from(scoped_new)))
+                .and_then(|n| n.checked_add(i64::from(any_removed)))
                 .ok_or_else(|| StorageError::state("recording minimum counter overflow"))?
         };
-        if pending < minimum || (rows.is_empty() && pending != 0) {
+        // Before the first check-in, a checkout that tracks nothing has version 0. After
+        // it, a commit that removed the last file leaves no row and a higher version.
+        if pending < minimum || (generation == 0 && rows.is_empty() && pending != 0) {
             return Err(StorageError::state("recording pending counter unreachable"));
         }
         if selected.files.iter().any(|file| {
@@ -1870,7 +1897,8 @@ impl WriteTransaction<'_> {
     /// * `work` - Borrowed cumulative operation budget.
     /// * `parse` - Borrowed cumulative parser compartments.
     /// # Returns
-    /// Success after parent/file links, three tag cards, event and leaf effects.
+    /// Success after parent/file links, the removal links of the files that the
+    /// manifest leaves out, three tag cards, event and leaf effects.
     /// # Errors
     /// Rejects an oversized tree before retention, parsing or writes, then rejects
     /// malformed canonical input, impossible prior state, other bounds or SQL errors.
@@ -1949,6 +1977,33 @@ impl WriteTransaction<'_> {
                 )
                 .await?;
             }
+        }
+        // Fossil manifest.c add_mlink: each file of the primary parent that the new
+        // check-in leaves out gets one row with fid=0 and mperm=0.
+        let kept: BTreeSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        for old in previous
+            .files
+            .iter()
+            .filter(|old| !kept.contains(old.path.as_str()))
+        {
+            let fnid = bounded_scalar(
+                self,
+                "SELECT fnid FROM filename WHERE name=?1",
+                vec![Value::Text(old.path.clone())],
+                work,
+            )
+            .await?;
+            self.recording_execute(
+                "INSERT INTO mlink(mid,fid,pmid,pid,fnid,pfnid,mperm,isaux) VALUES(?1,0,?2,?3,?4,0,0,0)",
+                vec![
+                    Value::Integer(rid),
+                    Value::Integer(previous.rid),
+                    Value::Integer(old.rid),
+                    Value::Integer(fnid),
+                ],
+                work,
+            )
+            .await?;
         }
         let actor = artifact
             .user()
@@ -2908,10 +2963,12 @@ mod controls {
                 Value::Text("recorded".into()),
                 Value::Integer(4),
                 Value::Integer(0),
+                Value::Integer(0),
             ],
             vec![
                 Value::Integer(2),
                 Value::Text("z-new".into()),
+                Value::Integer(0),
                 Value::Integer(0),
                 Value::Integer(0),
             ],
@@ -2920,6 +2977,7 @@ mod controls {
                 Value::Text("a-new".into()),
                 Value::Integer(0),
                 Value::Integer(1),
+                Value::Integer(0),
             ],
         ];
         for row in &rows {
@@ -3144,13 +3202,20 @@ mod controls {
             Value::Text("a".into()),
             Value::Integer(2),
             Value::Integer(1),
+            Value::Integer(1),
         ];
         let facts = tracked_facts(&tracked).unwrap();
         assert_eq!(
-            (*facts.id, facts.path.as_str(), *facts.rid, *facts.mode),
-            (1, "a", 2, 1)
+            (
+                *facts.id,
+                facts.path.as_str(),
+                *facts.rid,
+                *facts.mode,
+                *facts.removed
+            ),
+            (1, "a", 2, 1, 1)
         );
-        for index in 0..4 {
+        for index in 0..5 {
             let mut row = tracked.clone();
             row[index] = Value::Null;
             refuses(tracked_facts(&row), "recording tracked row type");

@@ -1194,7 +1194,9 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
                 "unchanged",
                 "recording unchanged historical commit unsupported",
             ),
-            ("deletion", "recording deletion unsupported"),
+            // A check-in may now leave a file out, but this forged one keeps the
+            // projections and the tracked row of the file that it drops.
+            ("deletion", "recording native projection differs"),
             ("extra-card", "recording noncanonical full manifest"),
             ("bracket-comment", "unsupported private manifest grammar"),
         ],
@@ -1313,7 +1315,13 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
         std::fs::write(root.join("a"), &files[0]).unwrap();
         drop(owner);
         // The commit checks its parent in full against the grandparent, so it refuses
-        // every case and never builds on a parent that the full proof refuses.
+        // every case and never builds on a parent that the full proof refuses. For the
+        // forged deletion, it first finds the tracked row of b that the parent lacks.
+        let expected = if case == "deletion" {
+            "recording tracked/manifest mismatch"
+        } else {
+            expected
+        };
         assert_eq!(
             commit.err().map(|error| error.to_string()).as_deref(),
             Some(expected),

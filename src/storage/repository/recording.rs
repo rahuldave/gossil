@@ -20,7 +20,8 @@ use std::{collections::BTreeSet, path::Path};
 pub struct PrivateRecordingRequest<'a> {
     /// All seven expected checkout facts from the admitted owner.
     pub expected: &'a CheckoutView,
-    /// Nonempty, duplicate-free exact set of every tracked path, including new additions.
+    /// Duplicate-free exact set of every tracked path, including new additions, and
+    /// without the paths that `rm` marked. It is empty when `rm` marked every path.
     pub paths: &'a [&'a str],
     /// Explicit intent; [`PathScope::Shared`] is unsupported even when every payload is private.
     pub scope: PathScope,
@@ -47,13 +48,18 @@ pub enum PrivateRecordingOutcome {
         /// Full native identity of the newly committed private manifest.
         native_name: String,
         /// The tracked paths whose content differs from the same path in the parent,
-        /// in pathname order. They are the files that this check-in stored.
+        /// in pathname order. They are the files that this check-in stored. A path that
+        /// the check-in removes is not in the list.
         changed: Vec<String>,
     },
 }
 
 impl LocalOwnerRepository {
     /// Record all explicitly private tracked files in one checked transaction.
+    ///
+    /// The manifest leaves out each path that [`LocalOwnerRepository::remove_files`]
+    /// marked, and the commit writes Fossil's removal `mlink` row for it and drops its
+    /// tracked row and scope.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
     /// * `request` - Explicit complete set, metadata, scope and all seven expectations.
@@ -65,6 +71,7 @@ impl LocalOwnerRepository {
     /// logical repository state, heads and counters.
     /// # Errors
     /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed metadata,
+    /// a tracked file that is missing from the checkout, which the refusal names,
     /// corrupt history, descriptor drift, exhausted bounds and SQL failures atomically.
     /// # Examples
     /// ```no_run
@@ -100,7 +107,6 @@ impl LocalOwnerRepository {
             || request.comment.contains(&b'[')
             || std::str::from_utf8(request.actor).is_err()
             || std::str::from_utf8(request.comment).is_err()
-            || request.paths.is_empty()
         {
             return Err(StorageError::state("unsupported private recording request"));
         }
@@ -146,20 +152,25 @@ impl LocalOwnerRepository {
             let history = walk.history();
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
             let tracked = bounded_rows(&mut tx,
-                "SELECT CAST(pathname AS BLOB),isexe FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
+                "SELECT CAST(pathname AS BLOB),isexe,deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
                 vec![Value::Text(checkout.into())], tracking.paths, tracking.path_bytes.saturating_add(64), &mut work).await?;
+            // A path that `rm` marked stays out of the request and out of the manifest.
             let mut paths = Vec::new();
+            let mut removed = Vec::new();
             for row in tracked {
-                let [Value::Blob(bytes), Value::Integer(_)] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
+                let [Value::Blob(bytes), Value::Integer(_), Value::Integer(deleted)] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
                 let path = String::from_utf8(bytes.clone()).map_err(|e|StorageError::caused("recording path UTF-8",e))?;
                 capture::checked_path(&path, tracking)?;
-                paths.push(path);
+                if *deleted == 0 { paths.push(path); } else { removed.push(path); }
+            }
+            if paths.is_empty() && removed.is_empty() {
+                return Err(StorageError::state("unsupported private recording request"));
             }
             if paths.len() != unique.len() || paths.iter().any(|path|!unique.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
             }
             let private: BTreeSet<&str> = scopes.iter().filter(|s|s.scope == PathScope::Private).map(|s|s.path.as_str()).collect();
-            if scopes.len() != paths.len() || paths.iter().any(|path|!private.contains(path.as_str())) {
+            if scopes.len() != paths.len() + removed.len() || paths.iter().chain(&removed).any(|path|!private.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires explicit private scope for every tracked path"));
             }
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
@@ -167,6 +178,13 @@ impl LocalOwnerRepository {
             let [Value::Text(device),Value::Text(inode)] = row.as_slice() else { return Err(StorageError::state("recording root binding invalid")); };
             let number = |s:&str|s.parse::<u64>().map_err(|e|StorageError::caused("recording root identity",e));
             let root = capture::open_root_budget(&before.registered_root,number(device)?,number(inode)?,&mut work)?;
+            // Fossil checkin.c refuses a commit while a tracked file is missing. Look at
+            // every path before the first read, and name each missing one.
+            let mut missing = Vec::new();
+            for path in &paths {
+                if !capture::present(&root, path, tracking)? { missing.push(path.as_str()); }
+            }
+            if !missing.is_empty() { return Err(StorageError::state(missing_files(&missing))); }
             let protected = tx.tracking_protected_paths()?;
             let protected:Vec<&Path> = protected.iter().map(|p|p.as_path()).collect();
             work.charge_decoded(paths.len().checked_mul(tracking.path_bytes.saturating_add(512)).ok_or_else(||StorageError::state("recording capture capacity overflow"))?)?;
@@ -229,9 +247,17 @@ impl LocalOwnerRepository {
             tx.project_recording(&history,ProjectionInput{rid,bytes:&bytes,files:&files},limits,&mut work,&mut parse).await?;
             recording_boundary(RecordingPhase::Projections)?;
             for (file,(mtime,_)) in files.iter().zip(&observed) {
-                let count=tx.recording_execute("UPDATE g_vfile SET vid=?1,rid=?2,mrid=?2,isexe=?3,mtime=?4 WHERE checkout_id=?5 AND pathname=?6",vec![Value::Integer(rid),Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Text(file.path.clone())],&mut work).await?;
+                let count=tx.recording_execute("UPDATE g_vfile SET vid=?1,rid=?2,mrid=?2,isexe=?3,mtime=?4 WHERE checkout_id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(rid),Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Text(file.path.clone())],&mut work).await?;
                 if count!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
+            // Fossil checkin.c: DELETE FROM vfile WHERE deleted. The scope of a removed
+            // path goes with its row, so a later add makes the path unselected again.
+            for path in &removed {
+                for sql in ["DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND deleted=1","DELETE FROM g_path_scope WHERE checkout_id=?1 AND path=?2"] {
+                    if tx.recording_execute(sql,vec![Value::Text(checkout.into()),Value::Text(path.clone())],&mut work).await?!=1 { return Err(StorageError::state("recording tracked row changed")); }
+                }
+            }
+            if !removed.is_empty() { tx.compact_tracking_ids(checkout).await?; }
             recording_boundary(RecordingPhase::Inventory)?;
             let count=tx.recording_execute("UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)],&mut work).await?;
             if count!=1 { return Err(StorageError::state("recording checkout changed")); }
@@ -384,6 +410,28 @@ impl WriteTransaction<'_> {
         )
         .await?;
         Ok(rid)
+    }
+}
+
+/// Refuse a commit while tracked files are missing, and name each one and the remedy.
+/// # Arguments
+/// * `missing` - The tracked paths with nothing at them, in pathname order.
+/// # Returns
+/// The refusal, which names each path, `gos v rm` and the restore.
+fn missing_files(missing: &[&str]) -> String {
+    let names = missing
+        .iter()
+        .map(|path| format!("{path:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if missing.len() == 1 {
+        format!(
+            "the tracked file {names} is missing from the checkout; restore it, or run gos v rm to stop tracking it"
+        )
+    } else {
+        format!(
+            "the tracked files {names} are missing from the checkout; restore them, or run gos v rm to stop tracking them"
+        )
     }
 }
 

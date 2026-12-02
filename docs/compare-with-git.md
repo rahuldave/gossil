@@ -136,7 +136,8 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.
 ## Current private recording
 
 The [private recorder](native-storage.md#private-recording-library) saves a
-snapshot of every tracked file. Add enrolls paths rather than staging their bytes.
+snapshot of every tracked file, except the files that a remove has marked.
+Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
 Each path needs an explicit immutable private scope choice before recording.
 
