@@ -162,8 +162,7 @@ Status lists both paths as <code>R</code> with private scope. It does not report
 <p>The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.
 These dates follow the deterministic root and each previous parent. Use later
-valid dates for subsequent commits, including no-change checks. Comments must
-not contain <code>[</code>, even when the tree is unchanged.</p>
+valid dates for subsequent commits, including no-change checks.</p>
 <p>A nonzero exit after an output failure can leave a durable commit. Retry the
 same binding with unchanged files and valid later metadata. A previously recorded
 tree yields <code>No changes</code>. See the <a href="cli.html#grammar-limits-and-failures">failure contract</a>.

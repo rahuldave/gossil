@@ -1324,7 +1324,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.create_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create_private_issue">LocalOwnerRepository::create_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L860" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L852" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PrivateIssueRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -1340,7 +1340,7 @@ so the cost of the call does not grow with the repository.</p>
 <section id="errors-15" class="level5">
 <h5 class="anchored" data-anchor-id="errors-15">Errors</h5>
 <p>Refuses a shared scope, the refusals of the checks of each command and an
-artifact that is not one canonical creation. Also refuses a <code>[</code> in a J value, a
+artifact that is not one canonical creation. Also refuses a
 ticket ID, tag, artifact or Gest ID that a row already holds, a task whose project
 is missing or archived, exhausted ceilings and SQL failures. The refusal writes
 nothing.</p>
@@ -1386,7 +1386,7 @@ nothing.</p>
 </section>
 <section id="LocalOwnerRepository.init_private_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.init_private_project">LocalOwnerRepository::init_private_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L900" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L892" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">init_private_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ProjectInitRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -1445,7 +1445,7 @@ holds a project, and each refusal of
 </section>
 <section id="LocalOwnerRepository.bound_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.bound_project">LocalOwnerRepository::bound_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L929" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L921" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">bound_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1497,7 +1497,7 @@ SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.list_private_issues" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.list_private_issues">LocalOwnerRepository::list_private_issues</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1062" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1054" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">list_private_issues</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: IssueLimits,
@@ -1546,7 +1546,7 @@ no valid task or project, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.read_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_private_issue">LocalOwnerRepository::read_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1103" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1095" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb49"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     ticket_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2288,7 +2288,7 @@ Its bytes remain live on disk.</p>
 <tr>
 <td><code>comment</code></td>
 <td>&amp;'a [u8]</td>
-<td>Decoded UTF-8 comment, excluding NUL and every literal left bracket.</td>
+<td>Decoded UTF-8 comment without NUL. A <code>[</code> is stored as written.</td>
 </tr>
 <tr>
 <td><code>date</code></td>

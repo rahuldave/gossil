@@ -277,8 +277,10 @@ pinned Fossil 2.29. It runs the ignored test of <code>tests/issue_demo.rs</code>
 <li><strong>Tasks are private.</strong> No command shares a task or syncs it.</li>
 <li><strong>No command changes a task.</strong> There is no edit, undo or delete, and a task
 has no tags, links, notes, iteration or assignment.</li>
-<li><strong>A text field cannot hold <code>[</code>.</strong> <code>task create</code> refuses a <code>[</code> in the title,
-the description or the metadata, because Markdown backlinks are not ported.</li>
+<li><strong>Backlinks are not built yet.</strong> A title, a description, the metadata and a
+check-in comment may hold <code>[</code>, and Gossil stores the text as written. Fossil
+reads a link such as <code>[abcdef1234]</code> in that text as a backlink, and Gossil
+writes no <code>backlink</code> row for it. See <a href="issue-ticket.html#link-forms-in-the-text">Link forms in the text</a>.</li>
 <li><strong>The text output is provisional.</strong> Its bytes can change. Use <code>--json</code> in a
 script.</li>
 <li><strong>Run <code>fossil rebuild</code> on a copy only.</strong> Gossil refuses a rebuilt repository,

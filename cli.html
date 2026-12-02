@@ -340,7 +340,6 @@ follow CLI-05, the list of exit codes in the Gossil CLI specification:</p>
 <ul>
 <li>The project is private only.</li>
 <li><code>init</code> writes no audit row and no undo history.</li>
-<li>A text field cannot hold <code>[</code>.</li>
 <li><code>init</code> writes no selectors, tags or links.</li>
 <li><code>init</code> does not bind a project that the repository already holds. Gest binds
 the one live project, or refuses several of them as ambiguous. Gossil refuses
@@ -474,11 +473,6 @@ because it checks each word on its own.</p>
 <td>The Gest message, such as <code>gossil: issue task create: --metadata-json must be a JSON object</code></td>
 </tr>
 <tr>
-<td>A <code>[</code> in the title, the description or the metadata, including a JSON array</td>
-<td>64</td>
-<td><code>gossil: issue task create: the title contains &quot;[&quot;, ...</code></td>
-</tr>
-<tr>
 <td>A task artifact of more than 2,147,418,109 bytes, the ceiling of one artifact</td>
 <td>64</td>
 <td><code>gossil: issue task create: the task has at least N bytes, more than the 2147418109 bytes of one artifact</code></td>
@@ -523,7 +517,7 @@ because it checks each word on its own.</p>
 </div>
 <p>The command checks the usage errors first, then the refused options, then the
 title. It then opens the repository and checks the project. The checks of the
-metadata, of <code>[</code> and of the size of the artifact come last. Gest uses another
+metadata and of the size of the artifact come last. Gest uses another
 order, and checks the project first, before the title and the metadata.</p>
 <p>The command never reads stdin and never opens an editor. Gest reads the title or
 the description from stdin or from <code>$EDITOR</code> when they are missing. This build
@@ -544,7 +538,9 @@ at once can still fail.</p>
 <li>The command stores private tasks only.</li>
 <li>The command writes no audit row and no undo history, so a task that this build
 creates cannot be undone.</li>
-<li>A text field cannot hold <code>[</code>, because Markdown backlinks are not ported.</li>
+<li>A text field may hold <code>[</code>, and the command stores it as written. Gossil
+builds no backlinks yet, so the command writes no <code>backlink</code> row for a link
+in the text. See <a href="issue-ticket.html#link-forms-in-the-text">Link forms in the text</a>.</li>
 <li>The command writes no tags, links, iteration membership or assignment.</li>
 <li>Repositories of older Gossil versions are not supported.</li>
 <li>A task artifact holds at most 2,147,418,109 bytes, the ceiling of every
@@ -1215,8 +1211,9 @@ check-in names the empty shared root as its parent. Later check-ins name both
 the previous private check-in and that shared root. The shared head stays unchanged.</p>
 <p>Dates must satisfy the <a href="task-ticket.html#date-domain">native date grammar</a> and be
 strictly later than every parent under native SQL date conversion. Actor, comment
-and date text must be UTF-8 without NUL. Comments containing <code>[</code> are refused,
-including on a no-change request. This restriction narrows Fossil’s comment grammar.</p>
+and date text must be UTF-8 without NUL. A comment may hold <code>[</code>, and the
+command stores it as written, as Fossil does. Gossil builds no backlinks yet,
+so the command writes no <code>backlink</code> row for a link in the comment.</p>
 <p>The command prints one of these lines, followed by a newline:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded private check-in: HASH
 No changes</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1241,8 +1238,8 @@ largest file and not the sum of the files. Commit frees the bytes of a file
 before SQLite copies its compressed envelope. So at its peak, commit holds the
 envelope, the copy that SQLite binds and the record that SQLite writes, about 3
 times the largest file.</p>
-<p>Commit can read stored content that is a delta, for example a file whose content
-goes back to an older version. Then it also keeps the content cache of
+<p>Commit can read stored content that is a delta, for example when a file goes
+back to the content of an older version. Commit then also keeps the content cache of
 <a href="native-storage.html#delta-storage">delta storage</a>, which holds at most
 256,000,000 bytes. The table of <a href="#size-and-count-limits">Size and count limits</a>
 gives each ceiling and its refusal. A refusal changes no byte of the repository.</p>
@@ -1548,7 +1545,7 @@ finite allowance. They do not form one aggregate budget for the whole invocation
 <p>The API operation gives each manifest the parser ceilings of one artifact and
 each row the ceilings of one row. It has no parser or content ceiling on the
 whole chain. Fossil stores each manifest full or as a delta of the next newer
-one. In that form, the cost of a page follows its offset and limit, and not the
+one. When the manifests are stored that way, the cost of a page follows its offset and limit, and not the
 length of the history. A manifest that is a delta at the end of a long chain
 costs one step for each link, as in Fossil.</p>
 <p>A page keeps in memory each manifest that it walks, and the parse of each, until
@@ -1594,7 +1591,7 @@ The four forms <code>gossil vcs verify</code>, <code>gossil v verify</code>, <co
 <code>Usage: gossil vcs verify --repository REPO [--issue ID]</code>. The command changes no byte
 of the repository.</p>
 <p>Without <code>--issue</code>, the command first proves every stored artifact. It rebuilds
-each delta from its full source, so it applies each delta once. It refuses a
+each delta outward from the full artifacts, so it applies each delta once. It refuses a
 loop, a missing source, a wrong hash or size and a public artifact with a private
 source. <a href="native-storage.html#delta-storage">Delta storage</a> gives each refusal.</p>
 <p>Then the command replays every check-in and every issue artifact. It
