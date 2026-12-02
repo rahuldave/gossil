@@ -12,7 +12,7 @@ use super::StorageError;
 use super::command_codec::{CodecLimits, CommandError, error};
 use serde::{Deserialize, Serialize};
 
-/// The chain depth of every declaration, which bounds nothing.
+/// Every declaration has this chain depth, which bounds nothing.
 ///
 /// A delta chain has no ceiling on its length, as in Fossil. The saved form keeps its
 /// field, so this largest value stands for no ceiling, and any saved depth fits it.

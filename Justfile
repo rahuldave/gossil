@@ -87,7 +87,7 @@ catalog-interop:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test catalog_line stock_fossil_checks_a_new_catalog6_repository -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_ticket stock_fossil_reads_check_ins_and_issues_together -- --ignored --exact
 
-# Check stored private issue tickets, alone, beside check-ins and after gos i init, with the pinned Fossil reference: test-integrity, ticket show, timeline, and the rows of a ticket rebuild; exit 5 means not-run.
+# Check stored private issue tickets, alone, beside check-ins, after gos i init and with `[` in their text and in a comment, with the pinned Fossil reference: test-integrity, ticket show, timeline, the rows of a ticket rebuild, and the backlink rows of a private clone, a rebuild and a ticket configuration import; exit 5 means not-run.
 issue-ticket-interop:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -98,6 +98,7 @@ issue-ticket-interop:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_ticket stock_fossil_reads -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_init_cli stock_fossil_reads -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test bracket_text_cli stock_fossil_reads -- --ignored
 
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
 issue-demo:

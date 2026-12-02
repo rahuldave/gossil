@@ -636,7 +636,7 @@ fn stamp<'a>(
 
 #[test]
 /// CLI-05 and CLI-T03: usage errors give 2 before any refusal; refused options and a
-/// missing title give 69; bad metadata and a `[` give 64; a checkout with no project
+/// missing title give 69; bad metadata gives 64; a checkout with no project
 /// gives 78. None of them changes a byte of the repository.
 fn refusals_keep_every_byte() {
     let temp = tempfile::tempdir().unwrap();
@@ -671,9 +671,6 @@ fn refusals_keep_every_byte() {
         ),
         (vec!["T", "-m", "bad"], 64, "gossil: issue task create: invalid --metadata pair (expected key=value): bad\n".into()),
         (vec!["T", "--metadata-json", "[1]"], 64, "gossil: issue task create: --metadata-json must be a JSON object\n".into()),
-        (vec!["See [[x]]"], 64, "gossil: issue task create: the title contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
-        (vec!["T", "-d", "a [link]"], 64, "gossil: issue task create: the description contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
-        (vec!["T", "--metadata-json", "{\"a\":[1]}"], 64, "gossil: issue task create: the metadata contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
     ];
     let files = file_bytes(&repo);
     for (args, status, message) in cases {

@@ -206,8 +206,7 @@ Status lists both paths as `R` with private scope. It does not report live edits
 The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.
 These dates follow the deterministic root and each previous parent. Use later
-valid dates for subsequent commits, including no-change checks. Comments must
-not contain `[`, even when the tree is unchanged.
+valid dates for subsequent commits, including no-change checks.
 
 A nonzero exit after an output failure can leave a durable commit. Retry the
 same binding with unchanged files and valid later metadata. A previously recorded
