@@ -427,6 +427,7 @@ mod tests {
                     .commit_private_tracked_files(
                         "work",
                         PrivateRecordingRequest {
+                            hash_every_file: false,
                             expected: &view,
                             paths: &["a"],
                             scope: PathScope::Private,
@@ -503,6 +504,7 @@ mod tests {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
                     scope: PathScope::Private,

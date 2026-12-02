@@ -599,6 +599,7 @@ async fn real_recorded_and_pending_paths_share_complete_scope_inventory() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                hash_every_file: false,
                 expected: &selected,
                 paths: &["alpha", "beta"],
                 scope: PathScope::Private,
@@ -655,6 +656,7 @@ async fn real_recorded_and_pending_paths_share_complete_scope_inventory() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &pending,
                     paths: &["alpha", "beta", "gamma"],
                     scope: PathScope::Private,
@@ -709,6 +711,7 @@ async fn real_recorded_and_pending_paths_share_complete_scope_inventory() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &mixed,
                     paths: &["alpha", "beta", "gamma"],
                     scope: PathScope::Private,

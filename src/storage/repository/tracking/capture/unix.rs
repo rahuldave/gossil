@@ -319,6 +319,22 @@ impl OpenedRoot {
     /// Opened parent descriptor and retained edges from the registered root.
     pub(super) fn parent(&self, path: &str) -> Result<Parent, StorageError> {
         self.recheck()?;
+        self.parent_within(path)
+    }
+    /// Retain the directory edges of a path from the held root descriptor, without a
+    /// recheck of the registered root path.
+    ///
+    /// Every open is relative to the held descriptor, whose device and inode matched
+    /// the registration when it opened, so the walk reaches the files of the
+    /// registered directory whatever the root path names meanwhile. A caller that
+    /// walks many paths checks the root path once before and once after them.
+    /// # Errors
+    /// Refuses invalid syscall names and parent traversal failures.
+    /// # Arguments
+    /// * `path` - Already validated relative file path whose final component is excluded.
+    /// # Returns
+    /// Opened parent descriptor and retained edges from the registered root.
+    pub(super) fn parent_within(&self, path: &str) -> Result<Parent, StorageError> {
         let mut current = self.directory.try_clone().map_err(io)?;
         let mut edges = Vec::new();
         let mut parts = path.split('/').peekable();

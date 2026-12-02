@@ -190,6 +190,7 @@ impl Fixture {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &self.view,
                     paths: &paths,
                     scope: PathScope::Private,

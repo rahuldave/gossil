@@ -195,9 +195,10 @@ choice is a checked no-op; changing a choice is unsupported.
 
 `commit_private_tracked_files` requires every tracked path to have private scope.
 The caller supplies the complete path set and the latest `CheckoutView`.
-The recorder captures current bytes and executable modes, so edits after add
-need no second add. It writes one complete private check-in and updates the
-combined head while leaving the empty shared head unchanged. The combined head
+The recorder reads the current bytes and executable mode of each file whose size
+or time changed, so edits after add need no second add. It writes one complete
+private check-in and updates the combined head while leaving the empty shared
+head unchanged. The combined head
 selects the owner's private tree together with the shared tree, which is empty
 in this supported recording family.
 

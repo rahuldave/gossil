@@ -352,6 +352,41 @@ pub(super) async fn bounded_rows(
     Ok(rows)
 }
 
+/// Read at most one row by a unique key, in one statement.
+///
+/// [`bounded_rows`] counts the rows before it reads them. A lookup by a unique key
+/// needs no count. The statement reads at most two rows, and a second row is refused.
+/// So a commit that looks up the version of each of many files runs one statement for
+/// each, and not two. It charges the ledger as [`bounded_rows`] does for one row.
+/// # Arguments
+/// * `tx` - The transaction of the operation.
+/// * `sql` - Private fixed SELECT by a unique key, without a `LIMIT`.
+/// * `args` - Exact bound values.
+/// * `row_bytes` - Maximum sum of retained native values in the row.
+/// * `work` - Borrowed cumulative operation ledger.
+/// # Returns
+/// No row or one row.
+/// # Errors
+/// Refuses a second row, a row wider than `row_bytes`, an exhausted ledger and SQL failures.
+async fn unique_row(
+    tx: &mut WriteTransaction<'_>,
+    sql: &str,
+    args: Vec<Value>,
+    row_bytes: usize,
+    work: &mut Budget,
+) -> Result<Vec<Vec<Value>>, StorageError> {
+    let limited = format!("{sql} LIMIT 2");
+    work.charge_decoded(limited.len().saturating_add(640))?;
+    charge_values(&args, work)?;
+    let rows = tx.query_bound(&limited, args).await?;
+    if rows.len() > 1 {
+        return Err(StorageError::state("recording SQL count limit"));
+    }
+    validate_retained_rows(&rows, rows.len(), row_bytes)?;
+    charge_retained_text(&rows, work)?;
+    Ok(rows)
+}
+
 /// Read exactly one native integer through [`bounded_rows`].
 /// # Arguments
 /// * `tx` - The transaction of the operation.
@@ -962,7 +997,8 @@ impl WriteTransaction<'_> {
         {
             return Err(StorageError::state("recording native name grammar"));
         }
-        let rows=bounded_rows(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta WHERE delta.rid=blob.rid)",vec![Value::Text(name.into())],1,64,work).await?;
+        // blob.uuid is unique, so the lookup reads one row in one statement.
+        let rows=unique_row(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta WHERE delta.rid=blob.rid)",vec![Value::Text(name.into())],64,work).await?;
         content_identity(&rows)
     }
 
@@ -2244,6 +2280,52 @@ mod controls {
     }
 
     #[tokio::test]
+    /// A lookup by a unique key reads no row or one row in one statement, and refuses
+    /// a second row, a row wider than its ceiling and an exhausted ledger.
+    /// # Panics
+    /// Panics if the lookup accepts a refused result or changes a table.
+    async fn unique_row_reads_at_most_one_row() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner = initialized(&temp.path().join("repo")).await;
+        let b = bounds();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let before = snapshot_tables(&mut tx).await;
+        let mut work = Budget::new(b.content).unwrap();
+        assert_eq!(
+            unique_row(&mut tx, "SELECT 7", vec![], 64, &mut work)
+                .await
+                .unwrap(),
+            vec![vec![Value::Integer(7)]]
+        );
+        assert!(
+            unique_row(&mut tx, "SELECT 7 WHERE 0", vec![], 64, &mut work)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        for (sql, expected) in [
+            ("SELECT 7 UNION ALL SELECT 8", "recording SQL count limit"),
+            ("SELECT zeroblob(65)", "recording SQL width limit"),
+        ] {
+            refuses(
+                unique_row(&mut tx, sql, vec![], 64, &mut work).await,
+                expected,
+            );
+        }
+        assert_eq!(snapshot_tables(&mut tx).await, before);
+        let mut work = Budget::new(Limits {
+            max_total_decoded_bytes: 128,
+            ..b.content
+        })
+        .unwrap();
+        refuses(
+            unique_row(&mut tx, "SELECT 7", vec![], 64, &mut work).await,
+            "total decoded content limit",
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
     /// Parsed file/parent facts enforce the empty-root policy without assigning authority.
     /// # Arguments
     /// No arguments.
@@ -2456,6 +2538,7 @@ mod controls {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        hash_every_file: false,
                         expected: &view,
                         paths: &["big", "small"],
                         scope: PathScope::Private,
@@ -2553,6 +2636,7 @@ mod controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
                     scope: PathScope::Private,
@@ -2796,6 +2880,7 @@ mod controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
                     scope: PathScope::Private,

@@ -109,9 +109,9 @@ repository, checkout and history checks required by the
 [private recording library](native-storage.md#private-recording-library).
 Opening a `LocalStore` alone does not establish those prerequisites.
 
-The recorder validates the complete supported history, captures every explicitly
-private tracked file, and writes content, a manifest, its receipt and derived
-rows in one transaction. Helpers borrow one content ledger and one parser ledger,
+The recorder validates the complete supported history and checks every
+explicitly private tracked file. It reads each file whose size or time changed,
+and writes content, a manifest, its receipt and derived rows in one transaction. Helpers borrow one content ledger and one parser ledger,
 whose ceilings bound each file, artifact and row. Failure rolls back earlier
 database writes, and recording never writes the working files.
 

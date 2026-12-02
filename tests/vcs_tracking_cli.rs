@@ -279,6 +279,7 @@ async fn status_reports_library_scopes_and_recorded_paths() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["first"],
                     scope: PathScope::Private,
