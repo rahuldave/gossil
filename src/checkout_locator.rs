@@ -1108,7 +1108,6 @@ mod native_phase_tests {
             content: crate::storage::Limits {
                 max_stored_bytes: 1048576,
                 max_output_bytes: 1048576,
-                max_chain_depth: 128,
                 max_total_stored_bytes: 67108864,
                 max_total_decoded_bytes: 67108864,
             },

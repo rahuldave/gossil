@@ -134,13 +134,17 @@ belong to the issue and that an index reaches. The rows are its artifact, ticket
 private mark, typed row and, for a task, its project. It does not claim that no other row in the
 repository names the issue. Only the full proof, `gos v verify` without `--issue`, makes that claim.
 
-It then checks that each table that the full proof keeps empty in every repository has no row, for example `delta`,
+It then checks that each table that the full proof keeps empty in every repository has no row, for example
 `cherrypick`, `g_gest_notes` and `g_gest_relationships`. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with `unsupported nonempty catalog6 table:` and the name
 of the table. A repository with no checkout must also keep `unsent`, `filename`, `mlink`, `plink`,
 `g_path_scope`, `g_project_binding` and `g_checkout_project` empty. The proof does not check those
 seven whole tables. It refuses only an `unsent`, `mlink` or `plink` row that names the issue, as the next
 paragraphs say, and only the full proof refuses every other row there.
+
+The `delta` table may hold rows. The proof reads the artifact through the chain reader that every
+command uses, so it reads the artifact whether Fossil stores it full or as a delta. Only the full proof checks every chain, as
+[delta storage](native-storage.md#delta-storage) says.
 
 The `tkt-K` tag must then have one `tagxref` row. The RID of that row must name a
 private blob with a local receive record. The proof does not look for another blob with the same
@@ -194,7 +198,8 @@ first check-in comes before the first ticket, its branch tag takes 13, and the f
 A J value may hold `[`, and the writer stores it as written. Fossil reads `[` in ticket text as the
 start of a wiki link. Gossil has no port of that code yet, so the writer writes no `backlink` row.
 `gos v verify` and the `vcs` commands that write, such as `add` and `commit`, still require an
-empty `backlink` table. `gos v verify --issue` refuses a `backlink` row that names the issue.
+empty `backlink` table. So do `gos v verify --issue` and `gos i task show`. They refuse every
+`backlink` row, whichever issue it names.
 
 Fossil makes these rows in `backlink_extract` of `src/backlink.c`. It makes a row only for a link
 whose target is 4 or more hexadecimal digits, alone or after `/info/`. Examples are `[abcdef1234]`
@@ -316,7 +321,7 @@ Under the same small ceilings, `verify_issue` proves a task and a project, and `
 changes a byte.
 
 Most cases of `the_issue_proof_refuses_each_row_that_names_its_artifact` add one row that names the
-task, by its artifact or by its Gest ID. A `phantom`, `orphan`, `delta`, `cherrypick`, `g_gest_notes` or
+task, by its artifact or by its Gest ID. A `phantom`, `orphan`, `cherrypick`, `g_gest_notes` or
 `g_gest_relationships` row makes the proof of the task refuse with the message of that nonempty table.
 An `mlink` row with the artifact as its `mid`, `fid` or `pid` makes it refuse with `stored issue rows
 differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a

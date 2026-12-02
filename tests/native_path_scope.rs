@@ -17,7 +17,6 @@ fn limits() -> AdmissionLimits {
         content: Limits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
-            max_chain_depth: 4,
             max_total_stored_bytes: 16777216,
             max_total_decoded_bytes: 16777216,
         },

@@ -384,8 +384,8 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog6 recording accepts full compressed content and refuses physical deltas.
-Catalog1 retains its separate delta reconstruction contract.
+Catalog6 recording writes full compressed content. It reads stored content that
+Fossil keeps as a delta, as [delta storage](#delta-storage) says.
 
 Content that already
 exists is verified and reused without rewriting its receipt or privacy class.
@@ -485,10 +485,11 @@ command and `gos v verify`.
    [private recording](#private-recording-library) and
    [recorded ancestry](#read-recorded-checkout-ancestry) give the checks of each
    command.
-3. **`gos v verify`** gives the full proof. It replays every check-in and every
-   issue artifact and compares each table with that replay. In one run it decodes
-   and hashes each stored file content once, and reuses that row for each later
-   check-in that names the same content. It keeps nothing between runs.
+3. **`gos v verify`** gives the full proof. It first proves every stored
+   artifact, as [delta storage](#delta-storage) says. Then it replays every
+   check-in and every issue artifact and compares each table with that replay.
+   That first proof decodes and hashes each stored artifact once, and the replay
+   then reads only the name and row of each file. It keeps nothing between runs.
 
 Only a scan of the history or of a whole table can check some facts. Commands
 trust these facts, and only `verify` checks them. This guide calls them the
@@ -551,8 +552,9 @@ Creation and open use their separate, explicit admission limits.
 For a bound catalog1 repository, use `put_private_file_content` to store private
 bytes. Use `read_content` to retrieve content through `LocalOwnerRepository`.
 Every content read or write receives finite `Limits`. Those limits bound each
-stored envelope, decoded output, chain depth and aggregate stored and decoded
-work. Reconstruction checks every intermediate native size and full hash.
+stored envelope, decoded output and aggregate stored and decoded work. No limit
+bounds the length of a delta chain. Reconstruction checks every intermediate
+native size and full hash.
 
 A RID is a native artifact row identifier. A visited-RID set rejects cycles.
 A phantom is an artifact whose content is missing. Shunned artifacts are excluded
@@ -578,6 +580,115 @@ missing. Replacement removes the stale delta row and clears phantom state.
 Typed dependents are records in the adapter projections that require the content.
 Required orphan, delta or typed dependents cause an explicit refusal until
 their native and typed crosslinks are implemented.
+
+## Delta storage
+
+Fossil stores an old version of a file or a manifest as a delta against a newer
+version. A row of the `delta` table names the target RID and its source RID, and
+the `blob` row of the target holds the compressed delta. Gossil writes no delta
+yet, but each catalog6 command reads one.
+
+Stock `fossil repack` and
+`fossil rebuild --compress-only` both leave a repository that Gossil admits. Each
+keeps the `g_` tables and adds the config row `hash-policy`, which no check of
+Gossil reads. A plain `fossil rebuild` drops the `g_` tables, as
+[check a repository](#check-a-repository) says.
+
+`just delta-oracle` checks these claims with the pinned Fossil. It stores a `gos` history
+as deltas, as `content_deltify` of Fossil does at a commit, and Fossil
+`test-integrity` and `artifact` read every version. Then it runs `fossil repack`
+and `fossil rebuild --compress-only` on copies, and `gos` reads, commits to and
+verifies each copy.
+
+### One chain reader
+
+Every read of stored content goes through one chain reader. It serves file
+content, manifests, tickets, the timeline, the issue commands and the comparison
+of a commit with its parent. The reader:
+
+1. Walks from the target to the first full artifact through the `delta` rows.
+   It reads only the size, name and source of each row, and loads no content.
+2. Refuses a link whose recorded size is over the output ceiling, with
+   `content output limit`, before it loads any content.
+3. Refuses a RID that it meets twice with `content delta cycle or invalid RID`.
+   So the walk stops after at most as many steps as the `blob` table has rows, as
+   in Fossil.
+4. Applies the deltas from the full artifact outward, and loads one stored
+   envelope at a time.
+5. Checks the size and the full hash of every version on the way.
+
+The reader uses a loop and not recursion, so its stack does not grow with the
+length of the chain.
+
+### The cache and the cost of a long chain
+
+Each operation keeps a cache of decoded versions in its content budget, as
+`content_get` of Fossil does. The cache holds at most 2,000 versions and
+256,000,000 bytes, and drops the version that was used least recently. It keeps
+the full artifact at the end of a walk, every eighth version on the way back and
+the version that the read returns. It keeps no version over 32,000,000 bytes.
+A version from the cache must still match the name and the size of its row.
+
+The cache makes the common walks linear. A walk from the newest version to the
+oldest finds the next newer version in the cache at each step, so it applies one
+delta per version. A walk from the oldest version to the newest finds a cached
+version at most eight steps away. So a chain of N versions costs about N
+applications of a delta in the first order, and about 8N in the second. A walk in an order that
+defeats the cache costs at most N steps for each read. In the worst case, it costs
+N squared steps over all the reads, as in Fossil.
+
+The content limits still bound each read. The stored ceiling bounds each
+envelope and the output ceiling bounds each version. The totals bound the stored
+and decoded bytes of the whole operation. A copy that the cache gives counts
+toward the total decoded bytes. When a read stores a copy in
+the cache, that copy counts toward no total.
+
+### The proof in verify
+
+`gos v verify` proves every stored artifact before it replays the history. It
+rebuilds each delta outward from the full artifacts, as `rebuild_step` of Fossil
+does, so it applies each delta once. Its time is linear in the decoded bytes of
+all the versions. The proof keeps the bytes of a source until it has rebuilt each
+delta of that source. In a tree where one source has several deltas, the proof can
+hold the bytes of each level of the tree at once. So a hostile tree of copy deltas
+can make it hold the depth of the tree times the size of a version.
+
+It refuses:
+
+- a `srcid` that is not an integer, with `corrupt delta baseline RID`
+- a delta row whose target is missing or a phantom, with
+  `content delta target unavailable`
+- a delta row whose source is missing or a phantom, with
+  `content delta source unavailable`
+- a public artifact whose source is private, with
+  `public content has a private delta source`
+- a version whose size or hash is wrong, with `native content size mismatch` or
+  `native content hash mismatch`
+- a delta row that no walk from a full artifact reaches, which is a loop, with
+  `content delta cycle`
+
+Open makes none of these checks, so its cost does not grow with the history.
+
+### Differences from Fossil
+
+- A read in Fossil checks no hash, and `fossil test-integrity` checks each
+  artifact. A read in Gossil checks the hash and size of every version in the
+  chain, so a broken link fails at that link.
+- The Fossil cache keeps only the versions inside a chain. The Gossil cache also
+  keeps the version that a read returns, because the next read of a newer-first
+  walk starts there. So it holds a second copy of that version. The cap of
+  32,000,000 bytes for each version keeps the cache from holding a large file
+  twice.
+- Fossil stops with a panic on a loop. Gossil refuses the read, and `verify`
+  refuses the repository.
+- Fossil `test-integrity` does not check that a public artifact has no private
+  source. `verify` does, because a sync would send the public artifact without
+  its source.
+- The public root of a Gossil repository must stay full. Every other artifact is
+  private, and a public artifact takes no private source. So Fossil never makes
+  the root a delta.
+- Git limits the depth of a delta chain in a pack, 50 by default, when it writes
+  the pack. Fossil sets no such limit, and neither does Gossil when it reads.
 
 ## Read recorded checkout ancestry
 

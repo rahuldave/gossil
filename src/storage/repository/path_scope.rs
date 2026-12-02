@@ -399,7 +399,6 @@ mod budget_controls {
         Limits {
             max_stored_bytes: 128,
             max_output_bytes: 128,
-            max_chain_depth: 4,
             max_total_stored_bytes: 256,
             max_total_decoded_bytes: decoded,
         }

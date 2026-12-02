@@ -314,7 +314,6 @@ mod tests {
         Budget::new(crate::storage::content::Limits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
-            max_chain_depth: 8,
             max_total_stored_bytes: 4096,
             max_total_decoded_bytes: total,
         })

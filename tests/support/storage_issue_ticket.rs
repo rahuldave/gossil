@@ -13,7 +13,6 @@ fn limits() -> IssueLimits {
             content: Limits {
                 max_stored_bytes: 1 << 20,
                 max_output_bytes: 1 << 20,
-                max_chain_depth: 128,
                 max_total_stored_bytes: 64 << 20,
                 max_total_decoded_bytes: 256 << 20,
             },
@@ -1090,11 +1089,6 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
             empty("orphan"),
         ),
         (
-            format!("INSERT INTO delta(rid,srcid) SELECT 1,{rid}"),
-            empty("delta"),
-            empty("delta"),
-        ),
-        (
             format!("INSERT INTO cherrypick(parentid,childid,isExclude) SELECT {rid},1,0"),
             empty("cherrypick"),
             empty("cherrypick"),
@@ -1199,8 +1193,12 @@ async fn only_the_full_proof_refuses_rows_that_no_index_reaches() {
     );
     tamper(&mut owner, &sql).await;
     assert_eq!(prove(&mut owner, K).await.unwrap().ticket_id, K);
+    // The proof of every stored artifact meets the empty envelope of the blob first.
     let refused = owner.verify(limits().admission).await.unwrap_err();
-    assert_eq!(refused.to_string(), "recording native projection differs");
+    assert_eq!(
+        refused.to_string(),
+        "native content envelope has no payload"
+    );
     for (sql, table) in [
         (
             format!("INSERT INTO mlink(mid,fid,fnid,pmid) SELECT 1,0,1,{blob}"),

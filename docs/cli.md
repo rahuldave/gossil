@@ -964,7 +964,12 @@ Commit reads, hashes and stores one file at a time, so its memory follows the
 largest file and not the sum of the files. Commit frees the bytes of a file
 before SQLite copies its compressed envelope. So at its peak, commit holds the
 envelope, the copy that SQLite binds and the record that SQLite writes, about 3
-times the largest file. The table of [Size and count limits](#size-and-count-limits)
+times the largest file.
+
+Commit can read stored content that is a delta, for example when a file goes
+back to the content of an older version. Commit then also keeps the content cache of
+[delta storage](native-storage.md#delta-storage), which holds at most
+256,000,000 bytes. The table of [Size and count limits](#size-and-count-limits)
 gives each ceiling and its refusal. A refusal changes no byte of the repository.
 
 If a file has the same hash as its path in the parent check-in, commit reuses
@@ -1238,8 +1243,10 @@ finite allowance. They do not form one aggregate budget for the whole invocation
 
 The API operation gives each manifest the parser ceilings of one artifact and
 each row the ceilings of one row. It has no parser or content ceiling on the
-whole chain. The cost of a page follows its offset and limit, not the length of
-the history.
+whole chain. Fossil stores each manifest full or as a delta of the next newer
+one. When the manifests are stored that way, the cost of a page follows its offset and limit, and not the
+length of the history. A manifest that is a delta at the end of a long chain
+costs one step for each link, as in Fossil.
 
 A page keeps in memory each manifest that it walks, and the parse of each, until
 it prints. The older check-ins hold at most 1 GiB together, and the newest
@@ -1249,6 +1256,10 @@ smaller --offset or --limit`. So a large newest check-in is always shown, and it
 leaves the whole 1 GiB to the older ones. An older check-in whose manifest has more than about 250 MB cannot
 be shown yet. A check-in of 5,000 files with short paths takes about 1.8 MiB,
 so on such a tree the ceiling binds past an offset of about 570.
+
+The ceiling of 1 GiB does not count the content cache of
+[delta storage](native-storage.md#delta-storage). When the page reads manifests
+that are deltas, that cache holds at most 256,000,000 bytes more.
 
 Versions up to 0.17.0 parsed the whole chain under one ledger of 4,096 cards,
 and refused with `recording native artifact validation` at about 455 one-file
@@ -1292,13 +1303,18 @@ The four forms `gossil vcs verify`, `gossil v verify`, `gos vcs verify` and
 `Usage: gossil vcs verify --repository REPO [--issue ID]`. The command changes no byte
 of the repository.
 
-Without `--issue`, the command replays every check-in and every issue artifact. It
+Without `--issue`, the command first proves every stored artifact. It rebuilds
+each delta outward from the full artifacts, so it applies each delta once. It refuses a
+loop, a missing source, a wrong hash or size and a public artifact with a private
+source. [Delta storage](native-storage.md#delta-storage) gives each refusal.
+
+Then the command replays every check-in and every issue artifact. It
 compares each native and typed table with that replay. Open and the other commands
 do not. They check only the facts that each one reads, as
 [check a repository](native-storage.md#check-a-repository) says.
 
-In one run, the proof decodes and hashes each stored file content once. A later
-check-in that names the same content reuses that row. The proof keeps nothing
+In one run, the first step of the proof decodes and hashes each stored artifact
+once. The replay then reads only the name and row of each file. The proof keeps nothing
 from one run to the next. Unlike a page of the timeline, the proof has no
 ceiling on the memory of the check-ins that it walks.
 
