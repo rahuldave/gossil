@@ -152,14 +152,20 @@ preserves earlier explicit choices. Catalog1 rules remain unchanged.</p>
 stored by add. Working bytes remain unchanged.</p>
 <p><a href="api/storage.html#TrackingLimits"><code>TrackingLimits</code></a> bounds the complete inventory and batch count, bytes per path,
 path components, the bytes of one captured file and the size of the read buffer.
-Add and commit capture one file at a time. They keep only the facts of each
-file. The facts are the device, inode, mode, size and times of the leaf, and the
+Add and commit capture one file at a time. For a file that commit does not read,
+commit reads only the status of the file. Both keep only the facts of each file.
+The facts are the device, inode, mode, size and times of the leaf, and the
 identity of each directory on its path.</p>
 <p>The final recheck opens each path again
 and compares those facts. It reads no byte a second time, and it holds no
 descriptor between files. A write changes the change time of a file. On a
 filesystem with coarse times, such as HFS+ or FAT, a write of the same size in
 the same tick as the capture keeps every fact, and the recheck does not find it.</p>
+<p>The recheck checks the registered root path once before its first file and once
+after its last file. Each file opens relative to the held root descriptor, whose
+device and inode matched the registration. So the recheck reaches the files of
+the registered directory. The recheck also reads the identity of each protected
+database path once, and compares each file with those identities.</p>
 <p>The methods reject zero structural or buffer bounds. The content and parser
 ceilings bound each file, each artifact and each SQL row. No ceiling applies to
 the whole command. Captured bytes exist only for transaction validation.</p>
@@ -226,11 +232,45 @@ UTF-8 without NUL. The comment is UTF-8 with no NUL or literal left bracket.
 Fossil’s comment format uses left brackets to start links. Excluding them keeps
 the backlink table outside this bounded family. No alternative escape for a literal left bracket is supported.</p>
 <p>The date must use the <a href="task-ticket.html#date-domain">native date grammar</a> and
-be strictly later than every parent, including under native SQL date conversion. The recorder captures all working files again, retaining their bytes and
-executable modes within finite limits. Edits
-after add are included without a second add. The recorder reads, hashes and
+be strictly later than every parent, including under native SQL date conversion.
+The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
-so the cost of a commit follows the count and size of the tracked files.</p>
+so the cost of a commit follows the count and size of the files that it reads.</p>
+<p>The recorder decides which files to read by the rule of <code>vfile_check_signature</code>
+in Fossil’s <code>src/vfile.c</code>. It joins each <code>g_vfile</code> row to the <code>blob</code> row of its
+recorded version for the size, as Fossil does. A path with <code>rid=0</code>, an addition,
+is always read. A file whose size differs from <code>blob.size</code> is read.</p>
+<p>A file whose size and whole-second <code>st_mtime</code> equal <code>blob.size</code> and
+<code>g_vfile.mtime</code> is not read, unless it is racy by the guard below. Its hash, RID and size come from
+the parent check-in, and its mode comes from the status of the file. Any other
+file is read and hashed.</p>
+<p>The recorder adds Git’s guard for a racy file. Let <code>S</code> be the whole Unix second
+of <code>rcvfrom.mtime</code> of the receipt of the parent check-in. The recorder reads
+<code>julianday(&#x27;now&#x27;)</code> before it looks at the first file, and the receipt keeps that
+time, not the time at which the receipt row is written. So <code>S</code> is no later than
+any read of the check-in that wrote the rows.</p>
+<p>A file is trusted only when
+<code>g_vfile.mtime + 2 &lt;= S</code>. A file system clock may run up to one second behind the
+system clock. So a write that the check-in missed, during or after its reads,
+gets a time no earlier than <code>S - 1</code>, and a racy file is read again at each
+commit.</p>
+<p>Fossil writes the time of the insert into <code>rcvfrom.mtime</code>. In Gossil the time
+can be earlier by the length of the commit.</p>
+<p>Before the first private check-in, every row has <code>rid=0</code>, and every file is
+read.</p>
+<p><code>request.hash_every_file</code> reads and hashes every file, as <code>fossil commit --hash</code>
+does. A file that the recorder did not read takes part in the final recheck with
+the facts that the recorder saw. So the commit refuses a file that changed between the
+first look and the end of the transaction, read or not.</p>
+<p>A check-in sets <code>vid</code> on every row in one statement. It writes <code>rid</code>, <code>mrid</code>,
+<code>isexe</code> and <code>mtime</code> only for the rows whose values change, and it selects each
+such row by its key. <code>g_vfile.mtime</code> stays in whole seconds, as Fossil stores
+it. The format of the rows does not change. So a repository of an earlier
+Gossil build needs no change, and <code>verify</code> and a fresh open accept every state
+that a commit writes.</p>
+<p>A commit that returns <code>NoChange</code> writes no row. So a
+touched file keeps its old time in its row, and each commit hashes it again.
+Fossil writes the new time at <code>status</code> and at a commit with no change.</p>
 <p>A request explicitly supplies all tracked paths and the current view:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">use</span> gossil::storage::{CheckoutView, PathScope, PrivateRecordingRequest};
 
@@ -245,7 +285,8 @@ so the cost of a commit follows the count and size of the tracked files.</p>
         actor: b<span class="st">&quot;</span><span class="st">Owner</span><span class="st">&quot;</span>,
         comment: b<span class="st">&quot;</span><span class="st">Save notes</span><span class="st">&quot;</span>,
         date: b<span class="st">&quot;</span><span class="st">2026-11-20T12:00:01</span><span class="st">&quot;</span>,
-    }
+        hash_every_file: false, <span class="co">// `true` reads every file, as `--hash` does.
+</span>    }
 }</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Select private scope first. Use a date later than the root and previous private
 recording. Pass the request to <code>commit_private_tracked_files</code> with explicit limits.</p>

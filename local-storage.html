@@ -91,9 +91,9 @@ boundaries.</p>
 repository, checkout and history checks required by the
 <a href="native-storage.html#private-recording-library">private recording library</a>.
 Opening a <a href="api/storage.html#LocalStore"><code>LocalStore</code></a> alone does not establish those prerequisites.</p>
-<p>The recorder validates the complete supported history, captures every explicitly
-private tracked file, and writes content, a manifest, its receipt and derived
-rows in one transaction. Helpers borrow one content ledger and one parser ledger,
+<p>The recorder validates the complete supported history and checks every
+explicitly private tracked file. It reads each file whose size or time changed,
+and writes content, a manifest, its receipt and derived rows in one transaction. Helpers borrow one content ledger and one parser ledger,
 whose ceilings bound each file, artifact and row. Failure rolls back earlier
 database writes, and recording never writes the working files.</p>
 <p>The <a href="development-plan.html#private-recording-qualification">qualification record</a>

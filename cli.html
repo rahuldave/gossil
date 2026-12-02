@@ -952,9 +952,10 @@ prints the same line for each such file whose content differs from the parent
 check-in, and not for an unchanged file. See
 <a href="#size-and-count-limits">Size and count limits</a>.</p>
 <p>The final recheck compares the identity, size and times of each file and of each
-directory on its path. It reads no file a second time. On a filesystem with
-coarse times, a write of the same size in the same tick as the read is not
-found. These bounds exclude other process allocations.</p>
+directory on its path. It reads no file a second time. A file that commit did not
+read gets the same recheck, against the facts that commit saw before. On a
+filesystem with coarse times, the recheck does not find a write of the same size
+in the same tick as the read. These bounds exclude other process allocations.</p>
 <p>Native admission bounds each file, each artifact and each row. No ceiling
 applies to the whole command, so its cost follows the count and size of the
 files that it reads. If any bound is exceeded, the command returns an error.</p>
@@ -1006,14 +1007,17 @@ separates the state, scope and path. Scope is <code>unselected</code>, <code>sha
 Empty status prints only the heading.</p>
 <p>Status does not discover untracked files or report modified or renamed files.
 It reads no working file content, and looks only at whether each tracked path
-still holds something. Status does not mark a symlink, a directory or a special
+still holds something. So an edited file shows <code>R</code>, and the rule of size and
+time that commit uses does not apply to status. Fossil’s status shows such a
+file as <code>EDITED</code>.</p>
+<p>Status does not mark a symlink, a directory or a special
 file at a tracked path as <code>!</code>, and commit refuses such a path as before. Fossil
 shows such a path as <code>NOT_A_FILE</code>.
 An output failure returns status 1, and an add may already have committed.</p>
 <p>New paths have unselected scope. Add grants no recording or sync authority.
 The <a href="native-storage.html#private-recording-library">library API</a> can persist explicit
 immutable scopes and record all tracked files when every scope is private.
-The scope and commit commands below use that API, including rereading files
+The scope and commit commands below use that API, and commit finds files
 edited after add.</p>
 </section>
 <section id="stop-tracking-files" class="level2">
@@ -1147,6 +1151,22 @@ requested paths, including choices already stored unchanged.</p>
 </tbody>
 </table>
 </div>
+<div class="sd-table">
+<table class="caption-top table">
+<thead>
+<tr>
+<th>Optional option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--hash</code></td>
+<td>Read and hash every tracked file, as <code>fossil commit --hash</code> does</td>
+</tr>
+</tbody>
+</table>
+</div>
 <p>Commit requires at least one tracked path, and a stored private scope for every
 path, including a path that <code>rm</code> marked. An unselected, shared or mixed set is
 refused before mutation. The command reads the complete tracked inventory and current checkout view. The library
@@ -1156,9 +1176,40 @@ No caller-supplied replacement authority is accepted.</p>
 file, as in Fossil. The refusal names each missing path and the remedy:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">the tracked file &quot;notes/review.md&quot; is missing from the checkout; restore it, or run gos v rm to stop tracking it</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Before 0.20.0, the same commit failed with <code>checkout filesystem syscall failed</code>.</p>
-<p>Every commit rereads current bytes and executable modes. An edit needs no second
-add. Saving a file alone creates no history. Mode-only changes count as changes,
-but mtime-only changes do not. Working files remain unchanged.</p>
+<p>Every commit checks the current bytes and executable mode of each tracked file.
+An edit needs no second add. Saving a file alone creates no history. A change of
+mode alone counts as a change, and a change of time alone does not count. Working
+files remain unchanged.</p>
+<p>Commit uses the rule of <code>vfile_check_signature</code> in Fossil’s <code>src/vfile.c</code> to
+decide which files it reads:</p>
+<ul>
+<li>A file that <code>add</code> added since the last check-in is always read.</li>
+<li>A file whose size differs from its recorded version is read, and recorded.</li>
+<li>A file whose size and modification time, in whole seconds, equal its checkout
+record is not read. Commit takes its hash from the parent check-in.</li>
+<li>Any other file is read and hashed. It is recorded only if its hash or mode
+differs, so a <code>touch</code> alone records nothing.</li>
+</ul>
+<p>Commit adds Git’s guard for a racy file to that rule. Each check-in stores in
+its receipt the time of the system clock at which it began, before it looked at
+any file. A file is racy when its recorded time is not at least two seconds
+before the second of that receipt. A racy file is read and hashed at every
+commit until a later check-in records it again. So commit finds an edit of the
+same size that came while an earlier commit ran, even after the earlier commit
+read the file, or in the second after that commit ended.</p>
+<p>The guard assumes that the clock of the checkout’s file system runs within one
+second of the system clock. It does not cover a network file system whose clock
+runs further behind. A tool that sets the time of a file back after an edit of
+the same size defeats the rule, as it does in Fossil and Git. In those cases, run
+commit with <code>--hash</code>, which reads and hashes every file.</p>
+<p>Two differences from Fossil remain:</p>
+<ul>
+<li>Fossil has no racy guard.</li>
+<li>Fossil writes the new time of a touched file into its checkout record at
+<code>status</code> and at a commit with no change, so it hashes that file once. Gossil
+writes the checkout records only at a commit that records a check-in. Until
+then, commit hashes a touched file each time.</li>
+</ul>
 <p>The first private
 check-in names the empty shared root as its parent. Later check-ins name both
 the previous private check-in and that shared root. The shared head stays unchanged.</p>
@@ -1178,10 +1229,11 @@ recording the expanded tree.</p>
 <h3 class="anchored" data-anchor-id="grammar-limits-and-failures">Grammar, limits and failures</h3>
 <p>Both commands accept separate option values only. They reject positional
 arguments, unknown or duplicate options, <code>--name=value</code>, <code>--root</code> and
-<code>--json</code>. A lone <code>--help</code> or <code>-h</code> prints the usage of the command. Only
-<code>--path</code> may repeat, and only for scope selection. Commit accepts
-no <code>--path</code>, and scope accepts no recording metadata or <code>--all-tracked</code>.
-Both executable names and both group names use the same grammar.</p>
+<code>--json</code>. A lone <code>--help</code> or <code>-h</code> prints the usage of the command. Both
+executable names and both group names use the same grammar.</p>
+<p>Only <code>--path</code> may repeat, and only for scope selection. Commit accepts no
+<code>--path</code>, and <code>--hash</code> at most once. Scope accepts no recording metadata,
+<code>--all-tracked</code> or <code>--hash</code>.</p>
 <p>Checkout IDs are nonempty UTF-8, bounded to 1024 bytes. Scope selection and
 recording use the tracking limits above.</p>
 <p>Commit reads, hashes and stores one file at a time, so its memory follows the
@@ -1192,8 +1244,11 @@ times the largest file. The table of <a href="#size-and-count-limits">Size and c
 gives each ceiling and its refusal. A refusal changes no byte of the repository.</p>
 <p>If a file has the same hash as its path in the parent check-in, commit reuses
 the stored row. It does not read the stored content of that file from the
-repository. So a later commit reads each working file once, and stores only the
-files that changed.</p>
+repository. A later commit reads only the files that the rule of size and time
+selects, and stores only the files that changed. On revenant, a Linux machine,
+a second commit of 20,000 files of 1 KB with one changed file took 1.28 s, and
+Fossil 2.29 took 0.77 s. Before 0.21.0, commit read every file, and the same
+commit took about 19 s.</p>
 <p>Versions up to 0.18.0 charged the whole command to one ledger. Under the CLI
 ceilings, add and commit refused about 70 small files, or 6 files of 1 MB, with
 <code>total decoded content limit</code>. Versions up to 0.18.1 refused a file over 1 MiB.
