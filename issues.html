@@ -31,7 +31,7 @@ the user name that <code>gos v init</code> prints as <code>admin-user</code>, so
 own user name:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo hello &gt; README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	&quot;README.txt&quot;
 $ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path README.txt
 Selected scopes: 1
@@ -161,7 +161,7 @@ guide</a> explains each field and the search by prefix.</p>
 the history and the tracked files:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo notes &gt; NOTES.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	&quot;NOTES.txt&quot;
 R	private	&quot;README.txt&quot;
 $ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path NOTES.txt
@@ -173,7 +173,7 @@ $ gos v timeline --repository ~/demo/demo.gossil --checkout work
 {&quot;hash&quot;:&quot;4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7&quot;,&quot;date&quot;:&quot;2026-11-25T14:00:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the readme&quot;,&quot;private&quot;:true}
 {&quot;hash&quot;:&quot;ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30&quot;,&quot;date&quot;:&quot;2026-11-25T12:21:48.289&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
-Tracked paths (A: pending addition, R: recorded):
+Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 R	private	&quot;NOTES.txt&quot;
 R	private	&quot;README.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v timeline</code> lists the check-ins only, and not the tasks.</p>

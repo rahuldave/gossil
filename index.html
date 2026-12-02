@@ -168,7 +168,9 @@ See <a href="development-plan.html">development</a> for current limits and contr
 <section id="tracking-and-private-recording" class="level2">
 <h2 class="anchored" data-anchor-id="tracking-and-private-recording">Tracking and private recording</h2>
 <p>The source <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add and status commands</a>
-enroll exact paths and list pending or recorded paths with their stored scope.
+enroll exact paths and list each tracked path with its state and stored scope.
+The state is a pending addition, a recorded path, a pending removal or a missing
+file. <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>
 requires explicit private scope for every tracked path and captures all current

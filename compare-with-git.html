@@ -6,8 +6,10 @@ between issues and code. Git remains the source-code authority.</p>
 The source CLI initializes empty repositories without a checkout, registers or
 reopens one native checkout and offers three delta diagnostics. It also supports
 <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">explicit add and status</a>
-without recording file content. Status distinguishes pending and recorded paths
-and shows their actual scope.</p>
+without recording file content. Status marks pending additions, recorded paths,
+pending removals and missing files, and shows their actual scope.
+<a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit and
+leaves it on disk, as <code>fossil rm</code> does by default.</p>
 <p>The Rust library has typed converters for Gest tasks, projects, authors, artifacts,
 iterations, tags, notes, relationships, entity tags and iteration tasks. It also has a
 task artifact emitter and native storage primitives. It stores and reads private task and project
@@ -153,7 +155,8 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.</p>
 <section id="current-private-recording" class="level2">
 <h2 class="anchored" data-anchor-id="current-private-recording">Current private recording</h2>
 <p>The <a href="native-storage.html#private-recording-library">private recorder</a> saves a
-snapshot of every tracked file. Add enrolls paths rather than staging their bytes.
+snapshot of every tracked file, except the files that a remove has marked.
+Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
 Each path needs an explicit immutable private scope choice before recording.</p>
 <p>This operation creates owner-local file history and leaves the shared empty root

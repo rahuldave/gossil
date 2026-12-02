@@ -107,8 +107,9 @@ catalog6.</p>
 </section>
 <section id="track-native-pending-additions" class="level2">
 <h2 class="anchored" data-anchor-id="track-native-pending-additions">Track native pending additions</h2>
-<p>This source checkout exposes <a href="api/storage.html#LocalOwnerRepository.add_files"><code>LocalOwnerRepository::add_files</code></a> and
-<a href="api/storage.html#LocalOwnerRepository.pending_adds"><code>LocalOwnerRepository::pending_adds</code></a>, with <a href="api/storage.html#TrackingLimits"><code>TrackingLimits</code></a> and <a href="api/storage.html#PendingAdd"><code>PendingAdd</code></a>.</p>
+<p>This source checkout exposes <a href="api/storage.html#LocalOwnerRepository.add_files"><code>LocalOwnerRepository::add_files</code></a>,
+<a href="api/storage.html#LocalOwnerRepository.remove_files"><code>LocalOwnerRepository::remove_files</code></a> and <a href="api/storage.html#LocalOwnerRepository.pending_adds"><code>LocalOwnerRepository::pending_adds</code></a>,
+with <a href="api/storage.html#TrackingLimits"><code>TrackingLimits</code></a> and <a href="api/storage.html#PendingAdd"><code>PendingAdd</code></a>.</p>
 <p>Call <code>add_files(checkout, paths, wanted, limits, tracking)</code> with the exact
 <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a> from this owner as <code>wanted</code>, plus finite admission and tracking
 limits. The <code>wanted</code> view states the complete checkout state that the caller
@@ -118,9 +119,25 @@ rechecks each regular file, then returns the committed view. The method rejects 
 generation or pending version are stale, or if the owner changed. It also checks that each table that
 must stay empty, such as the pending removes, is empty.
 Use the returned view for the next mutation.</p>
+<p><code>remove_files(checkout, paths, wanted, limits, tracking)</code> stops tracking files,
+as <code>fossil rm</code> does, and takes the same <code>wanted</code> view. It marks a recorded path
+as removed, with <code>deleted=1</code> on its <code>g_vfile</code> row. For a pending addition, it
+deletes the row and the scope at once. It then numbers the rows of the checkout again from 1 in their
+old order, because admission requires IDs with no gap. If one path is not
+tracked, it refuses the whole batch.</p>
+<p>A batch that changes a row advances <code>pending_version</code> once. A batch that drops
+the last row before the first commit sets it back to 0, the value of a fresh
+registration. <code>add_files</code> of a marked
+path sets <code>deleted=0</code> again and keeps its scope.</p>
+<p><code>removed_paths</code> lists the marked paths. <code>missing_paths</code> lists each tracked path
+that is not marked and has nothing at it in the working tree. It also lists such
+a path when a file stands where a directory of the path should be. It walks the
+directories without following symlinks and reads no file content. A symlink in
+place of a directory of the path gives an error. The path does not count as
+missing then, because the file can still be on disk.</p>
 <p><code>pending_adds(checkout, limits, tracking)</code> returns the complete bounded pending
 inventory in pathname order. <code>tracked_paths</code> lists both pending and recorded
-paths, and <code>path_scopes</code> reads only explicit scope choices.
+paths, marked or not, and <code>path_scopes</code> reads only explicit scope choices.
 <code>PendingAdd::executable</code> records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.</p>
 <p>Only this producer’s exact catalog6 state is admitted. New <code>g_vfile</code> rows use
@@ -171,8 +188,8 @@ Commit refuses a compressed envelope over <code>max_stored_bytes</code> with <co
 make the checkout track more than <code>paths</code> files with <code>the checkout would track N files, more than the C files that one checkout may track</code>. Commit refuses a
 request of more than <code>paths</code> paths with <code>the checkout tracks N files, more than the C files that one checkout may track</code>.</p>
 <p>Private recording saves the current bytes and executable modes of every tracked
-file as one complete private history snapshot. Scope is each path’s explicit
-shared or private choice. Private means owner-local history; shared marks a path
+file that is not marked, as one complete private history snapshot. Scope is each
+path’s explicit shared or private choice. Private means owner-local history; shared marks a path
 for shared history, whose recording and synchronization are not supported here.
 Every tracked path must have private scope before this recorder can run.</p>
 <p>The library checkpoint has passed its recorded checks; the CLI checkpoint still
@@ -187,10 +204,19 @@ a conflicting choice rejects the whole batch. A batch with new choices advances
 must stay empty is empty. <code>path_scopes</code> reads only explicit choices; <code>tracked_paths</code>
 returns the complete ordered tracked inventory. Neither read infers missing scopes.</p>
 <p><code>commit_private_tracked_files(checkout, request, limits, tracking)</code> requires
-<code>PathScope::Private</code> and a nonempty, duplicate-free set of all tracked paths.
-It rejects an empty path set, including when the checkout has no tracked paths.
-Each path must have a persisted private choice. <code>request.expected</code> supplies
-all seven <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a> fields. They are repository ID, checkout ID, registered root,
+<code>PathScope::Private</code> and a duplicate-free set of all tracked paths that are not
+marked removed. The set is empty when every row is marked. The commit rejects a
+checkout with no tracked row at all. Each path, marked or not, must have a
+persisted private choice. Before it reads any file, the commit refuses a
+tracked path that is missing from disk, and names it.</p>
+<p>The manifest leaves each marked path out, and the commit then deletes its row
+and its scope and numbers the rows again. For each such path, the commit writes
+the <code>mlink</code> row that Fossil writes for a file that a check-in drops. That row has
+<code>fid=0</code> and <code>mperm=0</code>, and its <code>pid</code> is the RID of the file in the primary
+parent. A commit whose only change is a removal records a check-in, and does not
+return <code>NoChange</code>. A commit that removes every file stores a manifest with no F
+card, which Fossil accepts.</p>
+<p><code>request.expected</code> supplies all seven <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a> fields. They are repository ID, checkout ID, registered root,
 shared head, combined head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.</p>
 <p>Catalog1 stores loose private content bytes without a file tree. Catalog6
@@ -231,10 +257,13 @@ contains the complete tree.</p>
 <p>Keeping S as a parent preserves the explicit shared base while the first parent
 follows private history. A commit reads only its parent and the parent of that
 parent, so its cost does not grow with the history. It checks every field of
-the tracked rows and the tables that must stay empty. It checks its parent in
-full against the grandparent, which means the canonical bytes, comment,
-receipt, date, unchanged files and the absence of deletions. So a commit never
-stores a check-in whose own facts the full proof then refuses.</p>
+the tracked rows and the tables that must stay empty.</p>
+<p>A commit also checks its parent in full against the grandparent. That check
+covers the canonical bytes, comment, receipt, date and unchanged files of the
+parent manifest. So a commit never stores a check-in whose own facts the full
+proof then refuses. The parent manifest may leave files out, and the check does
+not read the <code>mlink</code> rows of the parent, such as its removal rows. Only the full
+proof checks them.</p>
 <p>A commit reads the row of each file of the parent, and not its content. A file
 whose hash is unchanged keeps that row. So a commit trusts the stored content of
 the files that it carries forward. If that content is corrupt, the commit still
@@ -248,11 +277,11 @@ Catalog6 recording accepts full compressed content and refuses physical deltas.
 Catalog1 retains its separate delta reconstruction contract.</p>
 <p>Content that already
 exists is verified and reused without rewriting its receipt or privacy class.
-General removal and rename remain unsupported.</p>
+Rename remains unsupported.</p>
 <p><code>Recorded.native_name</code> is the new manifest/check-in hash. <code>Recorded</code> also
 returns the refreshed view after checked commit. Its field <code>changed</code> lists the
 tracked paths whose content differs from the same path in the parent, in
-pathname order.
+pathname order. A path that the commit removes is not in the list.
 <code>NoChange</code> validates metadata, dates, bytes and modes but creates no receipt
 and changes no head or counter.</p>
 <p>Changed recording writes one local receipt, payloads, manifest and projections

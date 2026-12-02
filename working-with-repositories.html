@@ -25,7 +25,7 @@ This unmerged preview is not a release, and full qualification is incomplete.
 Use a disposable folder and copies of files, and keep Git
 as the source authority.</p>
 <p>These commands require that preview’s installed <code>gos</code> or <code>gossil</code> executable.
-The source CLI supports <code>init</code>, native <code>open</code>, add, status, scope and private
+The source CLI supports <code>init</code>, native <code>open</code>, add, rm, status, scope and private
 commit with the <a href="cli.html#select-scopes-and-record-private-files">explicit source grammar</a>.
 Its <a href="cli.html#read-recorded-ancestry">timeline and log grammar</a> differs
 from the preview. It accepts <code>-n</code> or <code>--limit</code> and <code>--offset</code>, but not <code>--json</code>. The source also
@@ -191,7 +191,8 @@ Also distinguish recording a removal or rename from changing the file on disk.
 Fossil’s <a href="https://fossil-scm.org/home/help?cmd=rm">remove</a> and
 <a href="https://fossil-scm.org/home/help?cmd=mv">move</a> commands have options and settings
 that control disk effects. Check those effects before using Fossil itself.
-Gossil will need its own command reference when these operations ship.</p>
+<a href="cli.html#stop-tracking-files"><code>gos v rm</code></a> stops tracking a file at the next
+commit and never deletes it from disk. Gossil has no move command yet.</p>
 </section>
 <section id="use-branches-and-review-merges" class="level2">
 <h2 class="anchored" data-anchor-id="use-branches-and-review-merges">Use branches and review merges</h2>
@@ -304,9 +305,10 @@ output path. Compare the restored bytes before replacing a file.</p>
 <section id="current-source-recording" class="level2">
 <h2 class="anchored" data-anchor-id="current-source-recording">Current source recording</h2>
 <p>The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add and status commands</a>
-track exact paths and show pending additions or recorded paths with their actual
-scope. Add stores no file bytes. New paths remain unselected until <code>vcs scope</code>
-or a library caller makes an explicit scope choice.</p>
+track exact paths and show pending additions, recorded paths, pending removals
+and missing files with their actual scope. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
+stops tracking a file at the next commit. Add stores no file bytes. New paths
+remain unselected until <code>vcs scope</code> or a library caller makes an explicit scope choice.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording API</a> requires
 immutable private scope for every tracked path. Supply the complete tracked set
 and the latest checkout view. It rereads all current bytes and executable modes,
