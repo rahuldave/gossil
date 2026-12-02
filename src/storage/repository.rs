@@ -882,6 +882,8 @@ impl super::WriteTransaction<'_> {
     ///
     /// The repository holds the native empty root at RID 1 and receipt 1, and any
     /// number of private issue creations. Every other row is refused.
+    /// It first proves every stored artifact and every delta chain through
+    /// [`super::WriteTransaction::prove_content_storage`].
     /// # Arguments
     /// * `root` - Authenticated canonical native hash.
     /// * `principal` - Sealed repository and owner binding.
@@ -913,6 +915,7 @@ impl super::WriteTransaction<'_> {
                 "unsupported catalog6 owner cardinality",
             ));
         }
+        self.prove_content_storage(work).await?;
         /// Complete local and native table inventory that must be empty for catalog6 admission.
         const EMPTY_TABLES: &[(&str, &str)] = &[
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
@@ -1058,7 +1061,6 @@ impl super::WriteTransaction<'_> {
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
             ("cherrypick", "SELECT EXISTS(SELECT 1 FROM cherrypick)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
-            ("delta", "SELECT EXISTS(SELECT 1 FROM delta)"),
             ("filename", "SELECT EXISTS(SELECT 1 FROM filename)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("mlink", "SELECT EXISTS(SELECT 1 FROM mlink)"),
@@ -1734,7 +1736,6 @@ mod tests {
             content: Limits {
                 max_stored_bytes: 1,
                 max_output_bytes: 1,
-                max_chain_depth: 1,
                 max_total_stored_bytes: 1,
                 max_total_decoded_bytes: 1,
             },
@@ -2304,7 +2305,6 @@ mod tests {
             content_limits: Limits {
                 max_stored_bytes: 4096,
                 max_output_bytes: 4096,
-                max_chain_depth: 4,
                 max_total_stored_bytes: 8192,
                 max_total_decoded_bytes: 16384,
             },
@@ -2348,7 +2348,6 @@ mod tests {
         Limits {
             max_stored_bytes: 65536,
             max_output_bytes: 65536,
-            max_chain_depth: 8,
             max_total_stored_bytes: 262144,
             max_total_decoded_bytes: 1048576,
         }
@@ -2395,7 +2394,6 @@ mod tests {
         Limits {
             max_stored_bytes: 1024,
             max_output_bytes: 64,
-            max_chain_depth: 4,
             max_total_stored_bytes: 4096,
             max_total_decoded_bytes: 256,
         }
@@ -2676,7 +2674,7 @@ mod tests {
                         &owner.principal,
                         &name,
                         Limits {
-                            max_chain_depth: 0,
+                            max_stored_bytes: 0,
                             ..limits()
                         },
                     )
@@ -2875,7 +2873,6 @@ mod tests {
         let small = Limits {
             max_output_bytes: 16,
             max_stored_bytes: 1024,
-            max_chain_depth: 4,
             max_total_stored_bytes: 4096,
             max_total_decoded_bytes: 64,
         };
@@ -3061,7 +3058,6 @@ mod tests {
     async fn malformed_old_delta_metadata_and_limits_roll_back_prior_private_puts() {
         for variant in [
             "cycle",
-            "depth",
             "size-type",
             "shun",
             "source-type",
@@ -3137,12 +3133,7 @@ mod tests {
             tx.put_private_file_content(&owner.principal, &prior_name, prior, limits())
                 .await
                 .unwrap();
-            let bounds = if variant == "depth" {
-                Limits {
-                    max_chain_depth: 1,
-                    ..limits()
-                }
-            } else if variant == "output-limit" {
+            let bounds = if variant == "output-limit" {
                 Limits {
                     max_output_bytes: 1,
                     ..limits()
@@ -3806,7 +3797,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.operation, "corrupt recording content metadata");
+        assert_eq!(error.operation, "corrupt native content row");
         assert_eq!(tx.commit().await.unwrap_err().operation, error.operation);
         drop(owner);
         let mut owner = LocalOwnerRepository::open(&path, limits).await.unwrap();

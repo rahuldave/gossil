@@ -13,7 +13,6 @@ fn limits() -> AdmissionLimits {
         content: Limits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
-            max_chain_depth: 4,
             max_total_stored_bytes: 8192,
             // Catalog6 admission charges exact schema/authority and complete operation work.
             max_total_decoded_bytes: 16777216,
@@ -625,7 +624,7 @@ async fn sha1_head_and_finite_registration_limits_are_preserved() {
     tight.content.max_output_bytes = 1;
     assert_eq!(
         owner.verify(tight).await.unwrap_err().to_string(),
-        "unsupported recording content envelope"
+        "content output limit"
     );
     drop(owner);
     let mut owner = LocalOwnerRepository::open(&path, bounds).await.unwrap();

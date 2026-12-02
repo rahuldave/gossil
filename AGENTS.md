@@ -131,6 +131,13 @@ requires private scope, all tracked paths and explicit actor, comment and date.
 It leaves each marked path out of the manifest, drops its row and scope, and
 refuses a missing tracked file by name. `just remove-oracle` compares rm and
 commit with the pinned Fossil.
+
+Every command reads content that Fossil stores as a delta, through the one chain
+reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
+proves every chain first, as the "Delta storage" section of
+`docs/native-storage.md` says. Gossil writes no delta yet. `just delta-oracle`
+deltifies a history as Fossil does and checks it with the pinned Fossil.
+
 Broader crosslinks, shared recording, sync and Gest integration remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete

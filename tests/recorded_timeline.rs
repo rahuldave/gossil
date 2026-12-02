@@ -35,7 +35,6 @@ fn limits() -> AdmissionLimits {
         content: Limits {
             max_stored_bytes: 1 << 20,
             max_output_bytes: 1 << 20,
-            max_chain_depth: 128,
             max_total_stored_bytes: 64 << 20,
             max_total_decoded_bytes: 256 << 20,
         },
@@ -587,7 +586,7 @@ async fn missing_checkout_and_invalid_limits_refuse_without_mutation() {
         assert!(f.owner.recorded_timeline(checkout, limits()).await.is_err());
     }
     let mut invalid = limits();
-    invalid.content.max_chain_depth = 0;
+    invalid.content.max_stored_bytes = 0;
     assert!(f.owner.recorded_timeline("work", invalid).await.is_err());
     let mut invalid = limits();
     invalid.parser.cards = 0;

@@ -9,7 +9,6 @@ fn content() -> Limits {
     Limits {
         max_stored_bytes: 1024,
         max_output_bytes: 2048,
-        max_chain_depth: 4,
         max_total_stored_bytes: 8192,
         max_total_decoded_bytes: 16_384,
     }
@@ -47,7 +46,7 @@ fn declared_budgets_keep_every_caller_ceiling() {
         DeclaredBudgets {
             stored_bytes: 1024,
             output_bytes: 2048,
-            chain_depth: 4,
+            chain_depth: NO_CHAIN_DEPTH,
             total_stored_bytes: 8192,
             total_decoded_bytes: 16_384,
             parse_input_bytes: 4096,
@@ -68,7 +67,24 @@ fn declared_budgets_keep_every_caller_ceiling() {
     assert_eq!(
         declared.ceilings(),
         [
-            1024, 2048, 4, 8192, 16_384, 4096, 64, 512, 300, 256, 16, 32, 4096, 1024, 64, 777, 8, 9
+            1024,
+            2048,
+            u64::from(u32::MAX),
+            8192,
+            16_384,
+            4096,
+            64,
+            512,
+            300,
+            256,
+            16,
+            32,
+            4096,
+            1024,
+            64,
+            777,
+            8,
+            9
         ]
     );
 }
@@ -82,10 +98,6 @@ fn new_refuses_each_zero_ceiling_and_an_oversized_output() {
         },
         Limits {
             max_output_bytes: 0,
-            ..content()
-        },
-        Limits {
-            max_chain_depth: 0,
             ..content()
         },
         Limits {
@@ -181,8 +193,17 @@ fn saved_declarations_may_narrow_but_never_widen_the_caller() {
         ..caller.declared()
     };
     caller.check_saved(&narrower).unwrap();
-    // Raising any single ceiling by one is refused.
-    for index in 0..18 {
+    // The chain depth bounds nothing, so every positive saved depth fits the caller.
+    for chain_depth in [1, 128, NO_CHAIN_DEPTH] {
+        caller
+            .check_saved(&DeclaredBudgets {
+                chain_depth,
+                ..caller.declared()
+            })
+            .unwrap();
+    }
+    // Raising any other single ceiling by one is refused.
+    for index in (0..18).filter(|index| *index != 2) {
         let mut ceilings = caller.declared().ceilings();
         ceilings[index] += 1;
         let saved = budgets(ceilings);

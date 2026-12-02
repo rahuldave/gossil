@@ -27,7 +27,6 @@ fn limits() -> Limits {
     Limits {
         max_stored_bytes: 4096,
         max_output_bytes: 4096,
-        max_chain_depth: 4,
         max_total_stored_bytes: 65536,
         max_total_decoded_bytes: 4_000_000,
     }
@@ -299,12 +298,13 @@ async fn reads_spend_exact_sql_work_for_full_and_delta_chains() {
             .unwrap(),
         CHILD
     );
-    // The chain adds a second policy check, two links and the baseline name lookup.
+    // The chain adds a second policy check, two links, the baseline name lookup and
+    // the envelope of the child. The cache holds the base, so its envelope is not read again.
     assert_eq!(
         spent(work(), sql),
         SqlWork {
-            rows: 2 * policy.rows + 14,
-            bytes: 2 * policy.bytes + 784 + 2 * full + delta,
+            rows: 2 * policy.rows + 12,
+            bytes: 2 * policy.bytes + 736 + full + delta,
         }
     );
     assert_eq!(content.stored, 2 * full + delta);
@@ -864,7 +864,7 @@ enum Route {
 async fn damage_chain(tx: &mut WriteTransaction<'_>, case: &str) {
     let base = Value::Text(name(BASE));
     let statements: Vec<(&'static str, Vec<Value>)> = match case {
-        "complete" | "depth" => vec![],
+        "complete" => vec![],
         "missing base" => vec![(
             "UPDATE delta SET srcid=999999 WHERE rid=?1",
             vec![Value::Integer(CHILD_RID)],
@@ -904,7 +904,7 @@ async fn delta_chain_variants_refuse_without_partial_mutation() {
     let path = with_chain(temp.path()).await;
     let original = snapshot_of(&path).await;
     // Each case gives the result of the metered read, the unmetered read and the put of CHILD.
-    let cases: [(&str, [Option<&str>; 3]); 8] = [
+    let cases: [(&str, [Option<&str>; 3]); 7] = [
         ("complete", [None, None, None]),
         (
             "missing base",
@@ -939,14 +939,6 @@ async fn delta_chain_variants_refuse_without_partial_mutation() {
             ],
         ),
         (
-            "depth",
-            [
-                Some("content chain depth limit"),
-                Some("content chain depth limit"),
-                Some("content chain depth limit"),
-            ],
-        ),
-        (
             "malformed base size",
             [
                 Some("corrupt native content row"),
@@ -971,11 +963,7 @@ async fn delta_chain_variants_refuse_without_partial_mutation() {
             let mut store = LocalStore::open(&path).await.unwrap();
             let mut tx = store.begin_write().await.unwrap();
             damage_chain(&mut tx, case).await;
-            let bounds = Limits {
-                max_chain_depth: if case == "depth" { 1 } else { 4 },
-                ..limits()
-            };
-            let mut content = Budget::new(bounds).unwrap();
+            let mut content = Budget::new(limits()).unwrap();
             let mut sql = work();
             let result = match route {
                 Route::MeteredRead => tx
@@ -1075,7 +1063,6 @@ async fn each_content_ceiling_admits_its_boundary_and_refuses_one_less() {
     let exact = Limits {
         max_stored_bytes: full.max(delta),
         max_output_bytes: CHILD.len() as u32,
-        max_chain_depth: 2,
         max_total_stored_bytes: full + delta,
         max_total_decoded_bytes: measured.decoded,
     };
@@ -1097,20 +1084,13 @@ async fn each_content_ceiling_admits_its_boundary_and_refuses_one_less() {
             "total stored content limit",
         ),
         (
-            "chain depth",
-            Limits {
-                max_chain_depth: 1,
-                ..exact
-            },
-            "content chain depth limit",
-        ),
-        (
+            // The size of the row is over the ceiling, so no envelope is loaded.
             "output",
             Limits {
                 max_output_bytes: exact.max_output_bytes - 1,
                 ..exact
             },
-            "native content delta: ",
+            "content output limit",
         ),
         (
             // The last decoded charge is the child itself, so the delta output ceiling,
@@ -1590,7 +1570,6 @@ async fn a_new_put_charges_its_envelope_and_input_to_the_exact_ceiling() {
         let exact = Limits {
             max_stored_bytes: packed,
             max_output_bytes: bytes.len() as u32,
-            max_chain_depth: 1,
             max_total_stored_bytes: packed,
             max_total_decoded_bytes: used.decoded,
         };

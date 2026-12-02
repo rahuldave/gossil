@@ -516,7 +516,6 @@ mod tests {
             let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
                 max_stored_bytes: 128,
                 max_output_bytes: 128,
-                max_chain_depth: 4,
                 max_total_stored_bytes: 128,
                 max_total_decoded_bytes: 16 << 20,
             })
@@ -570,7 +569,6 @@ mod tests {
             Budget::new(Limits {
                 max_stored_bytes: 128,
                 max_output_bytes: 128,
-                max_chain_depth: 4,
                 max_total_stored_bytes: 128,
                 max_total_decoded_bytes: decoded,
             })
@@ -661,7 +659,6 @@ mod tests {
         let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
             max_stored_bytes: 128,
             max_output_bytes: 128,
-            max_chain_depth: 4,
             max_total_stored_bytes: 128,
             max_total_decoded_bytes: 16 << 20,
         })
@@ -808,7 +805,6 @@ mod tests {
             crate::storage::content::Budget::new(crate::storage::Limits {
                 max_stored_bytes: 128,
                 max_output_bytes: 128,
-                max_chain_depth: 4,
                 max_total_stored_bytes: 128,
                 max_total_decoded_bytes: decoded,
             })

@@ -71,10 +71,17 @@ impl LocalOwnerRepository {
     /// the current check-in to the end of the page, and reads the event row of each
     /// entry of the page. Each manifest has the ceilings of one artifact, and each row
     /// the ceilings of one row. The read has no parser or content ceiling on the whole
-    /// chain, so its cost follows `offset` and `limit`, not the length of the history.
+    /// chain.
+    ///
+    /// Fossil stores each manifest full or as a delta of the next newer one.
+    /// In that form, the cost of the read follows `offset` and `limit`, and not the
+    /// length of the history. A manifest that is a delta at the end of a long chain
+    /// costs one step for each link, as in Fossil.
+    ///
     /// The page keeps each manifest that it walks, and the parse of each, up to 1 GiB
     /// in all. The first manifest, the current check-in, does not count toward that
-    /// ceiling, so only the older manifests count toward it.
+    /// ceiling, so only the older manifests count toward it. The content cache of the
+    /// chain reader, at most 256,000,000 bytes, does not count toward it either.
     ///
     /// The read refuses an event whose user or comment is not the U or C card of its
     /// manifest. When the walk reaches the shared root, it also refuses a chain whose
@@ -342,7 +349,6 @@ mod tests {
             content: Limits {
                 max_stored_bytes: 1 << 20,
                 max_output_bytes: 1 << 20,
-                max_chain_depth: 128,
                 max_total_stored_bytes: 64 << 20,
                 max_total_decoded_bytes: 256 << 20,
             },

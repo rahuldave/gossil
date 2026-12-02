@@ -200,7 +200,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 content_limits: crate::storage::Limits {
                     max_stored_bytes: 1024 * 1024,
                     max_output_bytes: 1024 * 1024,
-                    max_chain_depth: 1,
                     max_total_stored_bytes: 1024 * 1024,
                     max_total_decoded_bytes: 1024 * 1024,
                 },

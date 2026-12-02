@@ -556,7 +556,6 @@ impl WriteTransaction<'_> {
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
             ("cherrypick", "SELECT EXISTS(SELECT 1 FROM cherrypick)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
-            ("delta", "SELECT EXISTS(SELECT 1 FROM delta)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
@@ -879,7 +878,6 @@ mod tests {
         Budget::new(Limits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
-            max_chain_depth: 4,
             max_total_stored_bytes: 4096,
             max_total_decoded_bytes: bytes,
         })

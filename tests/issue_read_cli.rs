@@ -279,7 +279,6 @@ fn limits() -> gossil::storage::IssueLimits {
             content: gossil::storage::Limits {
                 max_stored_bytes: 1 << 20,
                 max_output_bytes: 1 << 20,
-                max_chain_depth: 128,
                 max_total_stored_bytes: 64 << 20,
                 max_total_decoded_bytes: 64 << 20,
             },

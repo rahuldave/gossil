@@ -12,6 +12,12 @@ use super::StorageError;
 use super::command_codec::{CodecLimits, CommandError, error};
 use serde::{Deserialize, Serialize};
 
+/// The chain depth of every declaration, which bounds nothing.
+///
+/// A delta chain has no ceiling on its length, as in Fossil. The saved form keeps its
+/// field, so this largest value stands for no ceiling, and any saved depth fits it.
+pub(super) const NO_CHAIN_DEPTH: u32 = u32::MAX;
+
 /// Deepest local JSON nesting that [`FileOperationLimits::codec`] derives.
 const MAX_CODEC_DEPTH: usize = 127;
 
@@ -103,7 +109,7 @@ impl FileOperationLimits {
         DeclaredBudgets {
             stored_bytes: content.max_stored_bytes,
             output_bytes: content.max_output_bytes,
-            chain_depth: content.max_chain_depth,
+            chain_depth: NO_CHAIN_DEPTH,
             total_stored_bytes: content.max_total_stored_bytes,
             total_decoded_bytes: content.max_total_decoded_bytes,
             parse_input_bytes: parser.input_bytes,
@@ -183,7 +189,8 @@ pub(super) struct DeclaredBudgets {
     pub stored_bytes: u64,
     /// Maximum bytes of one reconstructed native object.
     pub output_bytes: u32,
-    /// Maximum native delta-chain depth.
+    /// Maximum native delta-chain depth. [`FileOperationLimits::declared`] gives
+    /// [`NO_CHAIN_DEPTH`], because no ceiling bounds the length of a chain.
     pub chain_depth: u32,
     /// Aggregate stored-envelope bytes for the operation.
     pub total_stored_bytes: u64,

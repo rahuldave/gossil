@@ -13,7 +13,6 @@ fn content(decoded: u64) -> Budget {
     Budget::new(Limits {
         max_stored_bytes: 1024,
         max_output_bytes: 1024,
-        max_chain_depth: 4,
         max_total_stored_bytes: 8192,
         max_total_decoded_bytes: decoded,
     })

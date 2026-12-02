@@ -1,21 +1,28 @@
-//! Bounded native envelopes and reconstruction accounting.
+//! Bounded native envelopes, the one reader of delta chains and the proof of every chain.
+//!
+//! [`WriteTransaction::read_chain`] reads each stored artifact, full or a Fossil delta.
+//! [`WriteTransaction::prove_content_storage`] rebuilds every artifact outward from the
+//! full ones, as `rebuild_step` of Fossil does, for `gos v verify`.
 //!
 //! ## Recommendations
-//! Supply finite operation budgets and verify every reconstructed intermediate.
+//! Supply finite ceilings for one artifact, and verify every reconstructed intermediate.
 use super::{StorageError, WriteTransaction, metered_query::SqlWork, policy::Principal};
 use crate::compression::{self, Unpacked};
 use libsql::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// Finite caller-selected limits; no implicit unbounded fallback exists.
+///
+/// No limit bounds the length of a delta chain, as in Fossil. A chain ends at a full
+/// artifact, and a chain that comes back to one of its own artifacts is refused, so a
+/// read takes at most one step for each `blob` row.
 #[derive(Clone, Copy)]
 pub struct Limits {
     /// Largest compressed envelope accepted for one RID, before reading its payload.
     pub max_stored_bytes: u64,
     /// Largest decoded envelope or reconstructed blob; at most i32::MAX.
     pub max_output_bytes: u32,
-    /// Largest number of distinct RIDs traversed in one chain; positive.
-    pub max_chain_depth: u32,
     /// Total compressed envelope bytes consumed by the operation; positive.
     pub max_total_stored_bytes: u64,
     /// Total decoded content and reconstructed intermediates; positive.
@@ -27,17 +34,135 @@ impl Limits {
     /// # Returns
     /// Validated finite operation limits.
     /// # Errors
-    /// Rejects zero stored, depth or aggregate ceilings, or an output ceiling above i32::MAX.
+    /// Rejects zero stored or aggregate ceilings, or an output ceiling above `i32::MAX`.
     fn validate(self) -> Result<Self, StorageError> {
         if self.max_stored_bytes == 0
             || self.max_output_bytes > i32::MAX as u32
-            || self.max_chain_depth == 0
             || self.max_total_stored_bytes == 0
             || self.max_total_decoded_bytes == 0
         {
             return Err(StorageError::state("invalid finite content limits"));
         }
         Ok(self)
+    }
+}
+
+/// The most entries that the content cache keeps, as in `content_cache_insert` of Fossil.
+const CACHE_ENTRIES: usize = 2000;
+/// The most bytes that the content cache keeps, as in `content_cache_insert` of Fossil.
+///
+/// The cache keeps no artifact over an eighth of this, 32,000,000 bytes. Fossil keeps
+/// only intermediates of a chain. This cache also keeps the artifact that a read
+/// returns, so it holds a second copy of it, and the read of one large file must not
+/// hold two copies of it.
+const CACHE_BYTES: usize = 256_000_000;
+/// A reconstruction keeps every eighth intermediate, as `content_get` of Fossil does.
+const CACHE_STEP: usize = 8;
+
+/// One reconstructed artifact that the cache keeps.
+struct Cached {
+    /// Full native name of the bytes, which a hit must match.
+    hash: String,
+    /// The verified bytes.
+    bytes: Vec<u8>,
+    /// The age of the last use. The oldest entry leaves first.
+    age: u64,
+}
+
+/// The verified artifacts that one operation reconstructed, by RID.
+///
+/// A read of an old version stops at the first artifact of its chain that the cache
+/// holds. So a walk from the newest check-in to the oldest applies one delta for each
+/// manifest, and not one for each later check-in. A hit must match the name and size of
+/// the row that the read found, and each kept artifact had its size and name verified.
+struct Cache {
+    /// The most entries, [`CACHE_ENTRIES`] outside the unit controls.
+    max_entries: usize,
+    /// The most bytes, [`CACHE_BYTES`] outside the unit controls. An artifact over an
+    /// eighth of it is not kept.
+    max_bytes: usize,
+    /// The kept artifacts.
+    entries: HashMap<i64, Cached>,
+    /// The sum of the bytes of the kept artifacts.
+    bytes: usize,
+    /// The next age to give.
+    age: u64,
+}
+impl Default for Cache {
+    /// An empty cache with the ceilings of Fossil.
+    fn default() -> Self {
+        Self::with_ceilings(CACHE_ENTRIES, CACHE_BYTES)
+    }
+}
+impl Cache {
+    /// Make an empty cache with explicit ceilings.
+    /// # Arguments
+    /// * `max_entries` - The most entries.
+    /// * `max_bytes` - The most bytes.
+    /// # Returns
+    /// The empty cache.
+    fn with_ceilings(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            max_entries,
+            max_bytes,
+            entries: HashMap::new(),
+            bytes: 0,
+            age: 0,
+        }
+    }
+    /// Find a kept artifact that matches one stored row.
+    /// # Arguments
+    /// * `rid` - The RID of the row.
+    /// * `hash` - The native name of the row.
+    /// * `size` - The size of the row.
+    /// # Returns
+    /// The kept bytes, when the name and size match.
+    fn get(&mut self, rid: i64, hash: &str, size: i64) -> Option<&[u8]> {
+        let age = self.age;
+        let entry = self
+            .entries
+            .get_mut(&rid)
+            .filter(|entry| entry.hash == hash && entry.bytes.len() as u64 == size as u64)?;
+        entry.age = age;
+        self.age += 1;
+        Some(&entry.bytes)
+    }
+    /// Keep a copy of verified bytes, and drop the oldest entries over the ceilings.
+    /// # Arguments
+    /// * `rid` - The RID of the artifact.
+    /// * `hash` - Its verified native name.
+    /// * `bytes` - Its verified bytes.
+    fn insert(&mut self, rid: i64, hash: &str, bytes: &[u8]) {
+        if bytes.len() > self.max_bytes / 8 {
+            return;
+        }
+        if let Some(old) = self.entries.remove(&rid) {
+            self.bytes -= old.bytes.len();
+        }
+        loop {
+            let full =
+                self.entries.len() >= self.max_entries || self.bytes + bytes.len() > self.max_bytes;
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|_| full)
+                .min_by_key(|(_, entry)| entry.age)
+                .map(|(rid, _)| *rid);
+            let Some(old) = oldest.and_then(|rid| self.entries.remove(&rid)) else {
+                break;
+            };
+            self.bytes -= old.bytes.len();
+        }
+        self.bytes += bytes.len();
+        self.entries.insert(
+            rid,
+            Cached {
+                hash: hash.to_owned(),
+                bytes: bytes.to_vec(),
+                age: self.age,
+            },
+        );
+        self.age += 1;
     }
 }
 
@@ -55,6 +180,8 @@ pub(super) struct Budget {
     reserved: BTreeMap<&'static str, u64>,
     /// The table comparisons with replay that passed on this ledger.
     compared: usize,
+    /// The artifacts that this operation reconstructed, which later reads reuse.
+    cache: Cache,
 }
 impl Budget {
     /// Bound a new compression result by both remaining work ledgers.
@@ -114,22 +241,23 @@ impl Budget {
             visited: BTreeSet::new(),
             reserved: BTreeMap::new(),
             compared: 0,
+            cache: Cache::default(),
         })
     }
     /// Charge before consuming an envelope; a repeated RID always fails.
+    ///
+    /// The visited RIDs of one read are distinct rows of `blob`, so a read enters at
+    /// most one RID for each row, and a loop fails at its first repeated RID.
     /// # Arguments
     /// * `rid` - Native artifact row identifier.
     /// * `length` - Byte length to charge to this budget.
     /// # Returns
     /// Success after charging one previously unseen native row.
     /// # Errors
-    /// Rejects invalid or repeated RIDs, chain depth, stored envelope size or aggregate stored work.
+    /// Rejects invalid or repeated RIDs, stored envelope size or aggregate stored work.
     fn enter(&mut self, rid: i64, length: u64) -> Result<(), StorageError> {
         if rid <= 0 || self.visited.contains(&rid) {
             return Err(StorageError::state("content delta cycle or invalid RID"));
-        }
-        if self.visited.len() as u64 >= u64::from(self.limits.max_chain_depth) {
-            return Err(StorageError::state("content chain depth limit"));
         }
         if length > self.limits.max_stored_bytes {
             return Err(StorageError::state("stored content limit"));
@@ -156,6 +284,34 @@ impl Budget {
             .filter(|n| *n <= self.limits.max_total_decoded_bytes)
             .ok_or_else(|| StorageError::state("total decoded content limit"))?;
         Ok(())
+    }
+    /// Copy a kept artifact that matches one stored row, and charge the copy.
+    /// # Arguments
+    /// * `link` - The stored row.
+    /// # Returns
+    /// The verified bytes of the row, or `None` when the cache does not hold them.
+    /// # Errors
+    /// Refuses exhausted decoded work.
+    fn recall(&mut self, link: &ChainLink) -> Result<Option<Vec<u8>>, StorageError> {
+        let Some(bytes) = self
+            .cache
+            .get(link.rid, &link.hash, link.size)
+            .map(<[u8]>::to_vec)
+        else {
+            return Ok(None);
+        };
+        self.charge_decoded(bytes.len())?;
+        Ok(Some(bytes))
+    }
+    /// Keep a copy of a verified artifact in the cache.
+    ///
+    /// The fixed ceilings of the cache bound its memory, so the copy is not charged to
+    /// the decoded work. A later read that uses the copy charges it.
+    /// # Arguments
+    /// * `link` - The stored row of the artifact.
+    /// * `bytes` - Its verified bytes.
+    fn remember(&mut self, link: &ChainLink, bytes: &[u8]) {
+        self.cache.insert(link.rid, &link.hash, bytes);
     }
     /// Return the decoded work charged so far, for the unit controls of admission cost.
     /// # Returns
@@ -283,6 +439,50 @@ const RID_ROW: &str = "SELECT rid FROM blob WHERE uuid=?1";
 const PRIVATE_INSERT: &str = "INSERT OR IGNORE INTO private(rid) SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM g_public_receipt WHERE native_hash=?2)";
 /// Every orphan, delta or required typed dependent of one RID and name.
 const DEPENDENT_ROWS: &str = "SELECT 1 FROM orphan WHERE baseline=?1 UNION ALL SELECT 1 FROM delta WHERE srcid=?1 UNION ALL SELECT 1 FROM g_dependency WHERE target_hash=?2 AND required=1";
+
+/// The checks of the `delta` table that the proof makes first, each with its refusal.
+///
+/// Each query answers 0 when its check passes.
+const DELTA_CHECKS: [(&str, &str); 4] = [
+    (
+        "SELECT EXISTS(SELECT 1 FROM delta WHERE typeof(srcid)<>'integer')",
+        "corrupt delta baseline RID",
+    ),
+    (
+        "SELECT EXISTS(SELECT 1 FROM delta d WHERE NOT EXISTS(SELECT 1 FROM blob b WHERE b.rid=d.rid AND b.size>=0))",
+        "content delta target unavailable",
+    ),
+    (
+        "SELECT EXISTS(SELECT 1 FROM delta d WHERE NOT EXISTS(SELECT 1 FROM blob b WHERE b.rid=d.srcid AND b.size>=0))",
+        "content delta source unavailable",
+    ),
+    (
+        "SELECT EXISTS(SELECT 1 FROM delta d WHERE EXISTS(SELECT 1 FROM private p WHERE p.rid=d.srcid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=d.rid))",
+        "public content has a private delta source",
+    ),
+];
+/// One page of the full artifacts after a RID, in RID order.
+const FULL_ROOTS: &str = "SELECT rid FROM blob WHERE rid>?1 AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=blob.rid) ORDER BY rid LIMIT 256";
+/// The artifacts stored as a delta against one RID.
+const DELTA_CHILDREN: &str = "SELECT rid FROM delta WHERE srcid=?1 ORDER BY rid";
+/// The size, name and envelope of one RID, for the proof.
+const PROOF_ROW: &str = "SELECT size,uuid,content FROM blob WHERE rid=?1";
+/// The count of delta rows.
+const DELTA_COUNT: &str = "SELECT count(*) FROM delta";
+
+/// Decode the one RID of a proof row.
+/// # Arguments
+/// * `row` - One row of [`FULL_ROOTS`] or [`DELTA_CHILDREN`].
+/// # Returns
+/// The RID.
+/// # Errors
+/// Refuses a row that is not one integer.
+fn proof_rid(row: &[Value]) -> Result<i64, StorageError> {
+    match row {
+        [Value::Integer(rid)] => Ok(*rid),
+        _ => Err(StorageError::state("corrupt native content row")),
+    }
+}
 
 /// One step of an availability walk along an old delta chain.
 #[derive(Debug, PartialEq, Eq)]
@@ -429,45 +629,44 @@ fn stored_rid(rows: &[Vec<Value>]) -> Result<i64, StorageError> {
     Ok(*rid)
 }
 /// Record one RID of an availability walk, before its row is read.
+///
+/// Each RID of the walk is a distinct row of `blob`, so the walk ends after at most
+/// one step for each row, as the loop check of `content_get` in Fossil does.
 /// # Arguments
 /// * `seen` - RIDs that the walk has visited.
 /// * `rid` - Next RID of the walk.
-/// * `limits` - Explicit finite bounds for this operation.
 /// # Returns
-/// Unit when the RID is new and the walk is within the chain depth.
+/// Unit when the RID is new.
 /// # Errors
-/// Rejects a repeated RID as a cycle, and a walk longer than the chain depth.
-fn visit_availability(
-    seen: &mut BTreeSet<i64>,
-    rid: i64,
-    limits: Limits,
-) -> Result<(), StorageError> {
+/// Rejects a repeated RID as a cycle.
+fn visit_availability(seen: &mut BTreeSet<i64>, rid: i64) -> Result<(), StorageError> {
     if !seen.insert(rid) {
         return Err(StorageError::state("content delta cycle"));
     }
-    if seen.len() as u64 > u64::from(limits.max_chain_depth) {
-        return Err(StorageError::state("content chain depth limit"));
-    }
     Ok(())
 }
+
+/// How a chain read meters its SQL.
+pub(super) enum SqlMeter<'a> {
+    /// Each query runs with no SQL ledger.
+    Unmetered,
+    /// Each query charges the operation's SQL rows and payload bytes first.
+    Metered(&'a mut SqlWork),
+}
+
 impl WriteTransaction<'_> {
     /// Identify missing/phantom old delta dependencies without treating corruption as recoverable.
     /// # Arguments
     /// * `start` - First native row identifier in the old delta chain.
-    /// * `limits` - Explicit finite bounds for this operation.
     /// # Returns
     /// Whether a missing or phantom baseline prevents reconstruction.
     /// # Errors
-    /// Rejects cycles, excess depth, shunned content, corrupt rows and SQL failures.
-    async fn old_delta_is_unavailable(
-        &mut self,
-        start: i64,
-        limits: Limits,
-    ) -> Result<bool, StorageError> {
+    /// Rejects cycles, shunned content, corrupt rows and SQL failures.
+    async fn old_delta_is_unavailable(&mut self, start: i64) -> Result<bool, StorageError> {
         let mut rid = start;
         let mut seen = BTreeSet::new();
         loop {
-            visit_availability(&mut seen, rid, limits)?;
+            visit_availability(&mut seen, rid)?;
             let rows = self
                 .query_bound(AVAILABILITY_ROW, vec![Value::Integer(rid)])
                 .await?;
@@ -482,24 +681,22 @@ impl WriteTransaction<'_> {
     /// operation's allowances.
     /// # Arguments
     /// * `start` - First native row identifier in the old delta chain.
-    /// * `limits` - Explicit finite bounds for this operation.
     /// * `sql` - The operation's remaining SQL rows and payload bytes.
     /// * `budget` - The operation's content budget, with no reset.
     /// # Returns
     /// Whether a missing or phantom baseline prevents reconstruction.
     /// # Errors
-    /// Rejects cycles, excess depth, shunned content, corrupt rows, exhausted work and SQL failures.
+    /// Rejects cycles, shunned content, corrupt rows, exhausted work and SQL failures.
     async fn old_delta_is_unavailable_with_sql(
         &mut self,
         start: i64,
-        limits: Limits,
         sql: &mut SqlWork,
         budget: &mut Budget,
     ) -> Result<bool, StorageError> {
         let mut rid = start;
         let mut seen = BTreeSet::new();
         loop {
-            visit_availability(&mut seen, rid, limits)?;
+            visit_availability(&mut seen, rid)?;
             let rows = self
                 .query_bound_work(AVAILABILITY_ROW, vec![Value::Integer(rid)], 3, sql, budget)
                 .await?;
@@ -548,7 +745,7 @@ impl WriteTransaction<'_> {
             let existing = self.query_bound(IDENTITY_ROW, named()).await?;
             let rid = match content_identity(&existing)? {
                 Some((rid, size)) => {
-                    if size >= 0 && !self.old_delta_is_unavailable(rid, limits).await? {
+                    if size >= 0 && !self.old_delta_is_unavailable(rid).await? {
                         let read = Limits {
                             max_total_decoded_bytes: remaining_decoded,
                             ..limits
@@ -668,7 +865,7 @@ impl WriteTransaction<'_> {
                 Some((rid, size)) => {
                     let unavailable = size < 0
                         || self
-                            .old_delta_is_unavailable_with_sql(rid, limits, sql, budget)
+                            .old_delta_is_unavailable_with_sql(rid, sql, budget)
                             .await?;
                     if !unavailable {
                         // The read verifies the stored bytes against `name`, which `bytes`
@@ -777,29 +974,9 @@ impl WriteTransaction<'_> {
             return Err(error.clone());
         }
         let result = async {
-            budget.visited.clear();
             self.validate_principal(principal).await?;
-            let mut wanted = name.to_owned();
-            let mut chain = Vec::new();
-            loop {
-                let rows = self
-                    .query_bound(CHAIN_ROW, vec![Value::Text(wanted)])
-                    .await?;
-                let link = chain_link(&rows)?;
-                budget.enter(link.rid, link.length)?;
-                let data = self
-                    .query_bound(PAYLOAD_ROW, vec![Value::Integer(link.rid)])
-                    .await?;
-                let bytes = budget.unpack(payload(&data)?)?;
-                let source = link.source;
-                chain.push((link, bytes));
-                let Some(source) = source else { break };
-                let rows = self
-                    .query_bound(NAME_ROW, vec![Value::Integer(source)])
-                    .await?;
-                wanted = baseline_name(&rows)?;
-            }
-            self.reconstruct(chain, budget)
+            self.read_chain(name, budget, &mut SqlMeter::Unmetered)
+                .await
         }
         .await;
         self.record(result)
@@ -829,72 +1006,173 @@ impl WriteTransaction<'_> {
             return Err(error.clone());
         }
         let result = async {
-            budget.visited.clear();
             self.validate_principal_with_sql(principal, sql, budget)
                 .await?;
-            let mut wanted = name.to_owned();
-            let mut chain = Vec::new();
-            loop {
-                let rows = self
-                    .query_bound_work(CHAIN_ROW, vec![Value::Text(wanted)], 5, sql, budget)
-                    .await?;
-                let link = chain_link(&rows)?;
-                budget.enter(link.rid, link.length)?;
-                let data = self
-                    .query_bound_work(PAYLOAD_ROW, vec![Value::Integer(link.rid)], 1, sql, budget)
-                    .await?;
-                let bytes = budget.unpack(payload(&data)?)?;
-                let source = link.source;
-                chain.push((link, bytes));
-                let Some(source) = source else { break };
-                let rows = self
-                    .query_bound_work(NAME_ROW, vec![Value::Integer(source)], 1, sql, budget)
-                    .await?;
-                wanted = baseline_name(&rows)?;
-            }
-            self.reconstruct(chain, budget)
+            self.read_chain(name, budget, &mut SqlMeter::Metered(sql))
+                .await
         }
         .await;
         self.record(result)
     }
-    /// Apply a read chain from its full envelope to its first link, and verify each output.
+    /// Run one query of a chain read, metered or not.
     /// # Arguments
-    /// * `chain` - Links in read order, each with its unpacked bytes, and the last is full.
-    /// * `budget` - The operation's content budget, charged for each reconstructed output.
+    /// * `sql` - Fixed query text.
+    /// * `args` - Its bound values.
+    /// * `columns` - The columns of its result.
+    /// * `meter` - The SQL ledger of the read, if any.
+    /// * `budget` - The operation's content budget.
     /// # Returns
-    /// The reconstructed bytes of the first link.
+    /// The rows of the result.
     /// # Errors
-    /// Rejects an empty chain, a delta failure, exhausted decoded work, and a size or
-    /// hash mismatch of any link.
-    fn reconstruct(
+    /// Refuses exhausted allowances and SQL failures.
+    async fn chain_query(
         &mut self,
-        chain: Vec<(ChainLink, Vec<u8>)>,
+        sql: &str,
+        args: Vec<Value>,
+        columns: usize,
+        meter: &mut SqlMeter<'_>,
         budget: &mut Budget,
-    ) -> Result<Vec<u8>, StorageError> {
-        let mut output: Option<Vec<u8>> = None;
-        for (link, bytes) in chain.into_iter().rev() {
-            let reconstructed = match output {
-                None => bytes,
-                Some(base) => {
-                    let limits = crate::delta::Limits {
-                        max_output_bytes: budget.delta_output_ceiling(),
-                    };
-                    crate::delta::apply(&base, &bytes, limits).map_err(|error| {
-                        StorageError::caused(format!("native content delta: {error}"), error)
-                    })?
-                }
-            };
-            budget.charge_decoded(reconstructed.len())?;
-            if link.size as u64 != reconstructed.len() as u64 {
-                return Err(StorageError::state("native content size mismatch"));
+    ) -> Result<Vec<Vec<Value>>, StorageError> {
+        match meter {
+            SqlMeter::Unmetered => self.query_bound(sql, args).await,
+            SqlMeter::Metered(work) => {
+                self.query_bound_work(sql, args, columns, work, budget)
+                    .await
             }
-            self.verify_content_name(&link.hash, &reconstructed)?;
-            output = Some(reconstructed);
         }
-        output.ok_or_else(|| StorageError::state("content unavailable"))
     }
-    /// Read a full private-recording envelope under the complete shared ledger.
-    /// The bounded recording family produces no deltas; this entry refuses them.
+    /// Load and unpack the stored envelope of one link of a chain.
+    ///
+    /// The owned copy of the envelope and the unpacked bytes are both charged.
+    /// # Arguments
+    /// * `link` - The link, whose stored length the read already charged.
+    /// * `budget` - The operation's content budget.
+    /// * `meter` - The SQL ledger of the read, if any.
+    /// # Returns
+    /// The unpacked bytes: full content, or the instructions of a delta.
+    /// # Errors
+    /// Refuses an absent or malformed payload, a bad envelope and exhausted allowances.
+    async fn chain_payload(
+        &mut self,
+        link: &ChainLink,
+        budget: &mut Budget,
+        meter: &mut SqlMeter<'_>,
+    ) -> Result<Vec<u8>, StorageError> {
+        // A length that does not fit refuses as a decoded total over its ceiling.
+        budget.charge_decoded(usize::try_from(link.length).unwrap_or(usize::MAX))?;
+        let rows = self
+            .chain_query(
+                PAYLOAD_ROW,
+                vec![Value::Integer(link.rid)],
+                1,
+                meter,
+                budget,
+            )
+            .await?;
+        budget.unpack(payload(&rows)?)
+    }
+    /// Charge and verify the reconstructed bytes of one link.
+    /// # Arguments
+    /// * `link` - The stored row of the link.
+    /// * `bytes` - Its reconstructed bytes.
+    /// * `budget` - The operation's content budget.
+    /// # Returns
+    /// Success when the size and the name of the row match the bytes.
+    /// # Errors
+    /// Refuses exhausted decoded work, a size mismatch and a hash mismatch.
+    fn check_link(
+        &mut self,
+        link: &ChainLink,
+        bytes: &[u8],
+        budget: &mut Budget,
+    ) -> Result<(), StorageError> {
+        budget.charge_decoded(bytes.len())?;
+        if link.size as u64 != bytes.len() as u64 {
+            return Err(StorageError::state("native content size mismatch"));
+        }
+        self.verify_content_name(&link.hash, bytes)
+    }
+    /// Read one stored artifact, full or a Fossil delta, and verify it.
+    ///
+    /// Every read of stored content goes through this method. It walks from the named
+    /// artifact through its delta sources to a full artifact, or to an artifact that the
+    /// operation already reconstructed. The walk reads only the row of each link, so it
+    /// holds one row for each link and no envelope. Then it applies the deltas from that
+    /// artifact back to the named one, and loads one envelope at a time. It checks the
+    /// size and the name of every link, so a wrong intermediate fails the read.
+    ///
+    /// A link that comes back to an earlier link of the same walk is a loop, and the
+    /// read refuses it. A shunned, missing or phantom link and a link whose size is over
+    /// the output ceiling fail before any envelope is loaded. The read keeps every
+    /// eighth intermediate and the result in the cache of `budget`, as `content_get` of
+    /// Fossil keeps every eighth.
+    ///
+    /// The cost of one read is one delta application and one hash for each link, and
+    /// its memory holds the source, one delta and the output. A chain has no ceiling on
+    /// its length, as in Fossil.
+    /// # Arguments
+    /// * `name` - Native full name of the artifact.
+    /// * `budget` - The operation's content budget and cache.
+    /// * `meter` - The SQL ledger of the read, if any.
+    /// # Returns
+    /// The verified bytes of the artifact.
+    /// # Errors
+    /// Refuses unavailable content, a loop, a corrupt row, envelope or delta, a size or
+    /// hash mismatch, exhausted allowances and SQL failures.
+    pub(super) async fn read_chain(
+        &mut self,
+        name: &str,
+        budget: &mut Budget,
+        meter: &mut SqlMeter<'_>,
+    ) -> Result<Vec<u8>, StorageError> {
+        budget.visited.clear();
+        let max_output = u64::from(budget.limits.max_output_bytes);
+        let mut links = Vec::new();
+        let mut wanted = name.to_owned();
+        let mut output = loop {
+            let rows = self
+                .chain_query(CHAIN_ROW, vec![Value::Text(wanted)], 5, meter, budget)
+                .await?;
+            let link = chain_link(&rows)?;
+            if link.size as u64 > max_output {
+                return Err(StorageError::state("content output limit"));
+            }
+            budget.enter(link.rid, link.length)?;
+            if let Some(bytes) = budget.recall(&link)? {
+                break bytes;
+            }
+            let Some(source) = link.source else {
+                let bytes = self.chain_payload(&link, budget, meter).await?;
+                self.check_link(&link, &bytes, budget)?;
+                budget.remember(&link, &bytes);
+                break bytes;
+            };
+            let rows = self
+                .chain_query(NAME_ROW, vec![Value::Integer(source)], 1, meter, budget)
+                .await?;
+            wanted = baseline_name(&rows)?;
+            links.push(link);
+        };
+        let count = links.len();
+        for (step, link) in links.into_iter().rev().enumerate() {
+            let delta = self.chain_payload(&link, budget, meter).await?;
+            let limits = crate::delta::Limits {
+                max_output_bytes: budget.delta_output_ceiling(),
+            };
+            output = crate::delta::apply(&output, &delta, limits).map_err(|error| {
+                StorageError::caused(format!("native content delta: {error}"), error)
+            })?;
+            drop(delta);
+            self.check_link(&link, &output, budget)?;
+            if (step + 1) % CACHE_STEP == 0 || step + 1 == count {
+                budget.remember(&link, &output);
+            }
+        }
+        Ok(output)
+    }
+    /// Read a stored artifact for the private-recording family under its shared ledger.
+    ///
+    /// It reads a full artifact or a delta through [`Self::read_chain`].
     /// # Arguments
     /// * `principal` - Sealed owner binding reauthenticated under this ledger.
     /// * `name` - Exact native SHA-1 or SHA3-256 lowercase identity.
@@ -902,7 +1180,8 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Complete verified bytes with all SQL materialization and hash work charged.
     /// # Errors
-    /// Refuses malformed identity, policy, delta rows, unavailable content and exhausted work.
+    /// Refuses malformed identity, policy, unavailable or corrupt content, loops and
+    /// exhausted work.
     pub(super) async fn read_recording_content_budget(
         &mut self,
         principal: &super::policy::Principal,
@@ -913,29 +1192,167 @@ impl WriteTransaction<'_> {
             return Err(error.clone());
         }
         let result = async {
-            if !matches!(name.len(), 40 | 64) || !name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            if !matches!(name.len(), 40 | 64)
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
                 return Err(StorageError::state("recording content name invalid"));
             }
-            self.validate_recording_principal_budgeted(principal, budget).await?;
+            self.validate_recording_principal_budgeted(principal, budget)
+                .await?;
             // Scalar output and bind storage are bounded before asking for any payload.
-            budget.charge_decoded(name.len().checked_mul(2).and_then(|n| n.checked_add(1024))
-                .ok_or_else(||StorageError::state("recording content metadata work overflow"))?)?;
-            let rows = self.query_bound("SELECT b.rid,b.size,length(b.content),typeof(b.content),EXISTS(SELECT 1 FROM delta d WHERE d.rid=b.rid) FROM blob b WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM shun s WHERE s.uuid=b.uuid)", vec![Value::Text(name.into())]).await?;
-            let (rid, size, length) = recording_content_metadata(&rows, budget.limits.max_output_bytes)?;
-            budget.visited.clear();
-            budget.enter(rid, length as u64)?;
-            // Account for the owned provider envelope separately from decoded bytes.
-            budget.charge_decoded(usize::try_from(length).map_err(|_| StorageError::state("recording stored length overflow"))?)?;
-            let rows = self.query_bound("SELECT content FROM blob WHERE rid=?1", vec![Value::Integer(rid)]).await?;
-            let [row] = rows.as_slice() else { return Err(StorageError::state("content unavailable")); };
-            let [Value::Blob(packed)] = row.as_slice() else { return Err(StorageError::state("corrupt recording payload")); };
-            let bytes = budget.unpack(packed)?;
-            if bytes.len() as u64 != size as u64 { return Err(StorageError::state("native content size mismatch")); }
-            budget.charge_decoded(bytes.len())?;
-            self.verify_content_name(name, &bytes)?;
-            Ok(bytes)
-        }.await;
+            // The name holds 40 or 64 bytes, so this cannot overflow.
+            budget.charge_decoded(name.len() * 2 + 1024)?;
+            self.read_chain(name, budget, &mut SqlMeter::Unmetered)
+                .await
+        }
+        .await;
         self.record(result)
+    }
+
+    /// Prove every stored artifact, full or a delta, as `rebuild_step` of Fossil reads them.
+    ///
+    /// Four checks of the `delta` table come first. Each `srcid` is an integer. Each
+    /// `rid` and each `srcid` names a row of `blob` that is not a phantom. No artifact
+    /// that is not private has a private source, the rule of `content_deltify` in Fossil
+    /// and of the synchronization contract. Then the proof reads each full artifact, and
+    /// from it each artifact stored as a delta against it, outward. It checks the size
+    /// and the name of each one. A delta row that no walk from a full artifact reaches
+    /// belongs to a loop, and the proof refuses it.
+    ///
+    /// Each artifact is read and hashed once, so the cost is linear in the decoded bytes
+    /// of all the artifacts and in the rows. The walk uses no recursion. It holds the
+    /// bytes of an artifact only while one of its delta children waits, as the recursion
+    /// of `rebuild_step` does. So a tree of deltas can make it hold one artifact for each
+    /// level of the tree at once.
+    /// # Arguments
+    /// * `budget` - The operation's content budget, which bounds each artifact.
+    /// # Returns
+    /// The number of artifacts stored as a delta.
+    /// # Errors
+    /// Refuses each failed check with its fixed message, a corrupt row, envelope or
+    /// delta, a size or hash mismatch, exhausted allowances and SQL failures.
+    pub(super) async fn prove_content_storage(
+        &mut self,
+        budget: &mut Budget,
+    ) -> Result<u64, StorageError> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        let result = async {
+            for (sql, refusal) in DELTA_CHECKS {
+                if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
+                    return Err(StorageError::state(refusal));
+                }
+            }
+            let mut proven = 0_u64;
+            let mut after = 0_i64;
+            loop {
+                let page = self
+                    .query_bound(FULL_ROOTS, vec![Value::Integer(after)])
+                    .await?;
+                if page.is_empty() {
+                    break;
+                }
+                for row in page {
+                    let rid = proof_rid(&row)?;
+                    after = rid;
+                    let bytes = self.prove_artifact(rid, None, budget).await?;
+                    let mut waiting = Vec::new();
+                    self.push_children(rid, bytes, &mut waiting).await?;
+                    while let Some((rid, base)) = waiting.pop() {
+                        let bytes = self.prove_artifact(rid, Some(&base), budget).await?;
+                        drop(base);
+                        proven += 1;
+                        self.push_children(rid, bytes, &mut waiting).await?;
+                    }
+                }
+            }
+            let deltas = self.query_bound(DELTA_COUNT, vec![]).await?;
+            if deltas != vec![vec![Value::Integer(proven as i64)]] {
+                return Err(StorageError::state("content delta cycle"));
+            }
+            Ok(proven)
+        }
+        .await;
+        self.record(result)
+    }
+    /// Queue each artifact stored as a delta against one proven artifact.
+    /// # Arguments
+    /// * `rid` - The proven artifact.
+    /// * `bytes` - Its verified bytes, which each child shares.
+    /// * `waiting` - The children that wait for their proof, with their source bytes.
+    /// # Returns
+    /// Success after the children are queued.
+    /// # Errors
+    /// Refuses a malformed row and SQL failures.
+    async fn push_children(
+        &mut self,
+        rid: i64,
+        bytes: Vec<u8>,
+        waiting: &mut Vec<(i64, Arc<Vec<u8>>)>,
+    ) -> Result<(), StorageError> {
+        let children = self
+            .query_bound(DELTA_CHILDREN, vec![Value::Integer(rid)])
+            .await?;
+        if children.is_empty() {
+            return Ok(());
+        }
+        let shared = Arc::new(bytes);
+        for row in children {
+            waiting.push((proof_rid(&row)?, Arc::clone(&shared)));
+        }
+        Ok(())
+    }
+    /// Read one artifact for the proof, apply it to its source when it is a delta, and
+    /// verify it.
+    /// # Arguments
+    /// * `rid` - The artifact.
+    /// * `source` - The verified bytes of its delta source, or `None` for a full artifact.
+    /// * `budget` - The operation's content budget, which bounds the artifact.
+    /// # Returns
+    /// The verified bytes of the artifact.
+    /// # Errors
+    /// Refuses a malformed row, an envelope or output over its ceiling, a bad envelope
+    /// or delta, a size or hash mismatch, and SQL failures.
+    async fn prove_artifact(
+        &mut self,
+        rid: i64,
+        source: Option<&[u8]>,
+        budget: &mut Budget,
+    ) -> Result<Vec<u8>, StorageError> {
+        let rows = self
+            .query_bound(PROOF_ROW, vec![Value::Integer(rid)])
+            .await?;
+        let [row] = rows.as_slice() else {
+            return Err(StorageError::state("content unavailable"));
+        };
+        let [Value::Integer(size), Value::Text(hash), Value::Blob(packed)] = row.as_slice() else {
+            return Err(StorageError::state("corrupt native content row"));
+        };
+        if *size as u64 > u64::from(budget.limits.max_output_bytes) {
+            return Err(StorageError::state("content output limit"));
+        }
+        budget.charge_stored(packed.len())?;
+        let unpacked = budget.unpack(packed)?;
+        let bytes = match source {
+            None => unpacked,
+            Some(source) => {
+                let limits = crate::delta::Limits {
+                    max_output_bytes: budget.delta_output_ceiling(),
+                };
+                crate::delta::apply(source, &unpacked, limits).map_err(|error| {
+                    StorageError::caused(format!("native content delta: {error}"), error)
+                })?
+            }
+        };
+        budget.charge_decoded(bytes.len())?;
+        if *size as u64 != bytes.len() as u64 {
+            return Err(StorageError::state("native content size mismatch"));
+        }
+        self.verify_content_name(hash, &bytes)?;
+        Ok(bytes)
     }
 
     /// Decode and verify one complete full-byte row through the operation latch.
@@ -972,45 +1389,6 @@ impl WriteTransaction<'_> {
     }
 }
 
-/// Decode the bounded recording envelope metadata before payload ownership.
-/// # Arguments
-/// * `rows` - Fixed metadata query result, excluding shunned identities.
-/// * `max_output_bytes` - Caller ceiling for one reconstructed content object.
-/// # Returns
-/// Native RID, decoded size and packed length for one supported full envelope.
-/// # Errors
-/// Refuses absent or malformed rows, negative sizes, deltas and oversized envelopes.
-fn recording_content_metadata(
-    rows: &[Vec<Value>],
-    max_output_bytes: u32,
-) -> Result<(i64, i64, i64), StorageError> {
-    let [row] = rows else {
-        return Err(StorageError::state("content unavailable"));
-    };
-    let [
-        Value::Integer(rid),
-        Value::Integer(size),
-        Value::Integer(length),
-        Value::Text(kind),
-        Value::Integer(delta),
-    ] = row.as_slice()
-    else {
-        return Err(StorageError::state("corrupt recording content metadata"));
-    };
-    if *size < 0
-        || *length < 0
-        || *size as u64 > u64::from(max_output_bytes)
-        || kind != "blob"
-        || *delta != 0
-    {
-        return Err(StorageError::state(
-            "unsupported recording content envelope",
-        ));
-    }
-
-    Ok((*rid, *size, *length))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1019,7 +1397,6 @@ mod tests {
         Limits {
             max_stored_bytes: 1024,
             max_output_bytes: 16,
-            max_chain_depth: 4,
             max_total_stored_bytes: 4096,
             max_total_decoded_bytes: 64,
         }
@@ -1114,7 +1491,7 @@ mod tests {
         assert!(budget.enter(1, 1025).is_err());
         assert!(
             Budget::new(Limits {
-                max_chain_depth: 0,
+                max_stored_bytes: 0,
                 ..limits()
             })
             .is_err()
@@ -1136,7 +1513,7 @@ mod tests {
             owner: "not-authority".into(),
         };
         let invalid = Limits {
-            max_chain_depth: 0,
+            max_stored_bytes: 0,
             ..limits()
         };
         let error = tx
@@ -1208,7 +1585,6 @@ mod tests {
                 content_limits: Limits {
                     max_stored_bytes: 4096,
                     max_output_bytes: 4096,
-                    max_chain_depth: 4,
                     max_total_stored_bytes: 8192,
                     max_total_decoded_bytes: 16384,
                 },
@@ -1230,10 +1606,13 @@ mod tests {
             .unwrap();
         drop(owner);
         let stored = compression::pack(bytes, -1).unwrap().len() as u64;
+        let length = bytes.len() as u64;
+        // The first read charges the owned envelope, the unpacked bytes and the verified
+        // output. The second finds the bytes in the cache and charges only their copy.
         let mut budget = Budget::new(Limits {
             max_stored_bytes: stored,
             max_total_stored_bytes: stored * 4,
-            max_total_decoded_bytes: bytes.len() as u64 * 4,
+            max_total_decoded_bytes: stored + 4 * length - 1,
             ..limits()
         })
         .unwrap();
@@ -1243,7 +1622,7 @@ mod tests {
         };
         let mut store = LocalStore::open(&path).await.unwrap();
         let mut tx = store.begin_write().await.unwrap();
-        for reads in [1, 2] {
+        for (reads, decoded) in [(1, stored + 2 * length), (2, stored + 3 * length)] {
             assert_eq!(
                 tx.read_owner_content_budget(&principal, &hash, &mut budget)
                     .await
@@ -1251,85 +1630,20 @@ mod tests {
                 bytes
             );
             assert_eq!(budget.stored, stored * reads);
-            assert_eq!(budget.decoded, bytes.len() as u64 * 2 * reads);
+            assert_eq!(budget.decoded, decoded);
             assert_eq!(budget.visited.len(), 1);
         }
         let first = tx
             .read_owner_content_budget(&principal, &hash, &mut budget)
             .await
             .unwrap_err();
-        assert_eq!(
-            first.operation,
-            "native content envelope: declared capacity exceeds caller limit"
-        );
-        assert!(matches!(
-            std::error::Error::source(&first)
-                .unwrap()
-                .downcast_ref::<compression::BlobError>(),
-            Some(compression::BlobError::Limit)
-        ));
-        assert_eq!(budget.decoded, bytes.len() as u64 * 4);
-        assert_eq!(budget.limits.max_total_decoded_bytes - budget.decoded, 0);
+        assert_eq!(first.operation, "total decoded content limit");
+        // The refused copy charges nothing, and the stored envelope stays charged.
+        assert_eq!(budget.decoded, stored + 3 * length);
         assert_eq!(budget.stored, stored * 3);
         let terminal = tx.commit().await.unwrap_err();
         assert_eq!(terminal.operation, first.operation);
-        assert!(matches!(
-            std::error::Error::source(&terminal)
-                .unwrap()
-                .downcast_ref::<compression::BlobError>(),
-            Some(compression::BlobError::Limit)
-        ));
     }
-    /// Malformed metadata cannot reach payload loading, even when earlier admission shadows it.
-    #[test]
-    fn recording_metadata_requires_one_typed_full_envelope() {
-        use libsql::Value;
-        let valid = vec![
-            Value::Integer(7),
-            Value::Integer(3),
-            Value::Integer(12),
-            Value::Text("blob".into()),
-            Value::Integer(0),
-        ];
-        assert_eq!(
-            recording_content_metadata(std::slice::from_ref(&valid), 3).unwrap(),
-            (7, 3, 12)
-        );
-        for rows in [vec![], vec![valid.clone(), valid.clone()]] {
-            assert_eq!(
-                recording_content_metadata(&rows, 3).unwrap_err().operation,
-                "content unavailable"
-            );
-        }
-        for index in 0..valid.len() {
-            let mut row = valid.clone();
-            row[index] = Value::Null;
-            assert_eq!(
-                recording_content_metadata(&[row], 3).unwrap_err().operation,
-                "corrupt recording content metadata"
-            );
-        }
-        for (index, value) in [
-            (1, Value::Integer(-1)),
-            (2, Value::Integer(-1)),
-            (3, Value::Text("text".into())),
-            (4, Value::Integer(1)),
-        ] {
-            let mut row = valid.clone();
-            row[index] = value;
-            assert_eq!(
-                recording_content_metadata(&[row], 3).unwrap_err().operation,
-                "unsupported recording content envelope"
-            );
-        }
-        assert_eq!(
-            recording_content_metadata(&[valid], 2)
-                .unwrap_err()
-                .operation,
-            "unsupported recording content envelope"
-        );
-    }
-
     /// Invalid names latch before any SQL, and a later valid name preserves that first refusal.
     #[tokio::test]
     async fn recording_content_name_failure_preserves_the_transaction_latch() {
@@ -1395,3 +1709,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/support/storage_content_metered.rs"]
 mod metered_tests;
+
+#[cfg(test)]
+#[path = "../../tests/support/storage_content_chains.rs"]
+mod chain_tests;

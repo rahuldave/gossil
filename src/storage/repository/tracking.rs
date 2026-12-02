@@ -1007,7 +1007,6 @@ mod boundary_controls {
                 content: Limits {
                     max_stored_bytes: 1 << 20,
                     max_output_bytes: 1 << 20,
-                    max_chain_depth: 128,
                     max_total_stored_bytes: 64 << 20,
                     max_total_decoded_bytes: 64 << 20,
                 },
@@ -1106,7 +1105,6 @@ mod boundary_controls {
         let mut work = crate::storage::content::Budget::new(Limits {
             max_stored_bytes: 16,
             max_output_bytes: 16,
-            max_chain_depth: 1,
             max_total_stored_bytes: 16,
             max_total_decoded_bytes: 8192,
         })
@@ -1205,7 +1203,6 @@ mod boundary_controls {
         let limits = Limits {
             max_stored_bytes: 16,
             max_output_bytes: 16,
-            max_chain_depth: 1,
             max_total_stored_bytes: 16,
             max_total_decoded_bytes: 8192,
         };
