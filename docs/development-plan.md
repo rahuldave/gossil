@@ -124,7 +124,7 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
-`scripts/check-ci-config.py` and the 78 tests of that checker in
+`scripts/check-ci-config.py` and the 62 tests of that checker in
 `scripts/test_ci_config.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.
@@ -166,8 +166,9 @@ Each step must be under a job line that is a plain name at an indent of two
 spaces, below the line `jobs:`. Each item of a list must be `- KEY:` or
 `- VALUE`, with one space after the dash, so a step in another form fails. Each
 line that names `actions/cache`, in any letter case, must be a bare
-`uses: actions/cache@vN`, `uses: actions/cache/restore@vN` or
-`uses: actions/cache/save@vN`, with no quotes and no comment.
+`uses: actions/cache@HASH`, `uses: actions/cache/restore@HASH` or
+`uses: actions/cache/save@HASH`, where HASH is the full commit hash. The line
+may have no quotes and no comment.
 
 In each job with a cache step, the step with the id `rust` must come before the
 cache steps. It must have no `if:` condition and no `continue-on-error:`, and it
@@ -181,20 +182,17 @@ Each `key:` and each line of a `restore-keys: |` block must hold
 their indent. The save step may instead reuse the primary key of an earlier
 restore step with the id `rust-cache` in its job.
 
-Last, the checker checks the release workflow. The workflow must restore the
-cache, and it may have no `defaults:` or `working-directory:` line. The
-workflow must also remove the coverage stamp of each restored cache. The coverage stamp is the file
-`target/llvm-cov-target/jnprofile-rust-build.txt`. A step that holds only a
-`name` and `run:` must remove it. That step must come after each restore, and
-before the next restore or step that runs `just` in the same job.
-
-The checker counts a step as one that runs `just` when the word `just` appears
-anywhere in its `run` line. The word counts even in quotes or after a path.
+Last, the checker checks that the release workflow, `release.yml`, exists.
+That workflow no longer removes the coverage stamp
+`target/llvm-cov-target/jnprofile-rust-build.txt` after the restore. The stamp
+names the commit of its build, and the checkout has the whole history. So the
+coverage build cleans only the packages that changed since that commit.
 
 With `JNPROFILE_RUST_NEXTEST=1` set, `just integration` runs its tests through
 `cargo llvm-cov nextest`, which runs several test binaries at once. The
-job `check` of the release workflow sets the variable. That mode needs nextest,
-which `cargo install cargo-nextest --locked` installs.
+job `ci` of the check workflow and the job `check` of the release workflow set
+the variable. That mode needs nextest, which
+`cargo install cargo-nextest --locked` installs.
 `.config/nextest.toml` names the tests that must run alone, with no other test
 beside them.
 

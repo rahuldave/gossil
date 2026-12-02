@@ -21,17 +21,14 @@ the plain forms that Gossil uses, so that a form they cannot judge is a problem 
   is a problem.
 - Each step is under a job line that is a plain name at an indent of two spaces, below the line jobs:. Each item
   of a list is - KEY: or - VALUE, with one space after the dash, so a step in another form is a problem.
-- Each line that names actions/cache, in any letter case, is uses: actions/cache@vN, actions/cache/restore@vN or
-  actions/cache/save@vN, with no quotes and no comment. In each job with a cache step, the step with the id rust
+- Each line that names actions/cache, in any letter case, is uses: actions/cache, actions/cache/restore or
+  actions/cache/save at the full commit hash, with no quotes and no comment. In each job with a cache step, the step with the id rust
   comes before the cache steps, has no if: and no continue-on-error:, and writes the image of the runner to its
   outputs. The line that writes it comes right after the line that fails the step when the runner gives no ImageOS.
 - Each cache step has a line that holds only with:, and exactly one line key:. No line of it has a comment. Each key
   holds the image output of the step rust, and so does each line of a restore-keys block. The save step may reuse
   the primary key of an earlier restore step with the id rust-cache in its job instead.
-- release.yml has a step that restores the cache, and no defaults: or working-directory: line. After each restore,
-  and before the next restore or step that runs just in its job, there is a step with only the keys name and run.
-  The command of that step only removes the coverage stamp. A step runs just when the word just appears anywhere in
-  a run line.
+- release.yml is there.
 
 A test that a Rust string literal writes out counts as a test, because the scan does not parse Rust strings.
 """
@@ -49,7 +46,6 @@ TERM_START = re.compile(r"\b(test|binary)\(")
 RAW = re.compile(r"raw\.githubusercontent\.com", re.IGNORECASE)
 # The only form of such a URL that the check accepts: https, an owner, a repository and a full commit hash.
 PINNED = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/", re.IGNORECASE)
-STAMP = "rm -f target/llvm-cov-target/jnprofile-rust-build.txt"
 # The terms that must run alone, because the tests of the binary conformance start programs with short timeouts.
 ALONE = {("test", "plan_cli_and_evidence"), ("binary", "conformance")}
 # The keys that the one override may hold.
@@ -65,11 +61,9 @@ PLAIN_ITEM = re.compile(r"\s*- ([A-Za-z][A-Za-z0-9_-]*:(\s.*)?|[^\s{\[:#&*!|>'\"
 # The output of the image in a key, as a whole expression.
 IMAGE = re.compile(r"\$\{\{\s*steps\.rust\.outputs\.image\s*\}\}")
 PRIMARY_KEY = "key: ${{ steps.rust-cache.outputs.cache-primary-key }}"
-# A cache step, written as Gossil writes it, with no quotes and no comment.
-CACHE = re.compile(r"uses: actions/cache(/restore|/save)?@v[0-9]+")
-RESTORE = re.compile(r"uses: actions/cache(/restore)?@v[0-9]+")
-# The word just anywhere in a line of a run, quoted, after a path or after an operator of the shell.
-JUST = re.compile(r"(?<![A-Za-z0-9_.-])just(?![A-Za-z0-9_.-])")
+# A cache step, written as Gossil writes it: at the full commit hash, with no quotes and no comment.
+CACHE = re.compile(r"uses: actions/cache(/restore|/save)?@[0-9a-f]{40}")
+RESTORE = re.compile(r"uses: actions/cache(/restore)?@[0-9a-f]{40}")
 
 
 def test_targets(root):
@@ -241,35 +235,13 @@ def key_problems(name, lines):
     return problems
 
 
-def stamp_problems(order):
-    """The problems of release.yml: a restore with no plain step that removes the stamp before the next just."""
-    restores = [i for i, (_, lines) in enumerate(order) if any(RESTORE.match(line) for line in stripped(lines))]
-    if not restores:
-        return ["release.yml: no step restores the cache, so the check of the coverage stamp has nothing to check"]
-    problems = []
-    for restore in restores:
-        job = order[restore][0]
-        for other, lines in order[restore + 1:]:
-            if other != job:
-                break
-            plain = stripped(lines)
-            if plain[-1:] == [f"run: {STAMP}"] and len(plain) <= 2 and all(re.match(r"(name|run):", line) for line in plain):
-                break
-            if any(RESTORE.match(line) for line in plain) or any(JUST.search(line.removeprefix("run:")) for line in plain):
-                problems.append(f"release.yml: the restore of the job {job} has no step of only a name and run: that "
-                                f"removes the coverage stamp before the next restore or just")
-                break
-    return problems
-
-
 def guarded(lines):
     """Whether the stripped LINES of a step write the image right after the line that fails on no ImageOS."""
     return any(lines[i] == IMAGE_GUARD and lines[i + 1] == IMAGE_OUTPUT for i in range(len(lines) - 1))
 
 
 def workflow_problems(root):
-    """The problems of the workflows: unpinned scripts, cache steps in other forms, keys with no image, and a kept
-    coverage stamp."""
+    """The problems of the workflows: unpinned scripts, cache steps in other forms and keys with no image."""
     problems = []
     folder = root / ".github" / "workflows"
     if not (folder / "release.yml").is_file():
@@ -288,7 +260,7 @@ def workflow_problems(root):
                 problems.append(f"{path.name}: {line.strip()} is a list item in a form that is not - KEY: or - VALUE")
             if "actions/cache" in line.lower() and not CACHE.fullmatch(line.strip().removeprefix("- ")):
                 problems.append(f"{path.name}: {line.strip()} names actions/cache in a form that is not "
-                                f"uses: actions/cache[/restore|/save]@vN")
+                                f"uses: actions/cache[/restore|/save]@HASH")
         order = steps(text)
         for job, lines in order:
             if job in (None, JOB_FORM):
@@ -309,12 +281,6 @@ def workflow_problems(root):
                        for lines in rust):
                 problems.append(f"{path.name}: no step rust with no if: and no continue-on-error: writes "
                                 f"{IMAGE_OUTPUT} before the cache step of the job {job}")
-        if path.name == "release.yml":
-            for line in code:
-                if re.match(r"\s*(defaults|working-directory):", line):
-                    problems.append(f"release.yml: {line.strip()} could move the step that removes the coverage stamp "
-                                    f"to another folder")
-            problems += stamp_problems(order)
     return problems
 
 

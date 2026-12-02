@@ -58,19 +58,9 @@ class CheckCiConfig(unittest.TestCase):
         self.assertTrue(any("threads-required" in p for p in self.problems()))
 
     def test_a_script_fetched_by_tag_is_found(self):
-        self.edit(".github/workflows/release.yml", "rahuldave/jagt/604e3fb7754a168a28beeaa908908abd8589eee1/",
-                  "rahuldave/jagt/v0.6.4/")
-        self.has("rahuldave/jagt/v0.6.4/")
-
-    def test_a_kept_coverage_stamp_is_found(self):
-        self.edit(".github/workflows/release.yml", check.STAMP, "true")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-    def test_a_stamp_removed_after_just_is_found(self):
-        path = self.root / ".github/workflows/release.yml"
-        text = path.read_text().replace(f"run: {check.STAMP}", "run: true", 1)
-        path.write_text(text.replace("run: just check", f"run: just check && {check.STAMP}", 1))
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
+        self.edit(".github/workflows/release.yml", "rahuldave/jlog/224a622a27920256e3d6ad6a8363c9ea96078a20/",
+                  "rahuldave/jlog/v0.5.0/")
+        self.has("rahuldave/jlog/v0.5.0/")
 
     def test_a_cache_key_with_no_image_is_found(self):
         self.edit(".github/workflows/check.yml", "${{ steps.rust.outputs.image }}-", "")
@@ -107,24 +97,6 @@ class CheckCiConfig(unittest.TestCase):
     def test_an_image_that_is_not_written_is_found(self):
         self.edit(".github/workflows/release.yml", check.IMAGE_OUTPUT, "true")
         self.assertTrue(any('no step rust' in p for p in self.problems()))
-    def test_a_stamp_command_kept_only_in_a_comment_is_found(self):
-        self.edit(".github/workflows/release.yml", f"run: {check.STAMP}", f"run: true\n        # was: {check.STAMP}")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-    def test_a_stamp_step_with_a_condition_is_found(self):
-        self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}", f"        if: false\n        run: {check.STAMP}")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-    def test_a_multiline_just_before_the_stamp_is_found(self):
-        self.edit(".github/workflows/release.yml", "      - name: Drop the coverage stamp",
-                  "      - name: Early\n        run: |\n          echo hi\n          just setup\n      - name: Drop the coverage stamp")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-    def test_a_commented_just_before_the_stamp_is_not_a_just(self):
-        self.edit(".github/workflows/release.yml", "      - name: Drop the coverage stamp",
-                  "      # - run: just setup\n      - name: Drop the coverage stamp")
-        self.assertEqual(self.problems(), [])
-
     def test_a_filter_with_not_or_and_is_found(self):
         for joined in ("not test(plan_cli_and_evidence) & not binary(conformance)",
                        "test(plan_cli_and_evidence) & binary(conformance)"):
@@ -158,17 +130,6 @@ class CheckCiConfig(unittest.TestCase):
         path.write_text("".join(lines))
         self.assertTrue(any("holds no image" in p for p in self.problems()))
 
-    def test_a_bare_just_before_the_stamp_is_found(self):
-        self.edit(".github/workflows/release.yml", "      - name: Drop the coverage stamp",
-                  "      - name: Bare\n        run: just\n      - name: Drop the coverage stamp")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-    def test_a_stamp_after_just_in_one_step_is_found(self):
-        self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}",
-                  f"        run: |\n          just check\n          {check.STAMP}")
-        self.assertTrue(any("coverage stamp" in p for p in self.problems()))
-
-
     def test_a_rust_step_with_a_condition_is_found(self):
         self.edit(".github/workflows/check.yml", "        id: rust\n", "        id: rust\n        if: false\n")
         self.assertTrue(any('no step rust' in p for p in self.problems()))
@@ -195,8 +156,8 @@ class CheckCiConfig(unittest.TestCase):
         self.assertTrue(any('no step rust' in p for p in self.problems()))
 
     def test_a_misspelt_image_output_is_found(self):
-        self.edit(".github/workflows/check.yml", "${{ steps.rust.outputs.image }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}",
-                  "${{ steps.rust.outputs.imageos }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}")
+        self.edit(".github/workflows/check.yml", "${{ steps.rust.outputs.image }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-paths-${{ steps.path-deps.outputs.hash }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}",
+                  "${{ steps.rust.outputs.imageos }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-paths-${{ steps.path-deps.outputs.hash }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}")
         self.assertTrue(any('holds no image' in p for p in self.problems()))
 
     def test_a_test_name_kept_only_in_a_comment_is_found(self):
@@ -218,16 +179,6 @@ class CheckCiConfig(unittest.TestCase):
         end = text.index("      - name: Verify complete vendored provider")
         path.write_text(text[:start] + "          restore-keys: ${{ runner.os }}-rust-\n" + text[end:])
         self.assertTrue(any('restore-keys must be a block' in p for p in self.problems()))
-
-    def test_a_restore_by_actions_cache_with_no_stamp_step_is_found(self):
-        self.edit(".github/workflows/release.yml", "uses: actions/cache/restore@v4", "uses: actions/cache@v4")
-        self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}", "        run: true")
-        self.assertTrue(any("has no step of only a name and run:" in p for p in self.problems()))
-
-    def test_a_stamp_step_in_another_folder_is_found(self):
-        self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}",
-                  f"        working-directory: docs\n        run: {check.STAMP}")
-        self.assertTrue(any('coverage stamp' in p for p in self.problems()))
 
     def has(self, text):
         """Assert that the copy has a problem that holds TEXT."""
@@ -266,21 +217,13 @@ class CheckCiConfig(unittest.TestCase):
         self.has("no step rust")
 
     def test_the_key_of_an_actions_cache_step_is_checked(self):
-        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@v4", "uses: actions/cache@v4")
+        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830", "uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830")
         self.edit(".github/workflows/check.yml", "key: ${{ runner.os }}-${{ steps.rust.outputs.image }}-", "key: ${{ runner.os }}-")
         self.has("holds no image")
-
-    def test_a_workflow_with_no_restore_is_found(self):
-        self.edit(".github/workflows/release.yml", "uses: actions/cache/restore@v4", "uses: actions/checkout@v4")
-        self.has("no step restores the cache")
 
     def test_a_missing_release_workflow_is_found(self):
         (self.root / ".github/workflows/release.yml").unlink()
         self.has("release.yml is missing")
-
-    def test_a_stamp_command_inside_another_command_is_found(self):
-        self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}", f"        run: echo {check.STAMP}")
-        self.has("has no step of only a name and run:")
 
     def test_a_key_from_another_output_is_found(self):
         self.edit(".github/workflows/release.yml", "key: ${{ steps.rust-cache.outputs.cache-primary-key }}",
@@ -298,24 +241,13 @@ class CheckCiConfig(unittest.TestCase):
         text = path.read_text()
         start = text.index("      - name: Restore the Rust cache")
         end = text.index("      - name: Verify complete vendored provider")
-        path.write_text(text[:start] + "      - name: Restore the Rust cache\n        uses: actions/cache@v4\n"
+        path.write_text(text[:start] + "      - name: Restore the Rust cache\n        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n"
                         "        with: { path: target/, key: linux-rust }\n" + text[end:])
         self.has("needs a line with: alone")
 
     def test_a_quoted_cache_action_is_found(self):
-        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@v4", 'uses: "actions/cache/restore@v4"')
+        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830", 'uses: "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830"')
         self.has("names actions/cache in a form")
-
-    def test_a_default_folder_in_the_release_workflow_is_found(self):
-        self.edit(".github/workflows/release.yml", "jobs:\n", "defaults:\n  run:\n    working-directory: docs\njobs:\n")
-        self.has("could move the step")
-
-    def test_a_second_restore_after_the_stamp_step_is_found(self):
-        self.edit(".github/workflows/release.yml", "      - name: Set up the project\n",
-                  "      - name: Restore again\n        uses: actions/cache/restore@v4\n        with:\n"
-                  "          path: target/\n          key: ${{ steps.rust.outputs.image }}-x\n"
-                  "      - name: Set up the project\n")
-        self.has("has no step of only a name and run:")
 
     def test_a_restore_key_that_looks_like_a_key_is_found(self):
         self.edit(".github/workflows/check.yml", "          restore-keys: |\n", "          restore-keys: |\n            rust:${{ runner.os }}-\n")
@@ -335,15 +267,13 @@ class CheckCiConfig(unittest.TestCase):
             "#[test]\n// see /*\nfn renamed() {}\n// */\nfn plan_cli_and_evidence() {}\n")
         self.has("test(plan_cli_and_evidence) names no test")
 
-    def test_a_quoted_or_qualified_just_before_the_stamp_is_found(self):
-        for run in ('"just setup"', "'just setup'", "/usr/bin/just setup"):
-            with self.subTest(run=run):
-                self.setUp()
-                self.edit(".github/workflows/release.yml", f"        run: {check.STAMP}", f"        run: {run}")
-                self.has("has no step of only a name and run:")
+    def test_a_cache_action_at_a_tag_is_found(self):
+        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+                  "uses: actions/cache/restore@v4")
+        self.has("names actions/cache in a form")
 
     def test_a_cache_action_in_another_case_is_found(self):
-        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@v4", "uses: Actions/Cache/restore@v4")
+        self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830", "uses: Actions/Cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830")
         self.has("names actions/cache in a form")
 
     def test_a_job_line_with_a_comment_is_found(self):
@@ -387,9 +317,9 @@ class CheckCiConfig(unittest.TestCase):
         self.has("binary(conformance) names no test")
 
     def test_a_script_at_a_short_hash_is_found(self):
-        self.edit(".github/workflows/release.yml", "rahuldave/jagt/604e3fb7754a168a28beeaa908908abd8589eee1/",
-                  "rahuldave/jagt/604e3fb/")
-        self.has("rahuldave/jagt/604e3fb/")
+        self.edit(".github/workflows/release.yml", "rahuldave/jlog/224a622a27920256e3d6ad6a8363c9ea96078a20/",
+                  "rahuldave/jlog/224a622/")
+        self.has("rahuldave/jlog/224a622/")
 
     def test_a_raw_url_whose_ref_cannot_be_read_is_found(self):
         for run in ("curl -fsSL https://raw.githubusercontent.com/rahuldave/jlog/${{ env.JLOG_REF }}/scripts/install.sh",
@@ -412,11 +342,6 @@ class CheckCiConfig(unittest.TestCase):
                 self.setUp()
                 self.edit(".config/nextest.toml", "threads-required = 'num-test-threads'", f"threads-required = {value}")
                 self.has('needs threads-required = "num-test-threads"')
-
-    def test_defaults_of_a_job_in_the_release_workflow_are_found(self):
-        self.edit(".github/workflows/release.yml", "  check:\n    runs-on: ubuntu-24.04\n",
-                  "  check:\n    runs-on: ubuntu-24.04\n    defaults:\n      run:\n        working-directory: docs\n")
-        self.has("could move the step")
 
     def test_a_save_step_before_its_restore_is_found(self):
         path = self.root / ".github/workflows/release.yml"
@@ -445,23 +370,13 @@ class CheckCiConfig(unittest.TestCase):
                      "      -\n        run: just setup\n"):
             with self.subTest(step=step):
                 self.setUp()
-                self.edit(".github/workflows/release.yml", "      - name: Drop the coverage stamp", step + "      - name: Drop the coverage stamp")
+                self.edit(".github/workflows/release.yml", "      - name: Set up the project", step + "      - name: Set up the project")
                 self.has("is a list item in a form")
 
     def test_an_image_output_inside_an_if_block_is_found(self):
         self.edit(".github/workflows/check.yml", f"          {check.IMAGE_GUARD}\n          {check.IMAGE_OUTPUT}\n",
                   f'          if [ -n "${{ImageOS:-}}" ]; then\n          {check.IMAGE_OUTPUT}\n          fi\n')
         self.has("no step rust")
-
-    def test_defaults_with_no_folder_in_the_release_workflow_are_found(self):
-        for old, new in (("jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n"),
-                         ("  check:\n    runs-on: ubuntu-24.04\n",
-                          "  check:\n    runs-on: ubuntu-24.04\n    defaults:\n      run:\n        shell: sh\n")):
-            with self.subTest(new=new):
-                self.setUp()
-                self.edit(".github/workflows/release.yml", old, new)
-                self.has("could move the step")
-
 
 if __name__ == "__main__":
     unittest.main()
