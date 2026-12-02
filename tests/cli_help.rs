@@ -175,7 +175,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "commit",
-            "Usage: gossil vcs commit --repository REPO --checkout ID --scope private --all-tracked --user ACTOR --comment TEXT --date-override DATE\n",
+            "Usage: gossil vcs commit --repository REPO --checkout ID --scope private --all-tracked --user ACTOR --comment TEXT --date-override DATE [--hash]\n",
         ),
         (
             "test-delta-apply",

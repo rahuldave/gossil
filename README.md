@@ -135,7 +135,8 @@ inherited-test configurations. See its [runner guide](docs/conformance.md).
 Add enrolls paths without staging their bytes. New paths have unselected scope.
 The library's `select_path_scopes` persists an explicit immutable choice for each
 tracked path. `commit_private_tracked_files` requires every tracked path to be
-private and rereads the complete tree, including edits made without re-adding.
+private. It reads each file whose size or time differs from its checkout record,
+as Fossil does, so it finds edits made without re-adding.
 It writes a private check-in while preserving the empty shared root.
 
 Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) with explicit

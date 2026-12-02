@@ -181,8 +181,9 @@ stored by add. Working bytes remain unchanged.
 
 `TrackingLimits` bounds the complete inventory and batch count, bytes per path,
 path components, the bytes of one captured file and the size of the read buffer.
-Add and commit capture one file at a time. They keep only the facts of each
-file. The facts are the device, inode, mode, size and times of the leaf, and the
+Add and commit capture one file at a time. For a file that commit does not read,
+commit reads only the status of the file. Both keep only the facts of each file.
+The facts are the device, inode, mode, size and times of the leaf, and the
 identity of each directory on its path.
 
 The final recheck opens each path again
@@ -190,6 +191,12 @@ and compares those facts. It reads no byte a second time, and it holds no
 descriptor between files. A write changes the change time of a file. On a
 filesystem with coarse times, such as HFS+ or FAT, a write of the same size in
 the same tick as the capture keeps every fact, and the recheck does not find it.
+
+The recheck checks the registered root path once before its first file and once
+after its last file. Each file opens relative to the held root descriptor, whose
+device and inode matched the registration. So the recheck reaches the files of
+the registered directory. The recheck also reads the identity of each protected
+database path once, and compares each file with those identities.
 
 The methods reject zero structural or buffer bounds. The content and parser
 ceilings bound each file, each artifact and each SQL row. No ceiling applies to
@@ -275,11 +282,54 @@ Fossil's comment format uses left brackets to start links. Excluding them keeps
 the backlink table outside this bounded family. No alternative escape for a literal left bracket is supported.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
-be strictly later than every parent, including under native SQL date conversion. The recorder captures all working files again, retaining their bytes and
-executable modes within finite limits. Edits
-after add are included without a second add. The recorder reads, hashes and
+be strictly later than every parent, including under native SQL date conversion.
+The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
-so the cost of a commit follows the count and size of the tracked files.
+so the cost of a commit follows the count and size of the files that it reads.
+
+The recorder decides which files to read by the rule of `vfile_check_signature`
+in Fossil's `src/vfile.c`. It joins each `g_vfile` row to the `blob` row of its
+recorded version for the size, as Fossil does. A path with `rid=0`, an addition,
+is always read. A file whose size differs from `blob.size` is read.
+
+A file whose size and whole-second `st_mtime` equal `blob.size` and
+`g_vfile.mtime` is not read, unless it is racy by the guard below. Its hash, RID and size come from
+the parent check-in, and its mode comes from the status of the file. Any other
+file is read and hashed.
+
+The recorder adds Git's guard for a racy file. Let `S` be the whole Unix second
+of `rcvfrom.mtime` of the receipt of the parent check-in. The recorder reads
+`julianday('now')` before it looks at the first file, and the receipt keeps that
+time, not the time at which the receipt row is written. So `S` is no later than
+any read of the check-in that wrote the rows.
+
+A file is trusted only when
+`g_vfile.mtime + 2 <= S`. A file system clock may run up to one second behind the
+system clock. So a write that the check-in missed, during or after its reads,
+gets a time no earlier than `S - 1`, and a racy file is read again at each
+commit.
+
+Fossil writes the time of the insert into `rcvfrom.mtime`. In Gossil the time
+can be earlier by the length of the commit.
+
+Before the first private check-in, every row has `rid=0`, and every file is
+read.
+
+`request.hash_every_file` reads and hashes every file, as `fossil commit --hash`
+does. A file that the recorder did not read takes part in the final recheck with
+the facts that the recorder saw. So the commit refuses a file that changed between the
+first look and the end of the transaction, read or not.
+
+A check-in sets `vid` on every row in one statement. It writes `rid`, `mrid`,
+`isexe` and `mtime` only for the rows whose values change, and it selects each
+such row by its key. `g_vfile.mtime` stays in whole seconds, as Fossil stores
+it. The format of the rows does not change. So a repository of an earlier
+Gossil build needs no change, and `verify` and a fresh open accept every state
+that a commit writes.
+
+A commit that returns `NoChange` writes no row. So a
+touched file keeps its old time in its row, and each commit hashes it again.
+Fossil writes the new time at `status` and at a commit with no change.
 
 A request explicitly supplies all tracked paths and the current view:
 
@@ -297,6 +347,7 @@ fn request<'a>(
         actor: b"Owner",
         comment: b"Save notes",
         date: b"2026-11-20T12:00:01",
+        hash_every_file: false, // `true` reads every file, as `--hash` does.
     }
 }
 ```

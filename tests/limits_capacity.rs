@@ -2,14 +2,15 @@
 //!
 //! Each ignored test builds one tree, runs the same steps in `gos`, in the pinned
 //! Fossil reference and in `git`, and prints one Markdown row for each step: the
-//! time, the peak resident memory from `/usr/bin/time -l`, and the size of the
+//! time, the peak resident memory of the process, and the size of the
 //! repository on disk. Run them in a release build with `just limits-capacity`.
 //! Fossil runs with `HOME` set to a scratch folder. When the pinned Fossil is absent,
 //! its rows are left out. The tables of the source tree, the 20,000 files and the file
 //! at the ceiling then say so in a note. Git must be installed.
 //!
-//! The file builds on macOS only, because it measures with the BSD flag `time -l`
-//! and copies with `cp -c`. On other systems it holds no tests.
+//! The file builds on macOS and Linux. On macOS it measures with the BSD flag
+//! `time -l` and copies with `cp -c`. On Linux it reads the peak of the process from
+//! `wait4` and copies with `cp --reflink=auto`. On other systems it holds no tests.
 //!
 //! The cases are the source tree of Gossil itself at `6fb025a`, 20,000 small files in
 //! nested directories, random files of 100 MB and 250 MB, a file at the ceiling that
@@ -18,7 +19,7 @@
 //! files of 600 MB and 999,000,000 bytes are ignored tests that the recipe skips.
 //! Run them by hand. The 21 symbolic links of the source tree are removed for all three
 //! tools, because `gos` tracks regular files only.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -46,6 +47,7 @@ struct Run {
 /// The output, the wall time and the peak memory.
 /// # Panics
 /// Panics if `time` cannot run or prints no figures.
+#[cfg(target_os = "macos")]
 fn measure(command: &mut Command) -> Run {
     let program = command.get_program().to_owned();
     let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
@@ -80,6 +82,60 @@ fn measure(command: &mut Command) -> Run {
         output,
         time: Duration::from_secs_f64(time.expect("time")),
         peak: peak.expect("peak"),
+    }
+}
+
+/// Run a command, and read its wall time and the peak of its resident memory from
+/// `wait4`.
+/// # Arguments
+/// * `command` - The command, with its environment and directory.
+/// # Returns
+/// The output, the wall time and the peak memory.
+/// # Panics
+/// Panics if the command cannot start or `wait4` fails.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::zombie_processes,
+    reason = "wait4 reaps the child, and gives the peak memory that Child::wait drops"
+)]
+fn measure(command: &mut Command) -> Run {
+    use std::io::Read;
+    use std::os::unix::process::ExitStatusExt;
+    let start = std::time::Instant::now();
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        out.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        err.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let pid = i32::try_from(child.id()).unwrap();
+    let mut status = 0;
+    // SAFETY: an all-zero rusage is a valid value, and wait4 writes the whole record.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: pid names this unreaped child, and both pointers are live and writable.
+    assert_eq!(unsafe { libc::wait4(pid, &mut status, 0, &mut usage) }, pid);
+    let time = start.elapsed();
+    Run {
+        output: Output {
+            status: std::process::ExitStatus::from_raw(status),
+            stdout: out.join().unwrap(),
+            stderr: err.join().unwrap(),
+        },
+        time,
+        // Linux gives ru_maxrss in kilobytes.
+        peak: u64::try_from(usage.ru_maxrss).unwrap() * 1024,
     }
 }
 
@@ -205,7 +261,11 @@ fn place(base: &Path, tool: &str, tree: Option<&Path>) -> Place {
     match tree {
         Some(tree) => assert!(
             Command::new("cp")
-                .arg("-c")
+                .arg(if cfg!(target_os = "macos") {
+                    "-c"
+                } else {
+                    "--reflink=auto"
+                })
                 .arg("-R")
                 .arg(tree)
                 .arg(&root)
@@ -445,7 +505,7 @@ fn edit(path: &Path) {
 }
 
 /// Run the steps of a tree case in all three tools: track and commit, a second
-/// commit after one changed line, status, and the full check.
+/// commit after one changed line, a commit with no change, status, and the full check.
 /// # Arguments
 /// * `case` - The name of the case.
 /// * `tree` - The tree.
@@ -473,6 +533,11 @@ fn tree_case(case: &str, tree: &Path, changed: &str, base: &Path) -> (Table, Pla
     let run = measure(&mut gos_v(&place, &verb));
     table.add("gos", "second commit, one line changed", &run);
     passed(&run, "gos second commit");
+    let verb = commit_verb(23);
+    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
+    let run = measure(&mut gos_v(&place, &verb));
+    table.add("gos", "commit with no change", &run);
+    assert_eq!(passed(&run, "gos commit with no change"), "No changes\n");
     let run = measure(&mut gos_v(&place, &["status"]));
     table.add("gos", "status", &run);
     passed(&run, "gos status");
@@ -502,6 +567,13 @@ fn tree_case(case: &str, tree: &Path, changed: &str, base: &Path) -> (Table, Pla
             &["commit", "--no-warnings", "-m", "again"],
         ));
         table.add("fossil", "second commit, one line changed", &run);
+        // Fossil refuses a commit with no change, "nothing has changed", with status 1.
+        let run = measure(&mut fossil(
+            &binary,
+            &f,
+            &["commit", "--no-warnings", "-m", "none"],
+        ));
+        table.add("fossil", "commit with no change", &run);
         let run = measure(&mut fossil(&binary, &f, &["status"]));
         table.add("fossil", "status", &run);
         let run = measure(&mut fossil(&binary, &f, &["test-integrity"]));
@@ -520,6 +592,9 @@ fn tree_case(case: &str, tree: &Path, changed: &str, base: &Path) -> (Table, Pla
     edit(&g.root.join(changed));
     let run = measure(&mut git(&g, &["commit", "-q", "-a", "-m", "again"]));
     table.add("git", "second commit, one line changed", &run);
+    // Git refuses a commit with no change, "nothing to commit", with status 1.
+    let run = measure(&mut git(&g, &["commit", "-q", "-a", "-m", "none"]));
+    table.add("git", "commit with no change", &run);
     let run = measure(&mut git(&g, &["status", "--porcelain"]));
     table.add("git", "status", &run);
     let run = measure(&mut git(&g, &["fsck", "--no-progress"]));

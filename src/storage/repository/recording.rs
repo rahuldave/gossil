@@ -10,6 +10,7 @@ use super::recorded_history::{
 use super::recording_manifest::{
     ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents, build_private_manifest,
 };
+use super::signature;
 use super::tracking::{TrackingLimits, capture};
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError};
 use crate::storage::{WriteTransaction, content::Budget};
@@ -31,6 +32,10 @@ pub struct PrivateRecordingRequest<'a> {
     pub comment: &'a [u8],
     /// Native date token strictly later than every manifest parent.
     pub date: &'a [u8],
+    /// Read and hash every tracked file, as Fossil's `commit --hash` does. When it is
+    /// `false`, a file whose size and modification time equal its checkout record is
+    /// not read, unless that record is racy. See `docs/native-storage.md`.
+    pub hash_every_file: bool,
 }
 
 /// Report the durable recording result. `NoChange` creates no receipt or native mutation.
@@ -60,6 +65,12 @@ impl LocalOwnerRepository {
     /// The manifest leaves out each path that [`LocalOwnerRepository::remove_files`]
     /// marked, and the commit writes Fossil's removal `mlink` row for it and drops its
     /// tracked row and scope.
+    ///
+    /// The commit does not read a file whose size and whole-second modification time
+    /// equal its checkout record, as Fossil's `vfile_check_signature` does, unless the
+    /// record is racy or [`PrivateRecordingRequest::hash_every_file`] is set. Such a
+    /// file keeps the hash of the parent check-in, and the final recheck still compares
+    /// its facts.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
     /// * `request` - Explicit complete set, metadata, scope and all seven expectations.
@@ -83,7 +94,8 @@ impl LocalOwnerRepository {
     ///     owner.commit_private_tracked_files(&view.checkout_id,
     ///         PrivateRecordingRequest { expected: view, paths: &["notes.txt"],
     ///             scope: PathScope::Private, actor: b"Owner", comment: b"save notes",
-    ///             date: b"2026-11-20T00:00:01" }, admission, tracking).await
+    ///             date: b"2026-11-20T00:00:01", hash_every_file: false },
+    ///         admission, tracking).await
     /// }
     /// ```
     pub async fn commit_private_tracked_files(
@@ -151,16 +163,21 @@ impl LocalOwnerRepository {
             tx.validate_recorded_tracking(checkout, selected, walk.generation, walk.pending, limits, &mut work).await?;
             let history = walk.history();
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
+            // Each row brings the size of its recorded version, as Fossil's
+            // vfile_check_signature joins vfile to blob. An added path has no version.
             let tracked = bounded_rows(&mut tx,
-                "SELECT CAST(pathname AS BLOB),isexe,deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
-                vec![Value::Text(checkout.into())], tracking.paths, tracking.path_bytes.saturating_add(64), &mut work).await?;
+                "SELECT CAST(v.pathname AS BLOB),v.deleted,v.id,v.rid,v.isexe,v.mtime,b.size FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
+                vec![Value::Text(checkout.into())], tracking.paths, tracking.path_bytes.saturating_add(128), &mut work).await?;
             // A path that `rm` marked stays out of the request and out of the manifest.
             let mut paths = Vec::new();
             let mut removed = Vec::new();
+            let mut rows = std::collections::BTreeMap::new();
             for row in tracked {
-                let [Value::Blob(bytes), Value::Integer(_), Value::Integer(deleted)] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
+                let [Value::Blob(bytes), Value::Integer(deleted), Value::Integer(id), Value::Integer(rid), Value::Integer(mode), Value::Integer(mtime), size] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
                 let path = String::from_utf8(bytes.clone()).map_err(|e|StorageError::caused("recording path UTF-8",e))?;
                 capture::checked_path(&path, tracking)?;
+                let size = match size { Value::Integer(size) => Some(*size), _ => None };
+                rows.insert(path.clone(), TrackedRow { id: *id, rid: *rid, mode: *mode, mtime: *mtime, size });
                 if *deleted == 0 { paths.push(path); } else { removed.push(path); }
             }
             if paths.is_empty() && removed.is_empty() {
@@ -196,8 +213,33 @@ impl LocalOwnerRepository {
             let mut files = Vec::new();
             let mut receipt = None;
             let mut stored = Vec::new();
+            // The second of the commit that wrote the checkout records, for the guard of a
+            // racy file. Before the first check-in every row is an addition, and is read.
+            let stamp = match history.commits.last() {
+                Some(head) => receipt_second(&mut tx, head.receipt, &mut work).await?,
+                None => None,
+            };
+            // The receipt keeps the time before the first file is observed, so that a
+            // later commit counts the guard of a racy file from before every read.
+            let began = recording_clock(&mut tx, &mut work).await?;
+            let pass = capture::Pass::begin(&root, &protected)?;
             for path in &paths {
+                // Fossil's vfile_check_signature: a file whose size and time equal its
+                // record is not read. Its version and hash are those of the parent.
+                let prior = current.get(path.as_str()).zip(rows.get(path));
+                if let Some((old, row)) = prior.filter(|(old, row)| !request.hash_every_file && row.rid == old.rid && row.rid > 0) {
+                    let stat = pass.observe(path, tracking, &mut work)?;
+                    if row.size.is_some_and(|size| signature::unchanged(size, row.mtime, stamp, stat.size, stat.mtime)) {
+                        files.push(RecordedFile { path: path.clone(), hash: old.hash.clone(), rid: old.rid, mode: stat.mode });
+                        observed.push((stat.mtime, stat.observed));
+                        continue;
+                    }
+                }
                 let mut captured = capture::capture_budget(&root,path,&protected,tracking,largest,&mut work)?;
+                #[cfg(test)]
+                if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
+                    step();
+                }
                 // Take the bytes, so that the store frees them before SQLite copies the envelope.
                 let bytes = std::mem::take(&mut captured.bytes);
                 let hash = native_name(&bytes,&mut work)?;
@@ -205,13 +247,14 @@ impl LocalOwnerRepository {
                     Some(old) if old.hash == hash => old.rid,
                     _ => {
                         stored.push(path.clone());
-                        let receipt = match receipt { Some(receipt) => receipt, None => *receipt.insert(tx.recording_receipt(&mut work).await?) };
+                        let receipt = match receipt { Some(receipt) => receipt, None => *receipt.insert(tx.recording_receipt(began.clone(), &mut work).await?) };
                         tx.recording_put(&self.principal,&hash,bytes,receipt,limits,&mut work).await?
                     }
                 };
                 files.push(RecordedFile { path:path.clone(), hash, rid, mode:captured.mode });
                 observed.push((captured.mtime, captured.observed()));
             }
+            pass.finish()?;
             // Build and parse even a no-op so malformed comments/actors/dates never
             // bypass validation. The caller's operation ledgers remain borrowed.
             let references:Vec<_> = files.iter().map(|f|ManifestFile{path:&f.path,hash:&f.hash,mode:f.mode}).collect();
@@ -227,9 +270,11 @@ impl LocalOwnerRepository {
             if !julian.is_finite() || julian<=history.shared.julian || history.commits.last().is_some_and(|parent|julian<=parent.julian) {return Err(StorageError::state("recording SQL date must follow every parent"));}
             let changed = files.len()!=history.current_files().len() || files.iter().zip(history.current_files()).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
             if !changed {
+                let pass = capture::Pass::begin(&root, &protected)?;
                 for (path,(_,seen)) in paths.iter().zip(&observed) {
-                    capture::recheck_observed(&root,path,seen,&protected)?;
+                    pass.recheck(path,seen)?;
                 }
+                pass.finish()?;
                 tx.tracking_protected_paths()?;
                 tx.check_recording_state(&self.principal, limits, &mut work).await?;
                 return Ok(PrivateRecordingOutcome::NoChange{view:before});
@@ -237,7 +282,7 @@ impl LocalOwnerRepository {
             let generation = before.generation.checked_add(1).and_then(|n|i64::try_from(n).ok()).ok_or_else(||StorageError::state("recording generation exhausted"))?;
             let pending = before.pending_version.checked_add(1).and_then(|n|i64::try_from(n).ok()).ok_or_else(||StorageError::state("recording pending exhausted"))?;
             // A change of mode alone stores no content, so it opens the receipt here.
-            let receipt = match receipt { Some(receipt) => receipt, None => tx.recording_receipt(&mut work).await? };
+            let receipt = match receipt { Some(receipt) => receipt, None => tx.recording_receipt(began, &mut work).await? };
             recording_boundary(RecordingPhase::Payloads)?;
             let name=native_name(&bytes,&mut work)?;
             let rid=tx.recording_put(&self.principal,&name,&bytes,receipt,limits,&mut work).await?;
@@ -246,8 +291,15 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Manifest)?;
             tx.project_recording(&history,ProjectionInput{rid,bytes:&bytes,files:&files},limits,&mut work,&mut parse).await?;
             recording_boundary(RecordingPhase::Projections)?;
+            // Fossil checkin.c sets vid on every row in one statement, then changes the rows
+            // whose version, mode or time differ. The key of the row selects it, so
+            // the cost of a commit follows the files that changed.
+            let count=tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2 AND deleted=0",vec![Value::Integer(rid),Value::Text(checkout.into())],&mut work).await?;
+            if count != paths.len() as u64 { return Err(StorageError::state("recording tracked row changed")); }
             for (file,(mtime,_)) in files.iter().zip(&observed) {
-                let count=tx.recording_execute("UPDATE g_vfile SET vid=?1,rid=?2,mrid=?2,isexe=?3,mtime=?4 WHERE checkout_id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(rid),Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Text(file.path.clone())],&mut work).await?;
+                let row = rows.get(&file.path).ok_or_else(||StorageError::state("recording tracked row changed"))?;
+                if (row.rid, row.mode, row.mtime) == (file.rid, file.mode, *mtime) { continue; }
+                let count=tx.recording_execute("UPDATE g_vfile SET rid=?1,mrid=?1,isexe=?2,mtime=?3 WHERE checkout_id=?4 AND id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(file.path.clone())],&mut work).await?;
                 if count!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
             // Fossil checkin.c: DELETE FROM vfile WHERE deleted. The scope of a removed
@@ -267,7 +319,9 @@ impl LocalOwnerRepository {
                 if tx.recording_execute("UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",vec![value,Value::Text(checkout.into()),Value::Text(key.into())],&mut work).await?!=1 { return Err(StorageError::state("recording native vvar missing")); }
             }
             recording_boundary(RecordingPhase::Fingerprint)?;
-            for (path,(_,seen)) in paths.iter().zip(&observed) { capture::recheck_observed(&root,path,seen,&protected)?; }
+            let pass = capture::Pass::begin(&root, &protected)?;
+            for (path,(_,seen)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
+            pass.finish()?;
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             recording_boundary(RecordingPhase::Poststate)?;
@@ -285,15 +339,20 @@ impl WriteTransaction<'_> {
     ///
     /// The actor bytes do not establish a native uid.
     /// # Arguments
+    /// * `began` - The time at which the commit began, from [`recording_clock`].
     /// * `work` - Borrowed operation ledger.
     /// # Returns
     /// The receive ID of the new receipt.
     /// # Errors
     /// Refuses SQL failures and the injected failure of the receipt phase.
-    async fn recording_receipt(&mut self, work: &mut Budget) -> Result<i64, StorageError> {
+    async fn recording_receipt(
+        &mut self,
+        began: Value,
+        work: &mut Budget,
+    ) -> Result<i64, StorageError> {
         self.recording_execute(
-            "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)",
-            vec![],
+            "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,?1,NULL,NULL)",
+            vec![began],
             work,
         )
         .await?;
@@ -413,6 +472,71 @@ impl WriteTransaction<'_> {
     }
 }
 
+/// `TrackedRow` holds the checkout record of one tracked path, as the commit read it.
+struct TrackedRow {
+    /// The key of the row within its checkout.
+    id: i64,
+    /// The recorded version, or 0 for an added path.
+    rid: i64,
+    /// The recorded executable flag.
+    mode: i64,
+    /// The recorded modification time, in whole seconds.
+    mtime: i64,
+    /// The size of the recorded version, or `None` for an added path.
+    size: Option<i64>,
+}
+
+/// Read the clock of the database, as a Julian day, before a commit observes a file.
+///
+/// The receipt of the commit keeps this time. The guard of a racy file then counts from
+/// a time no later than any read of the commit, and not from the first stored content.
+/// # Arguments
+/// * `tx` - The transaction of the commit.
+/// * `work` - Borrowed operation ledger.
+/// # Returns
+/// The value of `julianday('now')`. A missing value is `NULL`, which the receipt check
+/// of open refuses.
+/// # Errors
+/// Refuses SQL failures and exhausted work.
+async fn recording_clock(
+    tx: &mut WriteTransaction<'_>,
+    work: &mut Budget,
+) -> Result<Value, StorageError> {
+    let rows = bounded_rows(tx, "SELECT julianday('now')", vec![], 1, 64, work).await?;
+    Ok(rows.into_iter().flatten().next().unwrap_or(Value::Null))
+}
+
+/// Give the second of the receipt of a check-in, for the guard of a racy file.
+/// # Arguments
+/// * `tx` - The transaction of the commit.
+/// * `receipt` - The receive ID of the check-in that wrote the checkout records.
+/// * `work` - Borrowed operation ledger.
+/// # Returns
+/// The second, or `None` when the receipt holds no finite time, so that no file is
+/// trusted.
+/// # Errors
+/// Refuses SQL failures and exhausted work.
+async fn receipt_second(
+    tx: &mut WriteTransaction<'_>,
+    receipt: i64,
+    work: &mut Budget,
+) -> Result<Option<i64>, StorageError> {
+    let rows = bounded_rows(
+        tx,
+        "SELECT mtime FROM rcvfrom WHERE rcvid=?1",
+        vec![Value::Integer(receipt)],
+        1,
+        64,
+        work,
+    )
+    .await?;
+    let julian = rows
+        .first()
+        .and_then(|row| row.first())
+        .and_then(Value::as_real);
+    Ok(julian.copied().and_then(signature::receipt_second))
+}
+
 /// Refuse a commit while tracked files are missing, and name each one and the remedy.
 /// # Arguments
 /// * `missing` - The tracked paths with nothing at them, in pathname order.
@@ -486,6 +610,10 @@ fn recording_boundary(phase: RecordingPhase) -> Result<(), StorageError> {
     if RECORDING_FAILURE.with(|selected| selected.get() == Some(phase)) {
         return Err(StorageError::state("injected recording failure"));
     }
+    #[cfg(test)]
+    if let Some(edit) = RECORDING_EDIT.with(|slot| slot.take()) {
+        edit();
+    }
     let _ = phase;
     Ok(())
 }
@@ -527,6 +655,10 @@ thread_local! {
     static RECORDING_FAILURE:std::cell::Cell<Option<RecordingPhase>>=const{std::cell::Cell::new(None)};
     /// Phases actually reached by a source unit control; no public observation API.
     static RECORDING_PHASES:std::cell::Cell<u16>=const{std::cell::Cell::new(0)};
+    /// A change to working files that a source control makes at the next phase.
+    static RECORDING_EDIT:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
+    /// A step that a source control runs after the commit reads its next file.
+    static RECORDING_READ:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
 }
 
 #[cfg(test)]
@@ -1003,6 +1135,7 @@ mod rollback_controls {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        hash_every_file: false,
                         expected: &view,
                         paths: &["a"],
                         scope: PathScope::Private,
@@ -1027,6 +1160,233 @@ mod rollback_controls {
             assert_eq!(std::fs::read(root.join("a")).unwrap(), b"payload");
         }
     }
+
+    /// Set the modification time of a fixture file.
+    /// # Arguments
+    /// * `path` - The file.
+    /// * `time` - The new time.
+    /// # Panics
+    /// Panics if the file cannot be opened or its time cannot be set.
+    fn set_mtime(path: &Path, time: std::time::SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    /// A file that a commit skipped by its size and time is still proven unchanged by
+    /// the final recheck. A write to it after the commit observed it, and before the
+    /// commit ends, refuses the commit and leaves every table as it was. The same
+    /// write with `hash_every_file` refuses too.
+    /// # Panics
+    /// Panics if the commit accepts the changed file or does not roll back.
+    async fn a_skipped_file_changed_before_the_final_recheck_refuses_the_commit() {
+        for hash_every_file in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("repo");
+            let root = temp.path().join("root");
+            std::fs::create_dir(&root).unwrap();
+            let root = std::fs::canonicalize(root).unwrap();
+            // The skipped file comes before the changed one, so the commit observes it
+            // before it stores the change and reaches the receipt phase.
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+            for (name, bytes) in [("b", &b"skipped"[..]), ("z", &b"changed"[..])] {
+                std::fs::write(root.join(name), bytes).unwrap();
+                set_mtime(&root.join(name), old);
+            }
+            let b = bounds();
+            let mut owner = LocalOwnerRepository::initialize(
+                &repo,
+                InitializeOptions {
+                    repository_id: "0123456789abcdef0123456789abcdef01234567",
+                    owner_id: "owner",
+                    date: "2026-11-20T00:00:00",
+                    user: b"Owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: b.content,
+                    parse_limits: b.parser,
+                },
+            )
+            .await
+            .unwrap();
+            let view = owner.register_checkout("work", &root, b).await.unwrap();
+            let view = owner
+                .add_files("work", &["b", "z"], &view, b, tracking())
+                .await
+                .unwrap();
+            let selections: Vec<_> = ["b", "z"]
+                .iter()
+                .map(|path| super::super::path_scope::PathScopeSelection {
+                    path: (*path).into(),
+                    scope: PathScope::Private,
+                })
+                .collect();
+            let view = owner
+                .select_path_scopes("work", &view, &selections, b, tracking())
+                .await
+                .unwrap();
+            let request = |view, date| PrivateRecordingRequest {
+                hash_every_file,
+                expected: view,
+                paths: &["b", "z"],
+                scope: PathScope::Private,
+                actor: b"Owner",
+                comment: b"skip",
+                date,
+            };
+            let PrivateRecordingOutcome::Recorded { view, .. } = owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, b"2026-11-20T00:00:01"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("first commit recorded nothing");
+            };
+            std::fs::write(root.join("z"), b"changed again").unwrap();
+            let before = snapshot(&mut owner).await;
+            let skipped = root.join("b");
+            RECORDING_EDIT.with(|slot| {
+                slot.set(Some(Box::new(move || {
+                    std::fs::write(&skipped, b"edited!").unwrap();
+                    set_mtime(&skipped, old);
+                })))
+            });
+            let error = owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, b"2026-11-20T00:00:02"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap_err();
+            RECORDING_EDIT.with(|slot| slot.set(None));
+            assert_eq!(error.operation, "tracking file changed before commit");
+            assert_eq!(snapshot(&mut owner).await, before);
+            drop(owner);
+            let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
+            assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
+        }
+    }
+
+    #[tokio::test]
+    /// The guard of a racy file counts from the start of the commit, and not from its
+    /// first stored content. Here the commit reads "a" and then, more than two seconds
+    /// later, stores "b". The next commit still finds a same-size edit of "a" that keeps
+    /// its time, as a write in the second of the read would.
+    /// # Panics
+    /// Panics if a commit records nothing or changes other paths than the test expects,
+    /// or if the third commit trusts "a" and records no change to it.
+    async fn the_racy_guard_counts_from_the_start_of_the_commit() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            set_mtime(&root.join(name), old);
+        }
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a", "b"], &view, b, tracking())
+            .await
+            .unwrap();
+        let selections: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|path| super::super::path_scope::PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        let view = owner
+            .select_path_scopes("work", &view, &selections, b, tracking())
+            .await
+            .unwrap();
+        let request = |view, date| PrivateRecordingRequest {
+            hash_every_file: false,
+            expected: view,
+            paths: &["a", "b"],
+            scope: PathScope::Private,
+            actor: b"Owner",
+            comment: b"racy",
+            date,
+        };
+        // Each commit must record a check-in that changes exactly these paths.
+        let changed = |outcome: PrivateRecordingOutcome, paths: &[&str]| matches!(outcome, PrivateRecordingOutcome::Recorded { changed, .. } if changed == paths);
+        let first = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:01"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        assert!(changed(first, &["a", "b"]));
+        let view = owner.checkout_view("work", b).await.unwrap();
+        // "a" gets a new time, so the commit reads it, and then waits more than two
+        // seconds. "b" has new content, so the commit writes its receipt after the wait.
+        let now = std::time::SystemTime::now();
+        set_mtime(&root.join("a"), now);
+        std::fs::write(root.join("b"), b"later").unwrap();
+        RECORDING_READ.with(|slot| {
+            slot.set(Some(Box::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(2_100))
+            })))
+        });
+        let second = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:02"),
+                b,
+                tracking(),
+            )
+            .await;
+        RECORDING_READ.with(|slot| slot.set(None));
+        assert!(changed(second.unwrap(), &["b"]));
+        let view = owner.checkout_view("work", b).await.unwrap();
+        std::fs::write(root.join("a"), b"edits").unwrap();
+        set_mtime(&root.join("a"), now);
+        let third = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:03"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        assert!(changed(third, &["a"]));
+        drop(owner);
+        LocalOwnerRepository::open(&repo, b).await.unwrap();
+    }
+
     #[tokio::test]
     /// Compression respects already consumed cumulative stored allowance before allocation.
     /// # Arguments
@@ -1305,6 +1665,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -1383,6 +1744,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,

@@ -1,7 +1,8 @@
 //! Native Fossil-style pending additions on the existing checkout substrate.
 //!
 //! Additions use the currently selected native check-in, including private history.
-//! Recording rereads every tracked pathname, including edits made without another add.
+//! Recording checks every tracked pathname, including edits made without another add.
+//! It reads each file whose size or time differs from its checkout record.
 //! Newly enrolled paths remain explicitly unselected. Absent `g_path_scope` rows convey
 //! no shared/private classification. Recording and sync must require an explicit
 //! persisted scope decision before treating these additions as commit-ready.
@@ -183,7 +184,9 @@ impl LocalOwnerRepository {
             let pending = before.pending_version.checked_add(1).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
-            for (path,_,_,seen) in &captures { capture::recheck_observed(&root,path,seen,&protected)?; }
+            let pass = capture::Pass::begin(&root,&protected)?;
+            for (path,_,_,seen) in &captures { pass.recheck(path,seen)?; }
+            pass.finish()?;
             // Observe the retained provider again after all descriptor rechecks.
             // Its namespace/suffix vector is immutable; observe refuses any drift.
             tx.tracking_protected_paths()?;

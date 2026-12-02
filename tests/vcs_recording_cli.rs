@@ -623,3 +623,189 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
         b"keep shared bytes"
     );
 }
+
+/// Say whether the repository stores the given file content.
+/// # Arguments
+/// * `path` - Existing fixture repository.
+/// * `bytes` - The content.
+/// # Returns
+/// Whether a `blob` row holds the SHA3-256 name of the content.
+/// # Panics
+/// Panics on fixture SQL failure.
+fn stores(path: &Path, bytes: &[u8]) -> bool {
+    let name = gossil::content_hash::hex(&gossil::content_hash::sha3(bytes, 256).unwrap());
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(path).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT count(*) FROM blob WHERE uuid=?1",
+                    libsql::params![name],
+                )
+                .await
+                .unwrap();
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap() == 1
+        })
+}
+
+/// Set the modification time of a fixture file, as `touch -d` does.
+/// # Arguments
+/// * `path` - The file.
+/// * `time` - The new time.
+/// # Panics
+/// Panics if the time cannot be set.
+fn set_mtime(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+#[test]
+/// Commit follows Fossil's rule of size and time, with Git's guard for a racy file.
+///
+/// A `touch` alone records nothing. An edit of the same size with a new time is
+/// recorded. An edit of the same size whose time is set back to the recorded one is not
+/// seen, as in Fossil, until `--hash`. A file whose recorded time is not two seconds
+/// before its commit is read again: here its time lies in the future, so the test
+/// does not depend on the speed of the commit. A change of mode alone is recorded
+/// without a read. Every state passes `verify` and a fresh open.
+/// # Panics
+/// Panics if a commit misses a change that the rule must find, or records one that it
+/// must skip.
+fn commit_skips_files_by_size_and_time() {
+    use std::{os::unix::fs::PermissionsExt, time::Duration, time::SystemTime};
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let repo = home.join("repo");
+    assert!(
+        command(binary, home)
+            .args(["v", "init"])
+            .arg(&repo)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let open = invoke(
+        binary,
+        home,
+        &root,
+        &repo,
+        "open",
+        &["--root", root.to_str().unwrap()],
+    );
+    assert!(open.status.success());
+    let old = SystemTime::now() - Duration::from_secs(100);
+    for (name, bytes) in [("same", b"0123456789"), ("other", b"abcdefghij")] {
+        std::fs::write(root.join(name), bytes).unwrap();
+        set_mtime(&root.join(name), old);
+    }
+    for (verb, extra) in [("add", &[][..]), ("scope", &["--scope", "private"][..])] {
+        let mut flags = extra.to_vec();
+        flags.extend(["--path", "same", "--path", "other"]);
+        assert!(
+            invoke(binary, home, &root, &repo, verb, &flags)
+                .status
+                .success()
+        );
+    }
+    let mut day = 0;
+    let mut commit = |extra: &[&str]| {
+        day += 1;
+        let date = format!("2099-01-{day:02}T00:00:00");
+        let mut flags = commit_flags().to_vec();
+        flags[8] = &date;
+        flags.extend(extra);
+        let output = invoke(binary, home, &root, &repo, "commit", &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let verify = || {
+        let output = command(binary, home)
+            .args(["v", "verify", "--repository"])
+            .arg(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            invoke(binary, home, &root, &repo, "open", &[])
+                .status
+                .success()
+        );
+    };
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
+    verify();
+    // A touch alone: the time differs, the file is hashed and found equal.
+    set_mtime(&root.join("same"), old + Duration::from_secs(30));
+    assert_eq!(commit(&[]), "No changes\n");
+    // An edit of the same size with a new time is hashed and recorded.
+    std::fs::write(root.join("same"), b"9876543210").unwrap();
+    set_mtime(&root.join("same"), old + Duration::from_secs(40));
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
+    assert!(stores(&repo, b"9876543210"));
+    verify();
+    // An edit of the same size whose time is set back is not read, as in Fossil.
+    std::fs::write(root.join("other"), b"ABCDEFGHIJ").unwrap();
+    set_mtime(&root.join("other"), old);
+    let before = state(&repo);
+    assert_eq!(commit(&[]), "No changes\n");
+    assert_eq!(state(&repo), before);
+    assert!(!stores(&repo, b"ABCDEFGHIJ"));
+    // `--hash` reads every file and finds it.
+    assert!(commit(&["--hash"]).starts_with("Recorded private check-in: "));
+    assert!(stores(&repo, b"ABCDEFGHIJ"));
+    verify();
+    // The racy file: its recorded time is not two seconds before its commit. An edit
+    // of the same size that keeps that time is still found at the next commit.
+    let future = SystemTime::now() + Duration::from_secs(3600);
+    std::fs::write(root.join("same"), b"racy edit").unwrap();
+    set_mtime(&root.join("same"), future);
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
+    std::fs::write(root.join("same"), b"racy EDIT").unwrap();
+    set_mtime(&root.join("same"), future);
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
+    assert!(stores(&repo, b"racy EDIT"));
+    verify();
+    // A change of mode alone keeps the size and time of the file, and is recorded.
+    std::fs::set_permissions(root.join("other"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
+    verify();
+    assert_eq!(std::fs::read(root.join("other")).unwrap(), b"ABCDEFGHIJ");
+    // `--hash` is a commit flag, once.
+    let expected = state(&repo);
+    for flags in [
+        ["--hash", "--hash"].as_slice(),
+        ["--hash", "--scope", "private", "--path", "same"].as_slice(),
+    ] {
+        let verb = if flags.len() == 2 { "commit" } else { "scope" };
+        let mut all = if verb == "commit" {
+            commit_flags().to_vec()
+        } else {
+            Vec::new()
+        };
+        all.extend(flags);
+        assert!(
+            !invoke(binary, home, &root, &repo, verb, &all)
+                .status
+                .success()
+        );
+        assert_eq!(state(&repo), expected);
+    }
+}

@@ -314,8 +314,9 @@ remain unselected until `vcs scope` or a library caller makes an explicit scope 
 
 The [private recording API](native-storage.md#private-recording-library) requires
 immutable private scope for every tracked path. Supply the complete tracked set
-and the latest checkout view. It rereads all current bytes and executable modes,
-including changes made since add, and records one complete private snapshot.
+and the latest checkout view. It reads each file whose size or time differs from
+its checkout record, as Fossil does. So it finds changes made since add, and it
+records one complete private snapshot.
 The shared empty root stays unchanged. An identical tree is a checked no-op,
 and recording never modifies working files.
 

@@ -27,6 +27,8 @@ struct Options {
     comment: Option<String>,
     /// Required date override for recording, absent for scope selection.
     date: Option<String>,
+    /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
+    hash: bool,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -45,11 +47,16 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
     let (mut repository, mut checkout, mut scope) = (None, None, None);
     let (mut actor, mut comment, mut date) = (None, None, None);
     let mut all = false;
+    let mut hash = false;
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--all-tracked" && commit && !all {
             all = true;
+            continue;
+        }
+        if arg == "--hash" && commit && !hash {
+            hash = true;
             continue;
         }
         if !matches!(
@@ -129,6 +136,7 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
         actor,
         comment,
         date,
+        hash,
     })
 }
 /// Admit the existing locator binding and execute one explicit scope or commit operation.
@@ -168,6 +176,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     .commit_private_tracked_files(
                         &view.checkout_id,
                         PrivateRecordingRequest {
+                            hash_every_file: options.hash,
                             expected: &view,
                             paths: &paths,
                             scope: options.scope,
@@ -378,7 +387,15 @@ mod tests {
             "--date-override",
             "2026-11-20T00:00:01",
         ]);
-        assert!(options(&args(&valid), true).is_ok());
+        assert!(!options(&args(&valid), true).unwrap().hash);
+        let mut hashed = valid.clone();
+        hashed.push("--hash");
+        assert!(options(&args(&hashed), true).unwrap().hash);
+        hashed.push("--hash");
+        assert!(options(&args(&hashed), true).is_err());
+        let mut scope_hash = base.to_vec();
+        scope_hash.extend(["--path", "a", "--hash"]);
+        assert!(options(&args(&scope_hash), false).is_err());
         let metadata_required =
             "commit requires --all-tracked --user ACTOR --comment TEXT --date-override DATE";
         for (flag, width, diagnostic) in [

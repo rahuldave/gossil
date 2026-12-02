@@ -158,6 +158,7 @@ impl Fixture {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &self.view,
                     paths,
                     scope: PathScope::Private,
@@ -433,6 +434,7 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        hash_every_file: false,
                         expected: &f.view,
                         paths: &["a", "b"],
                         scope: PathScope::Private,
@@ -497,6 +499,7 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                hash_every_file: false,
                 expected: &f.view,
                 paths: &paths,
                 scope: PathScope::Private,
@@ -671,6 +674,7 @@ async fn stale_each_of_all_seven_expectation_fields_refuses_even_nochange() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        hash_every_file: false,
                         expected: &wanted,
                         paths: &["a", "b"],
                         scope: PathScope::Private,
@@ -745,6 +749,7 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
                     scope: PathScope::Shared,
@@ -781,6 +786,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -801,6 +807,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -830,6 +837,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],
                 scope: PathScope::Private,
@@ -938,6 +946,7 @@ async fn the_full_proof_admits_unsent_rows_that_a_push_removed() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -992,6 +1001,7 @@ async fn commit_refuses_changed_tracked_rows_and_pending_paths() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -1301,6 +1311,7 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
                     scope: PathScope::Private,
@@ -1810,6 +1821,7 @@ async fn least_ceiling(f: &Fixture, date: &[u8]) -> u64 {
                         .commit_private_tracked_files(
                             "work",
                             PrivateRecordingRequest {
+                                hash_every_file: false,
                                 expected: &view,
                                 paths: &["a", "b"],
                                 scope: PathScope::Private,
@@ -1899,6 +1911,7 @@ async fn commit_refuses_a_parent_receipt_out_of_order() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                hash_every_file: false,
                 expected: &view,
                 paths: &["a", "b"],
                 scope: PathScope::Private,
@@ -1961,6 +1974,7 @@ async fn commit_all(
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                hash_every_file: false,
                 expected: &f.view,
                 paths,
                 scope: PathScope::Private,
