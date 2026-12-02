@@ -76,7 +76,7 @@ checkpoint remain separate work.
 ## Contributor setup
 
 Install Rust with Cargo through rustup, and install Git, Just, uv and the
-`jlog` command recorder. `rust-toolchain.toml` pins Rust 1.95.0 with
+`jlog` command recorder. `rust-toolchain.toml` pins Rust 1.100.0 with
 clippy, rustfmt and llvm-tools-preview. CI uses the same compiler, so a local
 `just lint` gives the same lints as CI. Run `rustup toolchain install` in the
 checkout to install that toolchain. Do not set `RUSTUP_TOOLCHAIN`, because the
@@ -124,7 +124,7 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
-`scripts/check-ci-config.py` and the 78 tests of that checker in
+`scripts/check-ci-config.py` and the 51 tests of that checker in
 `scripts/test_ci_config.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.
@@ -141,33 +141,27 @@ Each term of the filter must be a plain `test(NAME)` or `binary(NAME)`, with no
 name `test(plan_cli_and_evidence)` and `binary(conformance)`, the tests that
 must run alone.
 
-Each `test(NAME)` must name a function with the attribute
-`#[test]` or `#[tokio::test]` in `src/` or `tests/`. Each `binary(NAME)` must
-name a test target as `Cargo.toml` names it. A file `tests/NAME.rs` gives a
-target with the stem of the file, NAME, unless a `[[test]]` entry renames it.
-For example, an entry renames `tests/glob.rs` to `glob_port`, so the stem
-`glob` does not count. With `autotests = false`, no stem counts.
-
-nextest accepts, with no message, a `test()` term that matches no test, so a
-renamed test would drop out of the filter in silence. The checker catches the
-renamed test. A test inside a `//` comment or a `/* */` comment does not count,
-and `/* */` comments nest, as in Rust.
-A test that a Rust string literal writes out does count, because the checker
-does not parse Rust strings.
+The checker does not check that each name is a test. nextest stops with an
+error on a `binary(NAME)` that names no test target. A renamed test would leave a
+`test(NAME)` that matches no test. With `JNPROFILE_RUST_NEXTEST=1`, the
+`integration` step of jnprofile-rust then fails.
 
 The checker reads each workflow, `*.yml` or `*.yaml`. Each install script that
 a workflow fetches from `raw.githubusercontent.com`, in any letter case, must
 come over `https` at a full commit hash. Each time the host appears, the
 workflow must write out the whole URL, as
 `https://raw.githubusercontent.com/OWNER/REPO/HASH/`. So a URL that takes its
-ref from a variable or an expression fails.
+ref from a variable or an expression fails. A `..` or a `%2e` after the hash,
+in any letter case, fails too, because a path such as `HASH/../main/` leads to
+a branch.
 
 Each step must be under a job line that is a plain name at an indent of two
 spaces, below the line `jobs:`. Each item of a list must be `- KEY:` or
 `- VALUE`, with one space after the dash, so a step in another form fails. Each
 line that names `actions/cache`, in any letter case, must be a bare
-`uses: actions/cache@vN`, `uses: actions/cache/restore@vN` or
-`uses: actions/cache/save@vN`, with no quotes and no comment.
+`uses: actions/cache@HASH`, `uses: actions/cache/restore@HASH` or
+`uses: actions/cache/save@HASH`, where HASH is the full commit hash. The line
+may have no quotes and no comment.
 
 In each job with a cache step, the step with the id `rust` must come before the
 cache steps. It must have no `if:` condition and no `continue-on-error:`, and it
@@ -181,20 +175,17 @@ Each `key:` and each line of a `restore-keys: |` block must hold
 their indent. The save step may instead reuse the primary key of an earlier
 restore step with the id `rust-cache` in its job.
 
-Last, the checker checks the release workflow. The workflow must restore the
-cache, and it may have no `defaults:` or `working-directory:` line. The
-workflow must also remove the coverage stamp of each restored cache. The coverage stamp is the file
-`target/llvm-cov-target/jnprofile-rust-build.txt`. A step that holds only a
-`name` and `run:` must remove it. That step must come after each restore, and
-before the next restore or step that runs `just` in the same job.
-
-The checker counts a step as one that runs `just` when the word `just` appears
-anywhere in its `run` line. The word counts even in quotes or after a path.
+Last, the checker checks that the release workflow, `release.yml`, exists.
+That workflow no longer removes the coverage stamp
+`target/llvm-cov-target/jnprofile-rust-build.txt` after the restore. The stamp
+names the commit of its build, and the checkout has the whole history. So the
+coverage build cleans only the packages that changed since that commit.
 
 With `JNPROFILE_RUST_NEXTEST=1` set, `just integration` runs its tests through
 `cargo llvm-cov nextest`, which runs several test binaries at once. The
-job `check` of the release workflow sets the variable. That mode needs nextest,
-which `cargo install cargo-nextest --locked` installs.
+job `ci` of the check workflow and the job `check` of the release workflow set
+the variable. That mode needs nextest, which
+`cargo install cargo-nextest --locked` installs.
 `.config/nextest.toml` names the tests that must run alone, with no other test
 beside them.
 
@@ -526,7 +517,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.19.0, and version 0.18.1 was released as `v0.18.1`. The `libsql-ffi`
+0.19.1, and version 0.19.0 was released as `v0.19.0`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

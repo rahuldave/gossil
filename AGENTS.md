@@ -176,8 +176,8 @@ targets that the change to the tree may break, with no coverage. It prints each
 target that it runs or skips. Run the full `just check` once, on the final
 staged tree.
 
-Set `JNPROFILE_RUST_NEXTEST=1` in the shell, as the job `check` of the release
-workflow does. The `integration` step then runs through
+Set `JNPROFILE_RUST_NEXTEST=1` in the shell, as the job `ci` of the check
+workflow and the job `check` of the release workflow do. The `integration` step then runs through
 `cargo llvm-cov nextest`, which runs several test binaries at once. On
 the owner's Mac on 2026-11-25 the step took 142 s to 153 s. With `cargo test`
 it took 323 s to 394 s, for the same 600 tests and the same coverage. The step
@@ -192,18 +192,21 @@ plain `test(NAME)` or `binary(NAME)`, with no `=`, regex or glob. The filter
 joins its terms with `|` or `or` only, and it must name each test that must run
 alone.
 
-Each `test(NAME)` must name a function with the attribute `#[test]` or
-`#[tokio::test]`, and each `binary(NAME)` must name a test target as
-`Cargo.toml` names it. A `[[test]]` entry can rename `tests/NAME.rs`, as it
-renames `tests/glob.rs` to `glob_port`, and then the stem of the file does not
-count. With `autotests = false`, no stem counts.
-`scripts/test_ci_config.py` holds the 78 tests of the checker.
+The checker does not check that each name is a test. nextest refuses a
+`binary(NAME)` that names no test target. With `JNPROFILE_RUST_NEXTEST=1`, the
+`integration` step of jnprofile-rust fails on a `test(NAME)` that matches no
+test. The checker also refuses `..` or `%2e` after the hash of a pinned
+`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 51 tests
+of the checker.
 
-`rust-toolchain.toml` pins Rust 1.95.0 with clippy, rustfmt and
+`rust-toolchain.toml` pins Rust 1.100.0 with clippy, rustfmt and
 llvm-tools-preview. CI uses the same compiler, so a local `just lint` gives
-the same lints as CI. The pin is 1.95.0 and not 1.100.0 on purpose. Rust 1.100.0
-reports the comment gap after some async functions as lines that never ran, so
-the diff coverage of `just coverage-check` fails on code that the tests cover. Do not set `RUSTUP_TOOLCHAIN`, because the variable takes
+the same lints as CI. The earlier misses of `just coverage-check` under 1.100.0
+came from stale test binaries of 1.95.0 in the old cargo layout, and
+jnprofile-rust 0.8 now cleans both layouts. Rust 1.100.0 does count an error
+closure, such as `.map_err(|e| ...)`, as a line that never ran when no test
+takes that path, though the call on the same line ran. Rust 1.95.0 counted
+that line as run. Do not set `RUSTUP_TOOLCHAIN`, because the variable takes
 the place of the file. The API pages build with `nightly-2026-11-12`, and not with the pinned
 toolchain.
 
@@ -274,19 +277,22 @@ on the selected branch, checks that the tag exists and gives it as the output
 of the job `release`. It makes no new tag. Gossil has no publish job, so the
 run builds nothing from the tag.
 
-The check, release and Pages workflows install jlog 0.5.0 from its release
-script. They fetch the script at the full commit hash of the jlog tag. The
-release workflow also installs gest 0.6.0 and jagt 0.6.4 that way.
+The workflows follow the CI starters of agent_gest_git_skills. Each action is
+pinned by the full hash of its commit. Each tool download, such as just, uv,
+jlog 0.5.0, cargo-llvm-cov and cargo-nextest, must have the SHA-256 that the
+workflow pins. The release workflow also installs gest 0.6.0 and jagt 0.6.4
+that way. Each job runs on `ubuntu-26.04`.
 
 The check and release workflows restore a cache of the cargo registry and of
 `target/`. Only a passed `just check` on a push to `main` saves it. The cache
-key holds the runner image, such as `ubuntu24`, and the compiler. Each job of
-the workflows runs on `ubuntu-24.04`.
+key holds the runner image, such as `ubuntu26`, the compiler and a hash of
+the files of `vendor/libsql-ffi`. With `JN_CI_PATH_DEP_TIMES=1`, the
+workflows give those files a fixed old time, so cargo reuses their build.
 
-After the restore, the release workflow removes the coverage stamp
-`target/llvm-cov-target/jnprofile-rust-build.txt`. In CI the checkout gives
-each file a new time, so cargo rebuilds the workspace in any case. Without the stamp, the coverage build cleans the workspace once,
-as for a new commit, and keeps the builds of the dependencies.
+The coverage stamp `target/llvm-cov-target/jnprofile-rust-build.txt` names
+the commit of its build. The checkout has the whole history, so the coverage
+build cleans only the packages that changed since that commit. So the release
+workflow no longer removes the stamp after the restore.
 
 The pre-push hook runs `pre_push.py` of the gate package. It runs `just ci`,
 less each recipe that the pass of `just check` for the pushed tree ran.
@@ -318,9 +324,9 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.19.0. The libSQL provider version 0.10.0 and the Gossil crate
-version are separate numbers. Each version of the crate from 0.10.0 to 0.18.1
-was released with its own tag, from `v0.10.0` to `v0.18.1`.
+version is 0.19.1. The libSQL provider version 0.10.0 and the Gossil crate
+version are separate numbers. Each version of the crate from 0.10.0 to 0.19.0
+was released with its own tag, from `v0.10.0` to `v0.19.0`.
 
 The checkpoint
 used a prospective checked-commit prerequisite, with actual parent `4250b873`;

@@ -31,7 +31,7 @@ _reference-tools:
 _reference-tools-tests:
     jlog run python3 tests/test_reference_tools.py -v
 
-# Check the nextest names, the test isolation and the CI cache and pins, then test that checker.
+# Check the test isolation of nextest and the CI cache and pins, then test that checker.
 [private]
 _ci-config-check:
     jlog run python3 scripts/check-ci-config.py

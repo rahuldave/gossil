@@ -343,7 +343,7 @@ features `sha1` and `sha256` and no default features.
 | `gix-object` | 0.66.1 | Parse commits and recompute their hash |
 | `gix-hash` | 0.28.1 | Object IDs |
 
-The crates build on Rust 1.95, the toolchain of the development host, and they need Rust
+The crates build on Rust 1.100, the toolchain that `rust-toolchain.toml` pins, and they need Rust
 1.88 or later. `Cargo.lock` grows from 127 to 188 packages, so the crates add 61
 packages for all targets. Some of them build only on Windows or on embedded
 targets. On macOS, `just git-reader-packages` counts 53 packages that only the
