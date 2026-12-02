@@ -21,7 +21,7 @@ pub(super) struct RecordedFile {
     pub(super) path: String,
     /// Verified native name.
     pub(super) hash: String,
-    /// Actual existing full-content native identity.
+    /// Actual existing native identity, stored full or as a Fossil delta.
     pub(super) rid: i64,
     /// Native regular/executable mode.
     pub(super) mode: i64,
@@ -412,7 +412,8 @@ pub(super) async fn bounded_scalar(
 /// large `--offset` on a large tree costs memory. The ceiling bounds that memory
 /// until the walk keeps only the facts of each check-in. The first manifest of the
 /// page, the newest check-in, does not count toward the ceiling, so only the older
-/// manifests count toward it.
+/// manifests count toward it. The content cache of the chain reader, at most
+/// 256,000,000 bytes, does not count toward it either.
 pub(crate) const PAGE_RETAINED_BYTES: usize = 1 << 30;
 
 /// The refusal of a page that would keep more than [`PAGE_RETAINED_BYTES`].
@@ -542,7 +543,7 @@ fn preflight_text_total(rows: &[Vec<Value>], limits: AdmissionLimits) -> Result<
     Ok(*total)
 }
 
-/// Decode one complete full-content identity after the fixed filtered query.
+/// Decode one native identity, stored full or as a delta, after the fixed filtered query.
 /// # Arguments
 /// * `rows` - Exact RID and receive-ID result; SQL filters remain the caller's duty.
 /// # Returns
@@ -955,7 +956,7 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Resolve a complete existing full-content native identity under owner policy.
+    /// Resolve an existing native identity, full or a delta, and read its verified bytes.
     /// # Arguments
     /// * `principal` - Authenticated local owner.
     /// * `name` - Exact full canonical native name.
@@ -963,7 +964,8 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Exact RID, receipt and verified bytes.
     /// # Errors
-    /// Refuses missing/phantom/delta/shunned content, malformed identities and bounds.
+    /// Refuses missing, phantom, shunned or corrupt content, loops, malformed identities
+    /// and bounds.
     pub(super) async fn recorded_content(
         &mut self,
         principal: &Principal,
@@ -977,14 +979,18 @@ impl WriteTransaction<'_> {
         Ok((rid, receipt, bytes))
     }
 
-    /// Find the full-content row of a native name, without reading its content.
+    /// Find the row of a native name, without reading its content.
+    ///
+    /// The row may hold the full content or a delta. The proof checks every stored
+    /// artifact through [`WriteTransaction::prove_content_storage`], and each read of
+    /// content checks its own chain.
     /// # Arguments
     /// * `name` - Exact full canonical native name.
     /// * `work` - The operation ledger.
     /// # Returns
-    /// Exact RID and receipt of a full-content row that is not a delta.
+    /// Exact RID and receipt of a row that is not a phantom.
     /// # Errors
-    /// Refuses a malformed name, a missing, delta or malformed row and SQL failures.
+    /// Refuses a malformed name, a missing, phantom or malformed row and SQL failures.
     async fn recorded_identity(
         &mut self,
         name: &str,
@@ -998,7 +1004,7 @@ impl WriteTransaction<'_> {
             return Err(StorageError::state("recording native name grammar"));
         }
         // blob.uuid is unique, so the lookup reads one row in one statement.
-        let rows=unique_row(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta WHERE delta.rid=blob.rid)",vec![Value::Text(name.into())],64,work).await?;
+        let rows=unique_row(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0",vec![Value::Text(name.into())],64,work).await?;
         content_identity(&rows)
     }
 
@@ -1011,14 +1017,19 @@ impl WriteTransaction<'_> {
     /// [`Reach::Manifests`] it stops after its count of manifests. With
     /// [`Reach::Parent`] it reads only the selected check-in and its parent. When any
     /// walk reaches the shared root, it checks that the length of the chain is the
-    /// generation. The cost of a page and of a commit follows what they read, not the
-    /// length of the history. A page refuses with [`PAGE_TOO_LARGE`] when its
+    /// generation. When each manifest is full or a delta of the next newer one, a page
+    /// and a commit each cost what they read, and not the length of the history.
+    /// A manifest that is a delta at the end of a long chain costs one step
+    /// for each link, as in Fossil. A page refuses with [`PAGE_TOO_LARGE`] when its
     /// manifests and their parses pass the second number of [`Reach::Manifests`].
     /// The first manifest does not count toward that number, so a page of the newest
     /// check-in alone never refuses, and a large newest check-in uses none of the
     /// allowance of the older ones.
-    /// The proof decodes and hashes each content once in a walk, and reuses its row
-    /// for each later check-in that names the same content.
+    /// The walk reads the identity of each file and no file content. The proof reads
+    /// every stored artifact once, before the walk, through
+    /// [`WriteTransaction::prove_content_storage`]. A manifest stored as a delta is
+    /// read through its chain, and the cache of `work` keeps each manifest that the
+    /// walk read, so the next older one applies one delta.
     /// # Arguments
     /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
@@ -1095,9 +1106,6 @@ impl WriteTransaction<'_> {
         let mut reversed = Vec::new();
         let mut seen = BTreeSet::new();
         let mut retained = 0usize;
-        // The proof decodes and hashes each content row once in a walk. A later
-        // check-in that names the same content reuses its row.
-        let mut proven = BTreeMap::new();
         while let Some(hash) = cursor {
             if !seen.insert(hash.clone()) || hash == shared_hash {
                 return Err(StorageError::state("recording history cycle"));
@@ -1171,20 +1179,9 @@ impl WriteTransaction<'_> {
                 )
                 .map_err(|e| StorageError::caused("recording file hash UTF-8", e))?
                 .to_owned();
-                // The proof reads each content once per walk. A commit reads only the
-                // identity of its parent's files. Their bytes are checked when stored, and by the proof.
-                let fid = if reach == Reach::Proof {
-                    match proven.get(&name) {
-                        Some(rid) => *rid,
-                        None => {
-                            let rid = self.recorded_content(principal, &name, work).await?.0;
-                            proven.insert(name.clone(), rid);
-                            rid
-                        }
-                    }
-                } else {
-                    self.recorded_identity(&name, work).await?.0
-                };
+                // The walk reads only the identity of each file. Its bytes are checked
+                // when stored, and by the proof of every stored artifact.
+                let fid = self.recorded_identity(&name, work).await?.0;
                 files.push(RecordedFile {
                     path,
                     hash: name,
@@ -1242,6 +1239,9 @@ impl WriteTransaction<'_> {
     }
 
     /// Validate that the history is exactly an initialized repository and its private recordings.
+    ///
+    /// It first proves every stored artifact and every delta chain through
+    /// [`WriteTransaction::prove_content_storage`].
     /// # Arguments
     /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
@@ -1252,7 +1252,8 @@ impl WriteTransaction<'_> {
     /// Private immutable chain facts after complete projection/provenance validation.
     /// # Errors
     /// Rejects every unsupported history, foreign row, stale receipt, malformed
-    /// projection, tracking/scope mismatch, exhausted bound and native SQL failure.
+    /// projection, tracking/scope mismatch, corrupt or looping content storage,
+    /// exhausted bound and native SQL failure.
     pub(super) async fn validate_recorded_history(
         &mut self,
         principal: &Principal,
@@ -1262,6 +1263,7 @@ impl WriteTransaction<'_> {
         parse: &mut ParseWork,
     ) -> Result<RecordedHistory, StorageError> {
         self.recording_preflight(limits, work).await?;
+        self.prove_content_storage(work).await?;
         let n = limits.parser.entries;
         let width = limits.parser.input_bytes;
         let Walk {
@@ -2155,7 +2157,6 @@ mod controls {
             content: Limits {
                 max_stored_bytes: 1 << 20,
                 max_output_bytes: 1 << 20,
-                max_chain_depth: 128,
                 max_total_stored_bytes: 64 << 20,
                 max_total_decoded_bytes: 256 << 20,
             },
@@ -3545,7 +3546,9 @@ mod controls {
     }
 
     #[tokio::test]
-    /// Full-content lookup refuses unavailable native identities without rewriting rows.
+    /// Identity lookup refuses unavailable identities, and a read refuses a delta loop.
+    ///
+    /// No control rewrites a row.
     /// # Arguments
     /// No arguments.
     /// # Returns
@@ -3591,23 +3594,32 @@ mod controls {
                 .await,
             "recording full content unavailable",
         );
-        tx.execute("INSERT INTO delta(rid,srcid) VALUES(1,1)")
-            .await
-            .unwrap();
-        refuses(
-            tx.recorded_content(&owner.principal, &name, &mut work)
-                .await,
-            "recording full content unavailable",
-        );
         assert_eq!(
             tx.query("SELECT * FROM blob ORDER BY rid").await.unwrap(),
             before
         );
+        // A row stored as a delta has an identity. Its read walks the chain, and a
+        // loop fails it. A fresh ledger has no cached copy of the root.
+        tx.execute("INSERT INTO delta(rid,srcid) VALUES(1,1)")
+            .await
+            .unwrap();
         assert_eq!(
-            tx.query("SELECT rid,srcid FROM delta").await.unwrap(),
-            vec![vec![Value::Integer(1), Value::Integer(1)]]
+            tx.recorded_identity(&name, &mut work).await.unwrap(),
+            (1, 1)
         );
-        tx.rollback().await.unwrap();
+        refuses(
+            tx.recorded_content(
+                &owner.principal,
+                &name,
+                &mut Budget::new(bounds().content).unwrap(),
+            )
+            .await,
+            "content delta cycle or invalid RID",
+        );
+        assert_eq!(
+            tx.rollback().await.unwrap_err().operation,
+            "content delta cycle or invalid RID"
+        );
         drop(owner);
         drop(LocalOwnerRepository::open(&repo, bounds()).await.unwrap());
     }
@@ -3649,7 +3661,6 @@ mod controls {
         let content = Limits {
             max_stored_bytes: 1 << 20,
             max_output_bytes: 1 << 20,
-            max_chain_depth: 128,
             max_total_stored_bytes: 64 << 20,
             max_total_decoded_bytes: 256 << 20,
         };

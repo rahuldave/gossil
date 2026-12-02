@@ -99,7 +99,6 @@ pub(crate) fn limits() -> AdmissionLimits {
         content: Limits {
             max_stored_bytes: STORED_BYTES,
             max_output_bytes: FILE_BYTES,
-            max_chain_depth: 128,
             max_total_stored_bytes: crate::storage::UNMETERED,
             max_total_decoded_bytes: crate::storage::UNMETERED,
         },

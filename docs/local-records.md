@@ -112,6 +112,10 @@ ceiling is valid and at most the ceiling of the current caller. So a saved
 declaration can narrow a later operation and never widen it. The check grants
 no authority over a journal or a recipe.
 
+The field `chain_depth` of `DeclaredBudgets` is always `u32::MAX`, because no
+ceiling bounds the length of a delta chain. The field stays so that the saved form
+keeps its shape.
+
 `codec` derives the `CodecLimits` of the operation from the recipe bytes and the
 parser ceilings. It caps the depth at 127. `root` gives the unchanged
 `AdmissionLimits` of the content and the parser.
@@ -186,7 +190,8 @@ The methods keep these rules of the unmetered methods of the content boundary in
   the old delta row and the phantom row.
 - An orphan, a delta or a required typed record that waits on the phantom stops
   that replacement.
-- A read verifies the size and the full name of each link of a delta chain.
+- A read verifies the size and the full name of each link of a delta chain. No
+  ceiling bounds the length of the chain.
 - In a read, a missing, phantom or shunned baseline makes the content unavailable.
 
 The constant `NEWEST_CATALOG` in `schema.rs` names the newest catalog, which is

@@ -33,7 +33,6 @@ async fn reopen(path: &Path) -> LocalOwnerRepository {
             content: Limits {
                 max_stored_bytes: 1048576,
                 max_output_bytes: 1048576,
-                max_chain_depth: 1,
                 max_total_stored_bytes: 1048576,
                 max_total_decoded_bytes: 1048576,
             },
