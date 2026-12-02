@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "package": "jnprofile-rust",
-  "source_repository": "https://github.com/rahuldave/jnprofile-rust.git",
-  "source_revision": "9145b8d64e457ae35d177ae627debfd47b0962b0",
-  "source_version": "v0.6.0-2-g9145b8d",
+  "source_repository": "https://github.com/rahuldave/jnprofile-rust",
+  "source_revision": "165539a2cad919ce166dc63e1eeb5490a90f72e4",
+  "source_version": "v0.8.1",
   "source_worktree_dirty": false,
   "source_requested_commit": null,
   "skills": [
@@ -28,14 +28,14 @@
     ".agents/just/rust/docstring.just": "8e335b85902d33602066ececff9f5c694dd01f2c7c603f3cd20001732401fee7",
     ".agents/just/rust/integration.just": "f35e3391fb5746541dae92347d760fcc3dc7ba4d9fdcfbb2d9290d245015de5a",
     ".agents/just/rust/lint.just": "1f8448af467b2b1244e7bbd952d77cf6ac8070b28676adac1cdc546533f27d76",
-    ".agents/just/rust/steps.py": "71fe3e53429255478fd3e6ce20624cc5eaa5951553f0a9e430a36c49787f9fe6",
+    ".agents/just/rust/steps.py": "f02d8dc5d4c3e83273120a3dc07d1325bb8462b4868f1623a392df34f68edfa8",
     ".agents/just/rust/test.just": "896071d8b2436292a7dc05679c43bc55fecb6051d91ba1f013469ec1e034c19f",
     ".agents/just/rust/toml.just": "1e6b85bd32a82d158158bcb95fb6b690fd85e0d0b9c12315d6791f1627be44c4",
     ".agents/just/rust/typecheck.just": "f9d46f73d77d974eda2e4a72f456bcacb080e2d5c48a3ddf6ac4c2c170f41fc8",
     ".agents/skills/rust-profile/SKILL.md": "e0d13b98e685969368d438f0518a62faad07f81638389807a86024127ebbbe09",
     ".agents/targets/rust/prose.md": "ab282d963864bb55e86307574fd8481b281a26890affb6c565fa2d7ba71ef4f7",
     ".agents/targets/rust/review.md": "1e2661e80e91bf4d875d6dc1611197a77cd0aa26bdbb28c498bada0fbfdaf6ed",
-    ".agents/targets/rust/test-review.md": "f646e665b1a15207a5e4975b4cdf8d78e3d7f1462c8c5d485c3a617207305e7f",
+    ".agents/targets/rust/test-review.md": "020d0be9dfb6b684207f022bfece671a2e7145b84a7f42e9bb111a3e7494eabc",
     ".agents/targets/rust/update-docs.md": "ed30fb6e811bb84d248d39c184119f307b8042cb84ac61aa54d7b801627a4c2d"
   },
   "claude_links": [

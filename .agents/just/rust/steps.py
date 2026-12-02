@@ -13,6 +13,7 @@ HEAD:./PATH, so a commit cannot exempt its own code. With no parent, or a parent
 git matches their patterns, as pathspecs with the magic word glob. Every path is relative to the current folder, the top
 of the project, which can be a subfolder of the git repository.
 """
+import fnmatch
 import glob
 import hashlib
 import importlib.util
@@ -111,14 +112,15 @@ def top():
     return Path(os.path.realpath('.'))
 
 
-def parent_list(path):
-    """The patterns of the list file PATH in the parent commit: one for each line that is not blank or a comment.
+def parent_list(path, commit='HEAD'):
+    """The patterns of the list file PATH in COMMIT: one for each line that is not blank or a comment.
 
-    A missing parent or a file that the parent does not have gives no patterns.
+    COMMIT is HEAD, the parent of the next commit, or in CI the base of coverage-check, so a change never exempts its
+    own code. A missing parent or a file that the commit does not have gives no patterns.
     """
     if not has_parent():
         return []
-    run = git('show', f'HEAD:./{path}')
+    run = git('show', f'{commit}:./{path}')
     if run.returncode:
         return []
     return [line.strip() for line in run.stdout.splitlines() if line.strip() and not line.strip().startswith('#')]
@@ -480,14 +482,111 @@ def write_launcher(launcher, helper):
 NEXTEST = 'JNPROFILE_RUST_NEXTEST'
 
 
-def coverage_command(step):
+def coverage_command(step, args=()):
     """The cargo llvm-cov command of STEP: COVERAGE, or for integration with NEXTEST set to 1, cargo llvm-cov nextest.
 
-    nextest fails a run with no test by default, and the step passes it, as cargo test does.
+    With nextest, the step runs the tests that cargo test runs. nextest fails a run with no test by default, and the
+    step passes it, as cargo test does. A default-filter of .config/nextest.toml could leave a test or a whole test
+    binary out, so the step ignores it. retries of the config could pass a test that failed, so the step retries
+    none. Each of these flags stays out when ARGS, those of the user, already give it, since nextest takes it once.
     """
-    if step == 'integration' and os.environ.get(NEXTEST, '').strip() == '1':
-        return [*COVERAGE[:2], 'nextest', *COVERAGE[3:], '--no-tests=pass']
-    return COVERAGE
+    if step != 'integration' or os.environ.get(NEXTEST, '').strip() != '1':
+        return COVERAGE
+    command = [*COVERAGE[:2], 'nextest', *COVERAGE[3:]]
+    args = list(args)
+    given = {arg.partition('=')[0] for arg in (args[:args.index('--')] if '--' in args else args)}
+    if '--no-tests' not in given:
+        command.append('--no-tests=pass')
+    if '--ignore-default-filter' not in given:
+        command.append('--ignore-default-filter')
+    if '--retries' not in given:
+        command += ['--retries', '0']
+    return command
+
+
+# A line of cargo nextest for a test at NEXTEST_STATUS_LEVEL=skip, as SKIP [ ] (───) app::api slow: the name.
+NEXTEST_LINE = re.compile(r'^\s+(?:PASS|SKIP|FLAKY|SLOW|LEAK|TRY \d+ PASS)\s+\[[^\]]*\]\s+(?:\(\S+\)\s+)?\S+ (.+?)\s*$',
+                          re.M)
+
+
+def filter_matches(matcher, names):
+    """True when the matcher of test(MATCHER) of nextest takes one of NAMES: =exact, ~contains, /regex/, #glob, or
+    contains with no prefix."""
+    if matcher.startswith('='):
+        return matcher[1:] in names
+    if matcher.startswith('/') and matcher.endswith('/') and len(matcher) > 1:
+        try:
+            pattern = re.compile(matcher[1:-1])
+        except re.error:
+            return True
+        return any(pattern.search(name) for name in names)
+    if matcher.startswith('#'):
+        return any(fnmatch.fnmatchcase(name, matcher[1:]) for name in names)
+    return any(matcher.removeprefix('~') in name for name in names)
+
+
+def unmatched_filters(names):
+    """Each test(...) of a filter in .config/nextest.toml that matches none of NAMES, the tests that nextest saw.
+
+    nextest fails on a binary(...) that matches no binary, but takes a test(...) that matches no test with no word,
+    so a test that a test group should hold runs with the others. A config that does not parse is left to nextest.
+    """
+    try:
+        import tomllib
+        config = tomllib.loads((top() / '.config/nextest.toml').read_text())
+    except (ImportError, OSError, ValueError):
+        return []
+    filters = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in ('filter', 'default-filter') and isinstance(item, str):
+                    filters.append(item)
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+    walk(config)
+    found = []
+    source = None
+    for text in filters:
+        for matcher in test_matchers(text):
+            if not matcher or filter_matches(matcher, names) or f'test({matcher})' in found:
+                continue
+            # The run sees the tests of its targets only, so a name may be that of a unit test. A plain name counts
+            # when some Rust file of the project holds its last segment; a regex or a glob is not checked further.
+            if matcher[0] in '/#':
+                continue
+            if source is None:
+                source = '\n'.join(Path(path).read_text(errors='replace') for path in
+                                    git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+                                        '*.rs').stdout.split('\0') if path and Path(path).is_file())
+            segment = matcher.lstrip('=~').rpartition('::')[2]
+            # =name is exact, so its last segment must be a whole function name; a plain name is a substring.
+            held = (re.search(rf'\bfn\s+{re.escape(segment)}\b', source) if matcher.startswith('=')
+                    else segment in source)
+            if not held:
+                found.append(f'test({matcher})')
+    return found
+
+
+def test_matchers(text):
+    """The matcher of each test(...) of the filter expression TEXT, with a regex /.../ read to its closing slash."""
+    found = []
+    for start in re.finditer(r'(?<![\w-])test\(\s*', text):
+        at = start.end()
+        if text.startswith('/', at):
+            close = at + 1
+            while close < len(text) and text[close] != '/':
+                close += 2 if text[close] == '\\' else 1
+            end = text.find(')', close)
+        else:
+            end = text.find(')', at)
+        if end != -1:
+            found.append(text[at:end].strip())
+    return found
 
 
 def run_tests(step, args):
@@ -527,15 +626,33 @@ def run_tests(step, args):
     env = dict(os.environ, RUSTC_WRAPPER=str(launcher), JNPROFILE_SOURCE_ROOT=str(top()),
                JNPROFILE_COMPILER_EVIDENCE=str(evidence),
                JNPROFILE_PRIOR_RUSTC_WRAPPER=os.environ.get('RUSTC_WRAPPER', ''))
+    nextest = coverage_command(step) != COVERAGE
+    # A line for each test, ignored or not, so the names of the filters can be checked. A level of the user's own
+    # stays, and with one below skip the check is off.
+    level = os.environ.get('NEXTEST_STATUS_LEVEL', '').strip()
+    env.setdefault('NEXTEST_STATUS_LEVEL', 'skip')
+    check_names = nextest and not args and level in ('', 'skip', 'all')
+    names = set()
     for number, selection in enumerate(runs):
         parts.append(REPORTS / f'{step}.part{number}.lcov')
-        command = [*coverage_command(step), *selection, '--lcov', '--output-path', parts[-1].as_posix(), *args]
+        command = [*coverage_command(step, args), *selection, '--lcov', '--output-path', parts[-1].as_posix(), *args]
         print(shlex.join(command), flush=True)
-        code = subprocess.run(command, env=env).returncode
+        if nextest:
+            code, text = run_streamed(command, env)
+            names |= set(NEXTEST_LINE.findall(text))
+        else:
+            code = subprocess.run(command, env=env).returncode
         if code:
             pending_run(step).unlink(missing_ok=True)
             return code
     out.write_text(merge_lcov([part.read_text() for part in parts]))
+    unmatched = unmatched_filters(names) if check_names else []
+    for atom in unmatched:
+        print(f'{step}: the filter {atom} in .config/nextest.toml matches no test, so nextest gives it nothing',
+              file=sys.stderr, flush=True)
+    if unmatched:
+        pending_run(step).unlink(missing_ok=True)
+        return FAILED
     # Extra arguments, such as --config, can change the build, so only a run without them saves the fingerprint.
     if not args:
         save()
@@ -591,7 +708,7 @@ def dep_info(path):
     return {os.path.realpath(name.replace('\0', ' ')) for name in deps.split() if name}
 
 
-def changed_packages(meta, folder):
+def changed_packages(meta, folder, base='HEAD'):
     """The names of the workspace packages to clean, or None when only a clean of the whole workspace is sure.
 
     The packages are each one that holds a changed Rust file, and each that depends on one, directly or not, by any
@@ -616,7 +733,9 @@ def changed_packages(meta, folder):
     for node in (full.get('resolve') or {}).get('nodes', []):
         for dependency in node.get('deps', []):
             users.setdefault(dependency['pkg'], set()).add(node['id'])
-    changed = [os.path.realpath(path) for path in changed_code()]
+    # Against HEAD and against BASE, the commit of the saved build: a git reset --soft keeps the files of BASE on
+    # disk, so cargo compiles nothing, but the step coverage-check counts the changes against HEAD.
+    changed = sorted({os.path.realpath(path) for path in changed_code('HEAD') + changed_code(base)})
     found = set()
     for path in changed:
         here = Path(path).parent
@@ -635,7 +754,8 @@ def changed_packages(meta, folder):
               for target in package.get('targets', [])}
     # A changed file that is not Rust, such as one that include! reads, is in no package of its own, so any crate
     # that lists it needs a full clean.
-    tracked = git('diff', '-z', '--name-only', '--relative', '--diff-filter=d', 'HEAD').stdout.split('\0')
+    tracked = [path for commit in dict.fromkeys(('HEAD', base)) for path in
+               git('diff', '-z', '--name-only', '--relative', '--diff-filter=d', commit).stdout.split('\0')]
     untracked = git('ls-files', '-z', '--others', '--exclude-standard').stdout.split('\0')
     others = {os.path.realpath(path) for path in tracked + untracked if path and not path.endswith('.rs')}
     for info in folder.glob('**/deps/*.d'):
@@ -643,6 +763,37 @@ def changed_packages(meta, folder):
         if sources & others or (info.stem.rpartition('-')[0] not in crates and sources & set(changed)):
             return None
     return sorted(cleaned)
+
+
+def full_clean(meta, folder):
+    """Clean the builds of the workspace in the coverage folder FOLDER, in both layouts of cargo, and return the code.
+
+    cargo llvm-cov clean --workspace cleans only the layout of the cargo that runs it. cargo 1.95 puts a test binary
+    in deps, a newer one in build/PACKAGE/HASH/out. After a change of the toolchain, the binaries of the other layout
+    stay, and llvm-cov reads them too: their lines, of an older build, then count as lines that no test runs, also
+    on what is now a comment. So the builds of each workspace package go in both layouts. The other builds stay.
+    """
+    code = subprocess.run(['cargo', 'llvm-cov', 'clean', '--workspace', '--locked']).returncode
+    if code or not folder.is_dir():
+        return code
+    members = set(meta.get('workspace_members') or [package['id'] for package in meta['packages']])
+    packages = [package for package in meta['packages'] if package['id'] in members]
+    crates = {target['name'].replace('-', '_') for package in packages for target in package.get('targets', [])}
+    names = {package['name'] for package in packages}
+    alternatives = '|'.join(map(re.escape, sorted(crates)))
+    stale = re.compile(rf'(?:lib)?(?:{alternatives})-[0-9a-f]+(?:\..*)?') if crates else None
+    for deps in folder.glob('**/deps'):
+        for path in deps.iterdir() if stale and deps.is_dir() else []:
+            if stale.fullmatch(path.name):
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
+    for build in folder.glob('**/build'):
+        for name in names:
+            unit = build / name
+            # The new layout: build/PACKAGE/HASH/{out,fingerprint}. The old one has build/PACKAGE-HASH instead.
+            if unit.is_dir() and any((child / 'out').is_dir() or (child / 'fingerprint').is_dir()
+                                     for child in unit.iterdir()):
+                shutil.rmtree(unit)
+    return 0
 
 
 def clean_coverage_build():
@@ -670,24 +821,35 @@ def clean_coverage_build():
     # than the build of coverage. So each run cleans the whole workspace, as before.
     moved = (meta.get('build_directory', meta.get('target_directory')) != meta.get('target_directory')
              or os.environ.get('CARGO_LLVM_COV_TARGET_DIR') or os.environ.get('CARGO_LLVM_COV_BUILD_DIR'))
+    # The stamp holds the fingerprint and the commit of HEAD of the last saved run. That run built the tree of
+    # that commit and its changes, so the changes to clean are those against that commit. A cache of CI or a copy
+    # of target/ in a new worktree can bring a stamp of another commit.
+    head = git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').stdout.strip()
     try:
-        warm = not moved and has_parent() and stamp.read_text() == fingerprint
+        saved, _, built = stamp.read_text().rpartition('\ncommit ')
+        built = built.strip()
+        warm = not moved and bool(head) and saved == fingerprint
     except OSError:
-        warm = False
+        warm, built = False, ''
+    known = bool(built) and git('cat-file', '-e', f'{built}^{{commit}}').returncode == 0
 
     def save():
         if not moved:
             folder.mkdir(parents=True, exist_ok=True)
-            stamp.write_text(fingerprint)
-    if not warm:
+            stamp.write_text(f'{fingerprint}\ncommit {head}\n')
+    if not warm or not known:
         stamp.unlink(missing_ok=True)
-        print('coverage: a full clean of the workspace, for the first run or a new build fingerprint', flush=True)
-        return subprocess.run(['cargo', 'llvm-cov', 'clean', '--workspace', '--locked']).returncode, save
-    packages = changed_packages(meta, folder)
+        why = ('the first run or a new build fingerprint' if not warm else
+               'a build of a commit that this clone does not have')
+        print(f'coverage: a full clean of the workspace, for {why}', flush=True)
+        return full_clean(meta, folder), save
+    if built != head:
+        print(f'coverage: the build is of commit {built[:12]}, so the changes count against it', flush=True)
+    packages = changed_packages(meta, folder, built)
     if packages is None:
         stamp.unlink(missing_ok=True)
         print('coverage: a full clean of the workspace, since no smaller clean is sure', flush=True)
-        return subprocess.run(['cargo', 'llvm-cov', 'clean', '--workspace', '--locked']).returncode, save
+        return full_clean(meta, folder), save
     code = subprocess.run(['cargo', 'llvm-cov', 'clean', '--profraw-only', '--locked']).returncode
     for package in packages if code == 0 else []:
         print(f'coverage: clean {package}, which holds a changed Rust file', flush=True)
@@ -699,9 +861,9 @@ def clean_coverage_build():
     return code, save
 
 
-def changed_code():
-    """The changed Rust files against HEAD, staged, unstaged or untracked, without the deleted ones."""
-    tracked = git('diff', '-z', '--name-only', '--relative', '--diff-filter=d', 'HEAD', '--', '*.rs')
+def changed_code(base='HEAD'):
+    """The changed Rust files against the commit BASE, staged, unstaged or untracked, without the deleted ones."""
+    tracked = git('diff', '-z', '--name-only', '--relative', '--diff-filter=d', base, '--', '*.rs')
     untracked = git('ls-files', '-z', '--others', '--exclude-standard', '--', '*.rs')
     return sorted(set(filter(None, (tracked.stdout + '\0' + untracked.stdout).split('\0'))))
 
@@ -713,8 +875,13 @@ def unreadable_untracked():
     the one that the jnterfaces installer makes in .claude/skills, a broken link or a nested repository stops
     it with an error. The names are read as bytes and decoded as the file system does, so a name that is not
     UTF-8 or that holds a carriage return stays as it is.
+
+    diff-cover runs from the top of the repository and lists the untracked paths of all of it, so the list does
+    too: with :/, from a project in a subfolder, it holds the paths outside the project, relative to the current
+    folder, as ../.claude/skills/x.
     """
-    listed = subprocess.run(['git', 'ls-files', '-z', '--others', '--exclude-standard'], capture_output=True)
+    listed = subprocess.run(['git', 'ls-files', '-z', '--others', '--exclude-standard', '--', ':/'],
+                            capture_output=True)
     paths = (os.fsdecode(name) for name in listed.stdout.split(b'\0') if name)
     return sorted(path for path in paths if not os.path.isfile(path))
 
@@ -734,13 +901,18 @@ def reported(text, root):
 
 
 def test_file(path):
-    """True for a file in the folder tests or benches of a Cargo package, which holds tests and no code to cover."""
+    """True for a file in the folder tests, benches or examples of a Cargo package: no code that coverage-check counts.
+
+    cargo llvm-cov leaves these folders out of its report, also when a test target compiles them, so a changed file
+    there could never pass. The tests and benches are tests. An example is a program that shows the API, with a main
+    that no test runs: typecheck and lint build it, and the code that it calls is in src, which counts.
+    """
     try:
         _, folder = package_of(path)
     except SystemExit:
         return False
     parts = Path(os.path.realpath(path)).relative_to(folder).parts
-    return len(parts) > 1 and parts[0] in ('tests', 'benches')
+    return len(parts) > 1 and parts[0] in ('tests', 'benches', 'examples')
 
 
 def declaration_category(path):
@@ -814,8 +986,62 @@ def missed_lines(text, root):
     return [f'{path}:{number}' for path, number in sorted(missed)]
 
 
+def coverage_base():
+    """The commit that coverage-check counts the changed lines against, '' for a first commit, or None after an
+    error that it printed.
+
+    Out of CI it is HEAD, so the changes are those of the working tree, not yet committed. In CI, a checkout has no
+    such change, and against HEAD the step would check no line. So with CI set, the base comes from base_commit of
+    prose_gate.py of the prose role when the project has it, so that api-prose-check checks the same changes. With
+    no prose role, the rules are these:
+
+    - pull_request: the merge base of HEAD and origin/GITHUB_BASE_REF, the branch that the pull request targets.
+    - pull_request_target checks out the base branch, so there is no change to check: an error.
+    - any other event, as a push: the first parent of HEAD. With no parent, HEAD is a first commit.
+
+    A shallow clone is an error, since its history is cut off: fetch it, as with fetch-depth: 0.
+    """
+    if not ci_named():
+        return 'HEAD'
+    try:
+        gate = load_gate()
+    except Exception as exc:  # noqa: BLE001 - any failure of the import of another package is an error of the step
+        print(f'coverage-check: {PROSE_GATE} cannot be loaded: {exc}', file=sys.stderr)
+        return None
+    if gate is not None and hasattr(gate, 'base_commit'):
+        try:
+            commit, name = gate.base_commit(Path(git('rev-parse', '--show-toplevel').stdout.strip()), None)
+        except Exception as exc:  # noqa: BLE001 - a failure of base_commit of another package is an error
+            print(f'coverage-check: base_commit of {PROSE_GATE} failed: {exc!r}', file=sys.stderr)
+            return None
+        if commit is None:
+            print(f'coverage-check: {name}', file=sys.stderr)
+            return None
+        # The empty tree is the base of a first commit or a new branch: each line must run.
+        return '' if git('cat-file', '-t', commit).stdout.strip() == 'tree' else commit
+    if os.environ.get('GITHUB_EVENT_NAME', '') == 'pull_request_target':
+        print('coverage-check: the event pull_request_target checks out the base branch, so there is no change to '
+              'check. Run the workflow on the event pull_request', file=sys.stderr)
+        return None
+    if git('rev-parse', '--is-shallow-repository').stdout.strip() != 'false':
+        print('coverage-check: the clone is shallow, so its history is cut off and the changed lines cannot be told. '
+              'Fetch the history, as with fetch-depth: 0', file=sys.stderr)
+        return None
+    target = os.environ.get('GITHUB_BASE_REF', '').strip()
+    if target:
+        found = git('merge-base', 'HEAD', f'refs/remotes/origin/{target}')
+        if found.returncode:
+            print(f'coverage-check: the clone has no merge base of HEAD and origin/{target}, the target of the pull '
+                  'request, so it cannot tell the changed lines. Fetch the history, as with fetch-depth: 0',
+                  file=sys.stderr)
+            return None
+        return found.stdout.strip()
+    found = git('rev-parse', '--verify', '--quiet', 'HEAD^1^{commit}')
+    return found.stdout.strip() if found.returncode == 0 else ''
+
+
 def coverage():
-    """Fail on each changed line of code that the tests do not run, as diff-cover against HEAD finds it.
+    """Fail on each changed line of code that the tests do not run, as diff-cover against coverage_base finds it.
 
     It reads the report of test, and that of integration when it counts. A line that one of them runs passes.
     The files of generated.txt and coverage-exclude.txt of the parent commit do not count. On the first commit,
@@ -829,7 +1055,10 @@ def coverage():
             return 1
     texts = [path.read_text() for path in reports]
     root = top()
-    if not has_parent():
+    base = coverage_base() if has_parent() else ''
+    if base is None:
+        return 2
+    if not base:
         print('coverage-check: the first commit, so every line of code must run in the tests', flush=True)
         missed = missed_lines(merge_lcov(texts), root)
         for line in missed:
@@ -838,6 +1067,8 @@ def coverage():
             print('coverage-check: write tests for the lines that no test runs', file=sys.stderr)
             return 1
         return 0
+    if base != 'HEAD':
+        print(f'coverage-check: in CI, the changed lines count against commit {base[:12]}', flush=True)
     skipped = unreadable_untracked()
     slashed = [path for path in skipped if '\\' in path]
     for path in slashed:
@@ -847,15 +1078,19 @@ def coverage():
               'them without skipping other files too. Rename them, remove them or add them to .gitignore',
               file=sys.stderr)
         return 1
-    excluded = matcher(parent_list(GENERATED) + parent_list(COVERAGE_EXCLUDE))
+    # The lists of the base: in CI, HEAD is the commit under test, and a change must not exempt its own code.
+    excluded = matcher(parent_list(GENERATED, base) + parent_list(COVERAGE_EXCLUDE, base))
     WORK.mkdir(parents=True, exist_ok=True)
     kept = WORK / 'lcov.info'
     kept.write_text(filter_lcov(merge_lcov(texts), root, excluded))
-    code = subprocess.run([*UV_RUN, '--with', DIFF_COVER, 'diff-cover', str(kept),
-                           '--compare-branch', 'HEAD', '--include-untracked', '--fail-under', '100',
-                           *(['--exclude', *exclude_patterns(skipped)] if skipped else [])]).returncode
+    # diff-cover takes the paths of git diff, which are those of the top of the repository. From a project in a
+    # subfolder, it found no report line for them and passed with no line checked. So it runs from the top.
+    repository = git('rev-parse', '--show-toplevel').stdout.strip() or None
+    code = subprocess.run([*UV_RUN, '--with', DIFF_COVER, 'diff-cover', str(kept.resolve()),
+                           '--compare-branch', base, '--include-untracked', '--fail-under', '100',
+                           *(['--exclude', *exclude_patterns(skipped)] if skipped else [])], cwd=repository).returncode
     lines = set().union(*(reported(text, root) for text in texts))
-    missing = unreported(changed_code(), lines, excluded)
+    missing = unreported(changed_code(base), lines, excluded)
     for path in missing:
         print(f'{path}: a changed file that is absent from the coverage report')
     if missing:
@@ -1434,14 +1669,14 @@ def outcome(code, out):
     return RUNNER
 
 
-def run_streamed(command):
+def run_streamed(command, base=None):
     """Run COMMAND with its stderr in its stdout, copy each line out as it comes, and return the code and the text.
 
     The output of cargo is plain, with no colors, no quiet and no verbose lines, so the patterns match it. Once
     COMMAND ends, the copy goes on while lines still come, so a slow reader of stdout loses none. A process that
     COMMAND left running and that holds the pipe open, but prints nothing, does not keep this one waiting.
     """
-    env = dict(os.environ, CARGO_TERM_COLOR='never', CARGO_TERM_QUIET='false', CARGO_TERM_VERBOSE='false')
+    env = dict(base or os.environ, CARGO_TERM_COLOR='never', CARGO_TERM_QUIET='false', CARGO_TERM_VERBOSE='false')
     lines = []
 
     def copy(pipe):
