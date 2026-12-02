@@ -277,9 +277,10 @@ Catalog1 stores loose private content bytes without a file tree. Catalog6
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
-UTF-8 without NUL. The comment is UTF-8 with no NUL or literal left bracket.
-Fossil's comment format uses left brackets to start links. Excluding them keeps
-the backlink table outside this bounded family. No alternative escape for a literal left bracket is supported.
+UTF-8 without NUL. The comment is UTF-8 with no NUL, and it may hold `[`.
+Fossil's comment format uses `[` to start a link, and Fossil fills the
+`backlink` table from a link to a hash. Gossil builds no backlinks yet. The
+recorder writes no `backlink` row, so the table stays empty.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
 be strictly later than every parent, including under native SQL date conversion.

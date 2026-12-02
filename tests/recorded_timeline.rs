@@ -158,7 +158,7 @@ impl Fixture {
     /// # Arguments
     /// * `paths` - Exact duplicate-free complete tracked set.
     /// * `date` - Explicit native date token.
-    /// * `comment` - Decoded bounded bracket-free comment.
+    /// * `comment` - Decoded bounded comment without NUL.
     /// # Returns
     /// The recorder result without suppressing failures.
     /// # Errors

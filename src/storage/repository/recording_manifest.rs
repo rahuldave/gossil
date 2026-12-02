@@ -5,9 +5,9 @@
 //! content, inspect paths on disk, or mutate native state. Tracking admission
 //! remains responsible for the complete canonical path namespace.
 //!
-//! Comments deliberately exclude every literal `[` in decoded bytes. This narrow
-//! grammar keeps native wiki TOKEN_LINK/backlink extraction empty; it is not a
-//! claim of full Fossil comment support or an approximate hexadecimal-link filter.
+//! A comment may hold `[`, which Fossil's wiki formatter reads as the start of a
+//! link. The manifest keeps the comment as written. Gossil writes no `backlink`
+//! row for it, since backlinks are not ported.
 //!
 //! ## Recommendations
 //! Wire this private child only through authenticated recording admission, and
@@ -61,7 +61,7 @@ pub(super) struct PrivateManifestSpec<'a> {
     pub(super) files: &'a [ManifestFile<'a>],
     /// Decoded bounded UTF-8 actor, nonempty and NUL-free.
     pub(super) actor: &'a [u8],
-    /// Decoded bounded UTF-8 comment, NUL-free and left-bracket-free.
+    /// Decoded bounded UTF-8 comment, NUL-free. A `[` is kept as written.
     pub(super) comment: &'a [u8],
     /// Supported native date token, preserved exactly and later than both parents.
     pub(super) date: &'a [u8],
@@ -150,11 +150,7 @@ pub(super) fn build_private_manifest(
 ) -> Result<Vec<u8>, StorageError> {
     let max = max_manifest_bytes.min(isize::MAX as usize);
     // Explicit grammar validation precedes all output allocation and budget mutation.
-    if spec.comment.len() > max
-        || spec.comment.contains(&b'[')
-        || spec.actor.is_empty()
-        || spec.date.len() > 30
-    {
+    if spec.comment.len() > max || spec.actor.is_empty() || spec.date.len() > 30 {
         return Err(StorageError::state("unsupported private manifest grammar"));
     }
     let branch_suffix = spec
@@ -468,20 +464,36 @@ mod tests {
     }
 
     #[test]
+    /// Keep each Fossil link form of a comment as written, a `[` included.
+    /// # Panics
+    /// Panics if a comment with `[` is refused or its C card differs.
+    fn keeps_link_forms_in_the_comment() {
+        let files = files();
+        let base = spec(&files);
+        for (comment, card) in [
+            ("[abcd]", "C [abcd]\n"),
+            ("[/info/abcd]", "C [/info/abcd]\n"),
+            (
+                "see [ABCD|label] and [wiki page]",
+                "C see\\s[ABCD|label]\\sand\\s[wiki\\spage]\n",
+            ),
+            ("[x](https://x) ]][[", "C [x](https://x)\\s]][[\n"),
+        ] {
+            let mut changed = base;
+            changed.comment = comment.as_bytes();
+            let bytes = build_private_manifest(&changed, &mut budget(10000), 4096).unwrap();
+            assert!(bytes.starts_with(card.as_bytes()), "{comment}");
+        }
+    }
+
+    #[test]
     /// Reject malformed metadata and parents before reserving output work.
     /// # Panics
     /// Panics if fixture setup fails or the asserted manifest contract differs.
     fn rejects_invalid_inputs_before_charging_output_budget() {
         let files = files();
         let base = spec(&files);
-        let bad_comments: &[&[u8]] = &[
-            b"[abcd]",
-            b"[/info/abcd]",
-            b"[ABCD|label]",
-            b"harmless [ text",
-            b"\0",
-            b"\xff",
-        ];
+        let bad_comments: &[&[u8]] = &[b"\0", b"\xff"];
         for comment in bad_comments {
             let mut changed = base;
             changed.comment = comment;

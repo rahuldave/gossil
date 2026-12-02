@@ -250,7 +250,6 @@ This build has these limits:
 
 - The project is private only.
 - `init` writes no audit row and no undo history.
-- A text field cannot hold `[`.
 - `init` writes no selectors, tags or links.
 - `init` does not bind a project that the repository already holds. Gest binds
   the one live project, or refuses several of them as ambiguous. Gossil refuses
@@ -328,7 +327,6 @@ The command refuses these inputs:
 | `--assign`, `--batch`, `-i` or `--iteration`, `-l` or `--link`, `--phase` or `--tag` | 69 | `gossil: issue task create: --assign is not available in this build` |
 | No title | 69 | `gossil: issue task create: reading the title from stdin is not available in this build; give TITLE` |
 | A `-m` pair without `=`, a key of more than 32 parts, or `--metadata-json` that is not a JSON object | 64 | The Gest message, such as `gossil: issue task create: --metadata-json must be a JSON object` |
-| A `[` in the title, the description or the metadata, including a JSON array | 64 | `gossil: issue task create: the title contains "[", ...` |
 | A task artifact of more than 2,147,418,109 bytes, the ceiling of one artifact | 64 | `gossil: issue task create: the task has at least N bytes, more than the 2147418109 bytes of one artifact` |
 | No open checkout | 78 | `gossil: no open checkout holds this directory; run gos v init and gos v open first` |
 | A repository at an older catalog, or one that lost its Gossil tables | 78 | The message of the [exit section](#exit-status-and-errors) |
@@ -340,7 +338,7 @@ The command refuses these inputs:
 
 The command checks the usage errors first, then the refused options, then the
 title. It then opens the repository and checks the project. The checks of the
-metadata, of `[` and of the size of the artifact come last. Gest uses another
+metadata and of the size of the artifact come last. Gest uses another
 order, and checks the project first, before the title and the metadata.
 
 The command never reads stdin and never opens an editor. Gest reads the title or
@@ -365,7 +363,9 @@ This build has these limits:
 - The command stores private tasks only.
 - The command writes no audit row and no undo history, so a task that this build
   creates cannot be undone.
-- A text field cannot hold `[`, because Markdown backlinks are not ported.
+- A text field may hold `[`, and the command stores it as written. Gossil
+  builds no backlinks yet, so the command writes no `backlink` row for a link
+  in the text. See [Link forms in the text](issue-ticket.md#link-forms-in-the-text).
 - The command writes no tags, links, iteration membership or assignment.
 - Repositories of older Gossil versions are not supported.
 - A task artifact holds at most 2,147,418,109 bytes, the ceiling of every
@@ -930,8 +930,9 @@ the previous private check-in and that shared root. The shared head stays unchan
 
 Dates must satisfy the [native date grammar](task-ticket.md#date-domain) and be
 strictly later than every parent under native SQL date conversion. Actor, comment
-and date text must be UTF-8 without NUL. Comments containing `[` are refused,
-including on a no-change request. This restriction narrows Fossil's comment grammar.
+and date text must be UTF-8 without NUL. A comment may hold `[`, and the
+command stores it as written, as Fossil does. Gossil builds no backlinks yet,
+so the command writes no `backlink` row for a link in the comment.
 
 The command prints one of these lines, followed by a newline:
 

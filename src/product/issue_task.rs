@@ -10,9 +10,9 @@
 //!
 //! This build refuses `--assign`, `--batch`, `--iteration`, `--link`, `--phase`,
 //! `--tag` and a title read from stdin with status 69. It never reads stdin and
-//! never opens an editor, so a missing description is empty. A `[` in the title,
-//! the description or the metadata is refused with status 64, because Markdown
-//! backlinks are not ported. A task artifact over the artifact ceiling,
+//! never opens an editor, so a missing description is empty. The title, the
+//! description and the metadata are stored as written, a `[` included, as Fossil
+//! stores ticket text. A task artifact over the artifact ceiling,
 //! 2,147,418,109 bytes, is refused with status 64. The task is private, and the command writes no audit row and no undo
 //! history.
 use super::{IssueFailure, IssueRepository, open_issue_repository};
@@ -460,29 +460,6 @@ fn metadata(pairs: &[String], blobs: &[String]) -> Result<Value, IssueFailure> {
     Ok(Value::Object(map))
 }
 
-/// Refuse a `[` in a text field, which Markdown backlinks would read.
-/// # Arguments
-/// * `request` - The parsed request.
-/// * `metadata` - The built metadata.
-/// # Returns
-/// Nothing when no field holds `[`.
-/// # Errors
-/// Refuses a `[` in the title, the description or the JSON text of the metadata,
-/// with status 64. A JSON array in the metadata holds `[` too.
-fn refuse_brackets(request: &Request, metadata: &Value) -> Result<(), IssueFailure> {
-    let fields = [
-        ("title", request.title.clone()),
-        ("description", request.description.clone()),
-        ("metadata", metadata.to_string()),
-    ];
-    match fields.iter().find(|(_, text)| text.contains('[')) {
-        Some((field, _)) => Err(argument(&format!(
-            "the {field} contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too"
-        ))),
-        None => Ok(()),
-    }
-}
-
 /// Refuse a task whose artifact is larger than the artifact ceiling.
 ///
 /// The ceiling is the parser ceiling of one artifact, as in Fossil, where a ticket
@@ -522,8 +499,8 @@ fn ticket_failure(error: &crate::gest_ticket::TicketError, ceiling: usize) -> Is
 /// # Returns
 /// The ticket ID and the stored task.
 /// # Errors
-/// Refuses a checkout with no bound project with status 78, and bad metadata, a
-/// `[` or an artifact over the artifact ceiling with status 64. A login that is not UTF-8
+/// Refuses a checkout with no bound project with status 78, and bad metadata or an
+/// artifact over the artifact ceiling with status 64. A login that is not UTF-8
 /// gives 78. A value or storage failure gives 74. Every refusal leaves the repository unchanged.
 async fn create_in(
     found: &mut IssueRepository,
@@ -550,7 +527,6 @@ async fn create_bounded(
 ) -> Result<(String, TaskValues), IssueFailure> {
     let project = found.project_id()?.to_owned();
     let metadata = metadata(&request.metadata, &request.metadata_json)?;
-    refuse_brackets(request, &metadata)?;
     let ceiling = limits.admission.parser.input_bytes;
     let text = request.title.len() + request.description.len() + metadata.to_string().len();
     if text > ceiling {
@@ -695,7 +671,7 @@ where
 /// # Returns
 /// Status 0 after the output on stdout. Otherwise the status of [`IssueFailure`]
 /// after its diagnostic on stderr: 2 for a usage error, 69 for a refused option or
-/// a missing title, 64 for bad metadata, a `[` or an artifact over the artifact ceiling,
+/// a missing title, 64 for bad metadata or an artifact over the artifact ceiling,
 /// 78 outside an open checkout or before `issue init`, and 74 for a storage or I/O
 /// failure. A failed JSON output after the commit gives 65, a failed write to stdout
 /// after the commit gives 74, and in both cases the task stays.

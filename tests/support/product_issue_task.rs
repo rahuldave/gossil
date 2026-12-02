@@ -330,41 +330,6 @@ fn metadata_follows_gest() {
     }
 }
 
-/// A `[` in the title, the description or the metadata, including a JSON array, gives 64.
-#[test]
-fn brackets_are_refused_with_64() {
-    let refusal = |field: &str| {
-        Err(IssueFailure::new(
-            64,
-            format!(
-                "gossil: issue task create: the {field} contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too"
-            ),
-        ))
-    };
-    assert_eq!(
-        refuse_brackets(&titled("a [b]"), &json!({})),
-        refusal("title")
-    );
-    let described = Request {
-        description: "see [[x]]".into(),
-        ..titled("T")
-    };
-    assert_eq!(
-        refuse_brackets(&described, &json!({})),
-        refusal("description")
-    );
-    for metadata in [json!({"a": "["}), json!({"[": 1}), json!({"a": [1]})] {
-        assert_eq!(
-            refuse_brackets(&titled("T"), &metadata),
-            refusal("metadata")
-        );
-    }
-    assert_eq!(
-        refuse_brackets(&titled("a ] (b) {c}"), &json!({"k": "]"})),
-        Ok(())
-    );
-}
-
 /// A complete task with fixed values.
 fn fixed_task(status: &str, resolved: Value) -> TaskValues {
     task_from_values(TaskValueInputs {
@@ -548,6 +513,19 @@ async fn each_value_is_stored_and_read_back() {
             "cancelled",
             true,
         ),
+        // The command stores each Fossil link form, and a JSON array in the metadata,
+        // as written.
+        (
+            &[
+                "See [abcdef1234] and [[x]]",
+                "-d",
+                "[x](https://x) [https://x|label]\n- [ ] item",
+                "--metadata-json",
+                "{\"a\":[1,\"[\"],\"[\":2}",
+            ],
+            "open",
+            false,
+        ),
     ] {
         let request = parse(&os(args)).unwrap();
         let (ticket_id, task) = create_in(&mut found, &request).await.unwrap();
@@ -634,7 +612,7 @@ async fn a_failure_after_each_write_step_changes_no_byte() {
 
 /// Checks that each bad request refuses before the write and changes no byte.
 ///
-/// The bad requests have bad metadata, a `[`, an artifact a little over the
+/// The bad requests have bad metadata, an artifact a little over the
 /// artifact ceiling, text over that ceiling, or a project ID that is not a Gest ID.
 /// The test sets an artifact ceiling of 65,536 bytes and finds the largest
 /// description that is stored. The two RFC 3339 stamps of a task change the size of
@@ -671,7 +649,6 @@ async fn refusals_before_the_write_change_no_byte() {
     };
     for (request, status, message) in [
         (parse(&os(&["T", "-m", "bad"])).unwrap(), 64, None),
-        (titled("[x]"), 64, None),
         (sized(room + 200), 64, Some(over(CEILING + 1))),
         // The text of the title, the description and the metadata `{}`.
         (sized(CEILING), 64, Some(over(CEILING + 3))),

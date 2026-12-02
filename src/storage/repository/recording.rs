@@ -28,7 +28,7 @@ pub struct PrivateRecordingRequest<'a> {
     pub scope: PathScope,
     /// Nonempty decoded UTF-8 native actor without NUL.
     pub actor: &'a [u8],
-    /// Decoded UTF-8 comment, excluding NUL and every literal left bracket.
+    /// Decoded UTF-8 comment without NUL. A `[` is stored as written.
     pub comment: &'a [u8],
     /// Native date token strictly later than every manifest parent.
     pub date: &'a [u8],
@@ -116,7 +116,6 @@ impl LocalOwnerRepository {
             || request.actor.is_empty()
             || request.actor.contains(&0)
             || request.comment.contains(&0)
-            || request.comment.contains(&b'[')
             || std::str::from_utf8(request.actor).is_err()
             || std::str::from_utf8(request.comment).is_err()
         {
