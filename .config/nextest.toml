@@ -5,8 +5,7 @@
 # timeouts. plan_cli_and_evidence is one of them, named on its own too. The unit tests of the library, such as
 # live_rollback_journal_and_hardlink_are_protected, are not named here, because the integration step runs no --lib
 # and the test step runs them with cargo test, not nextest. nextest refuses a binary(...) that matches no binary,
-# but not a test(...) that matches no test. So scripts/check-ci-config.py, a step of just test, checks that each
-# name is one of the project.
+# and the integration step of jnprofile-rust fails on a test(...) that matches no test.
 [test-groups]
 serial = { max-threads = 1 }
 

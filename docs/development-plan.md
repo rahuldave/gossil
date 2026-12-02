@@ -124,7 +124,7 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
-`scripts/check-ci-config.py` and the 62 tests of that checker in
+`scripts/check-ci-config.py` and the 51 tests of that checker in
 `scripts/test_ci_config.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.
@@ -141,26 +141,19 @@ Each term of the filter must be a plain `test(NAME)` or `binary(NAME)`, with no
 name `test(plan_cli_and_evidence)` and `binary(conformance)`, the tests that
 must run alone.
 
-Each `test(NAME)` must name a function with the attribute
-`#[test]` or `#[tokio::test]` in `src/` or `tests/`. Each `binary(NAME)` must
-name a test target as `Cargo.toml` names it. A file `tests/NAME.rs` gives a
-target with the stem of the file, NAME, unless a `[[test]]` entry renames it.
-For example, an entry renames `tests/glob.rs` to `glob_port`, so the stem
-`glob` does not count. With `autotests = false`, no stem counts.
-
-nextest accepts, with no message, a `test()` term that matches no test, so a
-renamed test would drop out of the filter in silence. The checker catches the
-renamed test. A test inside a `//` comment or a `/* */` comment does not count,
-and `/* */` comments nest, as in Rust.
-A test that a Rust string literal writes out does count, because the checker
-does not parse Rust strings.
+The checker does not check that each name is a test. nextest stops with an
+error on a `binary(NAME)` that names no test target. A renamed test would leave a
+`test(NAME)` that matches no test. With `JNPROFILE_RUST_NEXTEST=1`, the
+`integration` step of jnprofile-rust then fails.
 
 The checker reads each workflow, `*.yml` or `*.yaml`. Each install script that
 a workflow fetches from `raw.githubusercontent.com`, in any letter case, must
 come over `https` at a full commit hash. Each time the host appears, the
 workflow must write out the whole URL, as
 `https://raw.githubusercontent.com/OWNER/REPO/HASH/`. So a URL that takes its
-ref from a variable or an expression fails.
+ref from a variable or an expression fails. A `..` or a `%2e` after the hash,
+in any letter case, fails too, because a path such as `HASH/../main/` leads to
+a branch.
 
 Each step must be under a job line that is a plain name at an indent of two
 spaces, below the line `jobs:`. Each item of a list must be `- KEY:` or

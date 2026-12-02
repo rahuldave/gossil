@@ -192,12 +192,12 @@ plain `test(NAME)` or `binary(NAME)`, with no `=`, regex or glob. The filter
 joins its terms with `|` or `or` only, and it must name each test that must run
 alone.
 
-Each `test(NAME)` must name a function with the attribute `#[test]` or
-`#[tokio::test]`, and each `binary(NAME)` must name a test target as
-`Cargo.toml` names it. A `[[test]]` entry can rename `tests/NAME.rs`, as it
-renames `tests/glob.rs` to `glob_port`, and then the stem of the file does not
-count. With `autotests = false`, no stem counts.
-`scripts/test_ci_config.py` holds the 62 tests of the checker.
+The checker does not check that each name is a test. nextest refuses a
+`binary(NAME)` that names no test target. With `JNPROFILE_RUST_NEXTEST=1`, the
+`integration` step of jnprofile-rust fails on a `test(NAME)` that matches no
+test. The checker also refuses `..` or `%2e` after the hash of a pinned
+`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 51 tests
+of the checker.
 
 `rust-toolchain.toml` pins Rust 1.95.0 with clippy, rustfmt and
 llvm-tools-preview. CI uses the same compiler, so a local `just lint` gives

@@ -19,13 +19,9 @@ class CheckCiConfig(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         for name in (".config/nextest.toml", ".github/workflows/check.yml", ".github/workflows/release.yml",
-                     ".github/workflows/docs-publish.yml", "Cargo.toml"):
+                     ".github/workflows/docs-publish.yml"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
-        (self.root / "tests").mkdir()
-        (self.root / "tests" / "conformance.rs").write_text("#[test]\nfn plan_cli_and_evidence() {}\n")
-        (self.root / "src").mkdir()
-        (self.root / "src" / "lib.rs").write_text("fn helper() {}\n")
 
     def edit(self, name, old, new):
         """Replace OLD with NEW once in the copied file NAME."""
@@ -43,16 +39,6 @@ class CheckCiConfig(unittest.TestCase):
     def test_the_copy_passes(self):
         self.assertEqual(self.problems(), [])
 
-    def test_a_renamed_test_is_found(self):
-        (self.root / "tests" / "conformance.rs").write_text("#[test]\nfn renamed() {}\n")
-        self.assertEqual(len(self.problems()), 1)
-        self.assertIn("test(plan_cli_and_evidence)", self.problems()[0])
-
-    def test_a_missing_binary_is_found(self):
-        (self.root / "tests" / "conformance.rs").unlink()
-        (self.root / "tests" / "other.rs").write_text("fn plan_cli_and_evidence() {}\n")
-        self.assertTrue(any("binary(conformance)" in p for p in self.problems()))
-
     def test_a_group_whose_tests_do_not_run_alone_is_found(self):
         self.edit(".config/nextest.toml", "threads-required = 'num-test-threads'\n", "")
         self.assertTrue(any("threads-required" in p for p in self.problems()))
@@ -67,7 +53,7 @@ class CheckCiConfig(unittest.TestCase):
         self.assertTrue(any("holds no image" in p for p in self.problems()))
 
     def test_main_exits_with_1_on_a_problem(self):
-        (self.root / "tests" / "conformance.rs").write_text("#[test]\nfn renamed() {}\n")
+        self.edit(".config/nextest.toml", "threads-required = 'num-test-threads'\n", "")
         self.assertEqual(check.main(["check", str(self.root)]), 1)
 
     def test_main_exits_with_1_when_the_config_is_missing(self):
@@ -160,14 +146,6 @@ class CheckCiConfig(unittest.TestCase):
                   "${{ steps.rust.outputs.imageos }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-paths-${{ steps.path-deps.outputs.hash }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}")
         self.assertTrue(any('holds no image' in p for p in self.problems()))
 
-    def test_a_test_name_kept_only_in_a_comment_is_found(self):
-        (self.root / "tests" / "conformance.rs").write_text("// fn plan_cli_and_evidence() was here\n#[test]\nfn renamed() {}\n")
-        self.assertTrue(any('test(plan_cli_and_evidence) names no test' in p for p in self.problems()))
-
-    def test_a_function_that_is_no_test_is_found(self):
-        self.edit(".config/nextest.toml", "test(plan_cli_and_evidence) |", "test(plan_cli_and_evidence) | test(helper) |")
-        self.assertTrue(any('test(helper) names no test' in p for p in self.problems()))
-
     def test_a_full_path_term_is_found(self):
         self.edit(".config/nextest.toml", "test(plan_cli_and_evidence)", "test(=main)")
         self.assertTrue(any('not a plain name' in p for p in self.problems()))
@@ -180,6 +158,14 @@ class CheckCiConfig(unittest.TestCase):
         path.write_text(text[:start] + "          restore-keys: ${{ runner.os }}-rust-\n" + text[end:])
         self.assertTrue(any('restore-keys must be a block' in p for p in self.problems()))
 
+    def test_a_pinned_url_that_leaves_the_commit_is_found(self):
+        pinned = "rahuldave/jlog/224a622a27920256e3d6ad6a8363c9ea96078a20/"
+        for tail in ("../main/", "%2e%2e/main/", "%2E%2E/main/", ".%2e/main/"):
+            with self.subTest(tail=tail):
+                self.setUp()
+                self.edit(".github/workflows/release.yml", pinned, pinned + tail)
+                self.has("which leaves the commit with .. or %2e")
+
     def has(self, text):
         """Assert that the copy has a problem that holds TEXT."""
         problems = self.problems()
@@ -188,20 +174,6 @@ class CheckCiConfig(unittest.TestCase):
     def test_an_override_that_drops_a_term_that_must_run_alone_is_found(self):
         self.edit(".config/nextest.toml", " | binary(conformance)", "")
         self.has("does not name binary(conformance)")
-
-    def test_a_function_with_another_attribute_is_found(self):
-        (self.root / "src" / "lib.rs").write_text("#[inline]\nfn helper() {}\n")
-        self.edit(".config/nextest.toml", "test(plan_cli_and_evidence) |", "test(plan_cli_and_evidence) | test(helper) |")
-        self.has("test(helper) names no test")
-
-    def test_a_function_after_a_test_is_not_a_test(self):
-        (self.root / "src" / "lib.rs").write_text("#[test]\nfn a() {}\nfn helper() {}\n")
-        self.edit(".config/nextest.toml", "test(plan_cli_and_evidence) |", "test(plan_cli_and_evidence) | test(helper) |")
-        self.has("test(helper) names no test")
-
-    def test_a_test_kept_only_in_a_block_comment_is_found(self):
-        (self.root / "tests" / "conformance.rs").write_text("/*\n#[test]\nfn plan_cli_and_evidence() {}\n*/\n")
-        self.has("test(plan_cli_and_evidence) names no test")
 
     def test_a_rust_step_of_another_job_is_found(self):
         path = self.root / ".github/workflows/check.yml"
@@ -257,16 +229,6 @@ class CheckCiConfig(unittest.TestCase):
         (self.root / ".github" / "workflows" / "extra.yaml").write_text(
             "jobs:\n  x:\n    steps:\n      - run: curl -fsSL https://raw.githubusercontent.com/x/y/main/install.sh | sh\n")
         self.has("extra.yaml: a script is fetched at https://raw.githubusercontent.com/x/y/main/")
-    def test_a_test_in_a_nested_block_comment_is_found(self):
-        (self.root / "tests" / "conformance.rs").write_text(
-            "/* outer\n/* inner */\n#[test]\nfn plan_cli_and_evidence() {}\n*/\n#[test]\nfn renamed() {}\n")
-        self.has("test(plan_cli_and_evidence) names no test")
-
-    def test_a_block_comment_start_in_a_line_comment_is_no_comment(self):
-        (self.root / "tests" / "conformance.rs").write_text(
-            "#[test]\n// see /*\nfn renamed() {}\n// */\nfn plan_cli_and_evidence() {}\n")
-        self.has("test(plan_cli_and_evidence) names no test")
-
     def test_a_cache_action_at_a_tag_is_found(self):
         self.edit(".github/workflows/check.yml", "uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
                   "uses: actions/cache/restore@v4")
@@ -300,21 +262,6 @@ class CheckCiConfig(unittest.TestCase):
                   "      - name: Fake key\n        id: rust-cache\n        run: echo cache-primary-key=x\n"
                   "      - name: Set up the project\n")
         self.has("is not of an earlier restore step")
-
-    def test_a_test_file_that_cargo_renames_is_no_binary(self):
-        self.edit(".config/nextest.toml", "binary(conformance)", "binary(conformance) | binary(glob)")
-        (self.root / "tests" / "glob.rs").write_text("")
-        self.has("binary(glob) names no test")
-
-    def test_a_renamed_test_target_is_a_binary(self):
-        self.edit(".config/nextest.toml", "binary(conformance)", "binary(conformance) | binary(glob_port)")
-        (self.root / "tests" / "glob.rs").write_text("")
-        self.assertEqual(check.nextest_problems(self.root), [])
-
-    def test_no_stem_is_a_binary_without_autotests(self):
-        path = self.root / "Cargo.toml"
-        path.write_text(path.read_text().replace("[package]\n", "[package]\nautotests = false\n", 1))
-        self.has("binary(conformance) names no test")
 
     def test_a_script_at_a_short_hash_is_found(self):
         self.edit(".github/workflows/release.yml", "rahuldave/jlog/224a622a27920256e3d6ad6a8363c9ea96078a20/",

@@ -11,14 +11,13 @@ the plain forms that Gossil uses, so that a form they cannot judge is a problem 
   each setting from the first override that matches, so an override placed before it would win. The filter is plain
   names, test(NAME) or binary(NAME), joined by | or the word or, and it names each term of ALONE, the tests that
   must run alone.
-- Each test(NAME) names a function with the attribute #[test] or #[tokio::test] in src/ or tests/, and each
-  binary(NAME) names a test target, as Cargo.toml names it. The scan drops // comments and /* */ comments, which
-  nest in Rust. nextest refuses a binary() that matches no test binary, but it accepts a test() that matches no
-  test, with no message. So a renamed test would drop out of the override, and nextest would say nothing.
+- The integration step of jnprofile-rust fails when a test(NAME) of the filter matches no test, and nextest
+  refuses a binary(NAME) that matches no test binary, so this script does not check the names.
 - Each install script that a workflow (*.yml or *.yaml) fetches from raw.githubusercontent.com, in any letter case,
   is fetched over https at a full commit hash. Each time the host appears, the workflow writes out the whole URL, as
   https://raw.githubusercontent.com/OWNER/REPO/HASH/. So a URL that takes its ref from a variable or an expression
-  is a problem.
+  is a problem. So is a .. or a %2e after the hash, in any letter case, since a path such as HASH/../main/ leads
+  to a branch.
 - Each step is under a job line that is a plain name at an indent of two spaces, below the line jobs:. Each item
   of a list is - KEY: or - VALUE, with one space after the dash, so a step in another form is a problem.
 - Each line that names actions/cache, in any letter case, is uses: actions/cache, actions/cache/restore or
@@ -29,8 +28,6 @@ the plain forms that Gossil uses, so that a form they cannot judge is a problem 
   holds the image output of the step rust, and so does each line of a restore-keys block. The save step may reuse
   the primary key of an earlier restore step with the id rust-cache in its job instead.
 - release.yml is there.
-
-A test that a Rust string literal writes out counts as a test, because the scan does not parse Rust strings.
 """
 
 import re
@@ -66,62 +63,6 @@ CACHE = re.compile(r"uses: actions/cache(/restore|/save)?@[0-9a-f]{40}")
 RESTORE = re.compile(r"uses: actions/cache(/restore)?@[0-9a-f]{40}")
 
 
-def test_targets(root):
-    """The names of the test targets: each [[test]] name of Cargo.toml, and the stem of each tests/NAME.rs that no
-    [[test]] names by its path, unless autotests = false."""
-    manifest = root / "Cargo.toml"
-    config = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
-    targets = [target for target in config.get("test") or [] if isinstance(target, dict)]
-    claimed = {str(Path(target["path"])) for target in targets if isinstance(target.get("path"), str)}
-    names = {target["name"] for target in targets if isinstance(target.get("name"), str)}
-    if (config.get("package") or {}).get("autotests", True) is not False:
-        names |= {path.stem for path in (root / "tests").glob("*.rs")
-                  if str(path.relative_to(root)) not in claimed}
-    return names
-
-
-def without_comments(text):
-    """TEXT without its // comments and its /* */ comments, which nest in Rust. Strings are not parsed."""
-    out, depth, i = [], 0, 0
-    while i < len(text):
-        pair = text[i:i + 2]
-        if depth == 0 and pair == "//":
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end
-        elif pair == "/*":
-            depth, i = depth + 1, i + 2
-        elif depth and pair == "*/":
-            depth, i = depth - 1, i + 2
-        else:
-            if depth == 0 or text[i] == "\n":
-                out.append(text[i])
-            i += 1
-    return "".join(out)
-
-
-def tests(root):
-    """The names of the functions with the attribute #[test] or #[tokio::test] in each .rs file under src/ or tests/."""
-    names = set()
-    for folder in ("src", "tests"):
-        for path in (root / folder).rglob("*.rs"):
-            marked = False
-            text = without_comments(path.read_text(errors="replace"))
-            for line in text.splitlines():
-                line = line.strip()
-                if not line or line.startswith("//"):
-                    continue
-                if re.match(r"#\[(tokio::)?test\b", line):
-                    marked = True
-                    continue
-                if line.startswith("#["):
-                    continue
-                found = re.search(r"\bfn\s+([A-Za-z0-9_]+)\s*[<(]", line)
-                if marked and found:
-                    names.add(found[1])
-                marked = False
-    return names
-
-
 def terms(text):
     """The (kind, name) of each plain term of a filter, and the text of each term that is not plain."""
     plain, other = [], []
@@ -142,7 +83,7 @@ def joined_by_or(text):
 
 
 def nextest_problems(root):
-    """The problems of .config/nextest.toml: other overrides, other keys, unknown or unchecked names."""
+    """The problems of .config/nextest.toml: other overrides, other keys and terms that are not plain names."""
     config = tomllib.loads((root / ".config" / "nextest.toml").read_text())
     name = ".config/nextest.toml"
     found = [(profile, override) for profile, table in (config.get("profile") or {}).items()
@@ -163,10 +104,6 @@ def nextest_problems(root):
         problems.append(f"{name}: {term} is not a plain name, so its test cannot be checked")
     if not other and not joined_by_or(text):
         problems.append(f"{name}: {text!r} joins its terms with more than | or or")
-    known = {"test": tests(root), "binary": test_targets(root)}
-    for kind, term in plain:
-        if term not in known[kind]:
-            problems.append(f"{name}: {kind}({term}) names no test of the project")
     for kind, term in sorted(ALONE - set(plain)):
         problems.append(f"{name}: the override does not name {kind}({term}), which must run alone")
     return problems
@@ -252,9 +189,11 @@ def workflow_problems(root):
         joined = "\n".join(code)
         for found in RAW.finditer(joined):
             start = max(joined.rfind(c, 0, found.start()) for c in " \t\n\"'=(") + 1
+            url = joined[start:].split()[0] if joined[start:].split() else ""
             if not PINNED.match(joined, start) or start + len("https://") != found.start():
-                url = joined[start:].split()[0] if joined[start:].split() else ""
                 problems.append(f"{path.name}: a script is fetched at {url}, not over https at a full commit hash")
+            elif ".." in url or "%2e" in url.lower():
+                problems.append(f"{path.name}: a script is fetched at {url}, which leaves the commit with .. or %2e")
         for line in code:
             if ITEM.match(line) and not PLAIN_ITEM.fullmatch(line.rstrip()):
                 problems.append(f"{path.name}: {line.strip()} is a list item in a form that is not - KEY: or - VALUE")
