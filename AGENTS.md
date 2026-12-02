@@ -199,11 +199,14 @@ test. The checker also refuses `..` or `%2e` after the hash of a pinned
 `raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 51 tests
 of the checker.
 
-`rust-toolchain.toml` pins Rust 1.95.0 with clippy, rustfmt and
+`rust-toolchain.toml` pins Rust 1.100.0 with clippy, rustfmt and
 llvm-tools-preview. CI uses the same compiler, so a local `just lint` gives
-the same lints as CI. The pin is 1.95.0 and not 1.100.0 on purpose. Rust 1.100.0
-reports the comment gap after some async functions as lines that never ran, so
-the diff coverage of `just coverage-check` fails on code that the tests cover. Do not set `RUSTUP_TOOLCHAIN`, because the variable takes
+the same lints as CI. The earlier misses of `just coverage-check` under 1.100.0
+came from stale test binaries of 1.95.0 in the old cargo layout, and
+jnprofile-rust 0.8 now cleans both layouts. Rust 1.100.0 does count an error
+closure, such as `.map_err(|e| ...)`, as a line that never ran when no test
+takes that path, though the call on the same line ran. Rust 1.95.0 counted
+that line as run. Do not set `RUSTUP_TOOLCHAIN`, because the variable takes
 the place of the file. The API pages build with `nightly-2026-11-12`, and not with the pinned
 toolchain.
 

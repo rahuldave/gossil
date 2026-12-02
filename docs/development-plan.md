@@ -76,7 +76,7 @@ checkpoint remain separate work.
 ## Contributor setup
 
 Install Rust with Cargo through rustup, and install Git, Just, uv and the
-`jlog` command recorder. `rust-toolchain.toml` pins Rust 1.95.0 with
+`jlog` command recorder. `rust-toolchain.toml` pins Rust 1.100.0 with
 clippy, rustfmt and llvm-tools-preview. CI uses the same compiler, so a local
 `just lint` gives the same lints as CI. Run `rustup toolchain install` in the
 checkout to install that toolchain. Do not set `RUSTUP_TOOLCHAIN`, because the
