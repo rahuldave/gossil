@@ -56,17 +56,31 @@ pub(super) struct RecordedHistory {
 pub(super) enum Reach {
     /// Every check-in and the content of each of its files, for the full proof.
     Proof,
-    /// At most the first number of check-in manifests, newest first, for a page of
-    /// the timeline. The page keeps at most the second number of bytes of the
-    /// manifests and their parses. The walk reads no file content, and each check-in
-    /// has an empty file list.
+    /// At most the second number of check-in manifests, newest first, for a page of
+    /// the timeline. For the first number of them, which the page skips, the walk
+    /// keeps only the hash, which it uses to find a loop. It reads no file content,
+    /// and each check-in has an empty file list.
     Manifests(usize, usize),
     /// The selected check-in and its parent, for a commit. The walk reads the row of
     /// each of their files, and not its content.
     Parent,
 }
 
+/// Hold the facts of one check-in that a walk kept, after it dropped the manifest.
+pub(super) struct WalkedCommit {
+    /// The identity, date, receipt and files of the check-in.
+    pub(super) commit: RecordedCommit,
+    /// The U card of the manifest, when it has one.
+    pub(super) user: Option<Vec<u8>>,
+    /// The C card of the manifest, when it has one.
+    pub(super) comment: Option<Vec<u8>>,
+}
+
 /// Hold what one walk of the private chain read.
+///
+/// The walk keeps the facts of each check-in, and not its manifest or the parse of
+/// the manifest. So its memory follows the facts that it keeps and the largest
+/// manifest, and not the size of every manifest of the history.
 pub(super) struct Walk {
     /// The shared root.
     pub(super) shared: RecordedCommit,
@@ -80,8 +94,10 @@ pub(super) struct Walk {
     pub(super) generation: i64,
     /// The pending version of the checkout.
     pub(super) pending: i64,
-    /// Each check-in read, oldest first, with its bytes and its parsed manifest.
-    pub(super) commits: Vec<(RecordedCommit, Vec<u8>, crate::artifact::ParsedArtifact)>,
+    /// The facts of each check-in kept, oldest first.
+    pub(super) commits: Vec<WalkedCommit>,
+    /// The count of newest check-ins that the walk read and did not keep.
+    pub(super) skipped: usize,
     /// True when the walk reached the shared root, so it read the whole chain.
     pub(super) complete: bool,
 }
@@ -96,7 +112,7 @@ impl Walk {
             commits: self
                 .commits
                 .into_iter()
-                .map(|(commit, _, _)| commit)
+                .map(|walked| walked.commit)
                 .collect(),
             branch: self.branch,
         }
@@ -138,7 +154,7 @@ impl RecordedHistory {
 /// proof checks each check-in this way, and a commit checks its parent.
 /// # Arguments
 /// * `first` - True when the parent is the shared root.
-/// * `read` - The check-in, its bytes and its parsed manifest.
+/// * `read` - The facts of the check-in, and the bytes of its manifest.
 /// * `previous` - The parent, or the shared root.
 /// * `shared` - The shared root.
 /// * `branch` - The private branch.
@@ -150,14 +166,15 @@ impl RecordedHistory {
 /// Refuses each difference, exhausted work and a manifest that cannot be built.
 pub(super) fn check_recorded_commit(
     first: bool,
-    read: (&RecordedCommit, &[u8], &crate::artifact::ParsedArtifact),
+    read: (&WalkedCommit, &[u8]),
     previous: &RecordedCommit,
     shared: &RecordedCommit,
     branch: &str,
     work: &mut Budget,
     width: usize,
 ) -> Result<(), StorageError> {
-    let (commit, bytes, artifact) = read;
+    let (walked, bytes) = read;
+    let commit = &walked.commit;
     // Issue receipts may fall between check-ins, so the chain only increases.
     let previous_receipt = previous.receipt;
     if commit.receipt <= previous_receipt {
@@ -213,18 +230,20 @@ pub(super) fn check_recorded_commit(
             mode: f.mode,
         })
         .collect();
-    let actor = artifact
-        .user()
+    let actor = walked
+        .user
+        .as_deref()
         .ok_or_else(|| StorageError::state("recording actor missing"))?;
-    let comment = artifact
-        .comment()
+    let comment = walked
+        .comment
+        .as_deref()
         .ok_or_else(|| StorageError::state("recording comment missing"))?;
     let canonical = build_private_manifest(
         &PrivateManifestSpec {
             parents,
             files: &files,
-            actor: &actor.bytes,
-            comment: &comment.bytes,
+            actor,
+            comment,
             date: &commit.date,
             branch,
         },
@@ -406,18 +425,6 @@ pub(super) async fn bounded_scalar(
     let rows = bounded_rows(tx, sql, args, 1, 64, work).await?;
     scalar_i64(&rows)
 }
-
-/// One page of the timeline keeps at most these bytes, 1 GiB, of the manifests that
-/// it walks and of their parses. The page keeps every check-in up to its end, so a
-/// large `--offset` on a large tree costs memory. The ceiling bounds that memory
-/// until the walk keeps only the facts of each check-in. The first manifest of the
-/// page, the newest check-in, does not count toward the ceiling, so only the older
-/// manifests count toward it. The content cache of the chain reader, at most
-/// 256,000,000 bytes, does not count toward it either.
-pub(crate) const PAGE_RETAINED_BYTES: usize = 1 << 30;
-
-/// The refusal of a page that would keep more than [`PAGE_RETAINED_BYTES`].
-pub(crate) const PAGE_TOO_LARGE: &str = "this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit";
 
 /// Reserve the two retained manifest copies before parsing a root or private commit.
 /// # Arguments
@@ -1011,25 +1018,33 @@ impl WriteTransaction<'_> {
     /// Walk the private chain from the selected check-in back to the shared root.
     ///
     /// The walk reads and parses the shared root and each manifest that `reach` names,
-    /// and checks that each manifest pairs its parent with the shared root. A chain
-    /// longer than the generation of the checkout is refused as soon as the walk
-    /// passes the generation. With [`Reach::Proof`] it reads the whole chain. With
+    /// and checks that each manifest pairs its parent with the shared root. It refuses
+    /// a chain longer than the generation of the checkout as soon as it passes the
+    /// generation. With [`Reach::Proof`] it reads the whole chain. With
     /// [`Reach::Manifests`] it stops after its count of manifests. With
     /// [`Reach::Parent`] it reads only the selected check-in and its parent. When any
     /// walk reaches the shared root, it checks that the length of the chain is the
-    /// generation. When each manifest is full or a delta of the next newer one, a page
-    /// and a commit each cost what they read, and not the length of the history.
-    /// A manifest that is a delta at the end of a long chain costs one step
-    /// for each link, as in Fossil. A page refuses with [`PAGE_TOO_LARGE`] when its
-    /// manifests and their parses pass the second number of [`Reach::Manifests`].
-    /// The first manifest does not count toward that number, so a page of the newest
-    /// check-in alone never refuses, and a large newest check-in uses none of the
-    /// allowance of the older ones.
-    /// The walk reads the identity of each file and no file content. The proof reads
-    /// every stored artifact once, before the walk, through
-    /// [`WriteTransaction::prove_content_storage`]. A manifest stored as a delta is
-    /// read through its chain, and the cache of `work` keeps each manifest that the
-    /// walk read, so the next older one applies one delta.
+    /// generation.
+    ///
+    /// When each manifest is full or a delta of the next newer one, a page and a
+    /// commit each cost what they read, and not the length of the history. A manifest
+    /// that is a delta at the end of a long chain costs one step for each link, as in
+    /// Fossil.
+    ///
+    /// For each check-in, the walk keeps its identity, date, receipt, files, user and
+    /// comment. It drops each manifest and its parse once it has them. With
+    /// [`Reach::Proof`] it checks each check-in against its parent through
+    /// [`check_recorded_commit`] as soon as it has read the parent. With
+    /// [`Reach::Parent`] it checks only the selected check-in that way. So it holds
+    /// at most the bytes of two manifests and one parse at a time. With
+    /// [`Reach::Manifests`] it keeps only the hash of each check-in that the page skips, and
+    /// checks no check-in against its parent.
+    ///
+    /// The walk reads the identity of each file of a check-in that it checks, and no
+    /// file content. The proof reads every stored artifact once, before the walk,
+    /// through [`WriteTransaction::prove_content_storage`]. The walk reads a manifest
+    /// stored as a delta through its chain, and the cache of `work` keeps each
+    /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
     /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
@@ -1038,11 +1053,13 @@ impl WriteTransaction<'_> {
     /// * `parse` - Caller-owned parser compartments.
     /// * `reach` - How much of the chain to read.
     /// # Returns
-    /// The shared root, the branch, the checkout facts and the manifests read, oldest
-    /// first, and whether the walk reached the shared root.
+    /// The shared root, the branch, the checkout facts, the facts of each check-in
+    /// kept, oldest first, the count of newest check-ins skipped, and whether the walk
+    /// reached the shared root.
     /// # Errors
     /// Rejects a malformed manifest or parent, a cycle, a length that differs from the
-    /// generation, a page over its retained ceiling, exhausted bounds and SQL failures.
+    /// generation, a check-in that [`check_recorded_commit`] refuses, exhausted bounds
+    /// and SQL failures.
     pub(super) async fn walk_recorded_history(
         &mut self,
         principal: &Principal,
@@ -1103,15 +1120,24 @@ impl WriteTransaction<'_> {
             pending,
         } = checkout_facts(&checkout)?;
         let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
-        let mut reversed = Vec::new();
+        // A proof and a commit check each check-in against its parent; a page does not.
+        let (skip, stop, check) = match reach {
+            Reach::Parent => (0, 2, true),
+            Reach::Manifests(skip, count) => (skip, count, false),
+            Reach::Proof => (0, usize::MAX, true),
+        };
+        // The facts of each check-in kept, newest first.
+        let mut kept: Vec<WalkedCommit> = Vec::new();
         let mut seen = BTreeSet::new();
-        let mut retained = 0usize;
+        let mut read = 0usize;
+        // The bytes of the newest kept manifest, while its check waits for its parent.
+        let mut waiting: Option<Vec<u8>> = None;
         while let Some(hash) = cursor {
             if !seen.insert(hash.clone()) || hash == shared_hash {
                 return Err(StorageError::state("recording history cycle"));
             }
             // An honest chain has exactly `generation` check-ins.
-            if reversed.len() as u64 >= generation as u64 {
+            if read as u64 >= generation as u64 {
                 return Err(StorageError::state(MISMATCH));
             }
             let (rid, receipt, bytes) = self.recorded_content(principal, &hash, work).await?;
@@ -1119,21 +1145,9 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state("recording manifest hash policy"));
             }
             charge_manifest_retention(&bytes, work)?;
-            let owned = parse.owned();
             let artifact = parse_recording_budgeted(self, &bytes, parse, work).await?;
-            // A page keeps each manifest it walks and its parse until the end. The
-            // first manifest is kept outside the ceiling, so a large newest check-in
-            // neither hides itself nor fills the ceiling of the older ones.
-            if let Reach::Manifests(_, ceiling) = reach
-                && !reversed.is_empty()
-            {
-                retained = retained
-                    .saturating_add(bytes.len())
-                    .saturating_add(parse.owned().saturating_sub(owned));
-                if retained > ceiling {
-                    return Err(StorageError::state(PAGE_TOO_LARGE));
-                }
-            }
+            // Only a check needs the bytes after the parse.
+            let bytes = check.then_some(bytes);
             let parents = artifact.parents();
             if parents.len() == 1 && parents[0].as_slice() == shared_hash.as_bytes() {
                 cursor = None;
@@ -1148,11 +1162,7 @@ impl WriteTransaction<'_> {
             }
             let mut files = Vec::new();
             // A timeline prints no file, so it reads no file content.
-            let file_cards = if matches!(reach, Reach::Manifests(..)) {
-                &[][..]
-            } else {
-                artifact.files()
-            };
+            let file_cards = if check { artifact.files() } else { &[][..] };
             for file in file_cards {
                 let path = std::str::from_utf8(&file.name().bytes)
                     .map_err(|e| StorageError::caused("recording file path UTF-8", e))?
@@ -1196,8 +1206,18 @@ impl WriteTransaction<'_> {
             let julian = artifact
                 .date()
                 .ok_or_else(|| StorageError::state("recording Julian date missing"))?;
-            reversed.push((
-                RecordedCommit {
+            // A page keeps no card of a check-in that it skips.
+            let (user, comment) = if read >= skip {
+                (
+                    artifact.user().map(|card| card.bytes.clone()),
+                    artifact.comment().map(|card| card.bytes.clone()),
+                )
+            } else {
+                (None, None)
+            };
+            drop(artifact);
+            let walked = WalkedCommit {
+                commit: RecordedCommit {
                     rid,
                     hash,
                     date,
@@ -1205,24 +1225,51 @@ impl WriteTransaction<'_> {
                     receipt,
                     files,
                 },
-                bytes,
-                artifact,
-            ));
-            // A commit checks its parent against the grandparent, so it reads two. A
-            // page reads its count.
-            let stop = match reach {
-                Reach::Parent => 2,
-                Reach::Manifests(count, _) => count,
-                Reach::Proof => usize::MAX,
+                user,
+                comment,
             };
-            if reversed.len() >= stop {
+            // This check-in is the parent of the newer one, so the newer one can be
+            // checked now, and its bytes dropped.
+            if let (Some(newer), Some(child)) = (waiting.take(), kept.last()) {
+                check_recorded_commit(
+                    false,
+                    (child, &newer),
+                    &walked.commit,
+                    &shared,
+                    &branch,
+                    work,
+                    width,
+                )?;
+            }
+            read += 1;
+            if read > skip {
+                kept.push(walked);
+                waiting = bytes;
+            }
+            // The parent of the oldest check-in is the shared root. A commit checks
+            // only the selected check-in, so it checks the root only as its parent.
+            if cursor.is_none()
+                && (reach == Reach::Proof || read == 1)
+                && let (Some(oldest), Some(child)) = (waiting.take(), kept.last())
+            {
+                check_recorded_commit(
+                    true,
+                    (child, &oldest),
+                    &shared,
+                    &shared,
+                    &branch,
+                    work,
+                    width,
+                )?;
+            }
+            if read >= stop {
                 break;
             }
         }
-        reversed.reverse();
+        kept.reverse();
         let complete = cursor.is_none();
-        if (complete && generation as u64 != reversed.len() as u64)
-            || (reach != Reach::Parent && !reversed.is_empty() && pending < generation)
+        if (complete && generation as u64 != read as u64)
+            || (reach != Reach::Parent && read > 0 && pending < generation)
         {
             return Err(StorageError::state(MISMATCH));
         }
@@ -1233,7 +1280,8 @@ impl WriteTransaction<'_> {
             checkout_id,
             generation,
             pending,
-            commits: reversed,
+            commits: kept,
+            skipped: read.min(skip),
             complete,
         })
     }
@@ -1274,6 +1322,7 @@ impl WriteTransaction<'_> {
             generation,
             pending,
             commits: reversed,
+            skipped: _,
             complete: _,
         } = self
             .walk_recorded_history(principal, shared_hash, limits, work, parse, Reach::Proof)
@@ -1282,7 +1331,7 @@ impl WriteTransaction<'_> {
         let issues = self.admit_issues(principal, limits, work, parse).await?;
         self.admit_project_binding(work).await?;
         let (branch_tag, tags) = assign_tags(
-            reversed.first().map(|(commit, _, _)| commit.receipt),
+            reversed.first().map(|walked| walked.commit.receipt),
             &format!("sym-{branch}"),
             &issues,
         );
@@ -1302,23 +1351,17 @@ impl WriteTransaction<'_> {
             (history.shared.hash.clone(), history.shared.receipt),
         );
         let mut unsent = BTreeSet::new();
-        for (index, (commit, bytes, artifact)) in reversed.into_iter().enumerate() {
+        // The walk checked each check-in against its parent, and kept only its facts.
+        for (index, walked) in reversed.into_iter().enumerate() {
+            let WalkedCommit {
+                commit,
+                user,
+                comment,
+            } = walked;
             let previous = history.commits.last().unwrap_or(&history.shared);
-            check_recorded_commit(
-                index == 0,
-                (&commit, &bytes, &artifact),
-                previous,
-                &history.shared,
-                &history.branch,
-                work,
-                width,
-            )?;
-            let actor = artifact
-                .user()
-                .ok_or_else(|| StorageError::state("recording actor missing"))?;
-            let comment = artifact
-                .comment()
-                .ok_or_else(|| StorageError::state("recording comment missing"))?;
+            let actor = user.ok_or_else(|| StorageError::state("recording actor missing"))?;
+            let comment =
+                comment.ok_or_else(|| StorageError::state("recording comment missing"))?;
             expected_plink.push(vec![
                 Value::Integer(previous.rid),
                 Value::Integer(commit.rid),
@@ -1409,12 +1452,12 @@ impl WriteTransaction<'_> {
                 Value::Null,
                 Value::Null,
                 Value::Text(
-                    String::from_utf8(actor.bytes.clone())
+                    String::from_utf8(actor)
                         .map_err(|e| StorageError::caused("recording actor UTF-8", e))?,
                 ),
                 Value::Null,
                 Value::Text(
-                    String::from_utf8(comment.bytes.clone())
+                    String::from_utf8(comment)
                         .map_err(|e| StorageError::caused("recording comment UTF-8", e))?,
                 ),
                 Value::Null,

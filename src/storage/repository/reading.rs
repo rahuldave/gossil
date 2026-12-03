@@ -78,10 +78,12 @@ impl LocalOwnerRepository {
     /// length of the history. A manifest that is a delta at the end of a long chain
     /// costs one step for each link, as in Fossil.
     ///
-    /// The page keeps each manifest that it walks, and the parse of each, up to 1 GiB
-    /// in all. The first manifest, the current check-in, does not count toward that
-    /// ceiling, so only the older manifests count toward it. The content cache of the
-    /// chain reader, at most 256,000,000 bytes, does not count toward it either.
+    /// The walk drops each manifest and its parse once it has read them. It keeps only
+    /// the hash of a check-in that the page skips, and keeps the hash, date, user and
+    /// comment of each entry of the page. So the memory of a page follows the largest
+    /// manifest and the entries that it prints, and not `offset` or the size of the
+    /// older manifests. The content cache of the chain reader adds at most
+    /// 256,000,000 bytes.
     ///
     /// The read refuses an event whose user or comment is not the U or C card of its
     /// manifest. When the walk reaches the shared root, it also refuses a chain whose
@@ -99,8 +101,7 @@ impl LocalOwnerRepository {
     /// completion. The page is empty only when `offset` passes the shared root.
     /// # Errors
     /// Refuses missing/foreign checkout, changed authority, unsupported or corrupt
-    /// state, invalid limits, an artifact or row over its ceiling, a page whose
-    /// manifests and parses after the first would pass 1 GiB,
+    /// state, invalid limits, an artifact or row over its ceiling,
     /// allocation/provider and checked cleanup errors. Existing operation causes and
     /// separate cleanup failures are preserved.
     /// # Examples
@@ -155,7 +156,8 @@ impl LocalOwnerRepository {
             if id != checkout {
                 return Err(StorageError::state("recorded checkout unavailable"));
             }
-            // The page reads the manifests up to its end, and no file.
+            // The page reads the manifests up to its end, and no file. It keeps the
+            // facts of the check-ins after the first `offset`.
             let walk = tx
                 .walk_recorded_history(
                     &self.principal,
@@ -163,37 +165,23 @@ impl LocalOwnerRepository {
                     limits,
                     &mut work,
                     &mut parse,
-                    Reach::Manifests(
-                        offset.saturating_add(limit),
-                        super::recorded_history::PAGE_RETAINED_BYTES,
-                    ),
+                    Reach::Manifests(offset, offset.saturating_add(limit)),
                 )
                 .await?;
             let root = walk
                 .complete
                 .then_some((walk.shared, false, walk.shared_cards));
-            let entries = walk.commits.into_iter().rev().map(|(commit, _, artifact)| {
-                let cards = (
-                    artifact.user().map(|card| card.bytes.clone()),
-                    artifact.comment().map(|card| card.bytes.clone()),
-                );
-                (commit, true, cards)
-            });
-            let (page, cards): (Vec<_>, Vec<_>) = entries
+            let entries = walk
+                .commits
+                .into_iter()
+                .rev()
+                .map(|walked| (walked.commit, true, (walked.user, walked.comment)));
+            let page: Vec<_> = entries
                 .chain(root)
-                .skip(offset)
+                .skip(offset - walk.skipped)
                 .take(limit)
-                .map(|(commit, private, cards)| ((commit, private), cards))
-                .unzip();
-            let printed = project_history(&mut tx, page, limits, &mut work).await?;
-            // Each printed user and comment must be the U and C card of its manifest.
-            if printed.iter().zip(&cards).any(|(row, (user, comment))| {
-                user.as_deref() != Some(row.actor.as_slice())
-                    || comment.as_deref() != Some(row.comment.as_slice())
-            }) {
-                return Err(StorageError::state(EVENT_CARDS));
-            }
-            Ok(printed)
+                .collect();
+            project_history(&mut tx, page, limits, &mut work).await
         }
         .await;
         complete_read(tx, result).await
@@ -227,25 +215,39 @@ fn reserve_result(count: usize, work: &mut Budget) -> Result<Vec<RecordedCheckin
 /// Move metadata and identity into page order without cloning fields.
 /// # Arguments
 /// * `tx` - Same reserved transaction that completed all admission guards.
-/// * `page` - Each authenticated entry of the page, newest first, and whether it is private.
+/// * `page` - Each authenticated entry of the page, newest first, whether it is
+///   private, and the U and C cards of its manifest.
 /// * `limits` - Finite bound for each admitted metadata row.
 /// * `work` - Same ledger used by authentication and history parsing.
 /// # Returns
 /// The rows of the page, in its order.
 /// # Errors
-/// Refuses capacity, metadata shape/cardinality, provider or work failure.
+/// Refuses an event whose user or comment is not the U or C card of its manifest,
+/// and capacity, metadata shape/cardinality, provider or work failure.
 async fn project_history(
     tx: &mut WriteTransaction<'_>,
-    page: Vec<(RecordedCommit, bool)>,
+    page: Vec<(RecordedCommit, bool, Cards)>,
     limits: AdmissionLimits,
     work: &mut Budget,
 ) -> Result<Vec<RecordedCheckin>, StorageError> {
     let mut result = reserve_result(page.len(), work)?;
-    for (commit, private) in page {
-        result.push(project_commit(tx, commit, private, limits, work).await?);
+    // Each entry drops its cards after the check, so the page holds each comment
+    // about once.
+    for (commit, private, (user, comment)) in page {
+        let row = project_commit(tx, commit, private, limits, work).await?;
+        // Each printed user and comment must be the U and C card of its manifest.
+        if user.as_deref() != Some(row.actor.as_slice())
+            || comment.as_deref() != Some(row.comment.as_slice())
+        {
+            return Err(StorageError::state(EVENT_CARDS));
+        }
+        result.push(row);
     }
     Ok(result)
 }
+
+/// The U and C cards of one manifest, when it has them.
+type Cards = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// Read original metadata for exactly one authenticated RID and move its ownership.
 /// # Arguments
@@ -672,13 +674,26 @@ mod tests {
                 let mut content = limits.content;
                 content.max_total_decoded_bytes = allowance as u64;
                 let mut work = Budget::new(content).unwrap();
-                let page = history
+                let mut page = Vec::new();
+                let entries = history
                     .commits
                     .into_iter()
                     .rev()
-                    .map(|commit| (commit, true))
-                    .chain([(history.shared, false)])
-                    .collect();
+                    .map(|commit| (commit, true));
+                for (commit, private) in entries.chain([(history.shared, false)]) {
+                    let rows = tx
+                        .query_bound(
+                            "SELECT CAST(user AS BLOB),CAST(comment AS BLOB) FROM event WHERE objid=?1",
+                            vec![Value::Integer(commit.rid)],
+                        )
+                        .await
+                        .unwrap();
+                    let [Value::Blob(user), Value::Blob(comment)] = rows[0].as_slice() else {
+                        panic!("event cards");
+                    };
+                    let cards = (Some(user.clone()), Some(comment.clone()));
+                    page.push((commit, private, cards));
+                }
                 let result = project_history(&mut tx, page, limits, &mut work).await;
                 if allowance == exact {
                     let result = result.unwrap();
@@ -827,18 +842,18 @@ mod tests {
         let shared = native_identity(&rows[0]).0.to_string();
         let mismatch = "recording generation/history mismatch";
         for (generation, reach, expected) in [
-            (2, Reach::Manifests(1, usize::MAX), Some((1, false))),
-            (2, Reach::Manifests(2, usize::MAX), Some((2, true))),
-            (2, Reach::Manifests(usize::MAX, usize::MAX), Some((2, true))),
+            (2, Reach::Manifests(0, 1), Some((1, false))),
+            (2, Reach::Manifests(0, 2), Some((2, true))),
+            (2, Reach::Manifests(0, usize::MAX), Some((2, true))),
             (2, Reach::Parent, Some((2, true))),
             (2, Reach::Proof, Some((2, true))),
-            (1, Reach::Manifests(1, usize::MAX), Some((1, false))),
-            (1, Reach::Manifests(2, usize::MAX), None),
+            (1, Reach::Manifests(0, 1), Some((1, false))),
+            (1, Reach::Manifests(0, 2), None),
             (1, Reach::Parent, None),
             (1, Reach::Proof, None),
-            (3, Reach::Manifests(1, usize::MAX), Some((1, false))),
-            (3, Reach::Manifests(2, usize::MAX), None),
-            (3, Reach::Manifests(3, usize::MAX), None),
+            (3, Reach::Manifests(0, 1), Some((1, false))),
+            (3, Reach::Manifests(0, 2), None),
+            (3, Reach::Manifests(0, 3), None),
             (3, Reach::Parent, None),
             (3, Reach::Proof, None),
         ] {
@@ -880,13 +895,11 @@ mod tests {
     }
 
     #[tokio::test]
-    /// A page keeps at most its ceiling of manifest bytes and parses, and its first
-    /// manifest does not count toward that ceiling. With a ceiling of the exact cost
-    /// of the second manifest, a page of two manifests passes. With one byte less, it
-    /// refuses with the message `PAGE_TOO_LARGE`.
+    /// A page keeps no fact of a check-in that it skips, and the facts and cards of
+    /// each check-in that it keeps.
     /// # Panics
-    /// Panics if the boundary or the message differs.
-    async fn a_page_keeps_at_most_its_ceiling_of_manifests() {
+    /// Panics if a page keeps a skipped check-in, loses a kept one, or miscounts.
+    async fn a_page_keeps_only_the_check_ins_after_its_offset() {
         let (_temp, mut owner) = fixture(2).await;
         let limits = bounds();
         let mut tx = owner.store.begin_write().await.unwrap();
@@ -895,66 +908,39 @@ mod tests {
             .await
             .unwrap();
         let shared = native_identity(&rows[0]).0.to_string();
-        let mut walk = async |count: usize, ceiling: usize| {
+        let mut walk = async |skip: usize, count: usize| {
             let mut work = Budget::new(limits.content).unwrap();
             let mut parse = ParseWork::per_artifact(limits.parser).unwrap();
-            tx.walk_recorded_history(
-                &owner.principal,
-                &shared,
-                limits,
-                &mut work,
-                &mut parse,
-                Reach::Manifests(count, ceiling),
-            )
-            .await
-            .map(|walk| {
-                walk.commits
-                    .iter()
-                    .map(|commit| commit.0.hash.clone())
-                    .collect::<Vec<_>>()
-            })
-            .map_err(|error| error.operation)
-        };
-        let page = super::super::recorded_history::PAGE_TOO_LARGE;
-        // The first manifest is kept over any ceiling, the second is not.
-        assert_eq!(walk(1, 0).await.unwrap().len(), 1);
-        assert_eq!(walk(2, 0).await, Err(page.to_owned()));
-        // Find the least ceiling that holds two manifests.
-        let (mut refused, mut held) = (0, 1 << 24);
-        let both = walk(2, held).await.unwrap();
-        assert_eq!(both.len(), 2);
-        while held - refused > 1 {
-            let middle = (refused + held) / 2;
-            match walk(2, middle).await {
-                Ok(_) => held = middle,
-                Err(error) => {
-                    assert_eq!(error, page);
-                    refused = middle;
-                }
+            let walk = tx
+                .walk_recorded_history(
+                    &owner.principal,
+                    &shared,
+                    limits,
+                    &mut work,
+                    &mut parse,
+                    Reach::Manifests(skip, count),
+                )
+                .await
+                .unwrap();
+            for walked in &walk.commits {
+                assert!(walked.commit.files.is_empty());
+                assert!(walked.user.is_some() && walked.comment.is_some());
             }
-        }
-        assert_eq!(walk(2, held).await, Ok(both.clone()));
-        assert_eq!(walk(2, held - 1).await, Err(page.to_owned()));
-        assert_eq!(walk(2, usize::MAX).await, Ok(both.clone()));
-        // The ceiling counts exactly the second manifest, the older one, and its
-        // parse, which owns more than its bytes. It does not count the newest one.
-        let (_, _, older) = tx
-            .recorded_content(
-                &owner.principal,
-                &both[0],
-                &mut Budget::new(limits.content).unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut parse = ParseWork::per_artifact(limits.parser).unwrap();
-        let mut work = Budget::new(limits.content).unwrap();
-        super::super::recorded_history::parse_recording_budgeted(
-            &mut tx, &older, &mut parse, &mut work,
-        )
-        .await
-        .unwrap();
-        assert_eq!(held, older.len() + parse.owned());
-        assert!(held > 2 * older.len(), "{held} {}", older.len());
+            let hashes: Vec<_> = walk
+                .commits
+                .iter()
+                .map(|walked| walked.commit.hash.clone())
+                .collect();
+            (hashes, walk.skipped, walk.complete)
+        };
+        let (both, skipped, complete) = walk(0, 2).await;
+        assert_eq!((both.len(), skipped, complete), (2, 0, true));
+        // Oldest first: the page that skips the newest keeps only the oldest.
+        assert_eq!(walk(1, 2).await, (vec![both[0].clone()], 1, true));
+        assert_eq!(walk(1, 1).await, (vec![], 1, false));
+        assert_eq!(walk(2, 2).await, (vec![], 2, true));
+        // A walk cannot skip more check-ins than it reads.
+        assert_eq!(walk(9, 9).await, (vec![], 2, true));
         tx.rollback().await.unwrap();
     }
 
