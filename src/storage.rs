@@ -52,7 +52,7 @@ pub use repository::{
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
-pub(crate) use repository::{IssuePhase, inject_issue_failure};
+pub(crate) use repository::{IssuePhase, inject_issue_failure, inject_row_ceiling};
 mod lifecycle;
 use lifecycle::FileIdentity;
 
@@ -149,6 +149,18 @@ impl StorageError {
             source: Some(Arc::new(older)),
         }
     }
+    /// Refuse a row that is larger than one SQLite row holds.
+    /// # Arguments
+    /// * `large` - The table, the size of the row and the ceiling.
+    /// # Returns
+    /// An error whose source is [`RowTooLarge`], so that the CLI can exit 64.
+    fn row_too_large(large: RowTooLarge) -> Self {
+        Self {
+            operation: large.to_string(),
+            cleanup: None,
+            source: Some(Arc::new(large)),
+        }
+    }
     /// Refuse a repository that has lost its Gossil tables, as after a stock `fossil rebuild`.
     /// # Returns
     /// An error whose source is [`LostTables`], so that the CLI can exit 78.
@@ -226,6 +238,41 @@ impl fmt::Display for LostTables {
     }
 }
 impl std::error::Error for LostTables {}
+
+/// Reports a row of values that one SQLite row cannot hold.
+///
+/// SQLite holds a row of at most 1,000,000,000 bytes, its default `SQLITE_MAX_LENGTH`.
+/// The provider stores a longer single value as NULL with no error, so a writer
+/// refuses such a row before its first write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowTooLarge {
+    /// The table of the row.
+    pub(crate) table: &'static str,
+    /// The bytes of the values of the row.
+    pub(crate) bytes: usize,
+    /// The most bytes that the values of one row may hold.
+    pub(crate) ceiling: usize,
+}
+impl fmt::Display for RowTooLarge {
+    /// Name the table, the size and the ceiling.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the {} row of {} bytes is more than the {} bytes of one row",
+            self.table, self.bytes, self.ceiling
+        )
+    }
+}
+impl std::error::Error for RowTooLarge {}
+
+/// Say whether a failure is a row that one SQLite row cannot hold.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True when the error chain holds a [`RowTooLarge`] refusal.
+pub(crate) fn row_too_large(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<RowTooLarge>())
+}
 
 /// Say whether a failure names a repository that no command of this build can use.
 /// # Arguments

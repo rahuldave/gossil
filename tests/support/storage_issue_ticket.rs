@@ -1264,3 +1264,13 @@ async fn a_task_needs_its_project() {
     assert_eq!(refused.to_string(), DIFFERS);
     assert_eq!(snapshot(&mut owner).await, before);
 }
+
+/// A row counts the bytes of each TEXT and BLOB value, and 9 bytes for each other value.
+#[test]
+fn a_row_counts_text_and_blob_bytes_and_9_for_a_number() {
+    assert_eq!(value_bytes(&Value::Text("abc".into())), 3);
+    assert_eq!(value_bytes(&Value::Blob(vec![0; 5])), 5);
+    assert_eq!(value_bytes(&Value::Integer(i64::MAX)), 9);
+    assert_eq!(value_bytes(&Value::Real(1.5)), 9);
+    assert_eq!(value_bytes(&Value::Null), 9);
+}

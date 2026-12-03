@@ -48,7 +48,7 @@ Each case is one test in `tests/capacity.rs`:
 | long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, and the page of the shared root takes at most 64 MB more memory than the first page |
 | deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
 | many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
-| large-issue | One task of 1 MiB | `task create` reads the description from stdin with `-d -`, and `task show` gives it back whole |
+| large-issue | One task of 1 MiB | `task create` without `-d` reads the description from stdin, as Gest does, and `task show` gives it back whole |
 | busy-writer | Another connection holds the write lock for 20 s during `commit`, and until `task list` ends | `commit` waits, then succeeds, and `task list` succeeds while the lock is still held |
 | file-over-ceiling | A file one byte over 2,147,418,109 bytes | `add` refuses the file and changes nothing |
 | file-at-ceiling | A file of exactly 2,147,418,109 bytes | `gos` stores the file, and Fossil checks the repository |
@@ -117,6 +117,8 @@ An expected failure and an incomplete case do not change the exit status.
 `EXPECTED_FAILURES` at the top of `tests/capacity.rs` lists each condition that today's Gossil cannot
 meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
 the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
+Today the list is empty, so every condition must pass. The test of the statuses gives its case a list of
+its own, so it does not depend on a line of `EXPECTED_FAILURES`.
 
 ## The small tier in `just check`
 
@@ -201,3 +203,8 @@ At `91b03af`, `gos` wrote no delta at commit. So the deltas and long-history rec
 0.24.0, `commit` stores the old version of each changed file as a delta, as `fossil commit` does. Both
 are now ordinary conditions that must pass. The small tier checks the first, and the full tier checks
 both.
+
+At `91b03af`, `task create` read no stdin. So the large-issue record of this run gives
+`cli-creates-the-task` as an expected failure, and the case wrote the task through the library. Since
+version 0.26.0, `task create` without `-d` reads the description from stdin, as Gest 0.6.0 does. The
+case now gives the description on stdin with no `-d`, and the condition must pass.

@@ -8,13 +8,21 @@
 //! are usage errors with status 2. A separate value that starts with `-` counts as
 //! missing, as `clap` counts it.
 //!
-//! This build refuses `--assign`, `--batch`, `--iteration`, `--link`, `--phase`,
-//! `--tag` and a title read from stdin with status 69. It never reads stdin and
-//! never opens an editor, so a missing description is empty. The title, the
-//! description and the metadata are stored as written, a `[` included, as Fossil
-//! stores ticket text. A task artifact over the artifact ceiling,
-//! 2,147,418,109 bytes, is refused with status 64. The task is private, and the command writes no audit row and no undo
-//! history.
+//! Like Gest, the command reads stdin when stdin is not a terminal and an argument
+//! leaves text out. With `TITLE` and no `-d`, the whole of stdin is the description.
+//! With no `TITLE`, the title comes from the first line that starts with `# ` after
+//! its leading spaces. The whole of stdin is then the description, and `-d` is
+//! ignored, as in Gest. Gest opens an editor for a missing description when stdin is
+//! a terminal. This build never opens an editor, so that description is empty.
+//!
+//! This build refuses `--assign`, `--batch`, `--iteration`, `--link`, `--phase` and
+//! `--tag` with status 69. The title, the description and the metadata are stored
+//! as written, a `[` or a NUL included, as Fossil stores ticket text. Gest stores an
+//! empty description for stdin that is not UTF-8, and this build refuses that stdin
+//! with status 64. A task artifact over the artifact ceiling, 2,147,418,109 bytes,
+//! is refused with status 64. So is a task whose row in a ticket table is larger
+//! than one SQLite row, 999,998,976 bytes. The task is private, and the command
+//! writes no audit row and no undo history.
 use super::{IssueFailure, IssueRepository, open_issue_repository};
 use crate::gest_model::primitives::{Id, Priority, TaskStatus};
 use crate::gest_model::task::Model;
@@ -22,6 +30,7 @@ use crate::gest_task_values::{TaskValueInputs, TaskValues, task_from_values};
 use crate::storage::{IssueLimits, PathScope, PrivateIssueRequest};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
+use std::io::{IsTerminal, Read};
 
 /// The usage line of `task create`, for each usage error.
 const USAGE: &str = "Usage: gossil issue task create [OPTIONS] [TITLE]";
@@ -125,10 +134,10 @@ enum Output {
 /// The parsed arguments of one `task create`.
 #[derive(Debug, Default, PartialEq)]
 struct Request {
-    /// The title.
-    title: String,
-    /// The description, empty when none was given.
-    description: String,
+    /// The title, or `None` when no `TITLE` was given.
+    title: Option<String>,
+    /// The description, or `None` when no `-d` was given.
+    description: Option<String>,
     /// The priority from 0 through 4, if one was given.
     priority: Option<u8>,
     /// The initial status, `open` when none was given.
@@ -219,7 +228,7 @@ impl Parser {
         let value = value.unwrap_or_default();
         let invalid = |reason: String| usage(&format!("invalid value for \"--{name}\": {reason}"));
         match name {
-            "description" => self.request.description = value,
+            "description" => self.request.description = Some(value),
             "metadata" => self.request.metadata.push(value),
             "metadata-json" => self.request.metadata_json.push(value),
             "priority" => self.request.priority = Some(parse_priority(&value).map_err(invalid)?),
@@ -256,7 +265,7 @@ impl Parser {
     /// The request.
     /// # Errors
     /// Refuses `--phase` without `--iteration` with status 2. Refuses the first
-    /// option that this build does not run, and a missing title, with status 69.
+    /// option that this build does not run with status 69.
     fn finish(mut self) -> Result<Request, IssueFailure> {
         let given = |name: &str| self.seen.iter().any(|seen| seen.long == name);
         if given("phase") && !given("iteration") {
@@ -272,16 +281,7 @@ impl Parser {
                 ),
             ));
         }
-        let Some(title) = self.title else {
-            return Err(IssueFailure::new(
-                69,
-                format!(
-                    "gossil: issue task create: reading the title from stdin is {}; give TITLE",
-                    super::help::UNAVAILABLE
-                ),
-            ));
-        };
-        self.request.title = title;
+        self.request.title = self.title;
         self.request.output = match (self.json, self.quiet) {
             (true, _) => Output::Json,
             (false, true) => Output::Quiet,
@@ -317,8 +317,8 @@ fn next_value<'a>(
 /// # Returns
 /// The request.
 /// # Errors
-/// Each usage error gives status 2. Then an option that this build refuses, or a
-/// missing title, gives status 69.
+/// Each usage error gives status 2. Then an option that this build refuses gives
+/// status 69.
 fn parse(args: &[OsString]) -> Result<Request, IssueFailure> {
     let mut parser = Parser::default();
     let mut words = args.iter();
@@ -369,6 +369,146 @@ fn parse(args: &[OsString]) -> Result<Request, IssueFailure> {
         }
     }
     parser.finish()
+}
+
+/// The standard input of `task create`, which a unit test may replace.
+pub(super) trait Stdin {
+    /// Say whether the input is a terminal.
+    /// # Returns
+    /// True for a terminal, false for a pipe, a file or a closed input.
+    fn is_terminal(&self) -> bool;
+    /// Read the input to its end, or to one byte past a ceiling.
+    /// # Arguments
+    /// * `ceiling` - The most bytes that the caller accepts.
+    /// # Returns
+    /// The bytes read, at most `ceiling + 1`.
+    /// # Errors
+    /// Gives the error of the read.
+    fn read(&mut self, ceiling: usize) -> std::io::Result<Vec<u8>>;
+}
+
+/// The standard input of the process.
+struct ProcessStdin;
+
+impl Stdin for ProcessStdin {
+    /// Ask the operating system whether descriptor 0 is a terminal.
+    /// # Returns
+    /// True for a terminal.
+    fn is_terminal(&self) -> bool {
+        std::io::stdin().is_terminal()
+    }
+
+    /// Read descriptor 0 to its end, or to one byte past the ceiling.
+    /// # Arguments
+    /// * `ceiling` - The most bytes that the caller accepts.
+    /// # Returns
+    /// The bytes read, at most `ceiling + 1`. A closed descriptor reads as empty.
+    /// # Errors
+    /// Gives the error of the read.
+    fn read(&mut self, ceiling: usize) -> std::io::Result<Vec<u8>> {
+        read_bounded(std::io::stdin().lock(), ceiling)
+    }
+}
+
+/// Read a reader to its end, or to one byte past a ceiling.
+///
+/// The extra byte lets the caller tell text over the ceiling from text at the ceiling.
+/// # Arguments
+/// * `reader` - The reader.
+/// * `ceiling` - The most bytes that the caller accepts.
+/// # Returns
+/// The whole input when it holds at most `ceiling + 1` bytes, else its first
+/// `ceiling + 1` bytes.
+/// # Errors
+/// Gives the error of the read.
+fn read_bounded(reader: impl Read, ceiling: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(ceiling).unwrap_or(u64::MAX).saturating_add(1);
+    reader.take(limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Find the title in text from stdin, as Gest's `extract_heading` does.
+/// # Arguments
+/// * `input` - The text.
+/// # Returns
+/// The first line that starts with `# ` after its leading white space and has more
+/// than white space after it, with the `# ` and the white space at both ends removed.
+fn extract_heading(input: &str) -> Option<String> {
+    input.lines().find_map(|line| {
+        let heading = line.trim().strip_prefix("# ")?.trim();
+        (!heading.is_empty()).then(|| heading.to_owned())
+    })
+}
+
+/// Read the text of stdin for the title or the description.
+/// # Arguments
+/// * `stdin` - The input.
+/// * `ceiling` - The most bytes of text.
+/// # Returns
+/// The text.
+/// # Errors
+/// Refuses text over `ceiling` and text that is not UTF-8 with status 64, and a
+/// failed read with status 74.
+fn read_text(stdin: &mut dyn Stdin, ceiling: usize) -> Result<String, IssueFailure> {
+    let bytes = stdin.read(ceiling).map_err(|error| {
+        IssueFailure::new(
+            74,
+            format!("gossil: issue task create: reading stdin failed: {error}"),
+        )
+    })?;
+    if bytes.len() > ceiling {
+        return Err(argument(&format!(
+            "stdin has more than {ceiling} bytes, the most that one row of a task holds"
+        )));
+    }
+    String::from_utf8(bytes).map_err(|_| argument("stdin is not valid UTF-8"))
+}
+
+/// Fill in the title and the description that the arguments left out, as Gest's
+/// `resolve_title_and_description` does.
+///
+/// With a title, the description is the value of `-d`. Without `-d`, it is empty
+/// when stdin is a terminal, and otherwise the whole of stdin. Without a title and
+/// with stdin that is not a terminal, the title is the first `# ` heading of stdin.
+/// The description is then the whole of stdin, `-d` or not. The function reads
+/// stdin at most once.
+/// # Arguments
+/// * `request` - The parsed request.
+/// * `stdin` - The input.
+/// * `ceiling` - The most bytes that stdin may hold.
+/// # Returns
+/// A request whose title and description are both given.
+/// # Errors
+/// Refuses a missing title with status 64. The message is `task title is required`
+/// when stdin is a terminal, and Gest's message when stdin has no heading. Gives the
+/// refusals of [`read_text`].
+fn resolve(
+    request: &Request,
+    stdin: &mut dyn Stdin,
+    ceiling: usize,
+) -> Result<Request, IssueFailure> {
+    let (title, description) = match (&request.title, &request.description) {
+        (Some(title), Some(description)) => (title.clone(), description.clone()),
+        (Some(title), None) if stdin.is_terminal() => (title.clone(), String::new()),
+        (Some(title), None) => (title.clone(), read_text(stdin, ceiling)?),
+        (None, _) if stdin.is_terminal() => return Err(argument("task title is required")),
+        (None, _) => {
+            let input = read_text(stdin, ceiling)?;
+            let title = extract_heading(&input)
+                .ok_or_else(|| argument("no title provided and no # heading found in stdin"))?;
+            (title, input)
+        }
+    };
+    Ok(Request {
+        title: Some(title),
+        description: Some(description),
+        priority: request.priority,
+        status: request.status,
+        metadata: request.metadata.clone(),
+        metadata_json: request.metadata_json.clone(),
+        output: request.output,
+    })
 }
 
 /// Build an argument error with status 64.
@@ -495,13 +635,14 @@ fn ticket_failure(error: &crate::gest_ticket::TicketError, ceiling: usize) -> Is
 /// Store the task of one request in the bound project, in one transaction.
 /// # Arguments
 /// * `found` - The admitted repository and checkout.
-/// * `request` - The parsed request.
+/// * `request` - The request after [`resolve`]. A missing title or description is empty.
 /// # Returns
 /// The ticket ID and the stored task.
 /// # Errors
-/// Refuses a checkout with no bound project with status 78, and bad metadata or an
-/// artifact over the artifact ceiling with status 64. A login that is not UTF-8
-/// gives 78. A value or storage failure gives 74. Every refusal leaves the repository unchanged.
+/// Refuses a checkout with no bound project with status 78. Refuses bad metadata,
+/// an artifact over the artifact ceiling or a row over the row ceiling with status
+/// 64. A login that is not UTF-8 gives 78. A value or storage failure gives 74.
+/// Every refusal leaves the repository unchanged.
 async fn create_in(
     found: &mut IssueRepository,
     request: &Request,
@@ -528,7 +669,9 @@ async fn create_bounded(
     let project = found.project_id()?.to_owned();
     let metadata = metadata(&request.metadata, &request.metadata_json)?;
     let ceiling = limits.admission.parser.input_bytes;
-    let text = request.title.len() + request.description.len() + metadata.to_string().len();
+    let title = request.title.as_deref().unwrap_or_default();
+    let description = request.description.as_deref().unwrap_or_default();
+    let text = title.len() + description.len() + metadata.to_string().len();
     if text > ceiling {
         return Err(too_large(text, ceiling));
     }
@@ -545,10 +688,10 @@ async fn create_bounded(
     let task = task_from_values(TaskValueInputs {
         gest_id: Value::from(Id::new().to_string()),
         project_id: Value::from(project),
-        title: Value::from(request.title.clone()),
+        title: Value::from(title),
         priority: request.priority.map_or(Value::Null, Value::from),
         status: Value::from(request.status.to_string()),
-        description: Value::from(request.description.clone()),
+        description: Value::from(description),
         assigned_to: Value::Null,
         metadata,
         resolved_at,
@@ -576,7 +719,9 @@ async fn create_bounded(
         .await
         .map_err(|error| {
             let failure = IssueFailure::from_error(&error);
-            if failure.message.contains(super::LOCKED) {
+            if crate::storage::row_too_large(&error) {
+                argument(&failure.message)
+            } else if failure.message.contains(super::LOCKED) {
                 IssueFailure::new(
                     74,
                     format!("gossil: issue task create: {}", failure.message),
@@ -642,22 +787,44 @@ fn json_failure(error: impl std::fmt::Display) -> IssueFailure {
 
 /// Open the repository and create the task of one request, and do both once more
 /// after a refusal that [`super::retry_locked`] retries.
+///
+/// As in Gest, the command reads stdin after it finds the bound project, so a
+/// checkout with no project gives 78 before any read. The first attempt that gets
+/// that far reads stdin, and a second attempt uses the same text.
 /// # Arguments
 /// * `open` - Opens the repository, each time it is called.
 /// * `request` - The parsed request.
+/// * `stdin` - The input that [`resolve`] reads.
 /// # Returns
 /// The text for stdout.
 /// # Errors
-/// Each refusal of `open` and of the write, after the retry.
-async fn create_with<O, F>(mut open: O, request: &Request) -> Result<String, IssueFailure>
+/// Each refusal of `open`, of [`resolve`] and of the write, after the retry.
+async fn create_with<O, F>(
+    mut open: O,
+    request: &Request,
+    stdin: &mut dyn Stdin,
+) -> Result<String, IssueFailure>
 where
     O: FnMut() -> F,
     F: std::future::Future<Output = Result<IssueRepository, IssueFailure>>,
 {
+    let resolved = std::cell::OnceCell::new();
+    let stdin = std::cell::RefCell::new(stdin);
     super::retry_locked(|| {
         let opening = open();
+        let (resolved, stdin) = (&resolved, &stdin);
         async move {
             let mut found = opening.await?;
+            found.project_id()?;
+            if resolved.get().is_none() {
+                let text = resolve(
+                    request,
+                    &mut **stdin.borrow_mut(),
+                    crate::storage::EVENT_ROW_BYTES,
+                )?;
+                let _ = resolved.set(text);
+            }
+            let request = resolved.get().unwrap_or(request);
             let (_, task) = create_in(&mut found, request).await?;
             output(&task, request.output).map_err(json_failure)
         }
@@ -670,18 +837,25 @@ where
 /// * `args` - The arguments after `create` or `new`.
 /// # Returns
 /// Status 0 after the output on stdout. Otherwise the status of [`IssueFailure`]
-/// after its diagnostic on stderr: 2 for a usage error, 69 for a refused option or
-/// a missing title, 64 for bad metadata or an artifact over the artifact ceiling,
-/// 78 outside an open checkout or before `issue init`, and 74 for a storage or I/O
-/// failure. A failed JSON output after the commit gives 65, a failed write to stdout
-/// after the commit gives 74, and in both cases the task stays.
+/// after its diagnostic on stderr: 2 for a usage error, 69 for a refused option,
+/// 64 for a missing title, stdin that is not UTF-8, bad metadata, an artifact over
+/// the artifact ceiling or a row over the row ceiling, 78 outside an open checkout
+/// or before `issue init`, and 74 for a storage or I/O failure. A failed JSON output
+/// after the commit gives 65, a failed write to stdout after the commit gives 74,
+/// and in both cases the task stays.
 pub(super) fn run(args: &[OsString]) -> std::process::ExitCode {
     let result = parse(args)
         .and_then(|request| {
             tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|error| IssueFailure::from_error(&error))
-                .and_then(|runtime| runtime.block_on(create_with(open_issue_repository, &request)))
+                .and_then(|runtime| {
+                    runtime.block_on(create_with(
+                        open_issue_repository,
+                        &request,
+                        &mut ProcessStdin,
+                    ))
+                })
         })
         .and_then(|text| {
             use std::io::Write;

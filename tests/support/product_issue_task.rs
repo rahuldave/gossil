@@ -13,7 +13,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 /// The request of `task create TITLE` with no option.
 fn titled(title: &str) -> Request {
     Request {
-        title: title.into(),
+        title: Some(title.into()),
         ..Request::default()
     }
 }
@@ -33,8 +33,8 @@ fn the_option_builder_sets_its_defaults() {
 #[test]
 fn parse_accepts_each_option() {
     let full = Request {
-        title: "T".into(),
-        description: "D".into(),
+        title: Some("T".into()),
+        description: Some("D".into()),
         priority: Some(1),
         status: TaskStatus::InProgress,
         metadata: vec!["a=1".into(), "b.c=x".into()],
@@ -94,11 +94,17 @@ fn parse_accepts_each_option() {
         (
             &["T", "-d", "-"],
             Request {
-                description: "-".into(),
+                description: Some("-".into()),
                 ..titled("T")
             },
         ),
-        (&["T", "--description="], titled("T")),
+        (
+            &["T", "--description="],
+            Request {
+                description: Some(String::new()),
+                ..titled("T")
+            },
+        ),
         (
             &["T", "-p", "CRITICAL"],
             Request {
@@ -227,8 +233,9 @@ fn parse_refuses_usage_errors_with_2() {
     }
 }
 
-/// The options that this build does not run, and a missing title, give status 69
-/// after the usage checks. The first refused option in argument order is named.
+/// The options that this build does not run give status 69 after the usage checks.
+/// The first refused option in argument order is named. A missing title is no
+/// refusal, because [`resolve`] may read it from stdin.
 #[test]
 fn parse_refuses_unavailable_options_with_69() {
     let refused = |what: &str| {
@@ -248,13 +255,13 @@ fn parse_refuses_unavailable_options_with_69() {
     ] {
         assert_eq!(parse(&os(args)), refused(what), "{args:?}");
     }
-    for args in [&[][..], &["-d", "D"], &["--"]] {
+    for (args, description) in [(&[][..], None), (&["-d", "D"], Some("D")), (&["--"], None)] {
         assert_eq!(
             parse(&os(args)),
-            Err(IssueFailure::new(
-                69,
-                "gossil: issue task create: reading the title from stdin is not available in this build; give TITLE"
-            )),
+            Ok(Request {
+                description: description.map(str::to_owned),
+                ..Request::default()
+            }),
             "{args:?}"
         );
     }
@@ -539,7 +546,10 @@ async fn each_value_is_stored_and_read_back() {
         assert_eq!(values.status, json!(status));
         assert_eq!(values.project_id, json!("p".repeat(32)));
         assert_eq!(values.title, json!(request.title));
-        assert_eq!(values.description, json!(request.description));
+        assert_eq!(
+            values.description,
+            json!(request.description.as_deref().unwrap_or_default())
+        );
         assert_eq!(
             values.priority,
             request.priority.map_or(Value::Null, Value::from)
@@ -628,7 +638,7 @@ async fn refusals_before_the_write_change_no_byte() {
     let mut small = super::super::limits();
     small.admission.parser.input_bytes = CEILING;
     let sized = |bytes: usize| Request {
-        description: "x".repeat(bytes),
+        description: Some("x".repeat(bytes)),
         ..titled("T")
     };
     let base = crate::task_ticket::task_creation_bytes(
@@ -765,6 +775,7 @@ async fn an_owner_opened_before_another_commit_needs_no_second_open() {
             }
         },
         &request,
+        &mut terminal(),
     )
     .await
     .unwrap();
@@ -899,4 +910,404 @@ fn a_ticket_failure_maps_size_to_64_and_the_rest_to_74() {
     let other = ticket_failure(&crate::gest_ticket::TicketError::TicketId, 10);
     assert_eq!(other.status, 74);
     assert!(other.message.starts_with("gossil: issue task create: "));
+}
+
+/// A standard input of a unit test, which counts its reads.
+struct FakeStdin {
+    /// True for a terminal.
+    terminal: bool,
+    /// The bytes of a pipe, or the error of its read.
+    bytes: Result<Vec<u8>, std::io::ErrorKind>,
+    /// The number of calls to `read`.
+    reads: usize,
+}
+
+impl Stdin for FakeStdin {
+    /// Give the terminal flag of the fake.
+    fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+
+    /// Count the read, and give the bytes up to one past the ceiling, or the error.
+    fn read(&mut self, ceiling: usize) -> std::io::Result<Vec<u8>> {
+        self.reads += 1;
+        match &self.bytes {
+            Ok(bytes) => Ok(bytes[..bytes.len().min(ceiling + 1)].to_vec()),
+            Err(kind) => Err((*kind).into()),
+        }
+    }
+}
+
+/// A pipe that holds some bytes.
+/// # Arguments
+/// * `bytes` - The bytes.
+/// # Returns
+/// The input.
+fn pipe(bytes: &[u8]) -> FakeStdin {
+    FakeStdin {
+        terminal: false,
+        bytes: Ok(bytes.to_vec()),
+        reads: 0,
+    }
+}
+
+/// A terminal, which a read would fail.
+/// # Returns
+/// The input.
+fn terminal() -> FakeStdin {
+    FakeStdin {
+        terminal: true,
+        bytes: Err(std::io::ErrorKind::Unsupported),
+        reads: 0,
+    }
+}
+
+/// `extract_heading` gives what Gest's `extract_heading` gives, which is the first
+/// line that starts with `# ` after its leading white space and has text after it,
+/// trimmed.
+#[test]
+fn the_title_heading_follows_gest() {
+    for (input, expected) in [
+        ("# Fix the bug\n\ndetails here", Some("Fix the bug")),
+        ("\n\n# Title after blanks\nbody", Some("Title after blanks")),
+        ("no heading here\njust text", None),
+        ("", None),
+        ("#\n# \t \n#\tTab\n#  Two  spaces\n", Some("Two  spaces")),
+        ("intro\n  #  x\n# later", Some("x")),
+        ("## Second level\n# First", Some("First")),
+        ("\u{feff}# BOM\n", None),
+        ("\u{3000}# Ideographic space\n", Some("Ideographic space")),
+        ("x\r# after a lone CR\n", None),
+        ("# CRLF  \r\nbody", Some("CRLF")),
+        ("# a\u{a0}\u{2003}\n", Some("a")),
+    ] {
+        assert_eq!(extract_heading(input).as_deref(), expected, "{input:?}");
+    }
+}
+
+/// `resolve` fills in the title and the description as Gest's
+/// `resolve_title_and_description` does, with no editor. It reads stdin only when an
+/// argument left text out and stdin is not a terminal, and then only once.
+#[test]
+fn resolve_follows_gest() {
+    let ceiling = 1000;
+    let given = |title: Option<&str>, description: Option<&str>| Request {
+        title: title.map(str::to_owned),
+        description: description.map(str::to_owned),
+        ..Request::default()
+    };
+    let text = |title: &str, description: &str| Ok(given(Some(title), Some(description)));
+    let argument = |message: &str| {
+        Err(IssueFailure::new(
+            64,
+            format!("gossil: issue task create: {message}"),
+        ))
+    };
+    let cases = [
+        (
+            given(Some("T"), Some("D")),
+            pipe(b"piped"),
+            text("T", "D"),
+            0,
+        ),
+        (
+            given(Some("T"), Some("-")),
+            pipe(b"piped"),
+            text("T", "-"),
+            0,
+        ),
+        (
+            given(Some("T"), None),
+            pipe(b"a\nb\r\n"),
+            text("T", "a\nb\r\n"),
+            1,
+        ),
+        (given(Some("T"), None), pipe(b""), text("T", ""), 1),
+        (given(Some("T"), None), pipe(b"a\0b"), text("T", "a\0b"), 1),
+        (given(Some("T"), Some("D")), terminal(), text("T", "D"), 0),
+        (given(Some("T"), None), terminal(), text("T", ""), 0),
+        (
+            given(None, None),
+            pipe(b"x\n# H\nbody"),
+            text("H", "x\n# H\nbody"),
+            1,
+        ),
+        (
+            given(None, Some("D")),
+            pipe(b"# H\n"),
+            text("H", "# H\n"),
+            1,
+        ),
+        (
+            given(None, None),
+            pipe(b"no heading"),
+            argument("no title provided and no # heading found in stdin"),
+            1,
+        ),
+        (
+            given(None, None),
+            pipe(b""),
+            argument("no title provided and no # heading found in stdin"),
+            1,
+        ),
+        (
+            given(None, None),
+            terminal(),
+            argument("task title is required"),
+            0,
+        ),
+        (
+            given(None, Some("D")),
+            terminal(),
+            argument("task title is required"),
+            0,
+        ),
+        (
+            given(Some("T"), None),
+            pipe(b"ab\xffcd"),
+            argument("stdin is not valid UTF-8"),
+            1,
+        ),
+        (
+            given(Some("T"), None),
+            pipe(&[b'x'; 1001]),
+            argument("stdin has more than 1000 bytes, the most that one row of a task holds"),
+            1,
+        ),
+        (
+            given(Some("T"), None),
+            FakeStdin {
+                bytes: Err(std::io::ErrorKind::BrokenPipe),
+                ..pipe(b"")
+            },
+            Err(IssueFailure::new(
+                74,
+                "gossil: issue task create: reading stdin failed: broken pipe",
+            )),
+            1,
+        ),
+    ];
+    for (request, mut stdin, expected, reads) in cases {
+        let got = resolve(&request, &mut stdin, ceiling);
+        assert_eq!(got, expected, "{request:?}");
+        assert_eq!(stdin.reads, reads, "{request:?}");
+    }
+    // Text of exactly the ceiling is taken whole, and the other fields stay.
+    let request = Request {
+        priority: Some(2),
+        status: TaskStatus::Done,
+        metadata: vec!["k=v".into()],
+        metadata_json: vec!["{}".into()],
+        output: Output::Quiet,
+        ..given(Some("T"), None)
+    };
+    let mut stdin = pipe(&[b'x'; 1000]);
+    assert_eq!(
+        resolve(&request, &mut stdin, ceiling),
+        Ok(Request {
+            description: Some("x".repeat(1000)),
+            ..full_clone(&request)
+        })
+    );
+}
+
+/// As in Gest, the command finds the bound project before it reads stdin, so a
+/// checkout with no project gives 78 and reads nothing. Text read from stdin is
+/// stored, and a refused text changes no byte.
+#[tokio::test]
+async fn create_reads_stdin_after_the_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    let mut given = Some(repository(&dir, false).await);
+    let mut stdin = pipe(b"# Heading\nbody");
+    let failure = create_with(
+        || std::future::ready(Ok(given.take().unwrap())),
+        &Request::default(),
+        &mut stdin,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.status, 78, "{}", failure.message);
+    assert_eq!(stdin.reads, 0);
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    let mut given = Some(repository(&dir, true).await);
+    let mut stdin = pipe(b"no heading");
+    let failure = create_with(
+        || std::future::ready(Ok(given.take().unwrap())),
+        &Request::default(),
+        &mut stdin,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.status, 64, "{}", failure.message);
+    let mut fresh = reopen(dir.clone()).await.unwrap();
+    let issues = fresh
+        .owner
+        .list_private_issues(super::super::limits())
+        .await
+        .unwrap();
+    assert_eq!(issues.len(), 1, "only the project");
+    drop(fresh);
+    let mut given = Some(reopen(dir.clone()).await.unwrap());
+    let mut stdin = pipe(b"# Heading\nbody\0with NUL");
+    let text = create_with(
+        || std::future::ready(Ok(given.take().unwrap())),
+        &parse(&os(&["-j"])).unwrap(),
+        &mut stdin,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stdin.reads, 1);
+    let shown: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(shown["title"], "Heading");
+    assert_eq!(shown["description"], "# Heading\nbody\0with NUL");
+    let mut fresh = reopen(dir).await.unwrap();
+    let id = shown["id"].as_str().unwrap();
+    let stored = fresh
+        .owner
+        .list_private_issues(super::super::limits())
+        .await
+        .unwrap()
+        .into_iter()
+        .find_map(|ticket| match ticket.record {
+            IssueRecord::Task(task) if Model::from(task.clone()).id().to_string() == id => {
+                Some(task)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        Model::from(stored).description(),
+        "# Heading\nbody\0with NUL"
+    );
+    fresh.owner.verify(crate::vcs_open::limits()).await.unwrap();
+}
+
+/// A retry after a lock timeout uses the text that the first attempt read, and does
+/// not read stdin again. The test holds the write lock from another connection for
+/// the first attempt, so it waits for one busy timeout.
+#[tokio::test]
+async fn a_retry_reuses_the_text_read_from_stdin() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    let mut first = Some(repository(&dir, true).await);
+    let db = libsql::Builder::new_local(dir.join("repo"))
+        .build()
+        .await
+        .unwrap();
+    let holder = db.connect().unwrap();
+    holder.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+    let holder = std::cell::RefCell::new(Some(holder));
+    let mut opened = 0;
+    let mut stdin = pipe(b"read once");
+    let text = create_with(
+        || {
+            opened += 1;
+            let given = first.take();
+            let held = if given.is_none() {
+                holder.borrow_mut().take()
+            } else {
+                None
+            };
+            let dir = dir.clone();
+            async move {
+                if let Some(held) = held {
+                    held.execute("ROLLBACK", ()).await.unwrap();
+                }
+                match given {
+                    Some(found) => Ok(found),
+                    None => reopen(dir).await,
+                }
+            }
+        },
+        &parse(&os(&["T", "-j"])).unwrap(),
+        &mut stdin,
+    )
+    .await
+    .unwrap();
+    assert_eq!((opened, stdin.reads), (2, 1));
+    assert!(text.contains("\"description\": \"read once\""), "{text}");
+}
+
+/// A task whose `ticketchng`, `event` or typed row is larger than one row refuses
+/// with 64 before any write, and changes no byte. JSON escapes make the `ticketchng`
+/// row larger than the text, and HTML escapes make the `event` row larger than the
+/// title. Under the real ceiling the same tasks are stored.
+#[tokio::test]
+async fn a_row_over_the_row_ceiling_is_refused_before_any_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let mut found = repository(temp.path(), true).await;
+    let ceiling = 20_000;
+    let control = Request {
+        description: Some("\u{1}".repeat(4_000)),
+        ..titled("T")
+    };
+    let quotes = titled(&"'".repeat(4_000));
+    let plain = Request {
+        description: Some("x".repeat(ceiling + 1)),
+        ..titled("T")
+    };
+    let files = file_bytes(&path);
+    crate::storage::inject_row_ceiling(Some(ceiling));
+    for (request, table) in [
+        (&control, "ticketchng"),
+        (&quotes, "event"),
+        (&plain, "ticketchng"),
+    ] {
+        let failure = create_in(&mut found, request).await.unwrap_err();
+        assert_eq!(failure.status, 64, "{}", failure.message);
+        let prefix = format!("gossil: issue task create: the {table} row of ");
+        assert!(failure.message.starts_with(&prefix), "{}", failure.message);
+        assert!(
+            failure
+                .message
+                .ends_with(" bytes is more than the 20000 bytes of one row"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(file_bytes(&path), files);
+    }
+    crate::storage::inject_row_ceiling(None);
+    let mut fresh = reopen(temp.path().to_path_buf()).await.unwrap();
+    for request in [&control, &quotes, &plain] {
+        create_in(&mut fresh, request).await.unwrap();
+    }
+}
+
+/// The bounded read of stdin stops one byte past the ceiling.
+///
+/// It gives the whole of a text at the ceiling, and the first `ceiling + 1` bytes of a
+/// longer text. So `read_text` refuses the longer text and never stores a cut description.
+#[test]
+fn the_bounded_read_stops_one_byte_past_the_ceiling() {
+    let ceiling = 1000;
+    for (length, read) in [
+        (0, 0),
+        (999, 999),
+        (1000, 1000),
+        (1001, 1001),
+        (1002, 1001),
+        (5000, 1001),
+    ] {
+        let bytes = read_bounded(std::io::Cursor::new(vec![b'x'; length]), ceiling).unwrap();
+        assert_eq!(bytes.len(), read, "{length}");
+    }
+    for length in [1001, 1002] {
+        let mut stdin = pipe(&vec![b'x'; length]);
+        stdin.bytes = Ok(read_bounded(std::io::Cursor::new(vec![b'x'; length]), ceiling).unwrap());
+        assert_eq!(
+            read_text(&mut stdin, ceiling).unwrap_err().status,
+            64,
+            "{length}"
+        );
+    }
+    assert_eq!(
+        read_bounded(std::io::Cursor::new(vec![b'x'; 10]), usize::MAX)
+            .unwrap()
+            .len(),
+        10
+    );
 }

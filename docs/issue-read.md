@@ -204,7 +204,12 @@ The test runs in each `just test`, and it fails when it finds no `gest`. `just t
 requires `gest`. The installed `gest` 0.6.0 is a fork, not the Gest pin `eaf821b`, so a pass checks
 that build only.
 
-`just issue-read-oracle` runs only that test. To run it with another `gest`, set
+The integration test `gest_reference_stores_the_same_task_from_stdin` in `tests/issue_task_cli.rs`
+checks `task create` the same way. It runs the same command line with the same stdin in `gest` and in
+`gos`. It then requires the same exit status, and the same title, description, priority, status and
+metadata in `task show --json`.
+
+`just issue-read-oracle` runs only these two tests. To run them with another `gest`, set
 `GOSSIL_GEST_REFERENCE`. Without a `gest`, the recipe exits with 5, which means `not-run` and not a
 pass.
 

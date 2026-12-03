@@ -30,7 +30,9 @@ fn forms() -> [(&'static str, &'static str); 4] {
     ]
 }
 
-/// Build one executable command in a directory of a fixture home, with an isolated environment.
+/// Build one executable command in a directory of a fixture home, with an isolated
+/// environment and an empty stdin, so that `task create` never waits on the stdin of
+/// the test runner.
 /// # Arguments
 /// * `binary` - The executable.
 /// * `home` - The fixture home, which is also the configuration and data directory.
@@ -51,6 +53,7 @@ fn command(binary: &str, home: &Path, cwd: &Path, args: &[&OsStr]) -> std::proce
         .env("XDG_DATA_HOME", home)
         .env("GOSSIL_USER", "tester")
         .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
         .args(args);
     command
 }
@@ -277,7 +280,7 @@ fn created(id: &str, title: &str) -> String {
 
 #[test]
 /// A task with a description of 120,000 bytes, over the old ceiling of 65,536 bytes
-/// and under the 131,072 bytes that Linux allows for one argument, is created, shown
+/// and under the 131,071 bytes that Linux allows for one argument, is created, shown
 /// and listed.
 fn a_task_of_120_kb_is_created_and_read_back() {
     let temp = tempfile::tempdir().unwrap();
@@ -635,9 +638,9 @@ fn stamp<'a>(
 }
 
 #[test]
-/// CLI-05 and CLI-T03: usage errors give 2 before any refusal; refused options and a
-/// missing title give 69; bad metadata gives 64; a checkout with no project
-/// gives 78. None of them changes a byte of the repository.
+/// CLI-05 and CLI-T03: usage errors give 2 before any refusal. Refused options give
+/// 69. A missing title with an empty stdin, and bad metadata, give 64. A checkout
+/// with no project gives 78. None of them changes a byte of the repository.
 fn refusals_keep_every_byte() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
@@ -647,30 +650,76 @@ fn refusals_keep_every_byte() {
     let unavailable =
         |what: &str| format!("gossil: issue task create: {what} is not available in this build\n");
     let cases: Vec<(Vec<&str>, i32, String)> = vec![
-        (vec!["T", "--frob"], 2, format!("gossil: issue task create: unexpected argument \"--frob\"{usage}")),
-        (vec!["T", "U"], 2, format!("gossil: issue task create: unexpected argument \"U\"{usage}")),
-        (vec!["T", "-p", "-1"], 2, format!("gossil: issue task create: \"--priority\" needs a value{usage}")),
+        (
+            vec!["T", "--frob"],
+            2,
+            format!("gossil: issue task create: unexpected argument \"--frob\"{usage}"),
+        ),
+        (
+            vec!["T", "U"],
+            2,
+            format!("gossil: issue task create: unexpected argument \"U\"{usage}"),
+        ),
+        (
+            vec!["T", "-p", "-1"],
+            2,
+            format!("gossil: issue task create: \"--priority\" needs a value{usage}"),
+        ),
         (
             vec!["T", "-p", "256"],
             2,
-            format!("gossil: issue task create: invalid value for \"--priority\": invalid priority \"256\" (accepted: 0-4, critical, high, medium, low, lowest){usage}"),
+            format!(
+                "gossil: issue task create: invalid value for \"--priority\": invalid priority \"256\" (accepted: 0-4, critical, high, medium, low, lowest){usage}"
+            ),
         ),
-        (vec!["T", "-s", "closed"], 2, format!("gossil: issue task create: invalid value for \"--status\": invalid task status: closed{usage}")),
-        (vec!["T", "-d", "a", "-d", "b"], 2, format!("gossil: issue task create: \"--description\" cannot be used more than once{usage}")),
-        (vec!["T", "--assign", "me", "--frob"], 2, format!("gossil: issue task create: unexpected argument \"--frob\"{usage}")),
-        (vec!["T", "--phase", "1"], 2, format!("gossil: issue task create: \"--phase\" needs \"--iteration\"{usage}")),
+        (
+            vec!["T", "-s", "closed"],
+            2,
+            format!(
+                "gossil: issue task create: invalid value for \"--status\": invalid task status: closed{usage}"
+            ),
+        ),
+        (
+            vec!["T", "-d", "a", "-d", "b"],
+            2,
+            format!(
+                "gossil: issue task create: \"--description\" cannot be used more than once{usage}"
+            ),
+        ),
+        (
+            vec!["T", "--assign", "me", "--frob"],
+            2,
+            format!("gossil: issue task create: unexpected argument \"--frob\"{usage}"),
+        ),
+        (
+            vec!["T", "--phase", "1"],
+            2,
+            format!("gossil: issue task create: \"--phase\" needs \"--iteration\"{usage}"),
+        ),
         (vec!["T", "--assign", "me"], 69, unavailable("--assign")),
         (vec!["T", "--batch"], 69, unavailable("--batch")),
-        (vec!["T", "-i", "x", "--phase", "2"], 69, unavailable("--iteration")),
+        (
+            vec!["T", "-i", "x", "--phase", "2"],
+            69,
+            unavailable("--iteration"),
+        ),
         (vec!["T", "-l", "blocks:x"], 69, unavailable("--link")),
         (vec!["T", "--tag", "a,b"], 69, unavailable("--tag")),
         (
             vec!["-d", "D"],
-            69,
-            "gossil: issue task create: reading the title from stdin is not available in this build; give TITLE\n".into(),
+            64,
+            "gossil: issue task create: no title provided and no # heading found in stdin\n".into(),
         ),
-        (vec!["T", "-m", "bad"], 64, "gossil: issue task create: invalid --metadata pair (expected key=value): bad\n".into()),
-        (vec!["T", "--metadata-json", "[1]"], 64, "gossil: issue task create: --metadata-json must be a JSON object\n".into()),
+        (
+            vec!["T", "-m", "bad"],
+            64,
+            "gossil: issue task create: invalid --metadata pair (expected key=value): bad\n".into(),
+        ),
+        (
+            vec!["T", "--metadata-json", "[1]"],
+            64,
+            "gossil: issue task create: --metadata-json must be a JSON object\n".into(),
+        ),
     ];
     let files = file_bytes(&repo);
     for (args, status, message) in cases {
@@ -893,4 +942,318 @@ fn two_commands_at_once_both_succeed() {
         }
     }
     assert_eq!(task_ids(&home.join("repo")).len(), 8);
+}
+
+/// Run `gos` in the checkout root of a fixture home, with bytes on a piped stdin.
+/// # Arguments
+/// * `home` - The fixture home, which holds the root `root`.
+/// * `args` - The arguments after the executable.
+/// * `input` - The bytes of stdin. The pipe closes after them.
+/// # Returns
+/// The finished process output.
+fn gos_in(home: &Path, args: &[&str], input: &[u8]) -> Output {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let mut child = command(env!("CARGO_BIN_EXE_gos"), home, &home.join("root"), &args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    // A refusal may exit before it reads stdin, so a failed write is no error here.
+    let writer = std::thread::spawn(move || {
+        let _ = std::io::Write::write_all(&mut stdin, &input);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out
+}
+
+/// Give the title and the description of a task, as `task show --json` prints them.
+/// # Arguments
+/// * `home` - The fixture home.
+/// * `id` - The short ID that `task create -q` printed, with its newline.
+/// # Returns
+/// The title and the description.
+fn shown_text(home: &Path, id: &str) -> (String, String) {
+    let shown: serde_json::Value =
+        serde_json::from_str(&ok(home, &["i", "task", "show", id.trim(), "--json"])).unwrap();
+    (
+        shown["title"].as_str().unwrap().to_owned(),
+        shown["description"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+/// Like Gest 0.6.0, `task create` reads stdin that is not a terminal when an argument
+/// leaves text out. With `TITLE` and no `-d`, stdin is the description. With no
+/// `TITLE`, the first `# ` heading of stdin is the title and the whole of stdin is the
+/// description, `-d` or not. With both, stdin is not read. A NUL byte is kept. Stdin
+/// that is not UTF-8, and stdin with no heading for a missing title, give 64 and
+/// change no byte. Each stored task verifies.
+fn stdin_gives_the_description_and_the_title() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    bound(home);
+    let repo = home.join("repo");
+    for (args, input, title, description) in [
+        (&["T"][..], &b"line1\nline2\n"[..], "T", "line1\nline2\n"),
+        (
+            &[],
+            b"intro\n  # Head  \r\nbody",
+            "Head",
+            "intro\n  # Head  \r\nbody",
+        ),
+        (&["-d", "ignored"], b"# H\n", "H", "# H\n"),
+        (&["T", "-d", "D"], b"piped", "T", "D"),
+        (&["T", "-d", "-"], b"piped", "T", "-"),
+        (&["T"], b"", "T", ""),
+        (&["T"], b"a\0b [x]", "T", "a\0b [x]"),
+        (&["--", "-x"], b"dashed", "-x", "dashed"),
+    ] {
+        let mut full = vec!["i", "task", "create", "-q"];
+        full.extend(args);
+        let out = gos_in(home, &full, input);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let id = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            shown_text(home, &id),
+            (title.to_owned(), description.to_owned()),
+            "{args:?}"
+        );
+    }
+    let count = task_ids(&repo).len();
+    let files = file_bytes(&repo);
+    for (args, input, message) in [
+        (&["T"][..], &b"ab\xffcd"[..], "stdin is not valid UTF-8"),
+        (
+            &[],
+            b"no heading\n",
+            "no title provided and no # heading found in stdin",
+        ),
+        (
+            &[],
+            b"\xef\xbb\xbf# BOM\n",
+            "no title provided and no # heading found in stdin",
+        ),
+    ] {
+        let mut full = vec!["i", "task", "create"];
+        full.extend(args);
+        let out = gos_in(home, &full, input);
+        assert_eq!(out.status.code(), Some(64), "{args:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!("gossil: issue task create: {message}\n")
+        );
+        assert_eq!(file_bytes(&repo), files, "{args:?}");
+    }
+    assert_eq!(task_ids(&repo).len(), count);
+    ok(
+        home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+}
+
+#[test]
+/// A description of 1 MiB, over the 131,071 bytes that Linux allows for one argument,
+/// comes through stdin whole.
+fn a_description_of_1_mib_comes_through_stdin() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    bound(home);
+    let description = "word ".repeat(1 << 18)[..1 << 20].to_owned();
+    let out = gos_in(
+        home,
+        &["i", "task", "create", "Large", "-q"],
+        description.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let id = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(shown_text(home, &id), ("Large".to_owned(), description));
+}
+
+/// Open a pseudo-terminal, for a stdin that is a terminal.
+/// # Returns
+/// The controller and the terminal side, as owned descriptors.
+fn terminal() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::FromRawFd;
+    let (mut controller, mut side) = (0, 0);
+    // SAFETY: openpty writes two new descriptors into the two integers, which are
+    // owned here and by nothing else, and the null pointers ask for no name, no
+    // settings and no size.
+    let status = unsafe {
+        libc::openpty(
+            &mut controller,
+            &mut side,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: both descriptors are open, and nothing else owns them.
+    unsafe {
+        (
+            std::os::fd::OwnedFd::from_raw_fd(controller),
+            std::os::fd::OwnedFd::from_raw_fd(side),
+        )
+    }
+}
+
+#[test]
+/// When stdin is a terminal, `task create` reads nothing from it. Gest opens an
+/// editor for a missing description, and this build stores an empty one. A missing
+/// title gives 64 with Gest's message, and changes no byte.
+fn a_terminal_stdin_is_not_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    bound(home);
+    let repo = home.join("repo");
+    let run = |args: &[&str]| {
+        let (_controller, side) = terminal();
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        command(env!("CARGO_BIN_EXE_gos"), home, &home.join("root"), &args)
+            .stdin(side)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["i", "task", "create", "T", "-q"]);
+    assert_eq!(out.status.code(), Some(0));
+    let id = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(shown_text(home, &id), ("T".to_owned(), String::new()));
+    let files = file_bytes(&repo);
+    for args in [
+        &["i", "task", "create"][..],
+        &["i", "task", "create", "-d", "D"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            "gossil: issue task create: task title is required\n"
+        );
+        assert_eq!(file_bytes(&repo), files);
+    }
+}
+
+/// Run the reference `gest` in its own project, with bytes on stdin.
+/// # Arguments
+/// * `gest` - The executable.
+/// * `home` - Its home, which holds the project folder `proj`.
+/// * `args` - The arguments.
+/// * `input` - The bytes of stdin.
+/// # Returns
+/// The finished process output.
+fn gest_in(gest: &OsStr, home: &Path, args: &[&str], input: &[u8]) -> Output {
+    let mut command = std::process::Command::new(gest);
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(|key| key.starts_with("GEST_")) {
+            command.env_remove(key);
+        }
+    }
+    let mut child = command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("XDG_DATA_HOME", home)
+        .env("XDG_STATE_HOME", home)
+        .env("XDG_CACHE_HOME", home)
+        .env("EDITOR", "true")
+        .env("NO_COLOR", "1")
+        .current_dir(home.join("proj"))
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run the reference gest: put gest on the path or set GOSSIL_GEST_REFERENCE");
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = std::io::Write::write_all(&mut stdin, &input);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out
+}
+
+#[test]
+/// The same `task create` command line and the same stdin give the same task in the
+/// reference `gest` and in `gos`. The exit status is the same, and so are the title,
+/// description, priority, status and metadata in `task show --json`. The test runs
+/// the `gest` that `GOSSIL_GEST_REFERENCE` names, or else the `gest` on the path. It
+/// fails without one, as `just issue-read-oracle` does. The test leaves out two
+/// differences. Gest stores an empty description for stdin that is not UTF-8, which
+/// this build refuses, and Gest shows a description only up to its first NUL byte.
+fn gest_reference_stores_the_same_task_from_stdin() {
+    let reference = std::env::var_os("GOSSIL_GEST_REFERENCE").unwrap_or_else(|| "gest".into());
+    let temp = tempfile::tempdir().unwrap();
+    let ours = temp.path().join("gos");
+    let theirs = temp.path().join("gest");
+    std::fs::create_dir_all(&ours).unwrap();
+    std::fs::create_dir_all(theirs.join("proj")).unwrap();
+    bound(&ours);
+    assert!(
+        gest_in(&reference, &theirs, &["init"], b"")
+            .status
+            .success()
+    );
+    let fields = |shown: &str| {
+        let shown: serde_json::Value = serde_json::from_str(shown).unwrap();
+        ["title", "description", "priority", "status", "metadata"].map(|key| shown[key].clone())
+    };
+    for (args, input) in [
+        (&["T1"][..], &b"line1\nline2\n"[..]),
+        (&[], b"intro\n  #  x\n   # My Head  \r\nbody\n"),
+        (&[], b"no heading\n"),
+        (&["T4"], b""),
+        (&[], b""),
+        (&["T6", "-d", "given"], b"piped"),
+        (&["T7", "-d", "-"], b"piped"),
+        (&["-d", "dd"], b"# H10\nbody"),
+        (&["-"], b"x"),
+        (&[], b"\xef\xbb\xbf# BOM\n"),
+        (&[], b"#\tTab\n# \t \n#  Two  spaces\n"),
+        (&[], "#\n# \u{a0} nbsp\u{2003}\n".as_bytes()),
+        (&[], "\u{3000}# ideographic\n".as_bytes()),
+        (
+            &["T"],
+            "unicode \u{2713} \u{2028} [x] <b> & \"q\"\n".as_bytes(),
+        ),
+        (&[], b"# a\r\r\n"),
+        (&[], b"x\r# lone CR\n"),
+        (&["-p", "1", "-m", "k=v", "-s", "done"], b"# Meta\nbody"),
+        (&["--", "-x"], b"dashed"),
+    ] {
+        let mut full = vec!["task", "create", "-q"];
+        full.extend(args);
+        let expected = gest_in(&reference, &theirs, &full, input);
+        let mut mine = vec!["i"];
+        mine.extend(&full);
+        let got = gos_in(&ours, &mine, input);
+        assert_eq!(
+            got.status.code(),
+            expected.status.code(),
+            "{args:?} {input:?}"
+        );
+        if !expected.status.success() {
+            continue;
+        }
+        let id = String::from_utf8(expected.stdout).unwrap();
+        let out = gest_in(
+            &reference,
+            &theirs,
+            &["task", "show", id.trim(), "--json"],
+            b"",
+        );
+        let want = fields(&String::from_utf8(out.stdout).unwrap());
+        let id = String::from_utf8(got.stdout).unwrap();
+        let have = fields(&ok(&ours, &["i", "task", "show", id.trim(), "--json"]));
+        assert_eq!(have, want, "{args:?} {input:?}");
+    }
 }
