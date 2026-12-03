@@ -29,7 +29,8 @@ pub struct PrivateRecordingRequest<'a> {
     pub scope: PathScope,
     /// Nonempty decoded UTF-8 native actor without NUL.
     pub actor: &'a [u8],
-    /// Decoded UTF-8 comment without NUL. A `[` is stored as written.
+    /// Decoded UTF-8 comment without NUL. A `[` is stored as written. The actor and
+    /// the comment together have at most 999,998,976 bytes.
     pub comment: &'a [u8],
     /// Native date token strictly later than every manifest parent.
     pub date: &'a [u8],
@@ -89,7 +90,9 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
     /// metadata, and a tracked file that is missing from the checkout, which the refusal
-    /// names. Also rejects corrupt history, a delta that does not read back, descriptor
+    /// names. Rejects an actor and a comment of more than 999,998,976 bytes
+    /// together before it opens a transaction, since one `event` row holds both. Also
+    /// rejects corrupt history, a delta that does not read back, descriptor
     /// drift, exhausted bounds and SQL failures. Each refusal changes nothing.
     /// # Examples
     /// ```no_run
@@ -128,6 +131,7 @@ impl LocalOwnerRepository {
         {
             return Err(StorageError::state("unsupported private recording request"));
         }
+        fits_event_row(request.actor.len(), request.comment.len())?;
         if request.paths.len() > tracking.paths {
             return Err(StorageError::state(format!(
                 "the checkout tracks {} files, more than the {} files that one checkout may track",
@@ -551,6 +555,54 @@ async fn receipt_second(
         .and_then(|row| row.first())
         .and_then(Value::as_real);
     Ok(julian.copied().and_then(signature::receipt_second))
+}
+
+/// The largest actor and comment of one commit together, in bytes: 999,998,976.
+///
+/// Commit stores both in one row of `event`. SQLite holds a row of at most
+/// 1,000,000,000 bytes, the default `SQLITE_MAX_LENGTH` that Fossil also keeps, and
+/// 1,024 bytes are kept for the other values of the row. Without this check, the
+/// provider stores a longer comment as NULL, and the history no longer verifies.
+pub(crate) const EVENT_ROW_BYTES: usize = 1_000_000_000 - 1024;
+
+/// Refuse an actor and a comment that one `event` row cannot hold.
+/// # Arguments
+/// * `actor` - The bytes of the actor.
+/// * `comment` - The bytes of the comment.
+/// # Returns
+/// Success when both fit in [`EVENT_ROW_BYTES`].
+/// # Errors
+/// Refuses a larger pair, with the size of each.
+fn fits_event_row(actor: usize, comment: usize) -> Result<(), StorageError> {
+    if actor.saturating_add(comment) > EVENT_ROW_BYTES {
+        return Err(StorageError::state(format!(
+            "the comment of {comment} bytes and the actor of {actor} bytes are more than the {EVENT_ROW_BYTES} bytes of one event row"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Check the ceiling of one `event` row.
+mod event_row {
+    use super::*;
+
+    /// An actor and a comment fit up to 999,998,976 bytes together, and one more byte is refused.
+    #[test]
+    /// # Panics
+    /// Panics if the boundary moves or the refusal changes.
+    fn the_event_row_ceiling_is_inclusive() {
+        assert_eq!(EVENT_ROW_BYTES, 999_998_976);
+        fits_event_row(4096, EVENT_ROW_BYTES - 4096).unwrap();
+        fits_event_row(0, EVENT_ROW_BYTES).unwrap();
+        assert_eq!(
+            fits_event_row(4096, EVENT_ROW_BYTES - 4095)
+                .unwrap_err()
+                .to_string(),
+            "the comment of 999994881 bytes and the actor of 4096 bytes are more than the 999998976 bytes of one event row"
+        );
+        assert!(fits_event_row(usize::MAX, usize::MAX).is_err());
+    }
 }
 
 /// Refuse a commit while tracked files are missing, and name each one and the remedy.
@@ -1300,6 +1352,81 @@ mod rollback_controls {
             vec![vec![Value::Integer(2)]]
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    /// A commit whose actor and comment do not fit one `event` row is refused before it
+    /// opens a transaction, and changes no table. The provider would store such a comment
+    /// as NULL.
+    /// # Panics
+    /// Panics if the commit accepts the request, gives another refusal or changes a table.
+    async fn a_comment_over_the_event_row_is_refused_before_any_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        std::fs::write(root.join("a"), b"a\n").unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a"], &view, b, tracking())
+            .await
+            .unwrap();
+        let view = owner
+            .select_path_scopes(
+                "work",
+                &view,
+                &[super::super::path_scope::PathScopeSelection {
+                    path: "a".into(),
+                    scope: PathScope::Private,
+                }],
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        let before = snapshot(&mut owner).await;
+        // One actor byte and EVENT_ROW_BYTES comment bytes: one byte over the row.
+        let comment = vec![b'x'; EVENT_ROW_BYTES];
+        let error = owner
+            .commit_private_tracked_files(
+                "work",
+                PrivateRecordingRequest {
+                    hash_every_file: false,
+                    expected: &view,
+                    paths: &["a"],
+                    scope: PathScope::Private,
+                    actor: b"O",
+                    comment: &comment,
+                    date: b"2026-11-20T00:00:01",
+                },
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap_err();
+        drop(comment);
+        assert_eq!(
+            error.to_string(),
+            "the comment of 999998976 bytes and the actor of 1 bytes are more than the 999998976 bytes of one event row"
+        );
+        assert_eq!(snapshot(&mut owner).await, before);
     }
 
     /// Set the modification time of a fixture file.

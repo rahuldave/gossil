@@ -45,6 +45,7 @@ pub(crate) use issue_ticket::{IssuePhase, inject_issue_failure};
 mod issue_rows;
 /// Run the full proof of the repository, or of one issue, on demand.
 mod verification;
+pub(crate) use recording::EVENT_ROW_BYTES;
 pub(crate) use verification::UNMETERED;
 pub use verification::{IssueMatch, VerifySummary};
 

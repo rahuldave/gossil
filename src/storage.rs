@@ -44,13 +44,13 @@ mod policy;
 mod repository;
 mod schema;
 pub use content::Limits;
-pub(crate) use repository::UNMETERED;
 pub use repository::{
     AdmissionLimits, CheckoutView, CreateOptions, InitializeOptions, IssueLimits, IssueMatch,
     IssueRecord, IssueTicket, LocalOwnerRepository, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
     RecordedCheckin, SharedView, TrackingLimits, VerifySummary,
 };
+pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
 pub(crate) use repository::{IssuePhase, inject_issue_failure};
 mod lifecycle;

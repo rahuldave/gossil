@@ -82,6 +82,8 @@ pub(crate) const STORED_BYTES: u64 = 1_000_000_000 - 1024;
 /// `add` warns for each file that it reads. `commit` warns only for each file whose
 /// content differs from the parent check-in.
 pub(crate) const LARGE_FILE_BYTES: u64 = 20_000_000;
+/// The largest actor of one commit, in bytes: 4,096.
+pub(crate) const ACTOR_BYTES: usize = 4096;
 /// The most cards and list entries of one artifact: half of [`FILE_BYTES`].
 ///
 /// A card takes at least two bytes, so the byte ceiling of an artifact binds first.
