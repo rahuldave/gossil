@@ -45,7 +45,7 @@ Each case is one test in `tests/capacity.rs`:
 | own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
 | many-files | 20,000 files of 1 KB, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
 | large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes | The peak memory of each `gos` step is under 4 times the largest file |
-| long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, and the repository is at most 1.5 times the size of Fossil's |
+| long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, and the page of the shared root takes at most 64 MB more memory than the first page |
 | deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
 | many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
 | large-issue | One task of 1 MiB | `task create` reads the description from stdin with `-d -`, and `task show` gives it back whole |

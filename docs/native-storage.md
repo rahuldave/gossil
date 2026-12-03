@@ -815,11 +815,15 @@ ceiling on the whole chain, as the full proof has none. The page bounds the
 work. It reads at most `offset + limit` manifests and `limit` event rows. The
 result capacity is charged before allocation.
 
-The page keeps in memory each manifest that it walks, and the parse of each.
-The older check-ins hold at most 1 GiB together, and the newest check-in does
-not count toward that ceiling, whatever its size. A page that would hold more refuses with
-`this page would hold more than 1 GiB of check-in records in memory; use a
-smaller --offset or --limit`. The full proof has no such bound.
+The walk drops each manifest and its parse once it has the facts of the check-in.
+For a check-in that the page skips, it keeps only the hash. For each entry of the
+page, it keeps the hash, the date, the user and the comment. It checks the user
+and the comment against the event row one entry at a time. So the memory of a
+page follows the largest manifest and the entries of the page, and not the
+offset. The content cache of the chain reader adds at most 256,000,000 bytes.
+
+Versions up to 0.25.0 kept every manifest and parse of the page, and refused a
+page whose older check-ins held more than 1 GiB.
 
 Versions up to 0.17.0 parsed the whole chain under one parser
 ledger, which refused about 455 one-file check-ins.
@@ -870,9 +874,13 @@ they roll back, so they change nothing. Each proof bounds each artifact and each
 No proof sets a bound on the whole repository. The command
 [`gos v verify`](cli.md#verify-a-repository) runs both proofs.
 
-The timeline sets no parser or content bound on the whole chain. A page of the
-timeline keeps at most 1 GiB of the manifests that it walks and of their parses.
-The newest check-in does not count toward that ceiling.
+The timeline sets no parser or content bound on the whole chain, and no bound on
+the memory of a page. The walk of a page, of a commit or of the full proof holds
+the facts of each check-in that it keeps, and not its manifest. A commit and the
+full proof check each check-in against its parent as soon as the walk reads the
+parent. So the walk holds at most two manifests and one parse at a time. But the full
+proof keeps the files and the comment of every check-in, so its memory grows
+with the history.
 
 The required object
 inventory and complete stored definitions are

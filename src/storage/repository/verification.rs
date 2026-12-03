@@ -66,8 +66,7 @@ pub enum IssueMatch {
 /// Give the ceilings of a proof: the caller's ceilings of one artifact, and no total.
 ///
 /// The timeline uses the same ledgers, so that a page has no parser or content
-/// ceiling on the whole chain either. Its only bound on the whole page is the
-/// memory that it keeps, [`PAGE_RETAINED_BYTES`](super::recorded_history::PAGE_RETAINED_BYTES).
+/// ceiling on the whole chain either.
 /// # Arguments
 /// * `limits` - The caller's ceilings.
 /// # Returns

@@ -1400,6 +1400,178 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
     }
 }
 
+/// Rewrite one manifest of a closed fixture, and the parent card of each newer one.
+///
+/// Each newer manifest names its parent by hash, so the chain is rewritten from the
+/// changed manifest to the newest, and the checkout selection follows the new name of
+/// the newest.
+/// # Arguments
+/// * `repo` - Closed fixture whose artifacts are stored in full.
+/// * `chain` - The names of the private check-ins, oldest first.
+/// * `at` - The index in `chain` of the manifest to change.
+/// * `edit` - The change to the cards of that manifest, without its Z card.
+/// # Panics
+/// Panics if a rewritten manifest does not parse or a name is not unique.
+async fn rewrite_chain(repo: &Path, chain: &[String], at: usize, edit: impl Fn(&mut Vec<String>)) {
+    let mut renamed: Option<(String, String)> = None;
+    for (index, old) in chain.iter().enumerate().skip(at) {
+        let mut cards: Vec<String> = fixture_manifest(repo, old)
+            .await
+            .lines()
+            .filter(|line| !line.starts_with("Z "))
+            .map(str::to_owned)
+            .collect();
+        if index == at {
+            edit(&mut cards);
+        }
+        if let Some((from, to)) = &renamed {
+            let line = cards
+                .iter_mut()
+                .find(|line| line.starts_with("P "))
+                .unwrap();
+            *line = line.replace(from.as_str(), to);
+        }
+        let newest = index + 1 == chain.len();
+        let body = format!("{}\n", cards.join("\n"));
+        if newest {
+            replace_fixture_manifest(repo, old, &body, false).await;
+            break;
+        }
+        let checksum = gossil::content_hash::hex(&gossil::artifact_checksum::md5(body.as_bytes()));
+        let bytes = format!("{body}Z {checksum}\n").into_bytes();
+        let name = gossil::content_hash::hex(&gossil::content_hash::sha3(&bytes, 256).unwrap());
+        let db = libsql::Builder::new_local(repo).build().await.unwrap();
+        let conn = db.connect().unwrap();
+        let changed = conn
+            .execute(
+                "UPDATE blob SET uuid=?1,size=?2,content=?3 WHERE uuid=?4",
+                vec![
+                    Value::Text(name.clone()),
+                    Value::Integer(bytes.len() as i64),
+                    Value::Blob(gossil::compression::pack(&bytes, -1).unwrap()),
+                    Value::Text(old.clone()),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed, 1);
+        renamed = Some((old.clone(), name));
+    }
+}
+
+#[tokio::test]
+/// The proof checks every check-in against its parent while it walks the chain.
+///
+/// The walk reads the newest check-in first and checks each one when it reads its
+/// parent, and the oldest one against the shared root. An extra card in the oldest
+/// or in the middle manifest of three is refused by the proof, though each newer
+/// manifest names the changed one as its parent. A page of the timeline checks no
+/// manifest against its parent, so it still lists the whole chain.
+/// # Panics
+/// Panics if the proof admits a changed manifest or the page refuses the chain.
+async fn the_proof_checks_each_older_check_in_against_its_parent() {
+    for at in [0, 1] {
+        let mut f = Fixture::new().await;
+        f.private(&["a", "b"]).await;
+        let mut chain = vec![f.changed(&["a", "b"], b"2026-11-20T00:00:01").await];
+        for (n, content) in [(2, b"a2"), (3, b"a3")] {
+            std::fs::write(f.root.join("a"), content).unwrap();
+            let date = format!("2026-11-20T00:00:0{n}");
+            chain.push(f.changed(&["a", "b"], date.as_bytes()).await);
+        }
+        let Fixture {
+            _temp, owner, repo, ..
+        } = f;
+        drop(owner);
+        store_in_full(&repo).await;
+        rewrite_chain(&repo, &chain, at, |cards| {
+            let at = cards
+                .iter()
+                .position(|line| line.starts_with("T "))
+                .unwrap();
+            cards.insert(at, "R 00000000000000000000000000000000".into());
+        })
+        .await;
+        let (opened, error) = proof::verify_refusal(&repo, limits()).await;
+        assert_eq!(
+            (opened, error.as_str()),
+            (true, "recording noncanonical full manifest"),
+            "manifest {at}"
+        );
+        let mut owner = LocalOwnerRepository::open(&repo, limits()).await.unwrap();
+        let page = owner
+            .recorded_timeline_page("work", 0, 0, limits())
+            .await
+            .unwrap();
+        assert_eq!(page.len(), 4, "manifest {at}");
+    }
+}
+
+#[tokio::test]
+/// A commit checks a sole private check-in against the shared root.
+///
+/// The walk of a commit reads the selected check-in, and when its parent is the
+/// shared root it checks it against that root. An extra card in the only private
+/// manifest makes both the commit and the proof refuse, and the commit changes
+/// nothing.
+/// # Panics
+/// Panics if the commit builds on the forged check-in or changes a row.
+async fn a_commit_checks_a_sole_check_in_against_the_shared_root() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    let only = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    let Fixture {
+        _temp,
+        owner,
+        repo,
+        root,
+        ..
+    } = f;
+    drop(owner);
+    let mut cards: Vec<String> = fixture_manifest(&repo, &only)
+        .await
+        .lines()
+        .filter(|line| !line.starts_with("Z "))
+        .map(str::to_owned)
+        .collect();
+    let at = cards
+        .iter()
+        .position(|line| line.starts_with("T "))
+        .unwrap();
+    cards.insert(at, "R 00000000000000000000000000000000".into());
+    replace_fixture_manifest(&repo, &only, &format!("{}\n", cards.join("\n")), false).await;
+    let before = snapshot(&repo).await;
+    std::fs::write(root.join("a"), b"a2").unwrap();
+    let mut owner = LocalOwnerRepository::open(&repo, limits()).await.unwrap();
+    let view = owner.checkout_view("work", limits()).await.unwrap();
+    let commit = owner
+        .commit_private_tracked_files(
+            "work",
+            PrivateRecordingRequest {
+                hash_every_file: false,
+                expected: &view,
+                paths: &["a", "b"],
+                scope: PathScope::Private,
+                actor: b"Owner",
+                comment: b"after",
+                date: b"2026-11-20T00:00:02",
+            },
+            limits(),
+            tracking(),
+        )
+        .await;
+    drop(owner);
+    assert_eq!(
+        commit.err().map(|error| error.to_string()).as_deref(),
+        Some("recording noncanonical full manifest")
+    );
+    assert_eq!(snapshot(&repo).await, before);
+    assert_eq!(
+        proof::verify_refusal(&repo, limits()).await,
+        (true, "recording noncanonical full manifest".to_owned())
+    );
+}
+
 #[tokio::test]
 /// Share 0 of the parser-valid unsupported histories.
 /// # Panics
@@ -1968,9 +2140,11 @@ async fn commit_refuses_a_parent_receipt_out_of_order() {
         Some("recording exact receipt sequence")
     );
     assert_eq!(snapshot(&repo).await, before);
+    // The walk of the proof checks each check-in against its parent before the
+    // replay checks the receipt of each file, so it gives the same refusal.
     assert_eq!(
         proof::verify_refusal(&repo, limits()).await,
-        (true, "recording first-use receipt mismatch".to_owned())
+        (true, "recording exact receipt sequence".to_owned())
     );
 }
 

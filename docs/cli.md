@@ -1056,7 +1056,7 @@ memory and disk size of each case. See [the capacity suite](capacity.md).
 | Tracked files and paths in one `add`, `rm` or `scope` | 1,073,709,054; a command that names more paths is refused with `add names more than the M paths that one command may name`, with `rm` or `scope` in place of `add` for those commands, and an add that makes the checkout track more is refused with `the checkout would track N files, more than the M files that one checkout may track` | No ceiling | No ceiling |
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
-| Memory of one `timeline` page | 1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with `this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit` | No memory ceiling | No memory ceiling |
+| Memory of one `timeline` page | No ceiling; the page holds one manifest at a time and the entries that it prints, so `--offset` adds only the content cache of at most 256,000,000 bytes | No memory ceiling | No memory ceiling |
 | Size of one check-in comment | 999,994,880 bytes, from `--comment` or `--message-file`, so that the comment and the actor fit one `event` row; a larger comment is refused before commit opens the repository | No ceiling of its own, but the `event` row has the same SQLite ceiling; `-M FILE` reads a file | No ceiling; `-F FILE` reads a file |
 | Wait for a held write lock | A write waits 15,000 ms, then one retry, about 30 s in all; a read command does not wait | Sets 15,000 ms; `fossil timeline` answers at once, but `fossil commit` behind a held lock fails at once | `git commit` fails at once on `index.lock`; a read takes no lock |
 
@@ -1337,18 +1337,23 @@ one. When the manifests are stored that way, the cost of a page follows its offs
 length of the history. A manifest that is a delta at the end of a long chain
 costs one step for each link, as in Fossil.
 
-A page keeps in memory each manifest that it walks, and the parse of each, until
-it prints. The older check-ins hold at most 1 GiB together, and the newest
-check-in does not count toward that ceiling. A page that would hold more refuses
-with `this page would hold more than 1 GiB of check-in records in memory; use a
-smaller --offset or --limit`. So a large newest check-in is always shown, and it
-leaves the whole 1 GiB to the older ones. An older check-in whose manifest has more than about 250 MB cannot
-be shown yet. A check-in of 5,000 files with short paths takes about 1.8 MiB,
-so on such a tree the ceiling binds past an offset of about 570.
+A page reads one manifest at a time. It takes the facts of the check-in from the
+manifest, and then drops the manifest and its parse. For a check-in that the page
+skips, it keeps only the hash, which it uses to find a loop in the chain. For each entry of
+the page, it keeps the hash, the date, the user and the comment. So the memory of
+a page follows the largest manifest that it reads and the entries that it prints.
+No page refuses because an older check-in has a large comment or manifest.
 
-The ceiling of 1 GiB does not count the content cache of
-[delta storage](native-storage.md#delta-storage). When the page reads manifests
-that are deltas, that cache holds at most 256,000,000 bytes more.
+The content cache of [delta storage](native-storage.md#delta-storage) keeps a
+copy of each manifest that the page reads, up to 256,000,000 bytes in all. It
+keeps no artifact over 32,000,000 bytes. So a large `--offset` adds at most
+the memory of that cache to the memory of the page.
+
+Versions up to 0.25.0 kept each manifest that the page walked, and the parse of
+each. A page refused when its older check-ins held more than 1 GiB together, with
+`this page would hold more than 1 GiB of check-in records in memory; use a
+smaller --offset or --limit`. Each page that reached a check-in with a comment
+of more than about 400 MB refused.
 
 Versions up to 0.17.0 parsed the whole chain under one ledger of 4,096 cards,
 and refused with `recording native artifact validation` at about 455 one-file
@@ -1404,8 +1409,14 @@ do not. They check only the facts that each one reads, as
 
 In one run, the first step of the proof decodes and hashes each stored artifact
 once. The replay then reads only the name and row of each file. The proof keeps nothing
-from one run to the next. Unlike a page of the timeline, the proof has no
-ceiling on the memory of the check-ins that it walks.
+from one run to the next.
+
+Like a page of the timeline, the proof drops each manifest
+and its parse once it has checked the check-in against its parent. It holds at most
+two manifests and one parse at a time. But it keeps the files and the comment of
+every check-in, to compare them with the native tables, and it reads each table
+whole. So the memory of the proof grows with the history, and the proof sets no
+ceiling on it.
 
 On success the command prints one line and exits 0:
 

@@ -47,6 +47,10 @@ const CEILING: u64 = 2_147_418_109;
 const EDITS: u32 = 5;
 /// The paths that one `add` or `scope` of a case names.
 const BATCH: usize = 5000;
+/// The most memory that the page of the shared root in long-history may take over the
+/// first page. The content cache of the chain reader keeps each manifest that the page
+/// reads, about 8 KB for each of 5,000 check-ins of 100 files, so about 40 MB.
+const DEEP_PAGE_BYTES: u64 = 64_000_000;
 /// The reason that the small tier gives for a tool that it does not run.
 const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time";
 
@@ -2069,7 +2073,9 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
 /// The full tier makes every check-in through the CLI of each tool. It compares the median
 /// time of the last 10 commits with that of the first 10 one-file commits, and the size of
 /// the repository with Fossil's. The small tier makes the history through the library
-/// writer, then runs one commit, `timeline -n 0` and `verify` through the CLI.
+/// writer, then runs one commit, `timeline -n 0` and `verify` through the CLI. Both tiers
+/// compare the memory of the page of the shared root, which walks every check-in, with
+/// that of the first page.
 /// # Arguments
 /// * `tier` - The tier: 200 check-ins in the small tier and 5,000 in the full tier.
 fn long_history(tier: Tier) {
@@ -2121,7 +2127,17 @@ fn long_history(tier: Tier) {
             json!({"lines": lines, "expected": checkins + 1}),
         );
         let mut command = gos_v(&g, &["timeline"]);
-        case.step("gos", "timeline", &mut command, Expect::Success);
+        let first = case.step("gos", "timeline", &mut command, Expect::Success);
+        // A page past every check-in walks every manifest, and prints the shared root.
+        let offset = checkins.to_string();
+        let mut command = gos_v(&g, &["timeline", "--offset", &offset, "-n", "1"]);
+        let deep = case.step("gos", "timeline of the root", &mut command, Expect::Success);
+        case.check(
+            "deep-page-memory-follows-the-page",
+            "the page of the shared root, which walks every check-in, takes at most 64 MB more memory than the first page",
+            deep.out().lines().count() == 1 && deep.peak <= first.peak + DEEP_PAGE_BYTES,
+            json!({"first_peak_bytes": first.peak, "deep_peak_bytes": deep.peak, "lines": deep.out().lines().count(), "limit_bytes": DEEP_PAGE_BYTES}),
+        );
         let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         let expected = format!("verified: {checkins} check-ins, ");
         case.check(
@@ -2159,6 +2175,17 @@ fn long_history(tier: Tier) {
             case.series("fossil", series);
             let mut command = fossil(&f, &["timeline", "-n", "0", "-t", "ci"]);
             case.step("fossil", "timeline -n 0", &mut command, Expect::Success);
+            let offset = checkins.to_string();
+            let mut command = fossil(
+                &f,
+                &["timeline", "--offset", &offset, "-n", "1", "-t", "ci"],
+            );
+            case.step(
+                "fossil",
+                "timeline of the root",
+                &mut command,
+                Expect::Success,
+            );
             let mut command = fossil(&f, &["test-integrity"]);
             case.step("fossil", "test-integrity", &mut command, Expect::Success);
             case.size("fossil", "repository", &f.repo);
@@ -2182,6 +2209,14 @@ fn long_history(tier: Tier) {
             case.series("git", series);
             let mut command = git(&p, &["log", "--oneline"]);
             case.step("git", "log", &mut command, Expect::Success);
+            let skip = format!("--skip={}", checkins - 1);
+            let mut command = git(&p, &["log", "--oneline", &skip, "-n", "1"]);
+            case.step(
+                "git",
+                "log of the first commit",
+                &mut command,
+                Expect::Success,
+            );
             let mut command = git(&p, &["fsck", "--no-progress"]);
             case.step("git", "fsck", &mut command, Expect::Success);
             case.size("git", "repository", &p.repo);

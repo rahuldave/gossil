@@ -4,8 +4,8 @@
 //! Keep scope explicit and qualify this source with the accepted tracking base.
 use super::path_scope::PathScope;
 use super::recorded_history::{
-    ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, check_recorded_commit,
-    native_name, parse_recording_budgeted, scalar_i64,
+    ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, native_name,
+    parse_recording_budgeted, scalar_i64,
 };
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
@@ -165,11 +165,8 @@ impl LocalOwnerRepository {
             // refuses. It trusts the stored content of the files that it carries forward.
             tx.require_recording_empty_tables().await?;
             let walk = tx.walk_recorded_history(&self.principal, &before.shared_head, limits, &mut work, &mut parse, Reach::Parent).await?;
-            if let Some((parent, bytes, artifact)) = walk.commits.last() {
-                let previous = if walk.commits.len() == 2 { &walk.commits[0].0 } else { &walk.shared };
-                check_recorded_commit(walk.commits.len() == 1, (parent, bytes, artifact), previous, &walk.shared, &walk.branch, &mut work, limits.parser.input_bytes)?;
-            }
-            let selected = walk.commits.last().map_or(&walk.shared, |(commit, _, _)| commit);
+            // The walk checked the parent against its own parent.
+            let selected = walk.commits.last().map_or(&walk.shared, |walked| &walked.commit);
             tx.validate_recorded_tracking(checkout, selected, walk.generation, walk.pending, limits, &mut work).await?;
             let history = walk.history();
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
