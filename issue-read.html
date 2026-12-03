@@ -171,7 +171,11 @@ equal bytes from <code>task show --json</code>, <code>task list --json</code> an
 <p>The test runs in each <code>just test</code>, and it fails when it finds no <code>gest</code>. <code>just tools-check</code> already
 requires <code>gest</code>. The installed <code>gest</code> 0.6.0 is a fork, not the Gest pin <code>eaf821b</code>, so a pass checks
 that build only.</p>
-<p><code>just issue-read-oracle</code> runs only that test. To run it with another <code>gest</code>, set
+<p>The integration test <code>gest_reference_stores_the_same_task_from_stdin</code> in <code>tests/issue_task_cli.rs</code>
+checks <code>task create</code> the same way. It runs the same command line with the same stdin in <code>gest</code> and in
+<code>gos</code>. It then requires the same exit status, and the same title, description, priority, status and
+metadata in <code>task show --json</code>.</p>
+<p><code>just issue-read-oracle</code> runs only these two tests. To run them with another <code>gest</code>, set
 <code>GOSSIL_GEST_REFERENCE</code>. Without a <code>gest</code>, the recipe exits with 5, which means <code>not-run</code> and not a
 pass.</p>
 </section>

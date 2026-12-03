@@ -287,12 +287,12 @@ grows with the count of issues. The scan of <code>task show</code> is cheap, as 
 <p>The time of <code>task create</code> does not grow with the count of tasks. The times of <code>task list</code> and <code>verify</code>
 grow with the count of tasks, because each reads every task.</p>
 <p><code>gos i task create</code> refuses a task artifact of more than 2,147,418,109 bytes, the ceiling of every
-artifact. <code>tests/issue_task_cli.rs</code> creates, shows and lists a task with a description of 120,000 bytes.
-That size is over 65,536 bytes, the ceiling of earlier versions, and under the 131,072 bytes that Linux
-allows for one argument. <code>just capacity</code> also tries to create a task of 1 MiB through the CLI, with
-<code>-d -</code> and the description on stdin. <code>task create</code> of this build does not read the description from
-stdin, and Linux and macOS refuse an argument of that size. So the case writes the task through the
-library, and records the CLI step as an expected failure.</p>
+artifact. The writer also refuses a creation whose row in <code>ticketchng</code>, <code>event</code> or the typed table holds
+more than 999,998,976 bytes, before its first write. SQLite would store a longer value as NULL with no
+error. <code>tests/issue_task_cli.rs</code> creates, shows and lists a task with a description of 120,000 bytes
+through <code>-d</code>, and a task of 1 MiB through stdin. Linux refuses one argument of more than 131,071 bytes,
+so a larger description must come from stdin, as in Gest. <code>just capacity</code> creates a task of 1 MiB through
+the CLI in the same way, and that condition must pass.</p>
 </section>
 <section id="tests" class="level2">
 <h2 class="anchored" data-anchor-id="tests">Tests</h2>

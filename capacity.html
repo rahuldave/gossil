@@ -91,7 +91,7 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 <tr>
 <td>large-issue</td>
 <td>One task of 1 MiB</td>
-<td><code>task create</code> reads the description from stdin with <code>-d -</code>, and <code>task show</code> gives it back whole</td>
+<td><code>task create</code> without <code>-d</code> reads the description from stdin, as Gest does, and <code>task show</code> gives it back whole</td>
 </tr>
 <tr>
 <td>busy-writer</td>
@@ -171,7 +171,9 @@ these cases:</p>
 <h2 class="anchored" data-anchor-id="change-an-expected-failure">Change an expected failure</h2>
 <p><code>EXPECTED_FAILURES</code> at the top of <code>tests/capacity.rs</code> lists each condition that today’s Gossil cannot
 meet, as <code>CASE/CONDITION</code> and the missing feature. When the feature is added, the condition passes, and
-the test fails with <code>unexpected-pass</code>. Then remove its line. Do not add a line to hide a new failure.</p>
+the test fails with <code>unexpected-pass</code>. Then remove its line. Do not add a line to hide a new failure.
+Today the list is empty, so every condition must pass. The test of the statuses gives its case a list of
+its own, so it does not depend on a line of <code>EXPECTED_FAILURES</code>.</p>
 </section>
 <section id="the-small-tier-in-just-check" class="level2">
 <h2 class="anchored" data-anchor-id="the-small-tier-in-just-check">The small tier in <code>just check</code></h2>
@@ -353,5 +355,9 @@ commands take no write lock, and the case checks <code>task-list-reads-without-w
 0.24.0, <code>commit</code> stores the old version of each changed file as a delta, as <code>fossil commit</code> does. Both
 are now ordinary conditions that must pass. The small tier checks the first, and the full tier checks
 both.</p>
+<p>At <code>91b03af</code>, <code>task create</code> read no stdin. So the large-issue record of this run gives
+<code>cli-creates-the-task</code> as an expected failure, and the case wrote the task through the library. Since
+version 0.26.0, <code>task create</code> without <code>-d</code> reads the description from stdin, as Gest 0.6.0 does. The
+case now gives the description on stdin with no <code>-d</code>, and the condition must pass.</p>
 </section>
 <nav class="page-navigation"><div class="nav-page nav-page-previous"><a href="native-storage.html" class="pagination-link"><i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Native local storage</span></a></div><div class="nav-page nav-page-next"><a href="local-records.html" class="pagination-link"><span class="nav-page-text">Strict local records and metered queries</span> <i class="bi bi-arrow-right-short"></i></a></div></nav></main></div></body></html>

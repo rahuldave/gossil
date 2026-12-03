@@ -80,6 +80,12 @@ $ gos i task create &quot;Check stock Fossil&quot; --json
 }</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Gossil stores the priority <code>high</code> as the number 1. The <a href="cli.html#create-a-task">task create
 section</a> of the CLI reference gives every option.</p>
+<p>Without <code>--description</code>, the command reads the description from stdin when stdin
+is a pipe or a file, as Gest does. Without a title, the first <code># </code> heading of
+stdin gives the title. So <code>gos i task create &lt; plan.md</code> makes a task from a
+Markdown file. Use stdin for a long description, because Linux refuses one
+argument of more than 131,071 bytes. The section <a href="cli.html#text-from-stdin">Text from
+stdin</a> gives the rules.</p>
 </section>
 <section id="list-the-tasks" class="level2">
 <h2 class="anchored" data-anchor-id="list-the-tasks">List the tasks</h2>
