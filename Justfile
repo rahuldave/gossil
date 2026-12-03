@@ -31,6 +31,11 @@ _reference-tools:
 _reference-tools-tests:
     jlog run python3 tests/test_reference_tools.py -v
 
+# Test the summary of the capacity records: which records fail a run of just capacity.
+[private]
+_capacity-summary-tests:
+    jlog run python3 -m unittest discover -s scripts -p 'test_capacity_summary.py' -v
+
 # Check the test isolation of nextest and the CI cache and pins, then test that checker.
 [private]
 _ci-config-check:
@@ -38,7 +43,7 @@ _ci-config-check:
     jlog run python3 -m unittest discover -s scripts -p 'test_ci_config.py' -v
 
 # Keep native setup security controls and the CI config checks in the generic test contract.
-test *args: _reference-tools-tests _ci-config-check
+test *args: _reference-tools-tests _ci-config-check _capacity-summary-tests
     just --justfile {{quote(justfile())}} rust test "$@"
     jlog step test
 
@@ -111,21 +116,32 @@ issue-demo:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_demo stock_fossil_reads_the_demo_repository -- --ignored --exact
 
-# Store 5,000 tasks in a release build and print the time of create, list, show, status, commit and verify at 100, 1,000 and 5,000 tasks.
-issue-capacity:
-    cargo test --release --test issue_capacity five_thousand_tasks_fit_the_cli_ceilings -- --ignored --exact --nocapture
-
-# Make 5,000 one-file check-ins in a release build and print the time of timeline, log, status, commit and verify at 1,000 and 5,000.
-timeline-capacity:
-    cargo test --release --test timeline_capacity five_thousand_checkins -- --ignored --exact --nocapture
-
-# Commit 5,000 small files and 200 files of 1 MB in a release build, change one file of each and commit again, and print the time of add, status, commit and verify.
-commit-capacity:
-    cargo test --release --test commit_capacity capacity_targets -- --ignored --exact --nocapture
-
-# On macOS only, compare gos with the pinned Fossil and git on the same trees in a release build: the source tree of Gossil, 20,000 files, random files of 100 MB and 250 MB, a file at the ceiling that stock Fossil reads back, a file over the ceiling, a task of 1 MB and a lock held for 20 s; print one Markdown table for each case.
-limits-capacity:
-    cargo test --release --test limits_capacity -- --ignored --nocapture --test-threads 1 --skip random_file_of_600_mb --skip random_file_of_999_mb
+# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default ~/.cache/gossil-capacity, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
+capacity *tests:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ -n "${GOSSIL_FOSSIL_REFERENCE:-}" ] && [ -x "$fossil" ]; then
+        jlog run "$fossil" version
+    elif [ -x "$fossil" ]; then
+        jlog run fossil version
+    else
+        echo "not-run: the pinned Fossil reference is absent at $fossil; each record gives Fossil as not-run" >&2
+    fi
+    run="evidence/capacity/$(date -u +%Y-%m-%dT%H%M%SZ)-$(uname -s | tr '[:upper:]' '[:lower:]')-$(git rev-parse --short HEAD)"
+    mkdir -p evidence/capacity
+    mkdir "$run"
+    export GOSSIL_CAPACITY_EVIDENCE="{{justfile_directory()}}/$run"
+    export GOSSIL_CAPACITY_SCRATCH="${GOSSIL_CAPACITY_SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/gossil-capacity}"
+    cases=()
+    if [ "$#" -eq 0 ]; then
+        set -- full_
+        cases=(own-source many-files large-file long-history deltas many-issues large-issue busy-writer file-over-ceiling file-at-ceiling)
+    fi
+    status=0
+    jlog run cargo test --locked --release --test capacity -- --ignored --test-threads 1 --nocapture "$@" || status=$?
+    jlog run python3 scripts/capacity-summary.py "$run" ${cases[@]+"${cases[@]}"} || status=1
+    exit "$status"
 
 # Give a check-in of 1,000 files to the pinned Fossil reference: test-integrity and the file list of the check-in; exit 5 means not-run.
 commit-oracle:

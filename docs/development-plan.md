@@ -125,7 +125,8 @@ a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
 `scripts/check-ci-config.py` and the 51 tests of that checker in
-`scripts/test_ci_config.py`. Then it runs the Rust unit tests through the
+`scripts/test_ci_config.py`, and the seven tests of the capacity summary in
+`scripts/test_capacity_summary.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.
 
@@ -195,6 +196,11 @@ coverage. `just integration-changed` runs only the test targets that the
 change may break, with no coverage. Run the full `just check` once, on the final
 staged tree. After a release, `just install-bin` builds the release binaries
 into `~/.cargo/bin`.
+
+`just capacity` compares `gos` with the pinned Fossil and with Git on large
+trees, long histories and many tasks, in about 20 minutes. It writes one record of
+each case under `evidence/capacity/`. Its small tier runs in `just integration`.
+See [the capacity suite](capacity.md).
 
 Keep failed, blocked, skipped and disabled-feature observations distinct from
 passes. Installed tool copies and hook files do not prove actual executions.
@@ -488,9 +494,9 @@ about 455 one-file check-ins. A later change limits one page to 1 GiB of older
 manifests and their parses, and does not count the newest check-in toward that
 ceiling.
 
-`just timeline-capacity` makes 5,000 one-file check-ins in a release build, and
-times `timeline`, `log`, `status`, `commit` and `verify` at 1,000 and at 5,000
-check-ins. The checkpoint results above do not qualify this change.
+The [capacity suite](capacity.md) makes 5,000 check-ins in `gos`, in Fossil and in
+Git, and compares the times of the last 10 commits with those of the first 10. The checkpoint
+results above do not qualify this change.
 
 ## Glob source checkpoint and pending qualification
 

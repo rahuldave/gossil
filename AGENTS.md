@@ -178,6 +178,11 @@ one issue, and changes nothing. See the "Verify a repository" section of `docs/c
 
 ## Commands and evidence
 
+Use `just capacity` to compare `gos` with the pinned Fossil and with Git on large
+trees, long histories and many tasks. It takes about 20 minutes, and writes one
+JSON record of each case to a new folder under `evidence/capacity/`. Exit 1 means
+an unexpected failure. Its small tier runs in `just check`. See `docs/capacity.md`.
+
 Use `just conformance CONFIG` for one suite and `just conformance-self-test`
 for runner controls. Use generic `just setup` for native reference setup and
 Cargo acquisition. On Linux it builds the pinned real references; on other
@@ -226,7 +231,9 @@ of the checker.
 
 `rust-toolchain.toml` pins Rust 1.100.0 with clippy, rustfmt and
 llvm-tools-preview. CI uses the same compiler, so a local `just lint` gives
-the same lints as CI. The earlier misses of `just coverage-check` under 1.100.0
+the same lints as CI.
+
+The earlier misses of `just coverage-check` under 1.100.0
 came from stale test binaries of 1.95.0 in the old cargo layout, and
 jnprofile-rust 0.8 now cleans both layouts. Rust 1.100.0 does count an error
 closure, such as `.map_err(|e| ...)`, as a line that never ran when no test

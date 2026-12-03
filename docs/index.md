@@ -59,6 +59,7 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 | Own a local database transaction | [Local storage](local-storage.md) |
 | Initialize a root, register a directory, record private files or read recorded ancestry | [Native storage](native-storage.md) |
 | Decode strict local JSON records and charge queries before their rows | [Strict local records](local-records.md) |
+| Measure the time, memory and size of `gos` beside Fossil and Git | [Capacity against Fossil and Git](capacity.md) |
 | Validate decoded task snapshots in memory | [Gest task values](gest-task-values.md) |
 | Emit bounded task creation artifact bytes | [Task tickets](task-ticket.md) |
 | Emit bounded artifact and project creation artifact bytes | [Gest tickets](gest-ticket.md) |

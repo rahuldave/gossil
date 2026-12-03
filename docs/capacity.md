@@ -1,0 +1,203 @@
+# Capacity against Fossil and Git
+
+The capacity suite runs the same work in `gos`, in the pinned stock Fossil and in Git. It records the
+time and the peak memory of each step, and the size of each repository. The work is a large
+tree, a large file, a long history and many tasks. Each case checks the pass conditions of package 9 of
+the limits plan. A condition that today's Gossil cannot meet stays in the record as an expected failure,
+with the name of the feature that it lacks.
+
+## Run the suite
+
+Run every case in a release build:
+
+```sh
+just capacity
+```
+
+The run takes about 20 minutes. It needs about 3 GB of free memory and about 1 GB of free disk in the
+scratch folder. To run only some cases, name their tests:
+
+```sh
+just capacity full_deltas full_busy_writer
+```
+
+The recipe works on Linux and on macOS. It uses these variables:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `GOSSIL_CAPACITY_SCRATCH` | The folder where the cases build their trees and repositories | `~/.cache/gossil-capacity` |
+| `GOSSIL_CAPACITY_EVIDENCE` | The folder of the records; the recipe always sets it to a new folder, and a direct `cargo test` reads it | A new folder `evidence/capacity/DATE-OS-COMMIT` |
+| `GOSSIL_FOSSIL_REFERENCE` | The Fossil binary | `.jlog/bin/fossil` |
+
+Do not put the scratch folder on a memory disk, such as `/tmp` on many Linux systems. The full cases
+refuse one, because the sizes and times on it differ from those on a disk. If the pinned Fossil is absent, the recipe
+says so, and each record gives Fossil as `not-run`.
+
+The suite calls the Fossil binary itself, and not through `jlog run`, so that each measurement covers
+Fossil alone. The recipe runs `jlog run fossil version` once, to record the binary in the run log.
+
+## The cases
+
+Each case is one test in `tests/capacity.rs`:
+
+| Case | Work | Pass condition |
+|---|---|---|
+| own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
+| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
+| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes | The peak memory of each `gos` step is under 4 times the largest file |
+| long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, and the repository is at most 1.5 times the size of Fossil's |
+| deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
+| many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
+| large-issue | One task of 1 MiB | `task create` reads the description from stdin with `-d -`, and `task show` gives it back whole |
+| busy-writer | Another connection holds the write lock for 20 s during `commit`, and until `task list` ends | `commit` waits, then succeeds, and `task list` succeeds while the lock is still held |
+| file-over-ceiling | A file one byte over 2,147,418,109 bytes | `add` refuses the file and changes nothing |
+| file-at-ceiling | A file of exactly 2,147,418,109 bytes | `gos` stores the file, and Fossil checks the repository |
+
+Each case also checks that every `gos` command succeeds, and that every Fossil and Git command gives its
+expected status. Most cases give the `gos` repository to Fossil with `fossil test-integrity`, which must
+report no error.
+
+A by-hand test, `by_hand_random_file_of_999_mb`, stores a random file of 999,000,000 bytes. It needs
+several gigabytes of memory, so `just capacity` skips it. Run it with
+`cargo test --release --test capacity -- --ignored by_hand`.
+
+## Read a record
+
+Each case writes one JSON file, with the schema `gossil.capacity.v1`. The record holds these parts:
+
+- **`machine`** gives the operating system, the CPU, the count of CPUs, the memory, the file system of
+  the scratch folder and the load before and after the case.
+- **`gossil`** gives the commit, the build profile and whether the product source differs from the
+  commit.
+- **`tools`** gives, for `gos`, `fossil` and `git`, the version, the status and each step. A step holds
+  its command, its exit status, its wall time and its peak resident memory. A series of steps, such as
+  5,000 commits, holds the time of each run. The sizes of each repository on disk follow.
+- **`conditions`** gives each pass condition, its status and the values that decided it.
+- **`result`** gives the result of the whole case.
+
+The command of a step is a list of words. In the words, the record writes the scratch folder as
+`$SCRATCH` and the source folder as `$GOSSIL`. A word of more than 200 bytes keeps its first 60
+characters and its size. A command of more than 40 words keeps its first 30 words, and a last word
+gives the count of the others.
+
+A tool has one of these statuses:
+
+- **`pass`** means that every step met its expected exit status.
+- **`fail`** means that a step did not.
+- **`blocked`** means that a first step failed, so the case ran no more steps of that tool.
+- **`not-run`** means that the tool is absent, or that the tier does not run it.
+- **`not-applicable`** means that the case has no work for the tool, such as tasks for Git.
+
+A condition has one of these statuses:
+
+- **`pass`** and **`fail`** mean that the condition was checked, and that it held or did not hold.
+- **`fail-expected`** means that the condition failed, and a line of `EXPECTED_FAILURES` names the
+  feature that it needs.
+- **`unexpected-pass`** means that a condition listed as an expected failure now passes. The test then
+  fails, so that someone removes the line.
+- **`not-run`** means that the condition was not checked, for example because Fossil is absent.
+- **`not-in-tier`** means that the small tier does not check the condition.
+
+The result of a case is `fail` when a condition or a `gos` command failed, or an expected failure
+passed. It is `fail-expected` when only expected failures failed. It is `incomplete` when a condition did
+not run, for example because Fossil is absent or blocked. Otherwise it is `pass`.
+
+At the end, `scripts/capacity-summary.py` prints one table of the run. The recipe exits with a status other than 0 in each of
+these cases:
+
+- A case failed.
+- A record cannot be read.
+- A case has no record.
+- The run wrote no record.
+
+An expected failure and an incomplete case do not change the exit status.
+
+## Change an expected failure
+
+`EXPECTED_FAILURES` at the top of `tests/capacity.rs` lists each condition that today's Gossil cannot
+meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
+the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
+
+## The small tier in `just check`
+
+The small tier runs the same code at a smaller size, as six ordinary tests whose names start with
+`small_`. They run in `just check`, in the debug build with coverage, and write their records under
+`target/capacity/small/`:
+
+| Case | Small work |
+|---|---|
+| many-files | 2,000 files of 1 KB |
+| large-file | A random file of 10,000,000 bytes |
+| long-history | 200 check-ins |
+| deltas | A file of 200,000 bytes, then one added line |
+| many-issues | 1,000 tasks |
+| busy-writer | A lock held for 3 s during `commit`, and until `task list` ends |
+
+The small tier runs only `gos`, except that Fossil reads the `gos` repositories of the cases deltas and
+many-issues. To keep the tier short, it writes most check-ins and tasks through the library and not the
+CLI. It runs the last one of each series through the CLI.
+
+The small tier sets no upper limit of time that a loaded machine can reach, because load makes every
+time longer. The lock during `task list` ends after 60 s at most, and that cap is there only to stop a
+hang. The one other condition of time is a lower limit. A commit behind the lock of 3 s must take at
+least 2.5 s, and load only makes the commit slower.
+
+The memory condition of the small tier subtracts a baseline from the peak of each step. The baseline is
+the larger of two values. One is the peak of `gos v open`, about 11 MB in the debug build. The other is
+the memory of the test process when it started the step. On Linux the peak of a command is never lower than that memory, which
+grows when other tests run in the same process. The full tier compares the raw peak.
+
+## Results of 2 December 2026
+
+One run on Linux took 16 minutes, on a machine with 16 CPUs, 29 GB of memory and a btrfs scratch
+folder. Other jobs ran on the machine, with load averages from 4 to 19. The run used a release build of
+the product source at `91b03af`, Fossil 2.29 at `7e8ecf0ce4` and Git 2.56.0. The records are in
+`evidence/capacity/2026-12-02T234755Z-linux-91b03af/`. No case failed unexpectedly, and three conditions
+are expected failures.
+
+| Case | Measure | gos | Fossil | Git |
+|---|---|---|---|---|
+| own-source | Median of the 5 commits after one changed line | 0.22 s | 0.68 s | 0.01 s |
+| own-source | Repository | 20.8 MB | 19.3 MB | 24.8 MB |
+| many-files | Median of the 5 commits after one changed line | 1.38 s | 0.79 s | 0.01 s |
+| many-files | Repository | 17.8 MB | 10.6 MB | 5.8 MB |
+| large-file | Peak memory of the commit | 311 MB | 340 MB | 106 MB for `git add` |
+| long-history | Median of the first 10 one-file commits, then of the last 10 | 0.081 s, then 0.027 s | 0.068 s, then 0.071 s | 0.004 s, then 0.004 s |
+| long-history | Repository after 5,000 check-ins | 29.6 MB | 6.8 MB | 17.5 MB, and 3.7 MB after `git gc` |
+| many-issues | `task create`, median of the first 10, then of the last 10 | 0.016 s, then 0.017 s | blocked | not applicable |
+| many-issues | `task list --json` of 10,000 tasks | 0.32 s | blocked | not applicable |
+| many-issues | `verify` of 10,000 tasks | 8.6 s | not applicable | not applicable |
+| busy-writer | `commit` behind a lock of 20 s | waits, then succeeds in 20.1 s | refuses at once, status 1 | refuses at once, status 128 |
+
+The expected failures of this run are these. The end of this section says which of them now pass.
+
+- **deltas.** `gos` stores the old version whole, in 16,473 bytes, and Fossil stores it as a delta
+  of 29 bytes. The missing feature is delta storage at commit, package 5b of the limits plan.
+- **long-history.** The `gos` repository is 4.4 times the size of Fossil's, over the limit of 1.5, for
+  the same reason.
+- **large-issue.** `gos i task create -d -` stores the description "-", and does not read stdin. The
+  case then writes the task through the library, and `task show`, `task list`, `verify` and Fossil read
+  it. The missing feature is a description read from stdin. An argument cannot carry it, because Linux
+  refuses one argument of more than 131,072 bytes.
+
+Fossil is blocked in both issue cases, so the record compares no ticket time. In many-issues,
+`fossil ticket add` stops with a segmentation fault in Fossil 2.29 at `7e8ecf0ce4`. In `ticket_cmd` of
+`tkt.c`, the loop over the fields reads `aField[i]` where it should read `aField[iF]`. In large-issue,
+Linux refuses the comment of 1 MiB as one argument, before Fossil starts.
+
+`gos v verify` needs the most memory of the steps in the long cases. It took 328 MB and 7.1 s for 5,000 check-ins,
+and 1.6 s for 20,000 files. `gos v timeline -n 0` took 230 MB and 2.4 s for 5,000 check-ins. In the tree
+of 20,000 files, a commit of one changed line takes 1.7 times as long as in Fossil, close to the limit of 2.
+
+Each peak of a command is at least the memory of the test process that starts it, about 22 MB in the
+long cases. A record gives that memory as `spawner_rss_bytes`, beside the peak.
+
+At `91b03af`, `task list` still took the write lock. So the busy-writer record of this run holds the old
+condition `task-list-waits-and-succeeds`. In that record, `task list` waited 20.1 s, then succeeded. Since `3eea605`, read
+commands take no write lock, and the case checks `task-list-reads-without-waiting` instead.
+
+At `91b03af`, `gos` wrote no delta at commit. So the deltas and long-history records of this run give
+`old-version-is-a-small-delta` and `repository-within-1.5x-fossil` as expected failures. Since version
+0.24.0, `commit` stores the old version of each changed file as a delta, as `fossil commit` does. Both
+are now ordinary conditions that must pass. The small tier checks the first, and the full tier checks
+both.

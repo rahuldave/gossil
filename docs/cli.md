@@ -1001,9 +1001,9 @@ Those versions also refused an incompressible file of exactly 1 MiB, with
 Each ceiling bounds one file, one artifact or one row, except the ceiling of one
 timeline page. No other ceiling bounds a whole command. The facts of Fossil come
 from its source at `7e8ecf0ce4` and runs of Fossil 2.29. The facts of Git come
-from the documentation of Git 2.54.0. On macOS, `just limits-capacity` runs the
-same steps in `gos`, in the pinned Fossil and in Git, and prints the time, memory
-and disk size of each case.
+from the documentation of Git 2.54.0. On Linux and macOS, `just capacity` runs
+the same steps in `gos`, in the pinned Fossil and in Git, and records the time,
+memory and disk size of each case. See [the capacity suite](capacity.md).
 
 | Limit | Gossil | Fossil 2.29 | Git |
 |---|---|---|---|
