@@ -2,8 +2,8 @@
 //!
 //! Each fixture is a repository of the newest catalog with a chain of private
 //! versions in the order of Fossil: the newest version is full, and each older one is a
-//! delta against the next newer one. Plain SQL writes the chain, because no product
-//! writer makes a delta yet.
+//! delta against the next newer one. Plain SQL writes the chain, so that each
+//! fixture can choose its shape and its damage.
 use super::*;
 use crate::{
     artifact::ParseLimits,

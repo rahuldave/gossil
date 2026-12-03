@@ -72,6 +72,12 @@ Both inputs must fit within `i32::MAX` bytes. The encoder counts integer digits
 with unsigned arithmetic. The native signed shift above `2^30` is undefined. Unsigned counting there
 is a safe Rust policy and does not promise giant-input native parity. Slice lengths and addresses remain bounded by existing inputs.
 
+The encoder holds the source, the target, two hash tables and the output. Each
+table has one 4-byte entry for each 16 bytes of the source, like the `int`
+tables of Fossil. So both tables together take half the size of the source.
+The output of a useful delta is smaller than the target, but a delta of
+unrelated inputs can be a few bytes larger than the target.
+
 Every output append reserves storage before extending the vector. Both hash
 tables also reserve before initialization. `EncoderAllocationFailed` records
 the buffer stage, requested element count and original `TryReserveError` cause.

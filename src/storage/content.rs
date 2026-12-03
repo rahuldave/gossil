@@ -2,7 +2,8 @@
 //!
 //! [`WriteTransaction::read_chain`] reads each stored artifact, full or a Fossil delta.
 //! [`WriteTransaction::prove_content_storage`] rebuilds every artifact outward from the
-//! full ones, as `rebuild_step` of Fossil does, for `gos v verify`.
+//! full ones, as `rebuild_step` of Fossil does, for `gos v verify`. The submodule
+//! `deltify` writes the deltas of a commit, as `content_deltify` of Fossil does.
 //!
 //! ## Recommendations
 //! Supply finite ceilings for one artifact, and verify every reconstructed intermediate.
@@ -11,6 +12,26 @@ use crate::compression::{self, Unpacked};
 use libsql::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+mod deltify;
+
+/// Turn a failure of the delta codec into the refusal of a content operation.
+/// # Arguments
+/// * `error` - The failure of [`crate::delta::apply`] or [`crate::delta::create`].
+/// # Returns
+/// The refusal, which keeps the failure as its cause.
+fn delta_failure(error: crate::delta::DeltaError) -> StorageError {
+    StorageError::caused(format!("native content delta: {error}"), error)
+}
+
+/// Turn a failure of the compressor into the refusal of a content operation.
+/// # Arguments
+/// * `error` - The failure of [`compression::pack_bounded`].
+/// # Returns
+/// The refusal, which keeps the failure as its cause.
+fn compression_failure(error: compression::BlobError) -> StorageError {
+    StorageError::caused(format!("native content compression: {error}"), error)
+}
 
 /// Finite caller-selected limits; no implicit unbounded fallback exists.
 ///
@@ -763,7 +784,7 @@ impl WriteTransaction<'_> {
                 usize::try_from(limits.max_stored_bytes.min(limits.max_total_stored_bytes))
                     .unwrap_or(usize::MAX);
             let packed = compression::pack_bounded(bytes, -1, stored_ceiling)
-                .map_err(|e| StorageError::caused(format!("native content compression: {e}"), e))?;
+                .map_err(compression_failure)?;
             let mut budget = Budget::new(limits)?;
             budget.enter(rid.unwrap_or(1), packed.len() as u64)?;
             budget.charge_decoded(bytes.len())?;
@@ -879,7 +900,7 @@ impl WriteTransaction<'_> {
                 None => None,
             };
             let packed = compression::pack_bounded(bytes, -1, budget.packed_output_ceiling())
-                .map_err(|e| StorageError::caused(format!("native content compression: {e}"), e))?;
+                .map_err(compression_failure)?;
             // The envelope is stored, and its bind value is retained until the write ends.
             budget.charge_stored(packed.len())?;
             budget.charge_decoded(packed.len())?;
@@ -1159,9 +1180,7 @@ impl WriteTransaction<'_> {
             let limits = crate::delta::Limits {
                 max_output_bytes: budget.delta_output_ceiling(),
             };
-            output = crate::delta::apply(&output, &delta, limits).map_err(|error| {
-                StorageError::caused(format!("native content delta: {error}"), error)
-            })?;
+            output = crate::delta::apply(&output, &delta, limits).map_err(delta_failure)?;
             drop(delta);
             self.check_link(&link, &output, budget)?;
             if (step + 1) % CACHE_STEP == 0 || step + 1 == count {
@@ -1342,9 +1361,7 @@ impl WriteTransaction<'_> {
                 let limits = crate::delta::Limits {
                     max_output_bytes: budget.delta_output_ceiling(),
                 };
-                crate::delta::apply(source, &unpacked, limits).map_err(|error| {
-                    StorageError::caused(format!("native content delta: {error}"), error)
-                })?
+                crate::delta::apply(source, &unpacked, limits).map_err(delta_failure)?
             }
         };
         budget.charge_decoded(bytes.len())?;

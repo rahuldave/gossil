@@ -65,6 +65,9 @@ impl LocalOwnerRepository {
     /// An add of a path that [`LocalOwnerRepository::remove_files`] marked clears the
     /// mark, so the path is tracked again with its scope. That also advances the
     /// pending version once.
+    ///
+    /// As `fossil add` does, the new checkout rows of one batch take the order of
+    /// their paths, whatever the order of `paths`.
     /// No frozen staging snapshot or shared/private scope selection is created.
     /// # Examples
     /// ```no_run
@@ -165,6 +168,9 @@ impl LocalOwnerRepository {
             let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
             let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
             let mut restored = 0usize;
+            // Fossil add.c add_files_in_sfile inserts the new rows ORDER BY pathname, and
+            // commit later visits the rows by id, so the rows take the order of the paths.
+            captures.sort_unstable_by(|left,right|left.0.cmp(right.0));
             for (path,mode,mtime,_) in &captures {
                 // Fossil add.c add_one_file: an add of a path that rm marked keeps its row
                 // and clears `deleted`, so the path is tracked again.

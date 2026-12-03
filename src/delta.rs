@@ -547,7 +547,15 @@ fn literal(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), DeltaError> {
     append(output, bytes)
 }
 
+/// The mark of an empty entry of a hash table of [`create`].
+const NO_BLOCK: u32 = u32::MAX;
+
 /// Allocate and initialize one hash table with a genuine fallible reservation.
+///
+/// Each entry is a `u32`, like the `int` entries of Fossil, and holds the index of
+/// a 16-byte block of the source. The source holds at most `i32::MAX` bytes, so
+/// an index is below `2^27` and never equals [`NO_BLOCK`]. The two tables of a source of N
+/// bytes then take N/2 bytes, as in Fossil, and not N bytes as with `usize` entries.
 /// # Arguments
 /// * `length` - Number of table entries.
 /// * `stage` - Table identity retained in errors.
@@ -555,10 +563,10 @@ fn literal(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), DeltaError> {
 /// Table initialized with absent-entry sentinels.
 /// # Errors
 /// Returns a causal table reservation failure.
-fn table(length: usize, stage: &'static str) -> Result<Vec<usize>, DeltaError> {
+fn table(length: usize, stage: &'static str) -> Result<Vec<u32>, DeltaError> {
     let mut values = Vec::new();
     reserve_encoder(&mut values, length, stage)?;
-    values.resize(length, usize::MAX);
+    values.resize(length, NO_BLOCK);
     Ok(values)
 }
 
@@ -591,7 +599,8 @@ pub fn create(source: &[u8], target: &[u8]) -> Result<Vec<u8>, DeltaError> {
         for offset in (0..source.len() - 16).step_by(16) {
             let bucket = Rolling::new(&source[offset..]).value() as usize % n;
             collide[offset / 16] = landmark[bucket];
-            landmark[bucket] = offset / 16;
+            // The source holds at most `i32::MAX` bytes, so the block index fits a `u32`.
+            landmark[bucket] = (offset / 16) as u32;
         }
         let mut base = 0;
         while base + 16 < target.len() {
@@ -601,10 +610,10 @@ pub fn create(source: &[u8], target: &[u8]) -> Result<Vec<u8>, DeltaError> {
                 let mut block = landmark[hash.value() as usize % n];
                 let mut best = (0, 0, 0);
                 for _ in 0..250 {
-                    if block == usize::MAX {
+                    if block == NO_BLOCK {
                         break;
                     }
-                    let anchor = block * 16;
+                    let anchor = block as usize * 16;
                     let mut forward = 0;
                     while anchor + forward < source.len()
                         && base + i + forward < target.len()
@@ -627,7 +636,7 @@ pub fn create(source: &[u8], target: &[u8]) -> Result<Vec<u8>, DeltaError> {
                     if count >= overhead && count > best.0 {
                         best = (count, offset, lits);
                     }
-                    block = collide[block];
+                    block = collide[block as usize];
                 }
                 if best.0 > 0 {
                     if best.2 > 0 {
@@ -699,6 +708,26 @@ mod encoder_tests {
                     .is_some()
             );
         }
+    }
+
+    /// The two hash tables of a source of N bytes take N/2 bytes, as the `int` tables of
+    /// Fossil do, and start with every entry empty.
+    #[test]
+    fn hash_tables_take_half_the_source() {
+        let source_bytes = 1 << 20;
+        let entries = source_bytes / 16;
+        let tables = [
+            table(entries, "collision table").unwrap(),
+            table(entries, "landmark table").unwrap(),
+        ];
+        let bytes: usize = tables
+            .iter()
+            .map(|t| std::mem::size_of_val(t.as_slice()))
+            .sum();
+        assert_eq!(bytes, source_bytes / 2);
+        assert!(tables.iter().flatten().all(|entry| *entry == NO_BLOCK));
+        // The index of the last block of the largest source stays below the empty mark.
+        assert!((i32::MAX as usize / 16) < NO_BLOCK as usize);
     }
 
     /// Source-derived copy acceptance equality, first window and backward-zero exclusion.

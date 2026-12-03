@@ -165,7 +165,7 @@ remove-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_remove_cli stock_fossil_matches_removals -- --ignored --exact
 
-# Deltify a gos history as Fossil commit does, and with fossil repack and rebuild --compress-only, then read it with the pinned Fossil reference (test-integrity and every artifact) and run gos on each copy; exit 5 means not-run.
+# Run one history in gos and in the pinned Fossil reference and compare how each stores every file version; read the gos repository with Fossil (test-integrity and every artifact), and run gos after fossil repack and rebuild --compress-only; exit 5 means not-run.
 delta-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -174,7 +174,7 @@ delta-oracle:
         echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
         exit 5
     fi
-    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test delta_storage_cli stock_fossil_reads_and_deltifies_a_gos_history -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test delta_storage_cli stock_fossil -- --ignored
 
 # Run every read command of gos, then check, list beside a held write lock and repack the repository with the pinned Fossil reference, and run the read commands of gos again; exit 5 means not-run.
 read-lock-oracle:
