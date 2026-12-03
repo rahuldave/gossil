@@ -162,6 +162,8 @@ pub struct IssueTicket {
 
 /// The fixed SQL of one Gest kind. The column lists follow the sorted J cards.
 struct KindSql {
+    /// The typed table of the kind.
+    table: &'static str,
     /// Insert the `ticket` row from the ticket ID, the date and every J value in card order.
     ticket: &'static str,
     /// Insert the `ticketchng` row from the ticket ID, RID, date, actor and every J value.
@@ -178,6 +180,7 @@ struct KindSql {
 
 /// The fixed SQL of the task kind.
 const TASK: KindSql = KindSql {
+    table: "g_gest_tasks",
     ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
     change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_tasks(scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at) VALUES('combined',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
@@ -200,6 +203,7 @@ const TASK: KindSql = KindSql {
 
 /// The fixed SQL of the project kind.
 const PROJECT: KindSql = KindSql {
+    table: "g_gest_projects",
     ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9)",
     change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_projects(scope_key,id,created_at,updated_at,archived_at) VALUES('combined',?1,?2,?3,?4)",
@@ -267,6 +271,93 @@ impl Creation {
             format!("New ticket [{long}|{short}]."),
         )
     }
+}
+
+/// Count the bytes that one value takes in a row.
+///
+/// A TEXT or BLOB value takes its own bytes. Any other value counts as 9 bytes, the
+/// most that SQLite stores for a number.
+/// # Arguments
+/// * `value` - The value.
+/// # Returns
+/// The bytes of the value.
+fn value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Text(text) => text.len(),
+        Value::Blob(blob) => blob.len(),
+        _ => 9,
+    }
+}
+
+/// The most bytes that the values of one row of an issue may hold.
+/// # Returns
+/// [`crate::storage::EVENT_ROW_BYTES`], 999,998,976, or the smaller ceiling that a
+/// unit test of this thread selected.
+fn row_ceiling() -> usize {
+    #[cfg(test)]
+    if let Some(ceiling) = ROW_CEILING.with(std::cell::Cell::get) {
+        return ceiling;
+    }
+    crate::storage::EVENT_ROW_BYTES
+}
+/// Make the issue writes of this thread use a smaller row ceiling, or clear that choice.
+/// # Arguments
+/// * `ceiling` - The most bytes of one row, or `None` for the real ceiling.
+#[cfg(test)]
+pub(crate) fn inject_row_ceiling(ceiling: Option<usize>) {
+    ROW_CEILING.with(|selected| selected.set(ceiling));
+}
+#[cfg(test)]
+thread_local! {
+    /// The row ceiling that the current unit test selected.
+    static ROW_CEILING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Refuse a creation whose `ticketchng`, `event` or typed row one SQLite row cannot hold.
+///
+/// The `ticket` row holds the same values as the `ticketchng` row, less its user and
+/// receipt, so the `ticketchng` row stands for both. A longer value would be stored
+/// as NULL with no error, so the writer runs this check before its first write.
+/// # Arguments
+/// * `creation` - The admitted creation.
+/// * `ceiling` - The most bytes of one row.
+/// # Returns
+/// Success when each row fits.
+/// # Errors
+/// Refuses the first row that is larger, with [`crate::storage::RowTooLarge`].
+fn fits_rows(creation: &Creation, ceiling: usize) -> Result<(), StorageError> {
+    let fields: usize = creation.fields.iter().map(|(_, value)| value.len()).sum();
+    let (comment, brief) = creation.event_text();
+    let mtime = value_bytes(&creation.mtime);
+    let key = creation.ticket_id.len();
+    let user = creation.user.len();
+    let rows = [
+        ("ticketchng", [key, 9, mtime, user, fields].iter().sum()),
+        (
+            "event",
+            [mtime, 9, user, comment.len(), brief.len(), key + 4]
+                .iter()
+                .sum(),
+        ),
+        (
+            creation.kind.table,
+            creation
+                .typed_values()
+                .iter()
+                .map(value_bytes)
+                .sum::<usize>(),
+        ),
+    ];
+    for (table, bytes) in rows {
+        if bytes > ceiling {
+            return Err(StorageError::row_too_large(crate::storage::RowTooLarge {
+                table,
+                bytes,
+                ceiling,
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// Escape text as Fossil `htmlize` does for the `%h` conversion.
@@ -974,6 +1065,7 @@ impl LocalOwnerRepository {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
+            fits_rows(&creation, row_ceiling())?;
             if let Some(checkout) = checkout {
                 let free = tx.query_bound_work("SELECT (SELECT count(*) FROM g_checkout WHERE checkout_id=?1),(SELECT count(*) FROM g_checkout_project),(SELECT count(*) FROM g_gest_projects)", vec![Value::Text(checkout.into())], 3, &mut sql, &mut budget).await?;
                 if !matches!(creation.record, IssueRecord::Project(_)) || free != vec![vec![Value::Integer(1), Value::Integer(0), Value::Integer(0)]] {

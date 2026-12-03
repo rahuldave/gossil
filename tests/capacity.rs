@@ -56,10 +56,8 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 
 /// The conditions that today's Gossil cannot meet, as `CASE/CONDITION` and the missing
 /// feature. Remove a line when its feature lands; the case then fails until it does.
-const EXPECTED_FAILURES: &[(&str, &str)] = &[(
-    "large-issue/cli-creates-the-task",
-    "a task description read from stdin with -d -; the operating system refuses one argument of 1 MiB",
-)];
+/// Today every condition must hold, so the list is empty.
+const EXPECTED_FAILURES: &[(&str, &str)] = &[];
 
 /// The two tiers of the suite.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -408,6 +406,9 @@ struct Case {
     notes: Vec<String>,
     /// The file that the next step reads as its standard input, once.
     input: Option<PathBuf>,
+    /// The expected failures that [`Case::check`] uses, which are
+    /// [`EXPECTED_FAILURES`] or the list of a unit test.
+    expected: &'static [(&'static str, &'static str)],
     /// Whether [`Case::finish`] has written the record.
     finished: bool,
     /// The paths to replace in commands.
@@ -489,6 +490,7 @@ impl Case {
             notes: Vec::new(),
             finished: false,
             input: None,
+            expected: EXPECTED_FAILURES,
             names,
             scratch,
         }
@@ -710,7 +712,8 @@ impl Case {
     /// * `values` - The values that it compared.
     fn check(&mut self, id: &str, text: &str, holds: bool, values: Json) {
         let key = format!("{}/{id}", self.id);
-        let expected = EXPECTED_FAILURES
+        let expected = self
+            .expected
             .iter()
             .find(|(name, _)| *name == key)
             .map(|(_, feature)| *feature);
@@ -2666,9 +2669,10 @@ fn many_issues(tier: Tier) {
 
 /// One task with a description of 1 MiB: create, show, list and verify.
 ///
-/// The CLI cannot take a description of 1 MiB, because the operating system refuses one
-/// argument of that size and this build reads no stdin. That condition is an expected
-/// failure, and the case then stores the task through the library writer.
+/// The operating system refuses one argument of 1 MiB, so `task create` reads the
+/// description from stdin, as Gest does when `-d` is absent. If the CLI fails, the
+/// condition fails, and the case stores the task through the library writer so that
+/// it still checks the reads.
 /// # Arguments
 /// * `tier` - The tier.
 fn large_issue(tier: Tier) {
@@ -2683,12 +2687,12 @@ fn large_issue(tier: Tier) {
     let mut id = None;
     let mut count = 1;
     if gos_issue_repository(&mut case, &g) {
-        // The operating system refuses one argument of 1 MiB, so the CLI can take such a
-        // description only from its standard input. The step gives it there, as `-d -`.
+        // The operating system refuses one argument of 1 MiB, so the step gives the
+        // description on stdin, with no -d, as for Gest.
         let input = case.dir().join("description.txt");
         std::fs::write(&input, &description).unwrap();
         case.input = Some(input);
-        let args = ["i", "task", "create", "Large", "-d", "-", "-q"];
+        let args = ["i", "task", "create", "Large", "-q"];
         let condition = "cli-creates-the-task";
         // The step must succeed in any case, so that a crash fails gos-commands-succeed;
         // the condition judges only the description that comes back.
@@ -2710,9 +2714,10 @@ fn large_issue(tier: Tier) {
             );
             shown = serde_json::from_slice::<Json>(&show.stdout)
                 .ok()
-                .and_then(|task| task["description"].as_str().map(str::len));
+                .and_then(|task| task["description"].as_str().map(str::to_owned));
         }
-        let whole = shown == Some(description.len());
+        let whole = shown.as_deref() == Some(description.as_str());
+        let shown = shown.map(|text| text.len());
         case.check(
             condition,
             "task create of the CLI reads a description of 1 MiB from stdin, and task show gives it back whole",
@@ -3088,20 +3093,34 @@ fn by_hand_random_file_of_999_mb() {
 }
 
 #[test]
-/// A condition that `EXPECTED_FAILURES` lists gives `fail-expected` when it fails and
-/// `unexpected-pass` when it holds, which fails the case; an unlisted one gives `fail`.
+/// A condition that the expected failures of a case list gives `fail-expected` when it
+/// fails, and `unexpected-pass`, which fails the case, when it holds. A condition that
+/// the list does not name gives `fail`. The test gives the case its own list, so it
+/// does not depend on a line of [`EXPECTED_FAILURES`]. It also checks that a new case
+/// starts from that list.
 fn expected_failures_flip_to_unexpected_pass() {
     let status = |case: &Case| case.conditions.last().unwrap()["status"].clone();
     let mut case = Case::new("large-issue", Tier::Small, "classification", json!({}));
+    assert!(std::ptr::eq(case.expected, EXPECTED_FAILURES));
+    case.expected = &[("large-issue/listed", "a feature of this test")];
     case.finished = true;
-    case.check("cli-creates-the-task", "listed", false, json!({}));
+    case.check("listed", "listed", false, json!({}));
     assert_eq!(status(&case), "fail-expected");
+    assert_eq!(
+        case.conditions.last().unwrap()["missing_feature"],
+        "a feature of this test"
+    );
     assert_eq!(case.result(), "fail-expected");
-    case.check("cli-creates-the-task", "listed", true, json!({}));
+    case.check("listed", "listed", true, json!({}));
     assert_eq!(status(&case), "unexpected-pass");
     assert_eq!(case.result(), "fail");
+    // The list names a condition of one case only.
     let mut case = Case::new("deltas", Tier::Small, "classification", json!({}));
+    case.expected = &[("large-issue/listed", "a feature of this test")];
     case.finished = true;
+    case.check("listed", "same name, other case", false, json!({}));
+    assert_eq!(status(&case), "fail");
+    case.conditions.clear();
     case.check("not-listed", "unlisted", false, json!({}));
     assert_eq!(status(&case), "fail");
     assert_eq!(case.result(), "fail");

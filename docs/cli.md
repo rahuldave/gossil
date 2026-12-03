@@ -297,7 +297,7 @@ The command accepts these options of Gest:
 
 | Option | Value |
 |---|---|
-| `-d`, `--description` | The description. Without it, the description is empty. |
+| `-d`, `--description` | The description. Without it, the description comes from stdin, as the section [Text from stdin](#text-from-stdin) says. |
 | `-p`, `--priority` | `0` to `4`, or `critical`, `high`, `medium`, `low` or `lowest` in any case |
 | `-s`, `--status` | `open`, `in-progress`, `in_progress`, `inprogress`, `done` or `cancelled`, in any case. The default is `open`. `done` and `cancelled` also set `resolved_at` to the creation time. |
 | `-m`, `--metadata` | `KEY=VALUE`, repeatable. A dotted key makes nested objects. `true`, `false` and numbers become JSON values, and other values become strings. |
@@ -325,9 +325,14 @@ The command refuses these inputs:
 | A priority or status that Gest does not accept, such as `-p 5` or `-s closed` | 2 | `gossil: issue task create: invalid value for "--priority": ...` |
 | `--phase` without `--iteration` | 2 | `gossil: issue task create: "--phase" needs "--iteration"` |
 | `--assign`, `--batch`, `-i` or `--iteration`, `-l` or `--link`, `--phase` or `--tag` | 69 | `gossil: issue task create: --assign is not available in this build` |
-| No title | 69 | `gossil: issue task create: reading the title from stdin is not available in this build; give TITLE` |
+| No title, and stdin is a terminal | 64 | `gossil: issue task create: task title is required` |
+| No title, and stdin has no `# ` heading | 64 | `gossil: issue task create: no title provided and no # heading found in stdin` |
+| Stdin that is not UTF-8 | 64 | `gossil: issue task create: stdin is not valid UTF-8` |
+| Stdin of more than 999,998,976 bytes | 64 | `gossil: issue task create: stdin has more than 999998976 bytes, the most that one row of a task holds` |
+| A failed read of stdin | 74 | `gossil: issue task create: reading stdin failed: ERROR` |
 | A `-m` pair without `=`, a key of more than 32 parts, or `--metadata-json` that is not a JSON object | 64 | The Gest message, such as `gossil: issue task create: --metadata-json must be a JSON object` |
 | A task artifact of more than 2,147,418,109 bytes, the ceiling of one artifact | 64 | `gossil: issue task create: the task has at least N bytes, more than the 2147418109 bytes of one artifact` |
+| A task whose row in the table `ticketchng`, `event` or `g_gest_tasks` holds more than 999,998,976 bytes | 64 | `gossil: issue task create: the ticketchng row of N bytes is more than the 999998976 bytes of one row` |
 | No open checkout | 78 | `gossil: no open checkout holds this directory; run gos v init and gos v open first` |
 | A repository at an older catalog, or one that lost its Gossil tables | 78 | The message of the [exit section](#exit-status-and-errors) |
 | A checkout with no project | 78 | `gossil: this checkout has no Gest project; run gos i init first` |
@@ -336,14 +341,53 @@ The command refuses these inputs:
 | A failure of the JSON output, after the commit | 65 | `gossil: issue task create kept the task, and JSON output failed: ERROR` |
 | A failed write to stdout, after the commit | 74 | `gossil: issue task create kept the task, and stdout failed: ERROR` |
 
-The command checks the usage errors first, then the refused options, then the
-title. It then opens the repository and checks the project. The checks of the
-metadata and of the size of the artifact come last. Gest uses another
-order, and checks the project first, before the title and the metadata.
+The command checks the usage errors first, and then the refused options. It then
+opens the repository and checks the project. Then it reads stdin, when it needs
+the text, and checks the title. The checks of the metadata and of the size of the task
+come last. Gest checks the project, the title and the metadata in the same order.
 
-The command never reads stdin and never opens an editor. Gest reads the title or
-the description from stdin or from `$EDITOR` when they are missing. This build
-refuses a missing title and stores an empty description.
+#### Text from stdin
+
+Like Gest 0.6.0, the command reads from stdin, the standard input, the text that
+the arguments leave out. It reads stdin only when stdin is not a terminal, so a
+pipe or a file gives the text:
+
+```text
+$ gos i task create "Write the docs" < notes.md
+$ printf '# Fix the parser
+
+The parser drops the last card.
+' | gos i task create
+```
+
+These rules decide the title and the description:
+
+| Arguments | Stdin is a pipe or a file | Stdin is a terminal |
+|---|---|---|
+| `TITLE` and `-d TEXT` | Title and description from the arguments; stdin is not read | The same |
+| `TITLE` only | The whole of stdin is the description | The description is empty |
+| No `TITLE` | The first line that starts with `# ` after its leading spaces gives the title, and the whole of stdin is the description, even with `-d` | Refused with 64 |
+
+The title from a heading is the text after `# `, without the white space at both
+ends. A line with `## ` or with only white space after `#` is not the title.
+`-d -` gives the description `-`, as in Gest, and does not read stdin.
+
+Use stdin for a description of more than 131,071 bytes. Linux refuses one
+argument of more than that size, but it puts no such limit on stdin. The command
+reads at most 999,998,976 bytes of stdin, the most that one row of a task holds.
+
+In a script, stdin may be a pipe that no program writes to and that never ends.
+Then `task create` without `-d` waits on it, as Gest does. When the task has no
+description, give `-d ""`, or run the command with `< /dev/null`.
+
+This build differs from Gest 0.6.0 in three cases:
+
+- Gest opens `$EDITOR` for a missing description when stdin is a terminal.
+  This build never opens an editor, so that description is empty.
+- Gest stores an empty description for stdin that is not UTF-8. This build
+  refuses that stdin with status 64 and stores nothing, so no text is lost.
+- Gest stores a NUL byte of stdin, but `gest task show` prints the description
+  only up to its first NUL byte. This build stores and prints the whole text.
 
 `init` and `task create` check what they read and write in their own
 transaction. So each of them sees each commit that another command made after
@@ -372,10 +416,18 @@ This build has these limits:
 - The command writes no tags, links, iteration membership or assignment.
 - Repositories of older Gossil versions are not supported.
 - A task artifact holds at most 2,147,418,109 bytes, the ceiling of every
-  artifact. The arguments of one command set the real ceiling of the text.
-  `ARG_MAX` is 1,048,576 bytes on macOS, and Linux refuses one argument of more
-  than 131,072 bytes. The tests create a task of 120,000 bytes on every system,
-  and a task of 1 MB on macOS only.
+  artifact. One row of the tables `ticketchng`, `event` and `g_gest_tasks` holds
+  at most 999,998,976 bytes, so the text of a task must also fit there. SQLite
+  holds a row of at most 1,000,000,000 bytes, and 1,024 bytes are kept for the
+  other values. The row of `ticketchng` holds the text as JSON, so a quote, a
+  backslash or a control character takes more than one byte there. The row of
+  `event` holds the title as HTML, so `<`, `>`, `&`, `"` and `'` take more than
+  one byte there. The command refuses a larger row before it writes anything,
+  because SQLite would store a value of more than 1,000,000,000 bytes as NULL
+  with no error.
+- A description of more than 131,071 bytes must come from stdin, because Linux
+  refuses one argument of more than that size. The tests create a task of
+  120,000 bytes through `-d` and a task of 1 MiB through stdin.
 - A task needs a project that the repository holds and that is not archived.
 - The cost of a write does not grow with the count of tasks. The
   [issue ticket guide](issue-ticket.md#how-many-issues-a-repository-holds)
@@ -1002,7 +1054,7 @@ comment. A C card of that size still fits the manifest ceiling of
 compress, with the message for a file that does not compress.
 
 A large comment does not fit in one argument. Linux refuses one argument of
-more than 131,072 bytes, and `ARG_MAX` is 1,048,576 bytes on macOS. So give a
+more than 131,071 bytes, and `ARG_MAX` is 1,048,576 bytes on macOS. So give a
 large comment with `--message-file`. Commit holds the whole comment in
 memory, as Fossil does. Before 0.25.0, the comment had a ceiling of 1,048,576
 bytes, and `--comment` was the only way to give it.

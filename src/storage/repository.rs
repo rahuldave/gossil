@@ -42,7 +42,7 @@ pub use issue_ticket::{
     IssueLimits, IssueRecord, IssueTicket, PrivateIssueRequest, ProjectInitRequest,
 };
 #[cfg(test)]
-pub(crate) use issue_ticket::{IssuePhase, inject_issue_failure};
+pub(crate) use issue_ticket::{IssuePhase, inject_issue_failure, inject_row_ceiling};
 /// Read tasks and projects from their typed rows, without a replay.
 mod issue_rows;
 /// Run the full proof of the repository, or of one issue, on demand.

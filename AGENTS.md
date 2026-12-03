@@ -93,7 +93,9 @@ a repository with stock Fossil.
 
 `issue task create` writes one private task in the bound project. It refuses
 the Gest options that this build lacks with status 69. It refuses a task artifact over the artifact
-ceiling of 2,147,418,109 bytes with status 64. Task text and check-in comments
+ceiling of 2,147,418,109 bytes, or with a ticket row over 999,998,976 bytes, with
+status 64. Like Gest, it reads a missing description, or a missing title from the
+first `# ` heading, from stdin that is not a terminal. Task text and check-in comments
 may hold `[`, stored as written. Backlinks are not built yet, so Gossil writes no
 `backlink` row, and `just issue-ticket-interop` records what stock Fossil does
 with such text.
@@ -367,7 +369,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.26.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.27.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.25.1
 was released with its own tag, from `v0.10.0` to `v0.25.1`.
 
