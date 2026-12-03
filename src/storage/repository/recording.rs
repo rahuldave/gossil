@@ -7,6 +7,7 @@ use super::recorded_history::{
     ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, check_recorded_commit,
     native_name, parse_recording_budgeted, scalar_i64,
 };
+use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
     ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents, build_private_manifest,
 };
@@ -71,6 +72,11 @@ impl LocalOwnerRepository {
     /// record is racy or [`PrivateRecordingRequest::hash_every_file`] is set. Such a
     /// file keeps the hash of the parent check-in, and the final recheck still compares
     /// its facts.
+    ///
+    /// The commit stores each new version in full. Then it stores the old version of
+    /// each changed file, and the parent manifest, as a Fossil delta against the new
+    /// one, as `fossil commit` does. It reads each rewritten artifact back before the
+    /// transaction commits.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
     /// * `request` - Explicit complete set, metadata, scope and all seven expectations.
@@ -81,9 +87,10 @@ impl LocalOwnerRepository {
     /// A durable recorded result, or [`PrivateRecordingOutcome::NoChange`] with unchanged
     /// logical repository state, heads and counters.
     /// # Errors
-    /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed metadata,
-    /// a tracked file that is missing from the checkout, which the refusal names,
-    /// corrupt history, descriptor drift, exhausted bounds and SQL failures atomically.
+    /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
+    /// metadata, and a tracked file that is missing from the checkout, which the refusal
+    /// names. Also rejects corrupt history, a delta that does not read back, descriptor
+    /// drift, exhausted bounds and SQL failures. Each refusal changes nothing.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository,
@@ -213,6 +220,7 @@ impl LocalOwnerRepository {
             let mut files = Vec::new();
             let mut receipt = None;
             let mut stored = Vec::new();
+            let mut plan = DeltaPlan::default();
             // The second of the commit that wrote the checkout records, for the guard of a
             // racy file. Before the first check-in every row is an addition, and is read.
             let stamp = match history.commits.last() {
@@ -251,6 +259,9 @@ impl LocalOwnerRepository {
                         tx.recording_put(&self.principal,&hash,bytes,receipt,limits,&mut work).await?
                     }
                 };
+                // Each path comes from a row of the checkout, so the row exists.
+                let row = &rows[path];
+                plan.note(row.id, row.rid, current.get(path.as_str()).map(|old| old.rid), rid);
                 files.push(RecordedFile { path:path.clone(), hash, rid, mode:captured.mode });
                 observed.push((captured.mtime, captured.observed()));
             }
@@ -291,6 +302,12 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Manifest)?;
             tx.project_recording(&history,ProjectionInput{rid,bytes:&bytes,files:&files},limits,&mut work,&mut parse).await?;
             recording_boundary(RecordingPhase::Projections)?;
+            // As fossil commit does, store the previous version of each changed file and
+            // the parent manifest as deltas of the new ones, then read each back.
+            let primary = history.commits.last().map_or(history.shared.rid, |parent| parent.rid);
+            let merge = history.commits.last().map(|_| history.shared.rid);
+            deltify_check_in(&mut tx, plan, rid, primary, merge, &mut work).await?;
+            recording_boundary(RecordingPhase::Deltas)?;
             // Fossil checkin.c sets vid on every row in one statement, then changes the rows
             // whose version, mode or time differ. The key of the row selects it, so
             // the cost of a commit follows the files that changed.
@@ -594,6 +611,8 @@ enum RecordingPhase {
     Fingerprint = 64,
     /// The checks of each command passed again on the new state.
     Poststate = 128,
+    /// The old versions are deltas of the new ones, and each reads back.
+    Deltas = 256,
 }
 
 /// Keep deterministic late-write failure injection private to source controls.
@@ -1082,6 +1101,7 @@ mod rollback_controls {
             RecordingPhase::Payloads,
             RecordingPhase::Manifest,
             RecordingPhase::Projections,
+            RecordingPhase::Deltas,
             RecordingPhase::Inventory,
             RecordingPhase::Heads,
             RecordingPhase::Fingerprint,
@@ -1158,6 +1178,129 @@ mod rollback_controls {
             assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
             assert_eq!(std::fs::read(root.join("a")).unwrap(), b"payload");
         }
+    }
+
+    #[tokio::test]
+    /// A second commit that stores real deltas rolls back every table when it fails
+    /// after any phase, and when the proof of a rewritten artifact refuses its bytes.
+    /// Without a failure it stores the old file and the old manifest as deltas.
+    /// # Panics
+    /// Panics if a failed commit changes any table, if the proof accepts a broken
+    /// delta, or if the clean commit stores no delta.
+    async fn a_commit_with_deltas_rolls_back_at_each_phase_and_on_a_failed_proof() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let old: Vec<u8> = (0..400)
+            .flat_map(|line| format!("line {line}\n").into_bytes())
+            .collect();
+        std::fs::write(root.join("a"), &old).unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a"], &view, b, tracking())
+            .await
+            .unwrap();
+        let view = owner
+            .select_path_scopes(
+                "work",
+                &view,
+                &[super::super::path_scope::PathScopeSelection {
+                    path: "a".into(),
+                    scope: PathScope::Private,
+                }],
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        let request = |view, date: &'static [u8]| PrivateRecordingRequest {
+            hash_every_file: true,
+            expected: view,
+            paths: &["a"],
+            scope: PathScope::Private,
+            actor: b"Owner",
+            comment: b"deltas",
+            date,
+        };
+        owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:01"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        let view = owner.checkout_view("work", b).await.unwrap();
+        let mut new = old.clone();
+        new.extend_from_slice(b"one more line\n");
+        std::fs::write(root.join("a"), &new).unwrap();
+        let before = snapshot(&mut owner).await;
+        let _reset = Reset;
+        for phase in [
+            Some(RecordingPhase::Deltas),
+            Some(RecordingPhase::Inventory),
+            Some(RecordingPhase::Heads),
+            Some(RecordingPhase::Fingerprint),
+            Some(RecordingPhase::Poststate),
+            None,
+        ] {
+            RECORDING_FAILURE.with(|slot| slot.set(phase));
+            super::super::recording_deltas::TAMPER.with(|slot| slot.set(phase.is_none()));
+            let error = owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, b"2026-11-20T00:00:02"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap_err();
+            RECORDING_FAILURE.with(|slot| slot.set(None));
+            if phase.is_some() {
+                assert_eq!(error.operation, "injected recording failure", "{phase:?}");
+            } else {
+                assert!(!super::super::recording_deltas::TAMPER.with(|slot| slot.get()));
+                assert_ne!(error.operation, "injected recording failure");
+            }
+            assert_eq!(snapshot(&mut owner).await, before, "{phase:?}");
+        }
+        owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:02"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        // The old version of "a" and the first private manifest.
+        assert_eq!(
+            tx.query_bound("SELECT count(*) FROM delta", vec![])
+                .await
+                .unwrap(),
+            vec![vec![Value::Integer(2)]]
+        );
+        tx.rollback().await.unwrap();
     }
 
     /// Set the modification time of a fixture file.
@@ -1771,7 +1914,7 @@ mod rollback_controls {
         tiny.content.max_total_decoded_bytes = 1;
         let (success, phases, _) = budget_trial(&repo, &image, &view, tiny).await;
         assert!(success);
-        assert_eq!(phases, 255);
+        assert_eq!(phases, 511);
         // Find the smallest parser input ceiling that admits every artifact.
         let set = |amount: usize| {
             let mut candidate = b;

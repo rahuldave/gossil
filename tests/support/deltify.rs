@@ -1,8 +1,8 @@
 //! Store old versions as Fossil deltas, as `content_deltify` of Fossil does at a commit.
 //!
-//! No command of Gossil writes a delta yet. These helpers change a repository with
-//! plain SQL in the way that Fossil 2.29 changes it, so that the tests can run every
-//! command on a history whose old file versions and old manifests are deltas.
+//! A model of the writer, in plain SQL. [`undeltify_all`] stores every artifact in full
+//! again, and [`deltify_history`] then replays the calls of `fossil commit` for each
+//! check-in, so that a test can compare what `gos v commit` stored with this model.
 //!
 //! ## Recommendations
 //! Keep each rule of `content_deltify` here: the floor of 50 bytes, no private source
@@ -152,8 +152,8 @@ async fn undelta(connection: &Connection, rid: i64) {
 ///
 /// The target must not be a delta yet. Both must hold 50 bytes or more. A public
 /// target takes no private source. When the target is an ancestor of the source in
-/// the delta graph, the source is stored in full first, so no loop forms. The delta
-/// must be smaller than 75 percent of the target.
+/// the delta graph, the source is stored in full and no delta is made, so no loop
+/// forms. The delta must be smaller than 75 percent of the target.
 /// # Arguments
 /// * `connection` - The open connection.
 /// * `rid` - The target.
@@ -174,8 +174,9 @@ async fn content_deltify(connection: &Connection, rid: i64, source: i64) -> bool
     let mut ancestor = source;
     while let Some(next) = source_of(connection, ancestor).await {
         if next == rid {
+            // Fossil stores the source in full and makes no delta in this call.
             undelta(connection, source).await;
-            break;
+            return false;
         }
         ancestor = next;
     }
@@ -210,16 +211,17 @@ async fn content_deltify(connection: &Connection, rid: i64, source: i64) -> bool
 /// Replay the deltification of each commit of the history, in commit order.
 ///
 /// For each check-in, `commit_cmd` of Fossil stores the previous version of each
-/// changed file as a delta against its new version, then the previous manifest as a
-/// delta against the new one. The first private check-in has the public shared root as
-/// its parent, which takes no private source.
+/// changed file as a delta against its new version. Then `manifest_crosslink` tries
+/// the primary parent manifest, each changed file again and each merge parent. The
+/// public shared root takes no private source, so it stays full. The model visits the
+/// files in the order of their names, where Fossil first visits the rows of its
+/// checkout; the two orders differ only for files that share an old version.
 /// # Arguments
 /// * `path` - The repository file.
 /// # Returns
 /// The count of new delta rows.
 pub fn deltify_history(path: &Path) -> usize {
     with_connection(path, async |connection| {
-        let mut made = 0;
         let checkins = rows(
             connection,
             "SELECT objid FROM event WHERE type='ci' ORDER BY mtime,objid",
@@ -228,31 +230,88 @@ pub fn deltify_history(path: &Path) -> usize {
         .await;
         for checkin in checkins {
             let checkin = *checkin[0].as_integer().unwrap();
-            let files = rows(
+            let files: Vec<(i64, i64)> = rows(
                 connection,
-                "SELECT pid,fid FROM mlink WHERE mid=?1 AND pid>0 AND fid>0 AND isaux=0 ORDER BY fnid",
+                "SELECT m.pid,m.fid FROM mlink m JOIN filename f ON f.fnid=m.fnid WHERE m.mid=?1 AND m.pid>0 AND m.fid>0 AND m.isaux=0 ORDER BY f.name",
                 vec![Value::Integer(checkin)],
             )
-            .await;
-            for pair in files {
-                let (old, new) = (
-                    *pair[0].as_integer().unwrap(),
-                    *pair[1].as_integer().unwrap(),
-                );
-                made += usize::from(content_deltify(connection, old, new).await);
+            .await
+            .into_iter()
+            .map(|pair| (*pair[0].as_integer().unwrap(), *pair[1].as_integer().unwrap()))
+            .collect();
+            for (old, new) in &files {
+                content_deltify(connection, *old, *new).await;
             }
             let parents = rows(
                 connection,
-                "SELECT pid FROM plink WHERE cid=?1 AND isprim=1",
+                "SELECT pid FROM plink WHERE cid=?1 ORDER BY isprim DESC",
                 vec![Value::Integer(checkin)],
             )
             .await;
-            for parent in parents {
-                let parent = *parent[0].as_integer().unwrap();
-                made += usize::from(content_deltify(connection, parent, checkin).await);
+            let parents: Vec<i64> = parents
+                .iter()
+                .map(|row| *row[0].as_integer().unwrap())
+                .collect();
+            if let Some(primary) = parents.first() {
+                content_deltify(connection, *primary, checkin).await;
+            }
+            for (old, new) in &files {
+                content_deltify(connection, *old, *new).await;
+            }
+            for merge in parents.iter().skip(1) {
+                content_deltify(connection, *merge, checkin).await;
             }
         }
-        made
+        rows(connection, "SELECT count(*) FROM delta", vec![]).await[0][0]
+            .as_integer()
+            .map(|count| *count as usize)
+            .unwrap()
+    })
+}
+
+/// Store every artifact in full again, and empty the `delta` table.
+/// # Arguments
+/// * `path` - The repository file.
+pub fn undeltify_all(path: &Path) {
+    let all = contents(path);
+    with_connection(path, async |connection| {
+        for (name, bytes) in all {
+            connection
+                .execute(
+                    "UPDATE blob SET content=?1 WHERE uuid=?2",
+                    vec![
+                        Value::Blob(gossil::compression::pack(&bytes, -1).unwrap()),
+                        Value::Text(name),
+                    ],
+                )
+                .await
+                .unwrap();
+        }
+        connection.execute("DELETE FROM delta", ()).await.unwrap();
+    });
+}
+
+/// The delta source of each artifact stored as a delta, both by native name.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The name of each target and the name of its source.
+pub fn shape(path: &Path) -> BTreeMap<String, String> {
+    with_connection(path, async |connection| {
+        rows(
+            connection,
+            "SELECT t.uuid,s.uuid FROM delta d JOIN blob t ON t.rid=d.rid JOIN blob s ON s.rid=d.srcid",
+            vec![],
+        )
+        .await
+        .into_iter()
+        .map(|row| {
+            (
+                row[0].as_text().unwrap().clone(),
+                row[1].as_text().unwrap().clone(),
+            )
+        })
+        .collect()
     })
 }
 

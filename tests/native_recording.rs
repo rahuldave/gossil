@@ -1120,6 +1120,52 @@ async fn fixture_manifest(repo: &Path, name: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+/// Store every artifact of a closed fixture in full, as `fossil rebuild` without
+/// deltas would, so that a case can rewrite one artifact without breaking another.
+/// # Arguments
+/// * `repo` - Closed fixture repository.
+/// # Panics
+/// Panics if a delta does not apply.
+async fn store_in_full(repo: &Path) {
+    let db = libsql::Builder::new_local(repo).build().await.unwrap();
+    let conn = db.connect().unwrap();
+    let unpack = |packed: &[u8]| match gossil::compression::unpack(packed, 1 << 20).unwrap() {
+        gossil::compression::Unpacked::Bytes(bytes) => bytes,
+        gossil::compression::Unpacked::NoPayload => panic!("empty envelope"),
+    };
+    loop {
+        // A delta whose source is full applies at once; repeat until none is left.
+        let mut found = conn
+            .query(
+                "SELECT d.rid,t.content,s.content FROM delta d JOIN blob t ON t.rid=d.rid JOIN blob s ON s.rid=d.srcid WHERE d.srcid NOT IN(SELECT rid FROM delta) LIMIT 1",
+                (),
+            )
+            .await
+            .unwrap();
+        let Some(row) = found.next().await.unwrap() else {
+            break;
+        };
+        let rid: i64 = row.get(0).unwrap();
+        let delta = unpack(&row.get::<Vec<u8>>(1).unwrap());
+        let source = unpack(&row.get::<Vec<u8>>(2).unwrap());
+        drop(found);
+        let bytes =
+            gossil::delta::apply(&source, &delta, gossil::delta::Limits::default()).unwrap();
+        conn.execute(
+            "UPDATE blob SET content=?1 WHERE rid=?2",
+            vec![
+                Value::Blob(gossil::compression::pack(&bytes, -1).unwrap()),
+                Value::Integer(rid),
+            ],
+        )
+        .await
+        .unwrap();
+        conn.execute("DELETE FROM delta WHERE rid=?1", vec![Value::Integer(rid)])
+            .await
+            .unwrap();
+    }
+}
+
 /// Replace only the selected fixture manifest and its checkout selection identity.
 /// # Arguments
 /// * `repo` - Closed independently mutated fixture.
@@ -1227,6 +1273,9 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
         drop(owner);
         // The neighboring unmodified two-commit fixture must remain admissible.
         drop(LocalOwnerRepository::open(&repo, limits()).await.unwrap());
+        // The commit stored the previous manifest as a delta of the current one. Store
+        // it in full, so that it keeps its bytes when the case rewrites the current one.
+        store_in_full(&repo).await;
         let original = fixture_manifest(&repo, &current).await;
         let prior = fixture_manifest(&repo, &previous).await;
         let mut cards: Vec<String> = original
@@ -1417,8 +1466,10 @@ async fn provenance_and_tracking_relationships_are_exact() {
             "UPDATE g_vfile SET isexe=1 WHERE pathname='a'",
             "recording tracked/manifest mismatch",
         ),
+        // The last checkout row, so the rows keep their keys. An add gives its rows the
+        // order of the paths, so "b" holds the last row.
         (
-            "DELETE FROM g_vfile WHERE pathname='a'",
+            "DELETE FROM g_vfile WHERE pathname='b'",
             "recording selected file missing",
         ),
     ] {
@@ -1434,7 +1485,7 @@ async fn provenance_and_tracking_relationships_are_exact() {
         } = f;
         drop(owner);
         if sql.starts_with("DELETE") {
-            mutate(&repo, "DELETE FROM g_path_scope WHERE path='a'").await;
+            mutate(&repo, "DELETE FROM g_path_scope WHERE path='b'").await;
         }
         mutate(&repo, sql).await;
         if sql.contains("value=x'") {

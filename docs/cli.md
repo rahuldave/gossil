@@ -965,8 +965,14 @@ before SQLite copies its compressed envelope. So at its peak, commit holds the
 envelope, the copy that SQLite binds and the record that SQLite writes, about 3
 times the largest file.
 
-Commit can read stored content that is a delta, for example a file whose content
-goes back to an older version. Then it also keeps the content cache of
+Commit then stores the old version of each changed file, and the parent
+manifest, as a delta against the new one, as
+[deltas at a commit](native-storage.md#deltas-at-a-commit) says. For each file
+it holds both versions, the tables of the encoder and the delta. Together they
+take at most about 4 times the larger version, and commit handles one file at a
+time.
+
+Commit can read stored content that is a delta. It keeps the content cache of
 [delta storage](native-storage.md#delta-storage), which holds at most
 256,000,000 bytes. The table of [Size and count limits](#size-and-count-limits)
 gives each ceiling and its refusal. A refusal changes no byte of the repository.
@@ -975,9 +981,9 @@ If a file has the same hash as its path in the parent check-in, commit reuses
 the stored row. It does not read the stored content of that file from the
 repository. A later commit reads only the files that the rule of size and time
 selects, and stores only the files that changed. On revenant, a Linux machine,
-a second commit of 20,000 files of 1 KB with one changed file took 1.28 s, and
-Fossil 2.29 took 0.77 s. Before 0.21.0, commit read every file, and the same
-commit took about 19 s.
+a second commit of 20,000 files of 1 KB with one changed file took 1.30 s with
+its deltas. Fossil 2.29 took 0.77 s. Before 0.21.0, commit read every file,
+and the same commit took about 19 s.
 
 Versions up to 0.18.0 charged the whole command to one ledger. Under the CLI
 ceilings, add and commit refused about 70 small files, or 6 files of 1 MB, with

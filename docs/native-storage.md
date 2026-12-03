@@ -383,8 +383,9 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog6 recording writes full compressed content. It reads stored content that
-Fossil keeps as a delta, as [delta storage](#delta-storage) says.
+Catalog6 recording stores each new version in full. Then it stores the old
+version of each changed file, and the parent manifest, as deltas. The section
+[delta storage](#delta-storage) gives the rules.
 
 Content that already
 exists is verified and reused without rewriting its receipt or privacy class.
@@ -584,8 +585,8 @@ their native and typed crosslinks are implemented.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Gossil writes no delta
-yet, but each catalog6 command reads one.
+the `blob` row of the target holds the compressed delta. Each catalog6 command
+reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
 `fossil rebuild --compress-only` both leave a repository that Gossil admits. Each
@@ -593,11 +594,66 @@ keeps the `g_` tables and adds the config row `hash-policy`, which no check of
 Gossil reads. A plain `fossil rebuild` drops the `g_` tables, as
 [check a repository](#check-a-repository) says.
 
-`just delta-oracle` checks these claims with the pinned Fossil. It stores a `gos` history
-as deltas, as `content_deltify` of Fossil does at a commit, and Fossil
-`test-integrity` and `artifact` read every version. Then it runs `fossil repack`
-and `fossil rebuild --compress-only` on copies, and `gos` reads, commits to and
-verifies each copy.
+`just delta-oracle` checks these claims with the pinned Fossil. It runs one
+history in `gos` and in Fossil and compares how each stores every file version.
+The same versions must be deltas, each against the same source and with the
+same bytes. Fossil `test-integrity` and `artifact` read every version of the `gos`
+repository. Then it runs `fossil repack` and `fossil rebuild --compress-only` on
+copies, and `gos` reads, commits to and verifies each copy.
+
+### Deltas at a commit
+
+A commit first stores each new version in full. Then it makes the same calls of
+`content_deltify` as `fossil commit`, in the same order:
+
+1. The old version of each changed file, in the order of the checkout rows.
+2. The parent manifest.
+3. The old version of each changed file again, in the order of the paths.
+4. The public root, the merge parent of each check-in after the first.
+
+One `gos v add` gives its new checkout rows the order of their paths, as
+`fossil add` does. So the first calls also come in the order of Fossil.
+
+Each call applies the rules of Fossil, in the order of Fossil:
+
+- A target that is already a delta stays as it is.
+- A target that is missing, a phantom or shunned stays as it is.
+- A target or a source of fewer than 50 bytes stays full.
+- A public target takes no private source. So the public root stays full.
+- When the target is an ancestor of the source in the delta graph, the source
+  is stored in full again and the call makes no delta. The second call for the
+  same file then makes it. This happens when a file goes back to older content.
+- The delta must hold less than 75 percent of the bytes of the target. Fossil
+  compares the sizes before compression, and so does Gossil.
+
+The delta bytes come from [the delta encoder](delta-encoder.md). Each change
+happens inside the one transaction of the commit. Before the transaction
+commits, the commit reads back each artifact whose storage it changed. It empties
+the content cache first, so each read applies the stored deltas. The chain
+reader checks the size and hash of every link. A failure rolls back the whole
+commit, and the repository keeps every byte that it had.
+
+The commit stays within the ceilings of each artifact. Both versions of a file are
+under the output ceiling, because the commit refuses a larger file. A delta
+whose envelope would be over the stored ceiling is not written, and the old
+version stays full. When a source must be stored in full again but its full
+envelope is over the stored ceiling, the source stays a delta.
+
+Each call holds the old version, the new version, the two hash tables of the
+encoder, the delta and its envelope. The two tables take half the size of the
+new version. The call keeps the delta only when it is under 75 percent of the
+old version. So one call holds at most about 4 times the larger version of the
+pair, and the calls run one at a time.
+
+The reads go through the content cache, which holds at most 256,000,000 bytes.
+The cache can keep one more copy of each version under 32,000,000 bytes. The
+time of a call is linear in the sizes of the two versions. The proof reads each
+changed artifact once more, so a commit reads each changed file about three
+times in all.
+
+`gos issue task create` writes only new tickets, so it makes no delta. Fossil
+deltifies a ticket only for a ticket column that names a "baseline" for
+another, and the Gest schema has none.
 
 ### One chain reader
 
@@ -686,6 +742,12 @@ Open makes none of these checks, so its cost does not grow with the history.
 - The public root of a Gossil repository must stay full. Every other artifact is
   private, and a public artifact takes no private source. So Fossil never makes
   the root a delta.
+- Fossil reads back every artifact that a commit adds. A commit of Gossil hashes
+  each new version before it stores it, and reads back only the artifacts whose
+  storage the deltas changed.
+- Fossil has no stored ceiling for one artifact, so it writes a delta of any
+  size. Gossil keeps a version full when its delta or its full envelope is over
+  the stored ceiling.
 - Git limits the depth of a delta chain in a pack, 50 by default, when it writes
   the pack. Fossil sets no such limit, and neither does Gossil when it reads.
 
