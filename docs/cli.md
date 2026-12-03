@@ -869,12 +869,53 @@ requested paths, including choices already stored unchanged.
 | `--scope private` | Explicit request for owner-local private recording |
 | `--all-tracked` | Include the complete tracked set; no path subset is accepted |
 | `--user ACTOR` | Explicit nonempty actor text, at most 4096 UTF-8 bytes |
-| `--comment TEXT` | Explicit nonempty comment, at most 1048576 UTF-8 bytes |
+| `--comment TEXT` or `--message-file FILE` | Explicit nonempty comment, at most 999,994,880 UTF-8 bytes; give one of the two |
 | `--date-override DATE` | Explicit native date text, at most 64 UTF-8 bytes |
 
 | Optional option | Meaning |
 |---|---|
 | `--hash` | Read and hash every tracked file, as `fossil commit --hash` does |
+
+`--message-file FILE` reads the comment from a file, as `fossil commit -M FILE`
+and `git commit -F FILE` do. A relative name starts from the current
+directory of the command. With the name `-`, commit reads the comment from
+standard input:
+
+```sh
+printf 'Save notes\n\nThe long reason.\n' | gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --message-file - --date-override '2026-11-21T12:00:00'
+```
+
+The command stores the comment as written, with its last newline, as Fossil
+does. It drops a UTF-8 byte order mark at the start of the file, as Fossil does.
+It refuses an empty file, a file with a NUL byte and a file that is not UTF-8.
+Fossil reads a file that is not UTF-8 as Windows-1252 text, and Git keeps such
+bytes. Commit refuses a command that gives both `--comment` and `--message-file`,
+as Git refuses `-m` with `-F`. Fossil uses the `-m` comment and ignores `-M`.
+
+A comment has at most 999,994,880 bytes. Commit stores the comment and the
+actor in one row of the `event` table. SQLite holds a row of at most
+1,000,000,000 bytes. The ceiling leaves 4,096 bytes for the actor and 1,024
+bytes for the other values of the row. Fossil stores the same row, so its
+`commit` fails at the same size. Git has no ceiling.
+
+Commit refuses a larger comment before it opens the repository:
+
+```text
+the message file FILE has more than the 999994880 bytes that one comment may have
+```
+
+The manifest stores each space and each newline of the comment as two bytes.
+So its C card, the line that holds the comment, can be twice as long as the
+comment. A C card of that size still fits the manifest ceiling of
+2,147,418,109 bytes. Like a file, the stored manifest must compress into
+999,998,976 bytes. So commit refuses a comment near the ceiling that does not
+compress, with the message for a file that does not compress.
+
+A large comment does not fit in one argument. Linux refuses one argument of
+more than 131,072 bytes, and `ARG_MAX` is 1,048,576 bytes on macOS. So give a
+large comment with `--message-file`. Commit holds the whole comment in
+memory, as Fossil does. Before 0.25.0, the comment had a ceiling of 1,048,576
+bytes, and `--comment` was the only way to give it.
 
 Commit requires at least one tracked path, and a stored private scope for every
 path, including a path that `rm` marked. An unselected, shared or mixed set is
@@ -1016,6 +1057,7 @@ memory and disk size of each case. See [the capacity suite](capacity.md).
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
 | Memory of one `timeline` page | 1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with `this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit` | No memory ceiling | No memory ceiling |
+| Size of one check-in comment | 999,994,880 bytes, from `--comment` or `--message-file`, so that the comment and the actor fit one `event` row; a larger comment is refused before commit opens the repository | No ceiling of its own, but the `event` row has the same SQLite ceiling; `-M FILE` reads a file | No ceiling; `-F FILE` reads a file |
 | Wait for a held write lock | A write waits 15,000 ms, then one retry, about 30 s in all; a read command does not wait | Sets 15,000 ms; `fossil timeline` answers at once, but `fossil commit` behind a held lock fails at once | `git commit` fails at once on `index.lock`; a read takes no lock |
 
 A commit holds the whole file in memory, as Fossil does. Git streams a file of

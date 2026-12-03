@@ -356,6 +356,12 @@ fn request<'a>(
 Select private scope first. Use a date later than the root and previous private
 recording. Pass the request to `commit_private_tracked_files` with explicit limits.
 
+The actor and the comment together have at most 999,998,976 bytes. The commit
+stores both in one row of `event`, and SQLite holds a row of at most
+1,000,000,000 bytes. The method refuses a larger request before it opens a
+transaction. Without that check, the provider stored such a comment as NULL, and
+the proof then refused the history.
+
 Call the initial shared empty root S and private recordings L1, L2 and so on.
 For example, recording edited notes creates L2 while S stays the shared view.
 The shared empty root S remains immutable. The first private manifest L1 has

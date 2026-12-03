@@ -152,7 +152,7 @@ or `forget`, stops tracking a file at the next commit and leaves it on disk.
 
 Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)
 with explicit repository, checkout and scope choices. Commit also requires
-`--all-tracked`, `--user`, `--comment` and `--date-override`.
+`--all-tracked`, `--user`, `--comment` or `--message-file`, and `--date-override`.
 The [source walkthrough](docs/getting-started.md#record-private-files-from-source)
 records an edit without adding the file again.
 See [native storage](docs/native-storage.md#private-recording-library) for the

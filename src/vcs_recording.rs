@@ -7,7 +7,20 @@ use crate::storage::{
     PathScope, PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
 };
 use crate::vcs_open::tracking_limits as limits;
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+/// The largest comment of one commit, in bytes: 999,994,880.
+///
+/// Commit stores the comment and the actor in one row of `event`, and SQLite holds a
+/// row of at most 1,000,000,000 bytes. The row keeps 1,024 bytes for its other values
+/// and 4,096 bytes for the largest actor, so the comment has the rest. Fossil stores
+/// the same row, so its `commit` fails at the same size. Git sets no ceiling.
+pub(crate) const COMMENT_BYTES: usize =
+    crate::storage::EVENT_ROW_BYTES - crate::vcs_open::ACTOR_BYTES;
 /// Preserve underlying grammar, admission, storage and output failures.
 type Error = Box<dyn std::error::Error>;
 /// Hold explicit caller selections without repository defaults from the current directory.
@@ -23,8 +36,9 @@ struct Options {
     paths: Vec<String>,
     /// Explicit actor for recording, absent for scope selection.
     actor: Option<String>,
-    /// Explicit comment for recording, absent for scope selection.
-    comment: Option<String>,
+    /// Explicit comment for recording, from `--comment` or `--message-file`, absent for
+    /// scope selection. It is shared, so a retry after a held lock does not copy it.
+    comment: Option<Arc<str>>,
     /// Required date override for recording, absent for scope selection.
     date: Option<String>,
     /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
@@ -35,17 +49,27 @@ struct Options {
 /// * `args` - Suffix after the scope or commit verb.
 /// * `commit` - Whether private all-tracked recording grammar is required.
 /// * `limits` - The path ceilings.
+/// * `comment_bytes` - The largest comment, in bytes, [`COMMENT_BYTES`] in the CLI.
+/// * `stdin` - Where `--message-file -` reads the comment.
 /// # Returns
 /// Bounded explicit selectors and recording metadata.
 /// # Errors
 /// Refuses duplicate/unknown options, missing values, implicit scope, missing
-/// all-tracked consent, shared recording, non-UTF-8 metadata and exhausted bounds.
-fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Options, Error> {
+/// all-tracked consent, shared recording, non-UTF-8 metadata, both `--comment` and
+/// `--message-file`, an unreadable message file and exhausted bounds.
+fn options(
+    args: &[OsString],
+    commit: bool,
+    limits: TrackingLimits,
+    comment_bytes: usize,
+    stdin: &mut dyn Read,
+) -> Result<Options, Error> {
     if args.len() > 16 + 2 * limits.paths {
         return Err("recording argument count limit".into());
     }
     let (mut repository, mut checkout, mut scope) = (None, None, None);
     let (mut actor, mut comment, mut date) = (None, None, None);
+    let mut comment_flag: Option<&OsStr> = None;
     let mut all = false;
     let mut hash = false;
     let mut paths = Vec::new();
@@ -68,6 +92,7 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
                     | "--path"
                     | "--user"
                     | "--comment"
+                    | "--message-file"
                     | "--date-override"
             )
         ) {
@@ -76,6 +101,20 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
         let value = args.next().ok_or("recording option requires a value")?;
         if arg == "--repository" && repository.is_none() {
             repository = Some(PathBuf::from(value));
+            continue;
+        }
+        // Git refuses -m beside -F. Fossil takes -m and ignores -M, so refuse both.
+        if commit && comment.is_some() && (arg == "--comment" || arg == "--message-file") {
+            return Err(if comment_flag == Some(arg.as_os_str()) {
+                "unknown or duplicate recording option"
+            } else {
+                "commit takes --comment or --message-file, not both"
+            }
+            .into());
+        }
+        if arg == "--message-file" && commit {
+            comment = Some(message_file(value, comment_bytes, stdin)?);
+            comment_flag = Some(arg.as_os_str());
             continue;
         }
         let text = value.to_str().ok_or("recording option must be UTF-8")?;
@@ -102,15 +141,16 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
             }
             paths.push(text.to_owned());
         } else if arg == "--user" && commit && actor.is_none() {
-            if text.is_empty() || text.len() > 4096 {
+            if text.is_empty() || text.len() > crate::vcs_open::ACTOR_BYTES {
                 return Err("recording actor limit".into());
             }
             actor = Some(text.to_owned());
-        } else if arg == "--comment" && commit && comment.is_none() {
-            if text.is_empty() || text.len() > 1048576 {
+        } else if arg == "--comment" && commit {
+            if text.is_empty() || text.len() > comment_bytes {
                 return Err("recording comment limit".into());
             }
-            comment = Some(text.to_owned());
+            comment = Some(Arc::from(text));
+            comment_flag = Some(arg.as_os_str());
         } else if arg == "--date-override" && commit && date.is_none() {
             if text.is_empty() || text.len() > 64 {
                 return Err("recording date limit".into());
@@ -121,9 +161,7 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
         }
     }
     if commit && (!all || actor.is_none() || comment.is_none() || date.is_none()) {
-        return Err(
-            "commit requires --all-tracked --user ACTOR --comment TEXT --date-override DATE".into(),
-        );
+        return Err(MISSING_METADATA.into());
     }
     if !commit && paths.is_empty() {
         return Err("scope requires at least one --path PATH".into());
@@ -139,6 +177,70 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
         hash,
     })
 }
+/// The refusal of a commit that lacks one of its required options.
+const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR --comment TEXT|--message-file FILE --date-override DATE";
+
+/// Read the comment of a commit from a file, as `fossil commit -M FILE` and
+/// `git commit -F FILE` do.
+///
+/// The name `-` reads standard input, as in Fossil and Git. A UTF-8 byte order mark at
+/// the start is dropped, as Fossil drops it. The rest is kept as written, the last
+/// newline included, as Fossil keeps it.
+/// # Arguments
+/// * `path` - The file, relative to the current directory, or `-`.
+/// * `ceiling` - The largest comment, in bytes.
+/// * `stdin` - Where `-` reads.
+/// # Returns
+/// The comment.
+/// # Errors
+/// Refuses a file that cannot be read, a file of more than `ceiling` bytes, and a
+/// comment that is empty, holds a NUL or is not UTF-8.
+fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Arc<str>, Error> {
+    let shown = Path::new(path).display();
+    let unreadable = |e: std::io::Error| format!("cannot read the message file {shown}: {e}");
+    let too_large = || {
+        format!(
+            "the message file {shown} has more than the {ceiling} bytes that one comment may have"
+        )
+    };
+    // One byte past the ceiling shows a file that is too large, without reading more.
+    let limit = u64::try_from(ceiling).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    if path == "-" {
+        stdin
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+    } else {
+        let file = std::fs::File::open(path).map_err(unreadable)?;
+        let metadata = file.metadata().map_err(unreadable)?;
+        if metadata.is_file() {
+            if metadata.len() > limit - 1 {
+                return Err(too_large().into());
+            }
+            // The size is known, so reserve it once and not by doubling.
+            bytes.reserve_exact(usize::try_from(metadata.len()).unwrap_or(ceiling));
+        }
+        file.take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+    }
+    if bytes.len() > ceiling {
+        return Err(too_large().into());
+    }
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if text.is_empty() {
+        return Err(
+            format!("the message file {shown} is empty, and a commit needs a comment").into(),
+        );
+    }
+    if text.contains(&0) {
+        return Err(format!("the message file {shown} contains NUL").into());
+    }
+    let text =
+        std::str::from_utf8(text).map_err(|_| format!("the message file {shown} is not UTF-8"))?;
+    Ok(Arc::from(text))
+}
 /// Admit the existing locator binding and execute one explicit scope or commit operation.
 /// # Arguments
 /// * `args` - Exact suffix following the selected verb.
@@ -146,12 +248,20 @@ fn options(args: &[OsString], commit: bool, limits: TrackingLimits) -> Result<Op
 /// # Returns
 /// Success after the committed result has been written to standard output.
 /// # Errors
-/// Propagates grammar, locator, authority, capture, SQL, transaction and output
-/// errors. Output failure after COMMIT cannot undo a durable operation.
+/// Propagates grammar, message file, locator, authority, capture, SQL, transaction
+/// and output errors. A bad `--message-file`, from a file or standard input, is
+/// refused before the repository opens. Output failure after COMMIT cannot undo a
+/// durable operation.
 /// # Panics
 /// Panics if called from an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
-    let options = options(args, commit, limits())?;
+    let options = options(
+        args,
+        commit,
+        limits(),
+        COMMENT_BYTES,
+        &mut std::io::stdin().lock(),
+    )?;
     let attempt = || {
         let options = options.clone();
         async move {
@@ -263,7 +373,7 @@ mod tests {
     /// # Returns
     /// The result of the parser.
     fn options(args: &[OsString], commit: bool) -> Result<Options, Error> {
-        super::options(args, commit, limits())
+        super::options(args, commit, limits(), COMMENT_BYTES, &mut std::io::empty())
     }
 
     /// Keep each metadata ceiling inclusive and reject empty, oversized or NUL input.
@@ -289,10 +399,14 @@ mod tests {
         .into_iter()
         .map(OsString::from)
         .collect();
+        // A comment ceiling of 5,000 bytes stands for COMMENT_BYTES, which no argument reaches.
+        let options = |args: &[OsString], commit| {
+            super::options(args, commit, limits(), 5000, &mut std::io::empty())
+        };
         for (index, ceiling, error) in [
             (3, 1024, "checkout identity limit or spelling"),
             (8, 4096, "recording actor limit"),
-            (10, 1048576, "recording comment limit"),
+            (10, 5000, "recording comment limit"),
             (12, 64, "recording date limit"),
         ] {
             let mut args = base.clone();
@@ -308,6 +422,241 @@ mod tests {
                 "recording option contains NUL"
             );
         }
+        // The ceiling counts the bytes of the comment, and not of its C card, which
+        // writes each space as two bytes. So a comment of spaces at the ceiling passes.
+        let mut args = base.clone();
+        args[10] = " ".repeat(5000).into();
+        assert_eq!(
+            &*options(&args, true).unwrap().comment.unwrap(),
+            " ".repeat(5000)
+        );
+    }
+
+    /// The ceiling of a comment in the CLI leaves room in one `event` row for the largest
+    /// actor, and its encoded form always fits one manifest.
+    #[test]
+    /// # Panics
+    /// Panics if the ceiling differs from 999,994,880 bytes.
+    fn comment_ceiling_fits_one_event_row() {
+        assert_eq!(COMMENT_BYTES, 999_994_880);
+        assert_eq!(
+            COMMENT_BYTES + crate::vcs_open::ACTOR_BYTES + 1024,
+            1_000_000_000
+        );
+        // Each space takes two bytes in the manifest, and the manifest still fits.
+        assert!(2 * COMMENT_BYTES < crate::vcs_open::limits().parser.input_bytes);
+    }
+
+    /// The flags of a commit with the comment read from `FILE`.
+    /// # Arguments
+    /// * `file` - The value of `--message-file`.
+    /// # Returns
+    /// The complete arguments of a commit.
+    fn with_message_file(file: &OsStr) -> Vec<OsString> {
+        let mut args: Vec<OsString> = [
+            "--repository",
+            "repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "Actor",
+            "--date-override",
+            "2026-11-20T00:00:01",
+            "--message-file",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        args.push(file.to_owned());
+        args
+    }
+
+    /// Parse a commit whose comment comes from `--message-file`, with a ceiling of 100 bytes.
+    /// # Arguments
+    /// * `file` - The value of `--message-file`.
+    /// * `stdin` - What `-` reads.
+    /// # Returns
+    /// The comment, or the refusal as text.
+    fn message(file: &OsStr, stdin: &[u8]) -> Result<String, String> {
+        super::options(
+            &with_message_file(file),
+            true,
+            limits(),
+            100,
+            &mut std::io::Cursor::new(stdin.to_vec()),
+        )
+        .map(|options| options.comment.unwrap().to_string())
+        .map_err(|error| error.to_string())
+    }
+
+    /// Read the comment from a file or from standard input, as Fossil's `-M` does.
+    #[test]
+    /// # Panics
+    /// Panics if a comment differs from the bytes of its file, or a bad file is accepted.
+    fn message_file_reads_the_comment_as_written() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.into_os_string()
+        };
+        let text = "Line one [link]\n\nLine three\twith a tab\n";
+        assert_eq!(
+            message(&file("plain", text.as_bytes()), b""),
+            Ok(text.to_owned())
+        );
+        let marked = [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat();
+        assert_eq!(message(&file("marked", &marked), b""), Ok(text.to_owned()));
+        assert_eq!(
+            message(OsStr::new("-"), text.as_bytes()),
+            Ok(text.to_owned())
+        );
+        assert_eq!(message(OsStr::new("-"), &marked), Ok(text.to_owned()));
+        // The ceiling is inclusive, through a file and through standard input.
+        let full = "c".repeat(100);
+        assert_eq!(
+            message(&file("full", full.as_bytes()), b""),
+            Ok(full.clone())
+        );
+        assert_eq!(message(OsStr::new("-"), full.as_bytes()), Ok(full.clone()));
+        let over = file("over", "c".repeat(101).as_bytes());
+        assert_eq!(
+            message(&over, b""),
+            Err(format!(
+                "the message file {} has more than the 100 bytes that one comment may have",
+                Path::new(&over).display()
+            ))
+        );
+        assert_eq!(
+            message(OsStr::new("-"), "c".repeat(101).as_bytes()),
+            Err("the message file - has more than the 100 bytes that one comment may have".into())
+        );
+        for (name, bytes, refusal) in [
+            (
+                "empty",
+                b"".as_slice(),
+                "is empty, and a commit needs a comment",
+            ),
+            (
+                "mark-only",
+                b"\xEF\xBB\xBF",
+                "is empty, and a commit needs a comment",
+            ),
+            ("nul", b"a\0b", "contains NUL"),
+            ("latin", b"caf\xE9", "is not UTF-8"),
+        ] {
+            let path = file(name, bytes);
+            assert_eq!(
+                message(&path, b""),
+                Err(format!(
+                    "the message file {} {refusal}",
+                    Path::new(&path).display()
+                ))
+            );
+            assert_eq!(
+                message(OsStr::new("-"), bytes),
+                Err(format!("the message file - {refusal}"))
+            );
+        }
+        let absent = temp.path().join("absent").into_os_string();
+        assert!(message(&absent, b"").unwrap_err().starts_with(&format!(
+            "cannot read the message file {}: ",
+            Path::new(&absent).display()
+        )));
+        assert!(
+            message(temp.path().as_os_str(), b"")
+                .unwrap_err()
+                .starts_with("cannot read the message file ")
+        );
+        // The name of the file need not be UTF-8; only the comment must be.
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let odd = temp.path().join(OsStr::from_bytes(b"note-\xff"));
+            std::fs::write(&odd, b"odd name").unwrap();
+            assert_eq!(message(odd.as_os_str(), b""), Ok("odd name".into()));
+        }
+        // A comment of spaces at the ceiling passes, though its C card is twice as long.
+        let spaces = file("spaces", " ".repeat(100).as_bytes());
+        assert_eq!(message(&spaces, b""), Ok(" ".repeat(100)));
+    }
+
+    /// The parser takes one comment option, and refuses both options, a repeated option and
+    /// a message file outside commit.
+    #[test]
+    /// # Panics
+    /// Panics if the parser accepts two comments or a message file for scope.
+    fn message_file_and_comment_exclude_each_other() {
+        let parse = |args: &[OsString], commit| {
+            super::options(
+                args,
+                commit,
+                limits(),
+                100,
+                &mut std::io::Cursor::new(b"from stdin".to_vec()),
+            )
+            .map_err(|error| error.to_string())
+        };
+        let mut both = with_message_file(OsStr::new("-"));
+        both.extend([OsString::from("--comment"), OsString::from("text")]);
+        assert_eq!(
+            parse(&both, true).err().unwrap(),
+            "commit takes --comment or --message-file, not both"
+        );
+        let mut both: Vec<OsString> = vec!["--comment".into(), "text".into()];
+        both.extend(with_message_file(OsStr::new("-")));
+        assert_eq!(
+            parse(&both, true).err().unwrap(),
+            "commit takes --comment or --message-file, not both"
+        );
+        let mut twice: Vec<OsString> = vec!["--comment".into(), "a".into()];
+        twice.extend(with_message_file(OsStr::new("-")));
+        twice.truncate(twice.len() - 2);
+        twice.extend(["--comment".into(), "b".into()]);
+        assert_eq!(
+            parse(&twice, true).err().unwrap(),
+            "unknown or duplicate recording option"
+        );
+        let mut twice = with_message_file(OsStr::new("-"));
+        twice.extend(["--message-file".into(), "-".into()]);
+        assert_eq!(
+            parse(&twice, true).err().unwrap(),
+            "unknown or duplicate recording option"
+        );
+        let mut dangling = with_message_file(OsStr::new("-"));
+        dangling.pop();
+        assert_eq!(
+            parse(&dangling, true).err().unwrap(),
+            "recording option requires a value"
+        );
+        let scope: Vec<OsString> = [
+            "--repository",
+            "repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--path",
+            "a",
+            "--message-file",
+            "-",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(
+            parse(&scope, false).err().unwrap(),
+            "unknown or duplicate recording option"
+        );
+        assert_eq!(
+            parse(&with_message_file(OsStr::new("-")), true)
+                .unwrap()
+                .comment
+                .as_deref(),
+            Some("from stdin")
+        );
     }
 
     /// Bound raw argument count, per-path bytes and the complete explicit path list.
@@ -332,10 +681,16 @@ mod tests {
         };
         let too_many = vec![OsString::from("--path"); 17 + 2 * small.paths];
         assert_eq!(
-            super::options(&too_many, false, small)
-                .err()
-                .unwrap()
-                .to_string(),
+            super::options(
+                &too_many,
+                false,
+                small,
+                COMMENT_BYTES,
+                &mut std::io::empty()
+            )
+            .err()
+            .unwrap()
+            .to_string(),
             "recording argument count limit"
         );
         let mut args = base.clone();
@@ -352,10 +707,16 @@ mod tests {
         for index in 0..small.paths {
             args.extend([OsString::from("--path"), format!("file-{index}").into()]);
         }
-        assert_eq!(super::options(&args, false, small).unwrap().paths.len(), 3);
+        assert_eq!(
+            super::options(&args, false, small, COMMENT_BYTES, &mut std::io::empty())
+                .unwrap()
+                .paths
+                .len(),
+            3
+        );
         args.extend([OsString::from("--path"), OsString::from("one-more")]);
         assert_eq!(
-            super::options(&args, false, small)
+            super::options(&args, false, small, COMMENT_BYTES, &mut std::io::empty())
                 .err()
                 .unwrap()
                 .to_string(),
@@ -396,8 +757,7 @@ mod tests {
         let mut scope_hash = base.to_vec();
         scope_hash.extend(["--path", "a", "--hash"]);
         assert!(options(&args(&scope_hash), false).is_err());
-        let metadata_required =
-            "commit requires --all-tracked --user ACTOR --comment TEXT --date-override DATE";
+        let metadata_required = MISSING_METADATA;
         for (flag, width, diagnostic) in [
             ("--repository", 2, "recording requires --repository REPO"),
             ("--checkout", 2, "recording requires --checkout ID"),
