@@ -143,8 +143,11 @@ commit with the pinned Fossil.
 Every command reads content that Fossil stores as a delta, through the one chain
 reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
 proves every chain first, as the "Delta storage" section of
-`docs/native-storage.md` says. Gossil writes no delta yet. `just delta-oracle`
-deltifies a history as Fossil does and checks it with the pinned Fossil.
+`docs/native-storage.md` says. `gos v commit` stores the old version of each
+changed file, and the parent manifest, as deltas, as `fossil commit` does, in
+`src/storage/content/deltify.rs` and `src/storage/repository/recording_deltas.rs`.
+`just delta-oracle` runs one history in `gos` and in the pinned Fossil, and
+checks that both store the same deltas.
 
 Broader crosslinks, shared recording, sync and Gest integration remain planned work.
 
@@ -228,8 +231,10 @@ came from stale test binaries of 1.95.0 in the old cargo layout, and
 jnprofile-rust 0.8 now cleans both layouts. Rust 1.100.0 does count an error
 closure, such as `.map_err(|e| ...)`, as a line that never ran when no test
 takes that path, though the call on the same line ran. Rust 1.95.0 counted
-that line as run. Do not set `RUSTUP_TOOLCHAIN`, because the variable takes
-the place of the file. The API pages build with `nightly-2026-11-12`, and not with the pinned
+that line as run.
+
+Do not set `RUSTUP_TOOLCHAIN`, because the variable takes the place of the
+file. The API pages build with `nightly-2026-11-12`, and not with the pinned
 toolchain.
 
 After a release, run `just install-bin`. It builds the release binaries of the
@@ -346,9 +351,9 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.23.0. The libSQL provider version 0.10.0 and the Gossil crate
-version are separate numbers. Each version of the crate from 0.10.0 to 0.22.1
-was released with its own tag, from `v0.10.0` to `v0.22.1`.
+version is 0.24.0. The libSQL provider version 0.10.0 and the Gossil crate
+version are separate numbers. Each version of the crate from 0.10.0 to 0.23.0
+was released with its own tag, from `v0.10.0` to `v0.23.0`.
 
 The checkpoint
 used a prospective checked-commit prerequisite, with actual parent `4250b873`;

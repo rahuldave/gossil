@@ -142,38 +142,59 @@ fn tree(root: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
     out
 }
 
-/// Read a producer's native full manifest without any timeline/parser adapter.
+/// Read a producer's native manifest without any timeline/parser adapter.
+///
+/// A commit stores an older manifest as a Fossil delta of the next newer one, so the
+/// helper follows the `delta` rows to a full envelope and applies each delta outward.
 /// # Arguments
 /// * `repo` - Native repository filename.
 /// * `hash` - Independently obtained full native identity.
 /// # Returns
 /// Exact decompressed manifest bytes after independent size/digest checks.
 /// # Panics
-/// Panics on SQL, compression, identity or full-content fixture failures.
+/// Panics on SQL, compression, delta or identity fixture failures.
 async fn manifest(repo: &Path, hash: &str) -> Vec<u8> {
     use std::io::Read;
     let db = libsql::Builder::new_local(repo).build().await.unwrap();
     let connection = db.connect().unwrap();
-    let mut rows = connection.query("SELECT size,content,EXISTS(SELECT 1 FROM delta WHERE delta.rid=blob.rid) FROM blob WHERE uuid=?1", libsql::params![hash]).await.unwrap();
-    let row = rows.next().await.unwrap().unwrap();
-    assert_eq!(
-        row.get::<i64>(2).unwrap(),
-        0,
-        "fixture must contain full manifests"
-    );
-    let size = row.get::<i64>(0).unwrap();
-    let packed = row.get::<Vec<u8>>(1).unwrap();
-    // Local libSQL rows share a statement: materialize all values before stepping.
-    assert!(rows.next().await.unwrap().is_none());
-    assert_eq!(
-        u32::from_be_bytes(packed[..4].try_into().unwrap()) as i64,
-        size
-    );
-    let mut bytes = Vec::new();
-    flate2::read::ZlibDecoder::new(&packed[4..])
-        .read_to_end(&mut bytes)
+    // Each link: its stored size, its envelope, and its delta source, if any.
+    let mut links = Vec::new();
+    let mut rows = connection
+        .query(
+            "SELECT b.size,b.content,d.srcid FROM blob b LEFT JOIN delta d ON d.rid=b.rid WHERE b.uuid=?1",
+            libsql::params![hash],
+        )
+        .await
         .unwrap();
+    loop {
+        let row = rows.next().await.unwrap().unwrap();
+        let size = row.get::<i64>(0).unwrap();
+        let packed = row.get::<Vec<u8>>(1).unwrap();
+        let source = row.get::<Option<i64>>(2).unwrap();
+        // Local libSQL rows share a statement: materialize all values before stepping.
+        assert!(rows.next().await.unwrap().is_none());
+        let mut unpacked = Vec::new();
+        flate2::read::ZlibDecoder::new(&packed[4..])
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        links.push((size, unpacked));
+        let Some(source) = source else {
+            break;
+        };
+        rows = connection
+            .query(
+                "SELECT b.size,b.content,d.srcid FROM blob b LEFT JOIN delta d ON d.rid=b.rid WHERE b.rid=?1",
+                libsql::params![source],
+            )
+            .await
+            .unwrap();
+    }
+    let (size, mut bytes) = links.pop().unwrap();
     assert_eq!(bytes.len() as i64, size);
+    while let Some((size, delta)) = links.pop() {
+        bytes = gossil::delta::apply(&bytes, &delta, gossil::delta::Limits::default()).unwrap();
+        assert_eq!(bytes.len() as i64, size);
+    }
     let digest = match hash.len() {
         40 => gossil::content_hash::sha1(&bytes).to_vec(),
         64 => gossil::content_hash::sha3(&bytes, 256).unwrap(),

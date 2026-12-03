@@ -1,8 +1,8 @@
 //! Behavior tests of the metered content boundary against a real local libSQL file.
 //!
 //! The product initializer makes each fixture repository at the newest catalog.
-//! Plain SQL adds only delta rows, which no product writer makes yet, and the damage
-//! that a refusal test needs.
+//! Plain SQL adds only delta rows of a chosen shape, and the damage that a refusal
+//! test needs.
 use super::*;
 use crate::{
     artifact::ParseLimits,

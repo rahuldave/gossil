@@ -18,6 +18,8 @@ mod recorded_history;
 mod recording;
 /// Admit exact native and local projections for supported private history.
 mod recording_admission;
+/// Deltify the old versions that a check-in replaces, in the order of `fossil commit`.
+mod recording_deltas;
 pub use reading::RecordedCheckin;
 /// Encode canonical full-tree private manifests within borrowed budgets.
 mod recording_manifest;
