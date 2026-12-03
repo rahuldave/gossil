@@ -280,12 +280,12 @@ The time of `task create` does not grow with the count of tasks. The times of `t
 grow with the count of tasks, because each reads every task.
 
 `gos i task create` refuses a task artifact of more than 2,147,418,109 bytes, the ceiling of every
-artifact. `tests/issue_task_cli.rs` creates, shows and lists a task with a description of 120,000 bytes.
-That size is over 65,536 bytes, the ceiling of earlier versions, and under the 131,072 bytes that Linux
-allows for one argument. `just capacity` also tries to create a task of 1 MiB through the CLI, with
-`-d -` and the description on stdin. `task create` of this build does not read the description from
-stdin, and Linux and macOS refuse an argument of that size. So the case writes the task through the
-library, and records the CLI step as an expected failure.
+artifact. The writer also refuses a creation whose row in `ticketchng`, `event` or the typed table holds
+more than 999,998,976 bytes, before its first write. SQLite would store a longer value as NULL with no
+error. `tests/issue_task_cli.rs` creates, shows and lists a task with a description of 120,000 bytes
+through `-d`, and a task of 1 MiB through stdin. Linux refuses one argument of more than 131,071 bytes,
+so a larger description must come from stdin, as in Gest. `just capacity` creates a task of 1 MiB through
+the CLI in the same way, and that condition must pass.
 
 ## Tests
 

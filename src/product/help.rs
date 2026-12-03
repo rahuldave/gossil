@@ -175,13 +175,16 @@ const INIT_DETAILS: &str = "\nCreate the Gest project of the open checkout that 
 /// The help text of `issue task create` after its summary.
 const TASK_CREATE_DETAILS: &str = "\nCreate a private task in the Gest project of the open checkout that holds the\n\
      current directory, as one private task ticket, in one transaction. Run gos i init\n\
-     first. This build never reads stdin and never opens an editor, so a missing\n\
-     description is empty. The command stores the text as written, a [ included.\n\
-     A task over 2,147,418,109 bytes exits with status 64. Tasks of this build have\n\
-     no undo history. The cost of task create does not grow with the count of tasks;\n\
+     first. As in Gest, when stdin is not a terminal, stdin is the description if\n\
+     -d is absent. With no TITLE, the first \"# \" heading of stdin is the title, and\n\
+     all of stdin is the description. This build never opens an editor, so with a\n\
+     terminal and no -d the description is empty. The command stores the text as\n\
+     written, a [ included. A task over 2,147,418,109 bytes, or with a row over\n\
+     999,998,976 bytes, exits with status 64. Tasks of this build have no undo\n\
+     history. The cost of task create does not grow with the count of tasks;\n\
      see docs/cli.md.\n\n\
      Options:\n\
-     \x20 -d, --description <DESCRIPTION>  The task description\n\
+     \x20 -d, --description <DESCRIPTION>  The task description (read from stdin if omitted and stdin is not a terminal)\n\
      \x20 -m, --metadata <KEY=VALUE>       Set a metadata key=value pair (repeatable; supports dot-paths and scalar inference)\n\
      \x20     --metadata-json <JSON>       Merge a JSON object into metadata (repeatable; applied after --metadata pairs)\n\
      \x20 -p, --priority <PRIORITY>        The task priority; either 0-4 (lower is higher) or one of critical|high|medium|low|lowest\n\
@@ -195,7 +198,7 @@ const TASK_CREATE_DETAILS: &str = "\nCreate a private task in the Gest project o
      \x20 -h, --help                       Print help\n\n\
      Not available in this build, and refused with status 69:\n\
      \x20     --assign <ASSIGN>, --batch, -i, --iteration <ITERATION>,\n\
-     \x20 -l, --link <LINK>, --phase <PHASE>, --tag <TAG>, and a title read from stdin\n";
+     \x20 -l, --link <LINK>, --phase <PHASE>, --tag <TAG>\n";
 
 /// The help text of `issue task list` after its summary.
 const TASK_LIST_DETAILS: &str = "\nList the tasks of the project bound to the open checkout, newest first.\n\

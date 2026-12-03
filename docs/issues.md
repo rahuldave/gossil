@@ -102,6 +102,13 @@ $ gos i task create "Check stock Fossil" --json
 Gossil stores the priority `high` as the number 1. The [task create
 section](cli.md#create-a-task) of the CLI reference gives every option.
 
+Without `--description`, the command reads the description from stdin when stdin
+is a pipe or a file, as Gest does. Without a title, the first `# ` heading of
+stdin gives the title. So `gos i task create < plan.md` makes a task from a
+Markdown file. Use stdin for a long description, because Linux refuses one
+argument of more than 131,071 bytes. The section [Text from
+stdin](cli.md#text-from-stdin) gives the rules.
+
 ## List the tasks
 
 `gos i task list` prints the tasks of the project, the newest first. It leaves
