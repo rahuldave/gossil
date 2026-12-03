@@ -45,10 +45,11 @@ mod repository;
 mod schema;
 pub use content::Limits;
 pub use repository::{
-    AdmissionLimits, CheckoutView, CreateOptions, InitializeOptions, IssueLimits, IssueMatch,
-    IssueRecord, IssueTicket, LocalOwnerRepository, PathScope, PathScopeSelection, PendingAdd,
-    PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordedCheckin, SharedView, TrackingLimits, VerifySummary,
+    AddOptions, AddOutcome, AdmissionLimits, CHECKOUT_ROOT, CheckoutView, CreateOptions,
+    InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
+    PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome,
+    PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin, SharedView, SkippedPath,
+    TrackingLimits, VerifySummary,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

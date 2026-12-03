@@ -145,6 +145,12 @@ It leaves each marked path out of the manifest, drops its row and scope, and
 refuses a missing tracked file by name. `just remove-oracle` compares rm and
 commit with the pinned Fossil.
 
+`add` of a directory, or of `.` for the root, walks it as `fossil add DIR` does,
+in `Pass::walk` of `src/storage/repository/tracking/capture.rs`. It reads the
+settings `ignore-glob`, `clean-glob` and `dotfiles`, and takes `--dotfiles`,
+`--ignore` and `--clean`. Add reads no byte of a file. New paths stay
+unselected. `just add-oracle` compares the walk with `fossil add DIR`.
+
 Every command reads content that Fossil stores as a delta, through the one chain
 reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
 proves every chain first, as the "Delta storage" section of
@@ -363,7 +369,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.26.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.27.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.25.1
 was released with its own tag, from `v0.10.0` to `v0.25.1`.
 

@@ -163,7 +163,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "add",
-            "Usage: gossil vcs add --repository REPO --checkout ID --path PATH [--path PATH ...]\n",
+            "Usage: gossil vcs add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]\n",
         ),
         (
             "status",

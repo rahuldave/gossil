@@ -45,8 +45,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["add"],
-        usage: "Usage: gossil vcs add --repository REPO --checkout ID --path PATH [--path PATH ...]",
-        summary: "Track explicit files of a checkout",
+        usage: "Usage: gossil vcs add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
+        summary: "Track files of a checkout, and every file under a directory, as fossil add does",
         own_help: false,
     },
     VcsCommand {

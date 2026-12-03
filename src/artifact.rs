@@ -702,7 +702,7 @@ fn wiki_name(b: &[u8]) -> bool {
 /// * `b` - Candidate filename bytes.
 /// # Returns
 /// Whether the native checkout-name rules suppress this filename.
-fn reserved(mut b: &[u8]) -> bool {
+pub(crate) fn reserved(mut b: &[u8]) -> bool {
     if b.len() < 8 {
         return false;
     }

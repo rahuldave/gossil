@@ -57,8 +57,13 @@ Both `gossil` and `gos` accept `vcs` or its alias `v`.
 `gossil vcs test-glob PATTERN STRING ...` prints the SQL expression, parsed
 patterns and the indices returned by `glob_match` and `glob_multi_match`. The adapter uses fixed finite budgets of
 1 MiB per list or candidate, 65,536 patterns and 16 MiB per expression.
-It rejects setting names beginning with `@`. Repository settings remain a
-follow-up. JSON rendering also remains a follow-up.
+It rejects setting names that begin with `@`, and it reads no repository
+setting. JSON rendering remains a follow-up.
+
+`gos v add` of a directory uses `glob_create` and `glob_match` for the settings
+`ignore-glob` and `clean-glob` of the repository, and for their options
+`--ignore` and `--clean`. Each list holds at most 1 MiB and 65,536 patterns. See
+[Add every file under a directory](cli.md#add-every-file-under-a-directory).
 
 Unix arguments retain their exact bytes. On other platforms, the adapter
 accepts Unicode arguments as UTF-8 and rejects arguments that cannot be
@@ -85,7 +90,7 @@ synchronized in the source successor, but this checkpoint does not qualify it.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.26.0, and version 0.25.1 was released as `v0.25.1`. The `libsql-ffi`
+0.27.0, and version 0.25.1 was released as `v0.25.1`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate. Complete gates on the final frozen tree,
 accepted-parent checks, independent review, release and exact merged installation

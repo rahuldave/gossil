@@ -712,7 +712,8 @@ so a failed command does not imply that nothing committed.
 ## Add explicit paths and inspect pending additions
 
 This source checkout provides `vcs add` and `vcs status` at the initial root
-or an admitted private recorded head. Add records tracking metadata. Status lists
+or an admitted private recorded head. Add records tracking metadata for files,
+and for every file under a directory. Status lists
 all tracked paths, their state, and their actual scope. The state is a pending
 addition, a recorded path, a pending removal or a missing file.
 Use the separate scope and commit commands below to select scopes and record files.
@@ -722,20 +723,27 @@ Then run these commands from the registered checkout root or one of its descenda
 
 ```sh
 /path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes/plan.md --path notes/review.md
+/path/to/gos v add --repository /absolute/history.gossil --checkout work --path src
 /path/to/gos v status --repository /absolute/history.gossil --checkout work
 ```
 
-Both `--repository` and `--checkout` are required exactly once. Repeat `--path PATH` for each file.
+Both `--repository` and `--checkout` are required exactly once. Repeat `--path PATH` for each file
+or directory. The path `.` names the registered root.
 There are no positional path lists. Paths are exact UTF-8 names relative to the
 registered root, regardless of the invocation directory. Status accepts no paths.
 
-Neither command accepts `--json`, `--root`, scope switches or recursive selection.
+Add also takes `--dotfiles`, `--ignore CSG` and `--clean CSG`, each at most once.
+They change only the walk of a directory, as
+[Add every file under a directory](#add-every-file-under-a-directory) says.
+
+Neither command accepts `--json`, `--root` or scope switches.
 A lone `--help` or `-h` prints the usage of the command.
 Both executable names and both group aliases use this grammar.
 
-Add accepts existing regular files only. It rejects absolute paths, empty
-components, `.` and `..`, backslashes, duplicate paths within a batch, case aliases,
-symlinks and special files. On macOS, paths must also be ASCII. This implementation rejects non-ASCII
+A path that add names must be an existing regular file or directory. Add rejects absolute paths, empty
+components, `..`, a `.` other than the whole path, backslashes, duplicate paths within a batch, case aliases,
+symlinks and special files. It also rejects a named path whose last name is a name
+of the Fossil checkout database, such as `d/_FOSSIL_`. On macOS, paths must also be ASCII. This implementation rejects non-ASCII
 paths because their filesystem name comparisons have not been qualified.
 
 The `.gossil` namespace, selected database, SQLite sidecars and
@@ -752,8 +760,8 @@ A manifest of that size holds about 20,000,000 files with paths of 30 bytes.
 The arguments of one command set the real ceiling of one batch, and `ARG_MAX`
 is 1,048,576 bytes on macOS.
 
-Add reads each file once to check it, and keeps the bytes of one file at a time.
-It uses a 64 KiB read buffer. Add and commit share one file ceiling, so add never
+Add reads no byte of a file, as `fossil add` does. It reads the size, mode and
+times of each file. Add and commit share one file ceiling, so add never
 accepts a file that commit refuses for its size. But commit can still refuse a
 file when its compressed envelope is over the ceiling of one stored envelope.
 An incompressible file of more than about 999,700,000 bytes is an example.
@@ -775,11 +783,11 @@ files that it reads. If any bound is exceeded, the command returns an error.
 
 Add persists tracking metadata only. Earlier additions remain tracked across
 batches and reopen. A successful batch with new paths advances `pending_version`
-once. An existing-only batch validates and rereads its inputs without changing
+once. An existing-only batch validates and rechecks its inputs without changing
 rows or counters. A failed batch rolls back its metadata changes.
 
-Working files are never written. Temporary reads do not create a stored content
-snapshot, a check-in or a recording receipt.
+Add writes no working file. It creates no stored content snapshot, no check-in
+and no recording receipt.
 
 Both commands print the complete tracked inventory in pathname order:
 
@@ -818,11 +826,93 @@ file at a tracked path as `!`, and commit refuses such a path as before. Fossil
 shows such a path as `NOT_A_FILE`.
 An output failure returns status 1, and an add may already have committed.
 
-New paths have unselected scope. Add grants no recording or sync authority.
+New paths have unselected scope, and so does each file that a directory add finds. Add grants no
+recording or sync authority. The scope command takes each file by name. So after a directory add,
+take the `unselected` paths from status.
 The [library API](native-storage.md#private-recording-library) can persist explicit
 immutable scopes and record all tracked files when every scope is private.
 The scope and commit commands below use that API, and commit finds files
 edited after add.
+
+### Add every file under a directory
+
+A path that names a directory makes add walk it, as `fossil add DIR` does. The
+walk enters each directory below it, and tracks each regular file that it finds.
+The new rows take the order of their paths, as in Fossil. Paths that the walk
+finds are relative to the registered root, as other paths are.
+
+The walk leaves out these entries without a line on stderr, as Fossil does:
+
+- A name that begins with `.`, unless the command has `--dotfiles` or the setting
+  `dotfiles` of the repository is on. Add still walks a dot directory that the command names.
+- A path that a pattern of `--ignore` or `--clean` matches, or of the settings
+  `ignore-glob` and `clean-glob` when the option is absent. A directory is matched
+  with a final `/`, so the pattern `build/` leaves out the whole directory.
+- A path that is already tracked. A path that `rm` marked stays `D`. Name the file
+  itself to track it again, as with `fossil add FILE`.
+- The `.gossil` directory at the root, and each name of a Fossil checkout database,
+  such as `_FOSSIL_` and `.fslckout`. Case does not matter, and a name with a
+  suffix such as `-wal` is left out too.
+- The selected repository and its SQLite sidecars, which the walk finds by device and inode.
+- A directory below the walked one that holds a `.gossil` directory, or a Fossil
+  checkout database of at least 1,024 bytes. That directory is another checkout.
+- A FIFO, a socket or a device.
+
+`gos v init` writes the setting `ignore-glob` as `.git,*/.git,.git/*,*/.git/*`.
+So a walk with `--dotfiles` leaves out Git metadata, both a `.git` directory and
+the `.git` file of a Git worktree. The patterns use the grammar of the
+[glob module](glob.md). A pattern list has at most 1 MiB and 65,536 patterns.
+Gossil reads the settings from the table `config` of the repository. To change
+one, run `fossil settings ignore-glob LIST -R REPO`.
+
+Add skips some entries and prints one line on stderr for each. For example, add
+prints `add skipped "src/link.c": it is a symlink`. The cases are these:
+
+| Entry | Reason that add prints |
+|---|---|
+| A symlink, to a file or to a directory | `it is a symlink` |
+| A name that is not UTF-8 | `its name is not UTF-8` |
+| A path of more than 4096 bytes or 128 components, or with a backslash | `Gossil does not track its path` |
+
+The walk refuses the whole add, and tracks nothing, in these cases:
+
+- A file over the file ceiling. Add never tracks a file that commit refuses
+  for its size.
+- Two new paths, or a new path and a tracked path, that differ only in ASCII
+  case, or one of which is a directory of the other.
+- A directory that is replaced or cannot be read during the walk.
+
+An empty directory adds nothing, and the command passes. A walk opens each
+directory without following a symlink, and costs one `lstat` for each entry.
+
+`gos v add` of a directory differs from `fossil add DIR` in these ways:
+
+- Fossil follows a symlink. It adds a symlink to a file as a copy of its
+  target, and skips each file under a symlink to a directory. Gossil skips
+  every symlink and names it, so no path leads out of the checkout.
+- Fossil adds two names that differ only in case on a filesystem that keeps
+  case. Gossil refuses them, so that the checkout works on macOS and Windows too.
+- Fossil adds a file of any size, and its commit then fails. Gossil refuses the
+  add of a file over the file ceiling.
+- Fossil adds a path of any length. Gossil skips a path over its path ceiling.
+- At the root, Fossil leaves out only the exact names of its checkout database,
+  in their case. It adds `_fossil_` or `x_FOSSIL_-wal`, and its next commit then
+  fails. Gossil leaves out these names at the root as it does below the root, in
+  any case.
+- Fossil also reads the versioned settings in `.fossil-settings` and the global
+  settings. Gossil reads only the settings of the repository.
+- Fossil refuses a name that Windows reserves, such as `aux.txt`, unless the
+  command has `--allow-reserved`. Gossil adds it.
+- Fossil warns about a named path that does not exist, and passes. Gossil
+  refuses the whole command.
+- Fossil skips a named path whose name is one of its checkout database names,
+  such as `d/_FOSSIL_`, and passes. Gossil refuses the whole command, because a
+  manifest drops such a name.
+- Fossil prints `ADDED` for each new path. Gossil prints the status table.
+
+`just add-oracle` adds the same tree with `fossil add DIR` and `gos v add --path DIR`.
+It compares the tracked paths, their row order and the file list of each
+check-in, with and without `--dotfiles`.
 
 ## Stop tracking files
 

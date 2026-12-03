@@ -4,7 +4,7 @@ Gossil aims to keep agent work, issues and file history together alongside Git.
 Fossil is a version-control system. This build exposes a Rust library for Fossil's delta bytes, artifact records
 and local storage. Its `gossil` CLI creates, applies and checks deltas between files.
 It also initializes empty repositories, opens one native checkout,
-adds or lists explicitly tracked files, selects their scopes, records private history
+adds files and directories, lists the tracked files, selects their scopes, records private history
 and reads recorded ancestry one page at a time.
 
 The CLI and library can select immutable

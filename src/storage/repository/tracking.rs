@@ -35,6 +35,49 @@ pub struct TrackingLimits {
     pub io_buffer_bytes: usize,
 }
 
+/// The path that names the root of the checkout in an add, as `fossil add .` does
+/// at the root.
+pub const CHECKOUT_ROOT: &str = ".";
+
+/// The options of one add, as `fossil add` names them.
+///
+/// They change only the walk of a directory. A file that the add names is tracked
+/// whatever they say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddOptions {
+    /// Walk names that begin with `.`, as `--dotfiles` does. The walk also does so
+    /// when the setting `dotfiles` of the repository is on.
+    pub dotfiles: bool,
+    /// Patterns in place of the setting `ignore-glob`, as `--ignore` gives them.
+    /// `None` uses the setting.
+    pub ignore: Option<String>,
+    /// Patterns in place of the setting `clean-glob`, as `--clean` gives them.
+    /// `None` uses the setting.
+    pub clean: Option<String>,
+}
+
+/// An entry that the walk of a directory left out, with the reason to tell the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedPath {
+    /// The path of the entry, relative to the root. A name that is not UTF-8 shows
+    /// each invalid byte as U+FFFD.
+    pub path: String,
+    /// Why the walk left it out, such as `it is a symlink`.
+    pub reason: &'static str,
+}
+
+/// What one add did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddOutcome {
+    /// The checkout view after the add.
+    pub view: CheckoutView,
+    /// The paths that the add began to track, or tracked again after `rm`, in path
+    /// order.
+    pub added: Vec<String>,
+    /// The entries that a walk left out with a reason to tell, in path order.
+    pub skipped: Vec<SkippedPath>,
+}
+
 /// A native addition awaiting its first recording commit.
 /// Its bytes remain live on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,16 +102,8 @@ pub(super) struct TrackedRow {
 impl LocalOwnerRepository {
     /// Persist an explicit batch without changing working bytes or creating a check-in.
     ///
-    /// Repeated calls retain earlier paths. A batch containing only tracked paths
-    /// is a checked no-op, preserving native rows and pending version even after
-    /// working edits. A batch introducing paths advances pending version once.
-    /// An add of a path that [`LocalOwnerRepository::remove_files`] marked clears the
-    /// mark, so the path is tracked again with its scope. That also advances the
-    /// pending version once.
-    ///
-    /// As `fossil add` does, the new checkout rows of one batch take the order of
-    /// their paths, whatever the order of `paths`.
-    /// No frozen staging snapshot or shared/private scope selection is created.
+    /// It is [`LocalOwnerRepository::add_paths`] with the default [`AddOptions`], and
+    /// returns only the new view.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
@@ -79,15 +114,15 @@ impl LocalOwnerRepository {
     /// ```
     /// # Arguments
     /// * `checkout` - Exact registered native checkout identity.
-    /// * `paths` - Existing regular files, relative to its registered root.
+    /// * `paths` - Existing regular files or directories, relative to its registered
+    ///   root, or `.` for the root.
     /// * `wanted` - Expected complete checkout snapshot from this owner.
     /// * `limits` - Complete native admission bounds.
     /// * `tracking` - Complete inventory, filesystem and capture bounds.
     /// # Returns
     /// The updated checkout view after the single transaction commits.
     /// # Errors
-    /// Refuses stale views, unsupported state, invalid paths, aliases, nonregular
-    /// files, changed descriptors, exhausted bounds and SQL failures atomically.
+    /// As for [`LocalOwnerRepository::add_paths`].
     pub async fn add_files(
         &mut self,
         checkout: &str,
@@ -96,6 +131,74 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<CheckoutView, StorageError> {
+        let options = AddOptions::default();
+        self.add_paths(checkout, paths, &options, wanted, limits, tracking)
+            .await
+            .map(|outcome| outcome.view)
+    }
+
+    /// Track files, and every file under a directory, as `fossil add` does, without
+    /// changing working bytes or creating a check-in.
+    ///
+    /// A path that names a regular file is tracked as named, even when it begins with
+    /// `.` or an ignore pattern matches it, as `fossil add --force` does. A named
+    /// path with a name of Fossil's checkout database, such as `d/_FOSSIL_` or
+    /// `x.fslckout-wal`, is refused, because Fossil's manifest drops it. A path that
+    /// names a directory, or `.` for the root, is walked as `fossil add DIR` walks
+    /// it. The CLI guide gives the rules of the walk. The walk skips a path that is
+    /// already tracked, including one that `rm` marked, as Fossil does.
+    ///
+    /// Repeated calls retain earlier paths. A batch of only tracked paths is a
+    /// checked no-op. It keeps the native rows and the pending version, even after
+    /// edits to working files. A batch with new paths advances the pending version
+    /// once.
+    /// An add that names a path that [`LocalOwnerRepository::remove_files`] marked
+    /// clears the mark, so the path is tracked again with its scope. That also
+    /// advances the pending version once.
+    ///
+    /// Add reads no byte of a file. It looks at the size of each file, and refuses a
+    /// file over the file ceiling, so it never tracks a file that commit refuses
+    /// for its size.
+    ///
+    /// As `fossil add` does, the new checkout rows of one batch take the order of
+    /// their paths, whatever the order of `paths`.
+    /// Add creates no frozen staging snapshot and selects no shared or private scope.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AddOptions, AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
+    /// async fn enroll(owner: &mut LocalOwnerRepository, view: &CheckoutView,
+    ///     admission: AdmissionLimits, tracking: TrackingLimits) -> Result<Vec<String>, StorageError> {
+    ///     let options = AddOptions { dotfiles: true, ..AddOptions::default() };
+    ///     let outcome = owner.add_paths(&view.checkout_id, &["notes"], &options, view, admission, tracking).await?;
+    ///     Ok(outcome.added)
+    /// }
+    /// ```
+    /// # Arguments
+    /// * `checkout` - Exact registered native checkout identity.
+    /// * `paths` - Existing regular files or directories, relative to its registered
+    ///   root, or `.` for the root.
+    /// * `options` - The dot-file rule and the patterns of a walk.
+    /// * `wanted` - Expected complete checkout snapshot from this owner.
+    /// * `limits` - Complete native admission bounds.
+    /// * `tracking` - Complete inventory, filesystem and capture bounds.
+    /// # Returns
+    /// The updated view, the paths that the add tracked, and the entries that a walk
+    /// skipped with a reason.
+    /// # Errors
+    /// Refuses stale views, unsupported state, invalid paths, aliases and nonregular
+    /// named files. Refuses a named file whose last name is a name of the Fossil
+    /// checkout database, and a file over the file ceiling. Refuses invalid
+    /// patterns, changed descriptors, exhausted bounds and SQL failures. Each
+    /// refusal is atomic.
+    pub async fn add_paths(
+        &mut self,
+        checkout: &str,
+        paths: &[&str],
+        options: &AddOptions,
+        wanted: &CheckoutView,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<AddOutcome, StorageError> {
         if paths.is_empty() {
             return Err(StorageError::state("tracking batch count limit"));
         }
@@ -106,7 +209,7 @@ impl LocalOwnerRepository {
                 tracking.paths
             )));
         }
-        // Add reads no file that commit would refuse for its size. Commit can still
+        // Add tracks no file that commit would refuse for its size. Commit can still
         // refuse a file whose compressed envelope is over `max_stored_bytes`.
         let largest = tracking
             .retained_bytes
@@ -121,7 +224,9 @@ impl LocalOwnerRepository {
                     .checked_add(128)
                     .ok_or_else(|| StorageError::state("tracking input work overflow"))?,
             )?;
-            capture::checked_path(path, tracking)?;
+            if *path != CHECKOUT_ROOT {
+                capture::checked_path(path, tracking)?;
+            }
             // A repeated path and two spellings that differ only in ASCII case are refused.
             if !unique.insert(*path) || !folded.insert(path.to_ascii_lowercase()) {
                 return Err(StorageError::state("duplicate or aliased tracking path"));
@@ -136,11 +241,7 @@ impl LocalOwnerRepository {
             tx.require_recording_empty_tables().await?;
             let before = tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await?;
             if &before != wanted { return Err(StorageError::state("tracking checkout changed")); }
-            let bindings = tx.query_bound("SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())]).await?;
-            let [row] = bindings.as_slice() else {return Err(StorageError::state("tracking owner binding unavailable"));};
-            let [Value::Text(device),Value::Text(inode)] = row.as_slice() else {return Err(StorageError::state("tracking owner binding invalid"));};
-            let number = |value: &str| value.parse::<u64>().map_err(|e|StorageError::caused("tracking root identity invalid",e));
-            let root = capture::open_root_budget(&before.registered_root,number(device)?,number(inode)?,&mut budget)?;
+            let root = tx.open_tracking_root(checkout, &before.registered_root, &mut budget).await?;
             // This private hook must use the store's retained native provider identity.
             let protected = tx.tracking_protected_paths()?;
             let protected: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
@@ -148,56 +249,113 @@ impl LocalOwnerRepository {
             let existing = tx.read_tracking_rows(checkout,tracking).await?;
             let known: BTreeSet<&str> = existing.iter().map(|entry|entry.path.as_str()).collect();
             let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
-            let folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
+            let tracked_folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
+            let rules = tx.walk_rules(options, tracking).await?;
+            let pass = capture::Pass::begin(&root, &protected)?;
+            // Fossil add.c add_cmd: each named file goes into sfile, and vfile_scan adds
+            // each file below a named directory that vfile does not hold yet.
+            let mut named = BTreeSet::new();
+            let mut found = Vec::new();
             for path in paths {
-                if !known.contains(path) && folded_alias(&folded, &path.to_ascii_lowercase()) {
-                    return Err(StorageError::state("aliased tracked path"));
+                if *path == CHECKOUT_ROOT {
+                    pass.walk("", &rules, tracking, &mut budget, &mut found)?;
+                // A path that is not a directory, or whose lookup fails, is a named file,
+                // and its observation below gives the refusal.
+                } else if matches!(pass.is_directory(path), Ok(true)) {
+                    pass.walk(path, &rules, tracking, &mut budget, &mut found)?;
+                } else if crate::artifact::reserved(path.as_bytes()) {
+                    // A manifest drops the F card of such a name, as Fossil's parser does,
+                    // so a commit of it would record a noncanonical manifest. Fossil's add
+                    // never adds it, even with --force.
+                    return Err(StorageError::state(format!(
+                        "the path {path:?} has a name that Fossil reserves for its checkout database"
+                    )));
+                } else {
+                    named.insert((*path).to_owned());
                 }
             }
-            let total = existing.len().checked_add(paths.iter().filter(|path|!known.contains(**path)).count()).ok_or_else(||StorageError::state("tracking inventory overflow"))?;
-            if total>tracking.paths { return Err(StorageError::state(format!("the checkout would track {total} files, more than the {} files that one checkout may track", tracking.paths))); }
-            budget.charge_decoded(paths.len().checked_mul(std::mem::size_of::<(&str,capture::Captured)>()).ok_or_else(||StorageError::state("tracking capture work overflow"))?)?;
-            let mut captures = Vec::new();
-            captures.try_reserve_exact(paths.len()).map_err(|e|StorageError::caused("tracking capture allocation",e))?;
-            // Each file is read once and its bytes dropped, so memory follows the largest file.
-            for path in paths {
-                let captured = capture::capture_budget(&root,path,&protected,tracking,largest,&mut budget)?;
-                captures.push((*path,captured.mode,captured.mtime,captured.observed()));
+            let mut skipped = Vec::new();
+            let mut chosen = named.clone();
+            for entry in found {
+                match entry {
+                    capture::Found::File(path) => {
+                        if !known.contains(path.as_str()) {
+                            chosen.insert(path);
+                        }
+                    }
+                    capture::Found::Skipped(path, reason) => skipped.push(SkippedPath { path, reason }),
+                }
             }
+            // The order of a directory depends on the filesystem, so give the path order.
+            skipped.sort_by(|left: &SkippedPath, right: &SkippedPath| left.path.cmp(&right.path));
+            // No new path, named or found by a walk, may alias a tracked path or another
+            // new path, by case or as a directory of it. The check comes before any file
+            // is observed.
+            let mut folded = tracked_folded;
+            for path in chosen.iter().filter(|path| !known.contains(path.as_str())) {
+                let lower = path.to_ascii_lowercase();
+                if folded_alias(&folded, &lower) {
+                    return Err(StorageError::state("aliased tracked path"));
+                }
+                folded.insert(lower);
+            }
+            let total = existing.len().checked_add(chosen.iter().filter(|path|!known.contains(path.as_str())).count()).ok_or_else(||StorageError::state("tracking inventory overflow"))?;
+            if total>tracking.paths { return Err(StorageError::state(format!("the checkout would track {total} files, more than the {} files that one checkout may track", tracking.paths))); }
+            budget.charge_decoded(chosen.len().checked_mul(std::mem::size_of::<(String,capture::Stat)>()).ok_or_else(||StorageError::state("tracking capture work overflow"))?)?;
+            let mut observed = Vec::new();
+            observed.try_reserve_exact(chosen.len()).map_err(|e|StorageError::caused("tracking capture allocation",e))?;
+            // Add reads no byte, as `fossil add` does; it keeps the facts of each file
+            // for the final recheck. A set gives the paths in order, as Fossil's
+            // add_files_in_sfile inserts them ORDER BY pathname, and commit later
+            // visits the rows by id.
+            for path in chosen {
+                let stat = pass.observe(&path, tracking, &mut budget)?;
+                if stat.size > largest {
+                    return Err(StorageError::state(format!(
+                        "the file {path:?} has {} bytes, more than the {largest} bytes that one file may have",
+                        stat.size
+                    )));
+                }
+                observed.push((path, stat));
+            }
+            pass.finish()?;
             let rid = tx.query_bound("SELECT rid FROM blob WHERE uuid=?1",vec![Value::Text(before.combined_head.as_ref().unwrap_or(&before.shared_head).clone())]).await?;
             let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
             let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
             let mut restored = 0usize;
-            // Fossil add.c add_files_in_sfile inserts the new rows ORDER BY pathname, and
-            // commit later visits the rows by id, so the rows take the order of the paths.
-            captures.sort_unstable_by(|left,right|left.0.cmp(right.0));
-            for (path,mode,mtime,_) in &captures {
+            let mut added = Vec::new();
+            for (path, stat) in &observed {
+                let path = path.as_str();
                 // Fossil add.c add_one_file: an add of a path that rm marked keeps its row
-                // and clears `deleted`, so the path is tracked again.
+                // and clears `deleted`, so the path is tracked again. A walk never gets
+                // here with such a path, because vfile_scan skips every tracked path.
                 if removed.contains(path) {
                     budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(256)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
-                    require_one_row(tx.execute_bound("UPDATE g_vfile SET deleted=0 WHERE checkout_id=?1 AND pathname=?2 AND deleted<>0",vec![Value::Text(checkout.into()),Value::Text((*path).into())]).await?)?;
+                    require_one_row(tx.execute_bound("UPDATE g_vfile SET deleted=0 WHERE checkout_id=?1 AND pathname=?2 AND deleted<>0",vec![Value::Text(checkout.into()),Value::Text(path.into())]).await?)?;
                     restored += 1;
+                    added.push(path.to_owned());
                     continue;
                 }
                 if known.contains(path) { continue; }
                 budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(512)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
                 // Fossil add.c add_one_file: vid=current checkout, rid=mrid=0,
                 // chnged=deleted=islink=0. No content or event row is produced.
-                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(*rid),Value::Integer(*mode),Value::Integer(*mtime),Value::Text((*path).into())]).await?;
+                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(*rid),Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into())]).await?;
+                added.push(path.to_owned());
             }
             if total > existing.len() || restored > 0 {
             let pending = before.pending_version.checked_add(1).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
             let pass = capture::Pass::begin(&root,&protected)?;
-            for (path,_,_,seen) in &captures { pass.recheck(path,seen)?; }
+            for (path,stat) in &observed { pass.recheck(path,&stat.observed)?; }
             pass.finish()?;
             // Observe the retained provider again after all descriptor rechecks.
             // Its namespace/suffix vector is immutable; observe refuses any drift.
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
-            tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await
+            let view = tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await?;
+            Ok(AddOutcome { view, added, skipped })
         }.await;
         let result = tx.record(result);
         tx.commit().await?;
@@ -589,6 +747,76 @@ impl WriteTransaction<'_> {
         charge_tracking_rows(&rows, budget)
     }
 
+    /// Build the rules of a directory walk from the options of an add and the
+    /// settings of the repository, as `fossil add` does.
+    ///
+    /// An option in place of a pattern list wins over its setting. The settings are the
+    /// rows `ignore-glob`, `clean-glob` and `dotfiles` of the table `config`. Fossil
+    /// also reads a versioned setting file and the global settings. Gossil has neither.
+    /// # Arguments
+    /// * `options` - The options of the add.
+    /// * `tracking` - The path ceiling, which bounds each path that a pattern matches.
+    /// # Returns
+    /// The dot-file rule and the parsed patterns.
+    /// # Errors
+    /// Refuses a list over 1 MiB or of more than 65,536 patterns, and SQL failures.
+    async fn walk_rules(
+        &mut self,
+        options: &AddOptions,
+        tracking: TrackingLimits,
+    ) -> Result<capture::WalkRules, StorageError> {
+        let ignore = match &options.ignore {
+            Some(list) => Some(list.as_bytes().to_vec()),
+            None => self.setting("ignore-glob").await?,
+        };
+        let clean = match &options.clean {
+            Some(list) => Some(list.as_bytes().to_vec()),
+            None => self.setting("clean-glob").await?,
+        };
+        let dotfiles = options.dotfiles
+            || self
+                .setting("dotfiles")
+                .await?
+                .is_some_and(|value| truth(&value));
+        let limits = crate::glob::Limits {
+            list_bytes: 1 << 20,
+            // A directory is matched with a final `/`.
+            candidate_bytes: tracking.path_bytes.saturating_add(1),
+            patterns: 65_536,
+            expression_bytes: 16 << 20,
+        };
+        let glob = |list: Option<Vec<u8>>| {
+            crate::glob::glob_create(list.as_deref(), limits)
+                .map_err(|e| StorageError::caused("add ignore pattern", e))
+        };
+        Ok(capture::WalkRules {
+            dotfiles,
+            ignore: glob(ignore)?,
+            clean: glob(clean)?,
+        })
+    }
+
+    /// Read one setting of the repository, as Fossil's `db_get` reads the table `config`.
+    /// # Arguments
+    /// * `name` - The name of the setting.
+    /// # Returns
+    /// The bytes of its value, or `None` when the row is absent or its value is NULL.
+    /// # Errors
+    /// Refuses SQL failures and a value over the ceiling of one row.
+    async fn setting(&mut self, name: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        let rows = self
+            .query_bound(
+                "SELECT CAST(value AS BLOB) FROM config WHERE name=?1 AND value IS NOT NULL",
+                vec![Value::Text(name.into())],
+            )
+            .await?;
+        // The cast gives a blob for each value that is not NULL, and the name is the key.
+        if let Some([Value::Blob(bytes)]) = rows.first().map(Vec::as_slice) {
+            return Ok(Some(bytes.clone()));
+        }
+        Ok(None)
+    }
+
     /// Obtain protected names from the retained resolved store namespace only.
     /// The private accessor rechecks both selected identity and observed namespace;
     /// these are cooperative observations, not atomic SQLite-handle binding.
@@ -851,6 +1079,32 @@ pub(super) fn folded_alias(names: &BTreeSet<String>, folded: &str) -> bool {
             .any(|(end, _)| names.contains(&folded[..end]))
 }
 
+/// Read a boolean setting as Fossil's `is_truth` does.
+///
+/// `on`, `yes` and `true`, in any case, are true. Any other value is true when its
+/// leading integer, as C's `atoi` reads it, is not zero.
+/// # Arguments
+/// * `value` - The bytes of the setting.
+/// # Returns
+/// Whether the setting is on.
+fn truth(value: &[u8]) -> bool {
+    if ["on", "yes", "true"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word.as_bytes()))
+    {
+        return true;
+    }
+    // atoi skips leading white space, takes one sign, then the digits.
+    let rest = value.trim_ascii_start();
+    let rest = rest
+        .strip_prefix(b"-")
+        .or_else(|| rest.strip_prefix(b"+"))
+        .unwrap_or(rest);
+    rest.iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .any(|byte| *byte != b'0')
+}
+
 /// Decode and charge the complete tracking inventory before retaining its paths.
 /// # Arguments
 /// * `rows` - Fixed aggregate query result for the selected checkout.
@@ -994,6 +1248,16 @@ mod boundary_controls {
         }
         for other in ["a.b", "a/bc", "a/c", "ab", "cd", "b"] {
             assert!(!folded_alias(&names, other), "{other}");
+        }
+    }
+    /// A boolean setting reads as Fossil's `is_truth` reads it.
+    #[test]
+    fn truth_follows_fossil_is_truth() {
+        for value in ["on", "YES", "True", "1", " 2", "-3", "+4x", "007"] {
+            assert!(truth(value.as_bytes()), "{value}");
+        }
+        for value in ["off", "no", "false", "0", "", "x1", "- 1", "00", "onx"] {
+            assert!(!truth(value.as_bytes()), "{value}");
         }
     }
     /// The admission of pending additions refuses a row that aliases another by case
