@@ -3,9 +3,7 @@
 //! ## Recommendations
 //! Open the exact checkout, add files and select their scopes explicitly. Next,
 //! record with all tracked paths and an explicit actor, comment and date override.
-use crate::storage::{
-    PathScope, PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
-};
+use crate::storage::{PathScope, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
 use crate::vcs_open::tracking_limits as limits;
 use std::{
     ffi::{OsStr, OsString},
@@ -32,7 +30,8 @@ struct Options {
     checkout: String,
     /// Required explicit scope.
     scope: PathScope,
-    /// Explicit repeated scope-selection paths.
+    /// Explicit repeated scope-selection paths: tracked files, directories that hold
+    /// tracked files, or `.` for the root.
     paths: Vec<String>,
     /// Explicit actor for recording, absent for scope selection.
     actor: Option<String>,
@@ -328,24 +327,19 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     }
                 })
             } else {
-                let selections: Vec<_> = options
-                    .paths
-                    .into_iter()
-                    .map(|path| PathScopeSelection {
-                        path,
-                        scope: options.scope,
-                    })
-                    .collect();
-                owner
-                    .select_path_scopes(
+                // A path that is not a tracked file selects every tracked path below it.
+                let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
+                let outcome = owner
+                    .select_scopes(
                         &view.checkout_id,
                         &view,
-                        &selections,
+                        &paths,
+                        options.scope,
                         crate::vcs_open::limits(),
                         limits(),
                     )
                     .await?;
-                Ok((format!("Selected scopes: {}", selections.len()), Vec::new()))
+                Ok((format!("Selected scopes: {}", outcome.selected), Vec::new()))
             }
         }
     };

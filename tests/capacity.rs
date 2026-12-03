@@ -45,8 +45,6 @@ const SOURCE: &str = "0d6e897";
 const CEILING: u64 = 2_147_418_109;
 /// The commits after one changed line of a tree case, whose median time it compares.
 const EDITS: u32 = 5;
-/// The paths that one `scope` of a case names.
-const BATCH: usize = 5000;
 /// The most memory that the page of the shared root in long-history may take over the
 /// first page. The content cache of the chain reader keeps each manifest that the page
 /// reads, about 8 KB for each of 5,000 check-ins of 100 files, so about 40 MB.
@@ -1458,31 +1456,20 @@ fn gos_init(case: &mut Case, place: &Place) -> bool {
 }
 
 /// Track every file of a place with one add of the root, as `fossil add --dotfiles .`
-/// does, and select the private scope of some files, in batches.
+/// does, and select the private scope of every tracked file with one scope of the root.
 /// # Arguments
 /// * `case` - The case.
 /// * `place` - The folders of `gos`.
-/// * `names` - The files, which are every regular file below the root.
 /// # Returns
 /// True when every step succeeded.
-fn gos_track(case: &mut Case, place: &Place, names: &[String]) -> bool {
+fn gos_track(case: &mut Case, place: &Place) -> bool {
     let mut command = gos_v(place, &["add", "--dotfiles", "--path", "."]);
     if !case.step("gos", "add", &mut command, Expect::Success).ok() {
         return false;
     }
-    let batches = names.len().div_ceil(BATCH);
-    for (n, batch) in names.chunks(BATCH).enumerate() {
-        let mut args = vec!["scope", "--scope", "private"];
-        for name in batch {
-            args.extend(["--path", name]);
-        }
-        let name = format!("scope, batch {} of {batches}", n + 1);
-        let mut command = gos_v(place, &args);
-        if !case.step("gos", &name, &mut command, Expect::Success).ok() {
-            return false;
-        }
-    }
-    true
+    let mut command = gos_v(place, &["scope", "--scope", "private", "--path", "."]);
+    case.step("gos", "scope", &mut command, Expect::Success)
+        .ok()
 }
 
 /// Make a new Fossil repository at a place's root and open it there.
@@ -1731,7 +1718,7 @@ fn tree_case(
     let g = place(&base, "gos", Some(tree));
     let mut hashes = vec![None, None];
     let mut second = None;
-    if gos_init(case, &g) && gos_track(case, &g, &names) {
+    if gos_init(case, &g) && gos_track(case, &g) {
         let run = gos_commit(case, &g, "commit", 1);
         hashes[0] = checkin(&run);
         let mut times = Vec::new();
@@ -1970,7 +1957,7 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let base = case.dir().join("run");
     let names = files(&tree);
     let g = place(&base, "gos", Some(&tree));
-    if gos_init(&mut case, &g) && gos_track(&mut case, &g, &names) {
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         gos_commit(&mut case, &g, "commit", 1);
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
@@ -2098,7 +2085,7 @@ fn long_history(tier: Tier) {
     let changed = |k: u32| usize::try_from(k % 100).unwrap();
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ends = (None, None);
-    if gos_init(&mut case, &g) && gos_track(&mut case, &g, &names) {
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         gos_commit(&mut case, &g, "commit 1, every file", 1);
         if tier == Tier::Full {
             let mut series = Series::new("commits 2 to the last, one file each");
@@ -2359,10 +2346,9 @@ fn deltas(tier: Tier) {
     let mut second = first.clone();
     second.extend_from_slice(b"one added line\n");
     let base = case.dir().join("run");
-    let names = vec!["text.txt".to_owned()];
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ok = false;
-    if gos_init(&mut case, &g) && gos_track(&mut case, &g, &names) {
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         let one = gos_commit(&mut case, &g, "commit of version 1", 1);
         std::fs::write(g.root.join("text.txt"), &second).unwrap();
         let two = gos_commit(&mut case, &g, "commit of version 2", 2);
@@ -2485,7 +2471,7 @@ fn deltas(tier: Tier) {
 /// True when every step succeeded.
 fn gos_issue_repository(case: &mut Case, place: &Place) -> bool {
     std::fs::write(place.root.join("a.txt"), b"a\n").unwrap();
-    if !(gos_init(case, place) && gos_track(case, place, &["a.txt".to_owned()])) {
+    if !(gos_init(case, place) && gos_track(case, place)) {
         return false;
     }
     let mut command = gos(place, &["i", "init"]);
@@ -2952,7 +2938,7 @@ fn file_at_the_ceiling() {
         .unwrap();
     let g = place(&case.dir().join("run"), "gos", Some(&tree));
     let mut kept = false;
-    if gos_init(&mut case, &g) && gos_track(&mut case, &g, &["big.bin".to_owned()]) {
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         let commit = gos_commit(&mut case, &g, "commit", 1);
         let verify = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         kept = commit.ok() && verify.ok();

@@ -192,6 +192,8 @@ staging their bytes. An absent scope row means unselected, not shared or private
 `select_path_scopes` persists an immutable `PathScope::Shared` or
 `PathScope::Private` choice for an already tracked path. Repeating an equal
 choice is a checked no-op; changing a choice is unsupported.
+`select_scopes` gives one scope to tracked files and to each tracked path below
+a named directory, with the same rules.
 
 `commit_private_tracked_files` requires every tracked path to have private scope.
 The caller supplies the complete path set and the latest `CheckoutView`.

@@ -280,8 +280,23 @@ the accepted tracking baseline and remaining work.
 immutable explicit choices for tracked paths. An equal batch is a checked no-op;
 a conflicting choice rejects the whole batch. A batch with new choices advances
 `pending_version` once. Like add, scope selection checks that each table that
-must stay empty is empty. `path_scopes` reads only explicit choices; `tracked_paths`
-returns the complete ordered tracked inventory. Neither read infers missing scopes.
+must stay empty is empty.
+
+`select_scopes(checkout, wanted, paths, scope, limits, tracking)` gives one
+scope to tracked files and to each tracked path below a named directory.
+`CHECKOUT_ROOT` selects every tracked path. The method selects among the rows of `g_vfile`,
+including a path that `rm` marked, and reads no directory.
+
+Each selected path follows the rules of `select_path_scopes`, in one
+transaction. If a selected path has a different stored scope, the method
+refuses the whole call and names the first such path in path order. It also
+refuses a path with no tracked path at or below it, and two paths that select
+one tracked path. It writes new rows in path order. `ScopeOutcome` gives the
+new view, the count of selected paths and the count of new choices. The CLI
+scope command uses this method.
+
+`path_scopes` reads only explicit choices, and `tracked_paths` returns the
+complete ordered tracked inventory. Neither read infers missing scopes.
 
 `commit_private_tracked_files(checkout, request, limits, tracking)` requires
 `PathScope::Private` and a duplicate-free set of all tracked paths that are not

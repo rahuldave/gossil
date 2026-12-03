@@ -91,7 +91,7 @@ fn vcs(home: &Path, verb: &[&str]) -> String {
     ok(home, &args)
 }
 
-/// Write one file, then add it, give it the private scope and commit it.
+/// Write one file, then add it, give every tracked file the private scope and commit it.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `file` - The file name in the checkout root.
@@ -120,9 +120,11 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
         );
     }
     assert_eq!(added.lines().count(), 2 + recorded.len(), "{added}");
+    // `.` selects every tracked file. The files of earlier check-ins keep their private
+    // scope, and the command counts them.
     assert_eq!(
-        vcs(home, &["scope", "--scope", "private", "--path", file]),
-        "Selected scopes: 1\n"
+        vcs(home, &["scope", "--scope", "private", "--path", "."]),
+        format!("Selected scopes: {}\n", 1 + recorded.len())
     );
     early_commit_is_refused(home);
     let committed = vcs(
