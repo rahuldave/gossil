@@ -18,21 +18,18 @@
 //! - The warning above 20,000,000 bytes.
 //! - A commit that waits behind a held write lock.
 //!
-//! The ignored tests make the capacity targets in a release build
-//! (`just commit-capacity`), and give a check-in of 1,000 files to the pinned stock
-//! Fossil (`just commit-oracle`). `tests/limits_capacity.rs` compares Gossil with
-//! Fossil and Git (`just limits-capacity`).
+//! The ignored test gives a check-in of 1,000 files to the pinned stock Fossil
+//! (`just commit-oracle`). `tests/capacity.rs` compares Gossil with Fossil and Git on
+//! many and large files (`just capacity`).
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The largest file that `add` reads and a commit stores, the largest file that stock Fossil reads.
 const CEILING: u64 = 2_147_418_109;
 /// The largest file before this change, 1 MiB.
 const OLD_CEILING: usize = 1 << 20;
-/// The paths that one `add` or `scope` names in the capacity test.
-const BATCH: usize = 1000;
 
 /// Run `gos` in the fixture home, with the checkout root as working directory.
 /// # Arguments
@@ -484,57 +481,6 @@ fn an_unreadable_file_in_the_middle_changes_no_byte() {
         verify(home),
         "verified: 2 check-ins, 0 issues, 15 tables compared\n"
     );
-}
-
-/// Time one command.
-/// # Arguments
-/// * `run` - The command.
-/// # Returns
-/// The time and the result of the command.
-fn timed<T>(run: impl FnOnce() -> T) -> (Duration, T) {
-    let start = Instant::now();
-    let result = run();
-    (start.elapsed(), result)
-}
-
-/// Make one capacity target, and print the time of each command.
-/// # Arguments
-/// * `files` - The count of files.
-/// * `size` - The size of each file.
-/// # Panics
-/// Panics if a command refuses.
-fn target(files: usize, size: usize) {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path();
-    let names = fixture(home, files, size);
-    let (add, ()) = timed(|| track(home, &names, BATCH));
-    let (status, out) = timed(|| ok(vcs(home, &["status"])));
-    assert_eq!(out.lines().count(), files + 1);
-    let (first, _) = timed(|| ok(commit(home, 21)));
-    let (first_verify, _) = timed(|| verify(home));
-    let mut changed = content(files, size);
-    changed[0] = b'X';
-    std::fs::write(home.join("root").join(&names[files / 2]), changed).unwrap();
-    let (second, _) = timed(|| ok(commit(home, 22)));
-    let (second_status, _) = timed(|| ok(vcs(home, &["status"])));
-    let (second_verify, out) = timed(|| verify(home));
-    assert_eq!(out, "verified: 2 check-ins, 0 issues, 15 tables compared\n");
-    println!(
-        "{files} files of {size} bytes: add and scope {add:.2?}, status {status:.2?}, \
-         commit {first:.2?}, verify {first_verify:.2?}, second commit {second:.2?}, \
-         status {second_status:.2?}, verify {second_verify:.2?}"
-    );
-}
-
-#[test]
-#[ignore = "capacity run of several minutes; run just commit-capacity"]
-/// Commit 5,000 small files and 200 files of 1 MB, change one file of each and
-/// commit again, and run status and verify, printing each time.
-/// # Panics
-/// Panics if a command refuses.
-fn capacity_targets() {
-    target(5000, 20);
-    target(200, 1_000_000);
 }
 
 #[test]

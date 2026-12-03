@@ -9,9 +9,9 @@
 //! the CLI. The fixture
 //! makes the repository with `gos v init` and `gos v open`, then commits through
 //! the public library writer, which is faster than one process for each check-in.
-//! The commands under test run as fresh processes with the ceilings of the CLI. The
-//! ignored test makes 5,000 check-ins and prints the time of each command.
-//! `just timeline-capacity` runs it in a release build.
+//! The commands under test run as fresh processes with the ceilings of the CLI.
+//! `tests/capacity.rs` makes 5,000 check-ins in `gos`, Fossil and Git, and compares
+//! the times and the size of each repository (`just capacity`).
 use gossil::storage::{
     AdmissionLimits, Limits, LocalOwnerRepository, PathScope, PrivateRecordingOutcome,
     PrivateRecordingRequest, TrackingLimits,
@@ -19,7 +19,6 @@ use gossil::storage::{
 use libsql::Value;
 use std::path::Path;
 use std::process::Output;
-use std::time::Instant;
 
 /// The paths that one `add` or `scope` of the fixture names.
 const BATCH: usize = 25;
@@ -628,67 +627,5 @@ fn a_bad_limit_or_offset_exits_1() {
             assert_eq!(root.lines().count(), 1);
             assert_eq!(ok(page(home, form, verb, &["--offset", "1"])), "");
         }
-    }
-}
-
-#[tokio::test]
-#[ignore = "makes 5,000 check-ins; run it with just timeline-capacity"]
-/// Make 5,000 one-file check-ins and print the time of each command at 1,000 and 5,000.
-/// # Panics
-/// Panics if a command refuses.
-async fn five_thousand_checkins() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path();
-    let names = fixture(home, 1);
-    let mut done = 0;
-    for count in [1000, 5000] {
-        let start = Instant::now();
-        commit(home, &names, done, count).await;
-        println!("{count} check-ins: built in {:?}", start.elapsed());
-        let timed = |label: &str, output: Output| {
-            println!("{count} check-ins: {label}");
-            ok(output)
-        };
-        for (label, options) in [
-            ("timeline", &[][..]),
-            ("timeline --limit 0", &["--limit", "0"]),
-        ] {
-            let start = Instant::now();
-            let out = timed(label, page(home, forms()[3], "timeline", options));
-            println!("  {:?}, {} lines", start.elapsed(), out.lines().count());
-        }
-        let start = Instant::now();
-        timed("log", page(home, forms()[3], "log", &[]));
-        println!("  {:?}", start.elapsed());
-        let start = Instant::now();
-        timed("status", vcs(home, &["status"]));
-        println!("  {:?}", start.elapsed());
-        std::fs::write(home.join("root").join(&names[0]), format!("cli {count}")).unwrap();
-        let start = Instant::now();
-        // The check-in of the CLI takes the next number, so later dates stay later.
-        let date = date(count);
-        done = count + 1;
-        timed(
-            "commit",
-            vcs(
-                home,
-                &[
-                    "commit",
-                    "--scope",
-                    "private",
-                    "--all-tracked",
-                    "--user",
-                    "tester",
-                    "--comment",
-                    "cli",
-                    "--date-override",
-                    &date,
-                ],
-            ),
-        );
-        println!("  {:?}", start.elapsed());
-        let start = Instant::now();
-        timed("verify", verify(home));
-        println!("  {:?}", start.elapsed());
     }
 }

@@ -266,24 +266,26 @@ by a scan of the `ticket` table, since no index holds the Gest ID, and then repl
 artifact. `task list` reads every typed row, and `gos v verify` replays every artifact, so their cost
 grows with the count of issues. The scan of `task show` is cheap, as the times below show.
 
-`just issue-capacity` stores 5,000 tasks in a release build and times each command at 100, 1,000 and
-5,000 tasks. One run on macOS, with 8 CPUs and load averages of about 9 before and 7 after, gave these
-times in milliseconds:
+[The capacity suite](capacity.md) stores 10,000 tasks of 2 KB, and times `task create`, `task list`,
+`task show` and `verify` in a release build. One run on Linux with 16 CPUs gave these times:
 
-| Tasks | create | list | show | status | commit | verify |
-|---|---|---|---|---|---|---|
-| 100 | 15 | 15 | 15 | 13 | 17 | 101 |
-| 1,000 | 15 | 23 | 16 | 13 | 17 | 860 |
-| 5,000 | 15 | 68 | 16 | 13 | 19 | 4,267 |
+| Command | Time at 10,000 tasks |
+|---|---|
+| `task create`, median of the first 10, then of the last 10 | 0.016 s, then 0.017 s |
+| `task list --json` | 0.32 s |
+| `task show --json` | 0.03 s |
+| `gos v verify` | 8.6 s |
 
-The times of create, show, status and commit stay flat. The times of list and verify grow with the count
-of tasks.
+The time of `task create` does not grow with the count of tasks. The times of `task list` and `verify`
+grow with the count of tasks, because each reads every task.
 
 `gos i task create` refuses a task artifact of more than 2,147,418,109 bytes, the ceiling of every
 artifact. `tests/issue_task_cli.rs` creates, shows and lists a task with a description of 120,000 bytes.
 That size is over 65,536 bytes, the ceiling of earlier versions, and under the 131,072 bytes that Linux
-allows for one argument. On macOS only, the capacity run `just limits-capacity` also creates a task of
-1 MB.
+allows for one argument. `just capacity` also tries to create a task of 1 MiB through the CLI, with
+`-d -` and the description on stdin. `task create` of this build does not read the description from
+stdin, and Linux and macOS refuse an argument of that size. So the case writes the task through the
+library, and records the CLI step as an expected failure.
 
 ## Tests
 
@@ -412,8 +414,7 @@ reservation.
 
 `tests/issue_capacity.rs` uses the ceilings of the CLI. Its ordinary test stores 300 tasks, then runs
 `task create`, `task list`, `task show`, `status`, `commit` and `verify`, and checks the output of
-each. The ignored test stores 5,000 tasks and prints the time of each command at 100, 1,000 and 5,000
-tasks. `just issue-capacity` runs the ignored test in a release build.
+each. `tests/capacity.rs` stores 1,000 tasks in `just check` and 10,000 in `just capacity`.
 
 A unit control lists two tasks and two projects in receipt order under a parser entry ceiling of one, and
 checks that the list changes no row. The list also passes under a SQL row ceiling of one and under

@@ -2,10 +2,9 @@
 //!
 //! The ceilings are those of `gos v` and `gos i`. No command reads the whole
 //! repository, so no count of tasks makes the writes refuse. `task list` and
-//! `gos v verify` read every task, and their cost grows with the count. The ordinary
-//! test stores a few hundred tasks. The ignored test stores 5,000 and prints the time
-//! of each command at 100, 1,000 and 5,000 tasks. `just issue-capacity` runs it in a
-//! release build.
+//! `gos v verify` read every task, and their cost grows with the count. The test
+//! stores a few hundred tasks. `tests/capacity.rs` stores 10,000 tasks, and compares
+//! the times with Fossil (`just capacity`).
 use gossil::gest_task_values::{TaskValueInputs, task_from_values};
 use gossil::native_date::NativeDate;
 use gossil::storage::{
@@ -13,7 +12,6 @@ use gossil::storage::{
 };
 use serde_json::{Value as Json, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 /// Give the ceilings of one `gos i` command, as `vcs_open::limits` and `issue::limits` set them.
 /// # Returns
@@ -203,76 +201,34 @@ fn commit(home: &Path, n: u32) {
     );
 }
 
-/// The times of the commands at one count of tasks.
-struct Times {
-    /// `gos i task create`.
-    create: Duration,
-    /// `gos i task list --json`.
-    list: Duration,
-    /// `gos i task show`.
-    show: Duration,
-    /// `gos v status`.
-    status: Duration,
-    /// `gos v commit`.
-    commit: Duration,
-    /// `gos v verify`.
-    verify: Duration,
-}
-
-/// Time one run of a command.
-/// # Arguments
-/// * `run` - Runs the command and gives its output.
-/// # Returns
-/// The time and the output.
-fn timed(run: impl FnOnce() -> String) -> (Duration, String) {
-    let start = Instant::now();
-    let out = run();
-    (start.elapsed(), out)
-}
-
-/// Run each command once at the current count, check its output, and time it.
+/// Run each command once at the current count, and check its output.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `tasks` - The count of tasks before `task create` runs.
 /// * `commits` - The count of check-ins before `commit` runs.
-/// # Returns
-/// The time of each command.
-fn run_each(home: &Path, tasks: u32, commits: u32) -> Times {
-    let (create, out) = timed(|| gos(home, &["i", "task", "create", "Timed task"]));
+fn run_each(home: &Path, tasks: u32, commits: u32) {
+    let out = gos(home, &["i", "task", "create", "Timed task"]);
     assert!(!out.is_empty());
-    let (list, out) = timed(|| gos(home, &["i", "task", "list", "--json"]));
+    let out = gos(home, &["i", "task", "list", "--json"]);
     let listed: Vec<Json> = serde_json::from_str(&out).unwrap();
     assert_eq!(listed.len(), tasks as usize + 1);
     let id = gest_id(tasks / 2);
-    let (show, out) = timed(|| gos(home, &["i", "task", "show", &id, "--json"]));
+    let out = gos(home, &["i", "task", "show", &id, "--json"]);
     let shown: Json = serde_json::from_str(&out).unwrap();
     assert_eq!(shown["id"], json!(id));
-    let (status, _) = timed(|| vcs(home, &["status"]));
-    let (commit, _) = timed(|| {
-        commit(home, commits);
-        String::new()
-    });
+    vcs(home, &["status"]);
+    commit(home, commits);
     let repo = home.join("repo");
-    let (verify, out) = timed(|| {
-        gos(
-            home,
-            &["v", "verify", "--repository", repo.to_str().unwrap()],
-        )
-    });
+    let out = gos(
+        home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
     let expected = format!(
         "verified: {} check-ins, {} issues, ",
         commits + 1,
         tasks + 2
     );
     assert!(out.starts_with(&expected), "{out}");
-    Times {
-        create,
-        list,
-        show,
-        status,
-        commit,
-        verify,
-    }
 }
 
 #[tokio::test]
@@ -284,42 +240,4 @@ async fn three_hundred_tasks_fit_the_cli_ceilings() {
     create(home, &project, 0, 300).await;
     run_each(home, 300, 0);
     assert_eq!(vcs(home, &["timeline"]).lines().count(), 2);
-}
-
-#[tokio::test]
-#[ignore = "stores 5,000 tasks; run it with just issue-capacity"]
-/// With 5,000 tasks, each command still runs under the CLI ceilings. The test prints
-/// the time of each command at 100, 1,000 and 5,000 tasks, and the load of the machine.
-async fn five_thousand_tasks_fit_the_cli_ceilings() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
-    let project = fixture(home).await;
-    let load = std::process::Command::new("uptime").output().unwrap();
-    println!(
-        "load before: {}",
-        String::from_utf8_lossy(&load.stdout).trim()
-    );
-    println!("tasks  create  list    show    status  commit  verify  (ms)");
-    let (mut stored, mut commits) = (0, 0);
-    for count in [100, 1_000, 5_000] {
-        create(home, &project, stored, count).await;
-        let times = run_each(home, count + commits, commits);
-        stored = count;
-        commits += 1;
-        let ms = |time: Duration| time.as_millis();
-        println!(
-            "{count:<6} {:<7} {:<7} {:<7} {:<7} {:<7} {}",
-            ms(times.create),
-            ms(times.list),
-            ms(times.show),
-            ms(times.status),
-            ms(times.commit),
-            ms(times.verify)
-        );
-    }
-    let load = std::process::Command::new("uptime").output().unwrap();
-    println!(
-        "load after: {}",
-        String::from_utf8_lossy(&load.stdout).trim()
-    );
 }
