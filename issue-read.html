@@ -81,10 +81,13 @@ ambiguous id prefix &#x27;lq&#x27;: matches 2 entities
 Id prefix must contain only characters k-z, found &#x27;L&#x27;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command exits with 74 when open, its checks or the proof of the task refuse the repository, or
 when the command cannot write the output.</p>
-<p>Both commands take the write lock of the repository, as every issue command does. A read can wait for
-that lock past its timeout of 15 seconds and refuse with <code>database is locked</code>. Then the command opens the repository
-again and tries once more. After a second refusal, it exits with 74. A commit of another process between
-two commands needs no retry, because each command checks what it reads in its own transaction.</p>
+<p>Both commands take no write lock. Each of them opens the repository in one read transaction, which
+SQLite calls deferred, and keeps it until the command ends. So the open, the checks and the read all see
+one snapshot of the repository, also while another process commits.</p>
+<p>Every repository of Gossil uses WAL, the write-ahead log of SQLite. In WAL mode a read waits for no
+writer, and many reads run at the same time. A read meets <code>database is locked</code> only when it waits 15 seconds for SQLite to recover or close the
+log of another process. Then the command opens the repository again and tries once more. After a second
+refusal, it exits with 74. The <a href="cli.html#read-commands-beside-a-writer">CLI guide</a> gives the details.</p>
 </section>
 <section id="text-output" class="level2">
 <h2 class="anchored" data-anchor-id="text-output">Text output</h2>
@@ -143,10 +146,12 @@ to 78, the help forms and a closed stdout. After each read it checks that no byt
 changed.</p>
 <p><code>tests/issue_task_cli.rs</code> also reads back the tasks that <code>gos i task create</code> stores, through
 both commands in each form. It compares the listed IDs with the stored IDs as a set.</p>
-<p>A further test in that file holds the write lock from another connection for 7 seconds. A <code>task list</code>
-and a <code>task show</code> that start meanwhile both exit with 0 and print the task. Each gets the lock within the busy
-timeout of 15 seconds. The unit test of <code>crate::vcs_open::retry_locked</code> checks the one retry after a
-timeout. The test then runs a <code>task create</code> and a <code>task list</code> at the same time, and both exit with 0.</p>
+<p>A further test in that file holds the write lock from another connection. A <code>task list</code> and a
+<code>task show</code> that start meanwhile both exit with 0 and print the task before the test releases the lock.
+The unit test of <code>crate::vcs_open::retry_locked</code> checks the one retry after a timeout. The test then runs
+a <code>task create</code> and a <code>task list</code> at the same time, and both exit with 0. <code>tests/read_snapshot_cli.rs</code>
+runs every read command beside a held write lock and beside a commit, and checks that none of them
+changes a byte of the repository.</p>
 <p>The unit controls in <code>tests/support/product_issue_read.rs</code> check the parsers, the lookup, the selection
 and the exact bytes of each printer. Further controls build a catalog 6 repository through the library,
 with a project and four tasks, two of them after a private check-in. Then they run both handlers and

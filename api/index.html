@@ -109,7 +109,7 @@
 </tr>
 <tr>
 <td><a href="storage.html"><code>storage</code></a></td>
-<td>Own local database connections and exclusive write boundaries. Sole-connection local storage. File opens verify WAL, foreign keys, FULL and a busy timeout of 15,000 ms. Unexpected owner destruction poisons the store and closes its connection. Local SQL blocks its current poll; cancellation after COMMIT cannot undo it.</td>
+<td>Own local database connections and exclusive write boundaries. Sole-connection local storage. File opens verify WAL, foreign keys, FULL and a busy timeout of 15,000 ms. A write begins with <code>BEGIN IMMEDIATE</code>, and a read with <code>BEGIN DEFERRED</code> under <code>PRAGMA query_only</code>, so in WAL mode a read waits for no writer. A store opened for reading holds one snapshot for its whole life. Unexpected owner destruction poisons the store and closes its connection. Local SQL blocks its current poll; cancellation after COMMIT cannot undo it.</td>
 </tr>
 <tr>
 <td><a href="task_ticket.html"><code>task_ticket</code></a></td>

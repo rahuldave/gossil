@@ -391,10 +391,9 @@ refusals and the <code>vcs</code> commands before and after it. <code>tests/issu
 also creates a task in each of the four forms. Then it checks that <code>gos i task list --json</code> lists all
 four, and that <code>gos i task show --json</code> shows the stored ID, title and priority of each. It runs two
 <code>task create</code> commands at the same time, four times, and requires that both exit with 0.</p>
-<p>A further test in <code>tests/issue_task_cli.rs</code> holds the write lock for 7 seconds. A <code>task list</code> and a
-<code>task show</code> that start meanwhile wait for the lock. Each gets it within the busy timeout of 15 seconds,
-the time that a connection waits for a held lock, and exits with 0. Then the test runs a <code>task create</code>
-beside a <code>task list</code>.</p>
+<p>A further test in <code>tests/issue_task_cli.rs</code> holds the write lock. A <code>task list</code> and a <code>task show</code> that
+start meanwhile take no write lock, so both exit with 0 before the test releases it. Then the test runs a
+<code>task create</code> beside a <code>task list</code>.</p>
 <p>The unit tests of <code>src/product/issue_task.rs</code> inject a failure after each write step of a new task. Then
 they check that every byte of the repository stays unchanged (GEST-T08).</p>
 <p>A further unit test there opens a second owner, and then the first owner commits. The second owner

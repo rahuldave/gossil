@@ -432,11 +432,20 @@ replay gives. A pull or sync that receives a public artifact adds rows to <code>
 <code>unclustered</code> and other tables, and <code>verify</code> refuses the repository. By default, a
 commit in a checkout of a clone has the same effect, because autosync pushes the
 commit back into the Gossil file. Gossil does not support receiving artifacts yet.</p>
-<p>A command keeps no snapshot of the repository between transactions. So an owner
-sees each commit that another process makes after the open, and needs no
-second open. Each connection waits up to 15,000 ms for the write lock. Fossil
-sets the same timeout, but a <code>fossil commit</code> behind a held lock fails at once.
-The CLI retries a command once, and only after <code>database is locked</code>. It does not
+<p>An owner from <a href="api/storage.html#LocalOwnerRepository.open"><code>LocalOwnerRepository::open</code></a> keeps no snapshot of the repository
+between transactions. So it sees each commit that another process makes after
+the open, and needs no second open. A write begins with <code>BEGIN IMMEDIATE</code>, and
+each connection waits up to 15,000 ms for the write lock. Fossil sets the same
+timeout, but a <code>fossil commit</code> behind a held lock fails at once. A method that
+only reads, such as <code>checkout_view</code> or <code>verify</code>, runs in a deferred read
+transaction under <code>PRAGMA query_only</code>, so it takes no write lock.</p>
+<p>An owner from <a href="api/storage.html#LocalOwnerRepository.open_read_only"><code>LocalOwnerRepository::open_read_only</code></a> keeps one deferred read
+transaction from its open until it is dropped. Every method of the owner reads
+that one snapshot, and each write method refuses with
+<code>a read command cannot write to the repository</code>. The open changes no journal
+mode. In WAL mode the snapshot waits for no writer and no writer waits for it.
+The read commands of the CLI use such an owner.</p>
+<p>The CLI retries a command once, and only after <code>database is locked</code>. It does not
 retry <code>vcs open</code>, because its first registration makes the <code>.gossil</code> directory
 before it waits.</p>
 <p>Catalog1 keeps its snapshot, because its operations do not check what they

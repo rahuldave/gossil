@@ -46,6 +46,15 @@ once, so only Gossil waits. An open fails if configuration differs from these re
 The returned <a href="api/storage.html#WriteTransaction"><code>WriteTransaction</code></a>, the transaction owner, exclusively borrows the store.
 A second owner cannot borrow it at the same time.
 There is no public SQL, connection, statement or lazy query interface.</p>
+<p>The repository methods that only read use an internal read transaction instead.
+It sets <code>PRAGMA query_only</code> and issues <code>BEGIN DEFERRED</code>, and its end rolls back
+and clears <code>query_only</code>. So SQLite refuses each write of a read, and in WAL mode
+a read waits for no writer.</p>
+<p>A store that <a href="api/storage.html#LocalOwnerRepository.open_read_only"><code>LocalOwnerRepository::open_read_only</code></a> opens sets no journal mode. It accepts WAL, or the rollback journal that another
+tool set. Its open begins one such read transaction and keeps it until the store
+is dropped, so every read of the store sees one snapshot. <code>begin_write</code> on that
+store refuses with <code>a read command cannot write to the repository</code>, and the store
+stays usable.</p>
 <p>An internal execution error marks the owner rollback-only, which means later
 internal operations cannot issue SQL and commit must reject the operation.
 Queries materialize results by collecting rows into owned values before returning.
