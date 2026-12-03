@@ -25,8 +25,16 @@ the plain forms that Gossil uses, so that a form they cannot judge is a problem 
   comes before the cache steps, has no if: and no continue-on-error:, and writes the image of the runner to its
   outputs. The line that writes it comes right after the line that fails the step when the runner gives no ImageOS.
 - Each cache step has a line that holds only with:, and exactly one line key:. No line of it has a comment. Each key
-  holds the image output of the step rust, and so does each line of a restore-keys block. The save step may reuse
-  the primary key of an earlier restore step with the id rust-cache in its job instead.
+  holds the image output of the step rust, and so does each line of a restore-keys block. A save step may reuse
+  the primary key of an earlier restore step of its job instead, as key: ${{ steps.ID.outputs.cache-primary-key }}.
+- Each line that names the repository rahuldave/gest, in any letter case, is a git fetch of
+  https://github.com/rahuldave/gest at "$GEST_COMMIT", so a download of a release of gest or a build at a tag or a
+  branch is a problem. A workflow with such a fetch sets GEST_COMMIT once, as GEST_COMMIT: and a full commit hash,
+  checks that the fetched HEAD is that commit, and sets GEST_COMMIT nowhere else. Each workflow that sets
+  GEST_COMMIT sets the same commit.
+- Each cache step whose key names gest holds ${{ env.GEST_COMMIT }} and the toolchain output of the step rust in its
+  key, and has no restore-keys, so a run never takes a build of another commit or compiler.
+- Each cargo build or cargo install in a workflow has --locked.
 - release.yml is there.
 """
 
@@ -57,10 +65,24 @@ ITEM = re.compile(r"\s*-(\s|$)")
 PLAIN_ITEM = re.compile(r"\s*- ([A-Za-z][A-Za-z0-9_-]*:(\s.*)?|[^\s{\[:#&*!|>'\"][^:]*)")
 # The output of the image in a key, as a whole expression.
 IMAGE = re.compile(r"\$\{\{\s*steps\.rust\.outputs\.image\s*\}\}")
-PRIMARY_KEY = "key: ${{ steps.rust-cache.outputs.cache-primary-key }}"
+# A save step that reuses the primary key of an earlier restore step, whose id is the group.
+PRIMARY_KEY = re.compile(r"key: \$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.cache-primary-key \}\}")
 # A cache step, written as Gossil writes it: at the full commit hash, with no quotes and no comment.
 CACHE = re.compile(r"uses: actions/cache(/restore|/save)?@[0-9a-f]{40}")
 RESTORE = re.compile(r"uses: actions/cache(/restore)?@[0-9a-f]{40}")
+# The repository of the reference gest, and the one form of a line that may name it: a git fetch at "$GEST_COMMIT".
+GEST_REPO = re.compile(r"rahuldave/gest\b", re.IGNORECASE)
+GEST_FETCH = re.compile(r"git (-C \S+ )?fetch( -q)? --depth 1 https://github\.com/rahuldave/gest \"\$GEST_COMMIT\"")
+# The line that sets the commit, a full hash, and the line that checks the fetched HEAD against it.
+GEST_PIN = re.compile(r"GEST_COMMIT: [0-9a-f]{40}")
+GEST_VERIFY = re.compile(r'if \[ "\$\(git (-C \S+ )?rev-parse HEAD\)" != "\$GEST_COMMIT" \]; then')
+# Each other way to set GEST_COMMIT: a key, an assignment, an export or a write to GITHUB_ENV.
+GEST_SET = re.compile(r"GEST_COMMIT\s*[:=]|(export|declare|local|readonly)\s+(-\S+\s+)?GEST_COMMIT\b")
+GEST_KEY_PARTS = ("${{ env.GEST_COMMIT }}", "${{ steps.rust.outputs.toolchain }}")
+# A cargo command that builds or installs, and the flag that it needs.
+# Any line with the word cargo and a later word build or install, so a toolchain such as "+$toolchain" between
+# them changes nothing.
+CARGO_BUILD = re.compile(r"\bcargo\b.*\b(build|install)\b")
 
 
 def terms(text):
@@ -167,9 +189,52 @@ def key_problems(name, lines):
                 problems.append(f"{name}: restore-keys must be a block, restore-keys: |, so that each line is checked")
             block = indent(line)
         elif text.startswith("key:"):
-            if text != PRIMARY_KEY and not IMAGE.search(text):
+            if not PRIMARY_KEY.fullmatch(text) and not IMAGE.search(text):
                 problems.append(f"{name}: the cache key {text} holds no image of the runner")
     return problems
+
+
+def gest_problems(name, code, order):
+    """The problems of the reference gest in one workflow, and the commits that it sets.
+
+    CODE is the lines of the workflow with the comment lines left out, and ORDER its steps.
+    """
+    problems = []
+    fetches = 0
+    for line in code:
+        text = line.strip()
+        if GEST_REPO.search(text):
+            if GEST_FETCH.search(text):
+                fetches += 1
+            else:
+                problems.append(f"{name}: {text} names rahuldave/gest in a form that is not a git fetch of "
+                                f'https://github.com/rahuldave/gest at "$GEST_COMMIT"')
+        if CARGO_BUILD.search(text) and "--locked" not in text.split():
+            problems.append(f"{name}: {text} builds with cargo without --locked")
+    pins = [line.strip() for line in code if GEST_PIN.fullmatch(line.strip())]
+    others = [line.strip() for line in code if GEST_SET.search(line) and not GEST_PIN.fullmatch(line.strip())]
+    for text in others:
+        problems.append(f"{name}: {text} sets GEST_COMMIT in a form that is not GEST_COMMIT: and a full commit hash")
+    if fetches and len(pins) != 1:
+        problems.append(f"{name}: a workflow that fetches gest needs exactly one line GEST_COMMIT: and a full commit "
+                        f"hash, and it has {len(pins)}")
+    if fetches and not any(GEST_VERIFY.search(line) for line in code):
+        problems.append(f'{name}: no line checks that the fetched HEAD of gest is "$GEST_COMMIT"')
+    for _, lines in order:
+        plain = stripped(lines)
+        if not any(CACHE.fullmatch(line) for line in plain):
+            continue
+        key = next((line for line in plain if line.startswith("key:")), "")
+        # A save step that reuses the primary key of its restore step has the key that the restore step holds.
+        if "gest" not in key.lower() or PRIMARY_KEY.fullmatch(key):
+            continue
+        for part in GEST_KEY_PARTS:
+            if part not in key:
+                problems.append(f"{name}: the cache key {key} of gest does not hold {part}")
+        if any(line.startswith("restore-keys:") for line in plain):
+            problems.append(f"{name}: the cache step of gest has restore-keys, so it can take a build of another "
+                            f"commit or compiler")
+    return problems, {pin.split()[1] for pin in pins}
 
 
 def guarded(lines):
@@ -179,7 +244,7 @@ def guarded(lines):
 
 def workflow_problems(root):
     """The problems of the workflows: unpinned scripts, cache steps in other forms and keys with no image."""
-    problems = []
+    problems, commits = [], {}
     folder = root / ".github" / "workflows"
     if not (folder / "release.yml").is_file():
         problems.append("release.yml is missing")
@@ -201,6 +266,10 @@ def workflow_problems(root):
                 problems.append(f"{path.name}: {line.strip()} names actions/cache in a form that is not "
                                 f"uses: actions/cache[/restore|/save]@HASH")
         order = steps(text)
+        found, pinned = gest_problems(path.name, code, order)
+        problems += found
+        for commit in pinned:
+            commits.setdefault(commit, []).append(path.name)
         for job, lines in order:
             if job in (None, JOB_FORM):
                 problems.append(f"{path.name}: the step {stripped(lines)[0]} is not under a job line of a plain name "
@@ -209,17 +278,23 @@ def workflow_problems(root):
             if not any(CACHE.fullmatch(line) for line in stripped(lines)):
                 continue
             problems += key_problems(path.name, lines)
-            if PRIMARY_KEY in stripped(lines):
+            for line in stripped(lines):
+                reused = PRIMARY_KEY.fullmatch(line)
+                if not reused:
+                    continue
                 source = [stripped(lines) for other, lines in order[:index] if other == job
-                          and "id: rust-cache" in stripped(lines)]
+                          and f"id: {reused[1]}" in stripped(lines)]
                 if not any(any(RESTORE.fullmatch(line) for line in lines) for lines in source):
-                    problems.append(f"{path.name}: the key {PRIMARY_KEY} is not of an earlier restore step with the id "
-                                    f"rust-cache in the job {job}")
+                    problems.append(f"{path.name}: the key {line} is not of an earlier restore step with the id "
+                                    f"{reused[1]} in the job {job}")
             rust = [stripped(lines) for other, lines in order[:index] if other == job and "id: rust" in stripped(lines)]
             if not any(guarded(lines) and not any(re.match(r"(if|continue-on-error):", line) for line in lines)
                        for lines in rust):
                 problems.append(f"{path.name}: no step rust with no if: and no continue-on-error: writes "
                                 f"{IMAGE_OUTPUT} before the cache step of the job {job}")
+    if len(commits) > 1:
+        problems.append("the workflows set GEST_COMMIT to different commits: " + "; ".join(
+            f"{commit} in {', '.join(names)}" for commit, names in sorted(commits.items())))
     return problems
 
 

@@ -325,5 +325,78 @@ class CheckCiConfig(unittest.TestCase):
                   f'          if [ -n "${{ImageOS:-}}" ]; then\n          {check.IMAGE_OUTPUT}\n          fi\n')
         self.has("no step rust")
 
+    # The reference gest: built from source at GEST_COMMIT, never downloaded or built at a tag.
+    FETCH = 'git -C "$src" fetch -q --depth 1 https://github.com/rahuldave/gest "$GEST_COMMIT"'
+    PIN = "GEST_COMMIT: 67fb4f37d8e7aff689929bc6de33b4324272a82c"
+
+    def test_a_download_of_a_gest_release_is_found(self):
+        self.edit(".github/workflows/release.yml", "          rm -rf \"$work\"\n",
+                  '          curl -fsSL -o "$work/gest.tar.gz" '
+                  "https://github.com/rahuldave/gest/releases/download/v0.6.0/gest-$target.tar.gz\n"
+                  '          rm -rf "$work"\n')
+        self.has("names rahuldave/gest in a form that is not a git fetch")
+
+    def test_a_gest_fetch_at_a_tag_or_a_branch_is_found(self):
+        for ref in ("v0.6.0", "main", "${{ env.GEST_REF }}", "67fb4f37"):
+            with self.subTest(ref=ref):
+                self.setUp()
+                self.edit(".github/workflows/release.yml", self.FETCH, self.FETCH.replace('"$GEST_COMMIT"', ref))
+                self.has("names rahuldave/gest in a form that is not a git fetch")
+
+    def test_a_cargo_install_of_gest_at_a_tag_is_found(self):
+        self.edit(".github/workflows/release.yml", self.FETCH,
+                  "cargo install --locked --git https://github.com/RahulDave/gest --tag v0.6.0 gest")
+        self.has("names rahuldave/gest in a form that is not a git fetch")
+
+    def test_a_short_gest_commit_is_found(self):
+        self.edit(".github/workflows/release.yml", self.PIN, "GEST_COMMIT: 67fb4f37")
+        self.has("sets GEST_COMMIT in a form that is not")
+        self.has("needs exactly one line GEST_COMMIT: and a full commit hash, and it has 0")
+
+    def test_a_gest_commit_that_a_step_sets_again_is_found(self):
+        for line in ('echo "GEST_COMMIT=main" >> "$GITHUB_ENV"', "export GEST_COMMIT", "GEST_COMMIT: main"):
+            with self.subTest(line=line):
+                self.setUp()
+                self.edit(".github/workflows/release.yml", "          set -euo pipefail\n          [[ \"$GEST_COMMIT\"",
+                          f"          set -euo pipefail\n          {line}\n          [[ \"$GEST_COMMIT\"")
+                self.has("sets GEST_COMMIT in a form that is not")
+
+    def test_a_second_gest_commit_line_is_found(self):
+        self.edit(".github/workflows/release.yml", "    env:\n      JNPROFILE_RUST_NEXTEST",
+                  f"    env:\n      {self.PIN}\n      JNPROFILE_RUST_NEXTEST")
+        self.has("needs exactly one line GEST_COMMIT: and a full commit hash, and it has 2")
+
+    def test_a_gest_build_with_no_check_of_the_fetched_head_is_found(self):
+        self.edit(".github/workflows/release.yml", 'if [ "$(git -C "$src" rev-parse HEAD)" != "$GEST_COMMIT" ]; then',
+                  'if false; then')
+        self.has("no line checks that the fetched HEAD of gest")
+
+    def test_a_gest_cache_key_with_no_commit_or_no_toolchain_is_found(self):
+        for part in ("${{ env.GEST_COMMIT }}", "${{ steps.rust.outputs.toolchain }}"):
+            with self.subTest(part=part):
+                self.setUp()
+                self.edit(".github/workflows/release.yml", f"-gest-${{{{ env.GEST_COMMIT }}}}-rust-${{{{ steps.rust.outputs.toolchain }}}}",
+                          f"-gest-${{{{ env.GEST_COMMIT }}}}-rust-${{{{ steps.rust.outputs.toolchain }}}}".replace(part, "x"))
+                self.has(f"of gest does not hold {part}")
+
+    def test_a_gest_cache_with_restore_keys_is_found(self):
+        key = "-gest-${{ env.GEST_COMMIT }}-rust-${{ steps.rust.outputs.toolchain }}\n"
+        self.edit(".github/workflows/release.yml", key,
+                  key + "          restore-keys: |\n            ${{ runner.os }}-${{ steps.rust.outputs.image }}-gest-\n")
+        self.has("the cache step of gest has restore-keys")
+
+    def test_a_cargo_build_with_no_locked_is_found(self):
+        self.edit(".github/workflows/release.yml", "build --release --locked --target-dir", "build --release --target-dir")
+        self.has("builds with cargo without --locked")
+
+    def test_two_workflows_with_other_gest_commits_are_found(self):
+        self.edit(".github/workflows/check.yml", "    env:\n", f"    env:\n      GEST_COMMIT: {'a' * 40}\n")
+        self.has("the workflows set GEST_COMMIT to different commits")
+
+    def test_a_save_step_with_the_primary_key_of_no_restore_step_is_found(self):
+        self.edit(".github/workflows/release.yml", "key: ${{ steps.gest-cache.outputs.cache-primary-key }}",
+                  "key: ${{ steps.gest-other.outputs.cache-primary-key }}")
+        self.has("is not of an earlier restore step with the id gest-other")
+
 if __name__ == "__main__":
     unittest.main()

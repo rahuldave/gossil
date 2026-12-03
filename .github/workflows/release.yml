@@ -30,10 +30,11 @@
 # released" and gives the tag again. To build a tag by hand, run this workflow with the tag:
 # gh workflow run release --ref main -f tag=vX.Y.Z. The job release then skips just release, checks that the tag
 # exists and gives it as its output. It makes no new tag. Gossil has no publish job, so such a run builds nothing.
-# The job check installs the programs that tools-check needs (jlog, gest and jagt; gh is on the runner), the
+# The job check installs the programs that tools-check needs (jlog, jagt and gest; gh is on the runner), the
 # toolchain of rust-toolchain.toml, the coverage tools, the nightly rustdoc of the API pages and the build
-# prerequisites of the native references. Each action is pinned by the full SHA of its commit, and each tool by the
-# SHA-256 of its download, so a moved tag or a changed release stops the job.
+# prerequisites of the native references. Each action is pinned by the full SHA of its commit, each downloaded tool by
+# the SHA-256 of its download, and gest, which the job builds from source, by the full SHA of its commit. So a moved
+# tag or a changed release stops the job.
 name: release
 
 on:
@@ -56,9 +57,14 @@ jobs:
     # The integration step runs its tests with cargo llvm-cov nextest, which runs the test binaries at the same time.
     # .config/nextest.toml names the tests that run one at a time. JN_CI_PATH_DEP_TIMES=1 gives the files of
     # vendor/libsql-ffi a fixed old time, so cargo reuses its build from the cache.
+    # GEST_COMMIT is the commit of the tag v0.6.0 of github.com/rahuldave/gest, the reference gest that tools-check and
+    # the two oracle tests of just test run. The job builds it from that source with glibc, since the musl release
+    # binary of v0.6.0 dies at random on SIGSEGV when it closes its database. scripts/check-ci-config.py checks that
+    # it is a full commit hash.
     env:
       JNPROFILE_RUST_NEXTEST: "1"
       JN_CI_PATH_DEP_TIMES: "1"
+      GEST_COMMIT: 67fb4f37d8e7aff689929bc6de33b4324272a82c
     steps:
       # The whole history and the tags, for the step release-check of just check, and for the commit of the coverage
       # stamp and the merge base that coverage-check counts against.
@@ -121,8 +127,6 @@ jobs:
           49c0085628392a8d727c4464d91ec417c613c5015f5197cd16d5c05aa3fb5ad1  cargo-llvm-cov-0.9.1-aarch64-unknown-linux-musl.tar.gz
           6b284d6fde9670dfb6ee10ea9d9abbc85f95643d3f592472d420d82e257b3a6c  cargo-nextest-0.9.151-x86_64-unknown-linux-musl.tar.gz
           a9ee2d53cf0711d879f068c0ff814b6fe3af3f9be8799f8ab484e47571087160  cargo-nextest-0.9.151-aarch64-unknown-linux-musl.tar.gz
-          7f0842a3cdd5856f0302b7fdd53e83f93320330ef0be67e55d475a22e732443f  gest-v0.6.0-x86_64-unknown-linux-musl.tar.gz
-          3d57e33a0d3d05ddb08c75204f86bc53499b05d366e4b39592540246c5fdc701  gest-v0.6.0-aarch64-unknown-linux-musl.tar.gz
           025f117ea8a37fa57d4e17adc2c5220868f840fcf54d2783b1ffc932957a23f6  jagt-v0.6.4-x86_64-unknown-linux-musl.tar.gz
           fcf28faa38c28d794ba23196006cddae26f763b59408f12b3a2b226a102a5fc3  jagt-v0.6.4-aarch64-unknown-linux-musl.tar.gz
           '
@@ -157,9 +161,8 @@ jobs:
           cp "$work/jlog-v0.5.0-$target.tar.gz" "$work/release/v0.5.0/jlog-$target.tar.gz"
           (cd "$work/release/v0.5.0" && sha256sum "jlog-$target.tar.gz" > "jlog-$target.tar.gz.sha256")
           JLOG_RELEASE_BASE="file://$work/release" sh "$work/jlog-v0.5.0-install.sh" --tag v0.5.0 --dir "$bin"
-          # gest v0.6.0 and jagt v0.6.4, which tools-check needs. Each archive holds only its binary.
-          fetch "gest-v0.6.0-$target.tar.gz" "https://github.com/rahuldave/gest/releases/download/v0.6.0/gest-$target.tar.gz"
-          tar -xzf "$work/gest-v0.6.0-$target.tar.gz" -C "$bin" gest
+          # jagt v0.6.4, which tools-check needs. The archive holds only its binary. The gest steps below build gest from
+          # source.
           fetch "jagt-v0.6.4-$target.tar.gz" "https://github.com/rahuldave/jagt/releases/download/v0.6.4/jagt-$target.tar.gz"
           tar -xzf "$work/jagt-v0.6.4-$target.tar.gz" -C "$bin" jagt
           if [ "${JN_RUST_TOOLS:-}" = 1 ]; then
@@ -307,6 +310,76 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ steps.rust.outputs.image }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-paths-${{ steps.path-deps.outputs.hash }}-${{ hashFiles('**/Cargo.lock') }}-
             ${{ runner.os }}-${{ steps.rust.outputs.image }}-${{ runner.arch }}-rust-${{ steps.rust.outputs.toolchain }}-check-paths-${{ steps.path-deps.outputs.hash }}-
+      # The reference gest, built from its source at GEST_COMMIT with the toolchain of rust-toolchain.toml. Its cache
+      # key holds the image of the runner, the commit and the compiler, and has no restore-keys, so a run takes only a
+      # build of the same three. On a miss the next step builds gest again. There is no download to fall back to.
+      - name: Restore the gest build
+        id: gest-cache
+        # actions/cache/restore v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.local/share/gest-reference
+          key: ${{ runner.os }}-${{ steps.rust.outputs.image }}-${{ runner.arch }}-gest-${{ env.GEST_COMMIT }}-rust-${{ steps.rust.outputs.toolchain }}
+      # The build uses its own CARGO_HOME and target folder outside the checkout, so the crates of gest stay out of the
+      # Rust cache of Gossil. --locked builds the crates of the Cargo.lock of the commit, which holds the checksum of
+      # each one.
+      - name: Build gest from source
+        if: steps.gest-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/gest-cargo
+        run: |
+          set -euo pipefail
+          [[ "$GEST_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::GEST_COMMIT is not a full commit hash."; exit 1; }
+          # The toolchain of rust-toolchain.toml, as rustup picks it in the checkout.
+          toolchain="$(rustup show active-toolchain | awk '{ print $1 }')"
+          src="$RUNNER_TEMP/gest-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/rahuldave/gest "$GEST_COMMIT"
+          git -C "$src" checkout -q --detach FETCH_HEAD
+          if [ "$(git -C "$src" rev-parse HEAD)" != "$GEST_COMMIT" ]; then
+            echo "::error::The fetched source of gest is not the commit $GEST_COMMIT."
+            exit 1
+          fi
+          (cd "$src" && cargo "+$toolchain" build --release --locked --target-dir "$RUNNER_TEMP/gest-target")
+          out="$HOME/.local/share/gest-reference"
+          rm -rf "$out"
+          mkdir -p "$out/bin"
+          cp "$RUNNER_TEMP/gest-target/release/gest" "$out/bin/gest"
+          printf '%s\n' "$GEST_COMMIT" > "$out/commit"
+      # The checks run on a restored build too. The binary must be of GEST_COMMIT, print the version line of v0.6.0
+      # and link the glibc of the runner. GOSSIL_GEST_REFERENCE names it for the oracle tests, and the path puts it
+      # first for tools-check.
+      - name: Put the gest build on the path
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$HOME/.local/share/gest-reference"
+          if [ "$(cat "$out/commit")" != "$GEST_COMMIT" ]; then
+            echo "::error::The gest build is not of the commit $GEST_COMMIT."
+            exit 1
+          fi
+          version="$("$out/bin/gest" --version)"
+          if [ "$version" != "gest 0.6.0 (rahuldave)" ]; then
+            echo "::error::The gest build prints the version $version, not gest 0.6.0 (rahuldave)."
+            exit 1
+          fi
+          if ! ldd "$out/bin/gest" | grep -q 'libc\.so\.6'; then
+            echo "::error::The gest build does not link glibc."
+            exit 1
+          fi
+          sha256sum "$out/bin/gest"
+          echo "$out/bin" >> "$GITHUB_PATH"
+          echo "GOSSIL_GEST_REFERENCE=$out/bin/gest" >> "$GITHUB_ENV"
+      # A run that built gest saves it, on a pull request too. GitHub gives a cache that a pull request saves only to
+      # the runs of that pull request, and one that main saves to every run.
+      - name: Save the gest build
+        if: steps.gest-cache.outputs.cache-hit != 'true'
+        # actions/cache/save v4.3.0
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.local/share/gest-reference
+          key: ${{ steps.gest-cache.outputs.cache-primary-key }}
       - name: Set up the project
         run: just setup
       - name: Check

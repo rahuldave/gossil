@@ -237,7 +237,7 @@ The checker does not check that each name is a test. nextest refuses a
 `binary(NAME)` that names no test target. With `JNPROFILE_RUST_NEXTEST=1`, the
 `integration` step of jnprofile-rust fails on a `test(NAME)` that matches no
 test. The checker also refuses `..` or `%2e` after the hash of a pinned
-`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 51 tests
+`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 63 tests
 of the checker.
 
 `rust-toolchain.toml` pins Rust 1.100.0 with clippy, rustfmt and
@@ -325,8 +325,25 @@ run builds nothing from the tag.
 The workflows follow the CI starters of agent_gest_git_skills. Each action is
 pinned by the full hash of its commit. Each tool download, such as just, uv,
 jlog 0.5.0, cargo-llvm-cov and cargo-nextest, must have the SHA-256 that the
-workflow pins. The release workflow also installs gest 0.6.0 and jagt 0.6.4
-that way. Each job runs on `ubuntu-26.04`.
+workflow pins. The release workflow also installs jagt 0.6.4 that way. Each
+job runs on `ubuntu-26.04`.
+
+The job `check` of the release workflow builds `gest` from source. The source
+is `https://github.com/rahuldave/gest` at `GEST_COMMIT`, the full hash of the
+commit of tag v0.6.0. The build uses glibc and the compiler of
+`rust-toolchain.toml`. The musl release binary of v0.6.0 is not used, because
+it dies at random on SIGSEGV when it closes its database. The check workflow
+runs no test that needs `gest`, so it does not build it.
+
+The job caches the binary under a key of the runner image, the commit and the
+compiler. A missed cache makes the job build `gest` again, in about 3 minutes.
+The job checks that the binary prints `gest 0.6.0 (rahuldave)` and links glibc.
+It then sets `GOSSIL_GEST_REFERENCE` to the binary.
+
+The two tests that compare Gossil with `gest` run each case once. A reference
+that dies on a signal fails the test. The version line does not tell builds
+apart. The local `~/.local/bin/gest`, a later build of the fork, also prints
+`gest 0.6.0 (rahuldave)`.
 
 The check and release workflows restore a cache of the cargo registry and of
 `target/`. Only a passed `just check` on a push to `main` saves it. The cache

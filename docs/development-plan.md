@@ -124,7 +124,7 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
-`scripts/check-ci-config.py` and the 51 tests of that checker in
+`scripts/check-ci-config.py` and the 63 tests of that checker in
 `scripts/test_ci_config.py`, and the seven tests of the capacity summary in
 `scripts/test_capacity_summary.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
@@ -173,8 +173,21 @@ line `key:`. No line of the step may hold a comment.
 
 Each `key:` and each line of a `restore-keys: |` block must hold
 `${{ steps.rust.outputs.image }}`. The checker finds the lines of that block by
-their indent. The save step may instead reuse the primary key of an earlier
-restore step with the id `rust-cache` in its job.
+their indent. A save step may instead reuse the primary key of an earlier
+restore step of its job, as `key: ${{ steps.ID.outputs.cache-primary-key }}`.
+
+The release workflow builds the reference `gest` from source, so the checker
+checks that build. Each line that names the repository `rahuldave/gest` must be
+a `git fetch` of `https://github.com/rahuldave/gest` at `"$GEST_COMMIT"`. So a
+download of a release of `gest`, or a build at a tag or a branch, fails. The
+workflow must set `GEST_COMMIT` once, as `GEST_COMMIT:` and a full commit hash,
+and set it nowhere else. It must check that the fetched `HEAD` is that commit.
+Each workflow that sets `GEST_COMMIT` must set the same commit.
+
+The key of the cache step of `gest` must hold `${{ env.GEST_COMMIT }}` and
+`${{ steps.rust.outputs.toolchain }}`, and the step may have no `restore-keys`.
+So a run never takes a build of another commit or another compiler. Each
+`cargo build` or `cargo install` in a workflow must have `--locked`.
 
 Last, the checker checks that the release workflow, `release.yml`, exists.
 That workflow no longer removes the coverage stamp
