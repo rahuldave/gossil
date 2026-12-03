@@ -300,6 +300,17 @@ The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
 so the cost of a commit follows the count and size of the files that it reads.
 
+The recorder refuses a manifest that cannot fit the parser input ceiling, before it
+reads the first file. The tracked paths and the fixed cards give the size of the
+manifest, except for two facts that only the read of a file gives. They are the
+length of each hash and the executable flag. So the recorder counts the smallest
+manifest that the reads can give. In that manifest, a path of the parent keeps the
+hash of the parent, a new path has a 64-digit SHA3-256 name, and no file has the
+flag. Its size is the exact size when no file changes and no file has the flag.
+
+So the early check refuses only a manifest that cannot fit. The build of the
+manifest after the reads refuses the rest, with the exact size.
+
 The recorder decides which files to read by the rule of `vfile_check_signature`
 in Fossil's `src/vfile.c`. It joins each `g_vfile` row to the `blob` row of its
 recorded version for the size, as Fossil does. A path with `rid=0`, an addition,
