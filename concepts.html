@@ -163,7 +163,9 @@ read the tasks. The other commands for these records remain separate work.</p>
 staging their bytes. An absent scope row means unselected, not shared or private.
 <code>select_path_scopes</code> persists an immutable <code>PathScope::Shared</code> or
 <code>PathScope::Private</code> choice for an already tracked path. Repeating an equal
-choice is a checked no-op; changing a choice is unsupported.</p>
+choice is a checked no-op; changing a choice is unsupported.
+<code>select_scopes</code> gives one scope to tracked files and to each tracked path below
+a named directory, with the same rules.</p>
 <p><code>commit_private_tracked_files</code> requires every tracked path to have private scope.
 The caller supplies the complete path set and the latest <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a>.
 The recorder reads the current bytes and executable mode of each file whose size

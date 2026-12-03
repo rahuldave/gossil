@@ -22,18 +22,20 @@ $ cd ~/demo/work
 $ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
 Opened checkout work at ~/demo/work (repository e11a10948be0b79e1159f51d7b89693bab4186fb, head ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Add a file, give it the private scope and record it. Private history stays in
-this repository and is not shared. The date of a check-in must come after the
-date of the empty check-in that <code>gos v init</code> made. Otherwise <code>gos v commit</code>
-exits with status 1 and prints <code>private manifest date must follow all parents</code>.</p>
-<p>The dates are in UTC, and each check-in must also come after the one before it.
-So give a UTC date after the time of your own run, not the dates below. <code>me</code> is
+this repository and is not shared. <code>--path .</code> gives the scope to every tracked
+file. A directory, such as <code>--path notes</code>, gives it to each tracked file below
+that directory. A file that has a scope keeps it.</p>
+<p>The date of a check-in must come after the date of the empty check-in that
+<code>gos v init</code> made. Otherwise <code>gos v commit</code> exits with status 1 and prints
+<code>private manifest date must follow all parents</code>. The dates are in UTC, and each
+check-in must also come after the one before it. So give a UTC date after the time of your own run, not the dates below. <code>me</code> is
 the user name that <code>gos v init</code> prints as <code>admin-user</code>, so give <code>--user</code> your
 own user name:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo hello &gt; README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
 Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	&quot;README.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path README.txt
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
 Selected scopes: 1
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Add the readme&quot; --date-override 2026-11-25T14:00:00
 Recorded private check-in: 4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -164,14 +166,15 @@ guide</a> explains each field and the search by prefix.</p>
 <section id="record-more-files-after-the-tasks" class="level2">
 <h2 class="anchored" data-anchor-id="record-more-files-after-the-tasks">Record more files after the tasks</h2>
 <p>The file commands work as before after you create tasks. Record a second file, then read
-the history and the tracked files:</p>
+the history and the tracked files. The scope of <code>.</code> counts both files, and
+<code>README.txt</code> keeps its private scope:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo notes &gt; NOTES.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
 Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	&quot;NOTES.txt&quot;
 R	private	&quot;README.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path NOTES.txt
-Selected scopes: 1
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
+Selected scopes: 2
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Add the notes&quot; --date-override 2026-11-25T14:05:00
 Recorded private check-in: a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work

@@ -339,8 +339,9 @@ no new evidence about the installed preview or its reopen behavior.</p>
 <h2 class="anchored" data-anchor-id="glob-matching-and-explicit-file-tracking">Glob matching and explicit file tracking</h2>
 <p>The prepared <a href="glob.html">glob module</a> and repository-free
 <a href="cli.html#inspect-a-fossil-glob-list"><code>test-glob</code> diagnostic</a> inspect pattern lists.
-They add no wildcard tracking or directory traversal. Continue to pass exact
-paths to add and scope commands. The <a href="glob.html#current-source-status">focused source checkpoint</a>
+They add no wildcard tracking. Pass paths, not patterns, to the add and scope
+commands. For a directory path, add finds each file below it, and scope
+selects each tracked path below it. The <a href="glob.html#current-source-status">focused source checkpoint</a>
 passed its recorded controls; complete delivery qualification and the installed
 development preview are separate.</p>
 </section>
