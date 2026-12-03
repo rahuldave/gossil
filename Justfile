@@ -188,6 +188,7 @@ read-lock-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test read_snapshot_cli stock_fossil_reads_and_repacks_after_the_read_commands -- --ignored --exact
 
 # Compare the JSON of task list and task show with a reference gest for the same two tasks; exit 5 means not-run.
+# just test runs the same test with the gest on the path; this recipe picks another gest.
 issue-read-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -196,7 +197,12 @@ issue-read-oracle:
         echo "not-run: no gest executable; set GOSSIL_GEST_REFERENCE or put gest on PATH" >&2
         exit 5
     fi
-    GOSSIL_GEST_REFERENCE="$gest" cargo test --lib --locked -- --ignored --exact product::issue_read::tests::gest_reference_json_matches
+    status=0
+    out=$(GOSSIL_GEST_REFERENCE="$gest" cargo test --lib --locked -- --exact product::issue_read::tests::gest_reference_json_matches) || status=$?
+    printf '%s\n' "$out"
+    [ "$status" -eq 0 ]
+    # A filter that names no test passes with 0 tests, so require the one pass.
+    grep -q '^test result: ok\. 1 passed' <<< "$out"
 
 # Respell the Gest ticket creation fixtures from their hand-written cards.
 gest-ticket-reference:
