@@ -963,13 +963,15 @@ fn gest(gest: &std::ffi::OsStr, home: &std::path::Path, args: &[&str]) -> String
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home)
         .env("XDG_DATA_HOME", home)
+        .env("XDG_STATE_HOME", home)
+        .env("XDG_CACHE_HOME", home)
         .env("EDITOR", "true")
         .env("NO_COLOR", "1")
         .current_dir(home.join("proj"))
         .stdin(std::process::Stdio::null())
         .args(args)
         .output()
-        .unwrap();
+        .expect("run the reference gest: put gest on the path or set GOSSIL_GEST_REFERENCE");
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -979,12 +981,19 @@ fn gest(gest: &std::ffi::OsStr, home: &std::path::Path, args: &[&str]) -> String
 }
 
 #[tokio::test]
-#[ignore = "needs a reference gest executable; run just issue-read-oracle"]
-/// Gest and this build print the same JSON bytes for the same tasks: `task show
-/// --json`, `task list --json` and `task list --all --json` for an open and a done
-/// task, after this build stores each task as Gest's JSON gives it.
+/// Gest and this build print the same JSON bytes for the same open task and done
+/// task.
+///
+/// The test compares the output of `task show --json`, `task list --json` and
+/// `task list --all --json`. Before it compares them, this build stores the
+/// project of the tasks and each task, as Gest's JSON gives them.
+///
+/// The test runs in every `just test`, so `just test` fails at once on a change
+/// that breaks the match. It runs
+/// the `gest` that `GOSSIL_GEST_REFERENCE` names, or else the `gest` on the path.
+/// It fails without one, and `just tools-check` requires `gest`.
 async fn gest_reference_json_matches() {
-    let reference = std::env::var_os("GOSSIL_GEST_REFERENCE").expect("GOSSIL_GEST_REFERENCE");
+    let reference = std::env::var_os("GOSSIL_GEST_REFERENCE").unwrap_or_else(|| "gest".into());
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join("proj")).unwrap();
     let run = |args: &[&str]| gest(&reference, home.path(), args);
@@ -1006,6 +1015,23 @@ async fn gest_reference_json_matches() {
     let second = run(&["task", "create", "Beta", "-d", "", "-s", "done", "-q"]);
     let temp = tempfile::tempdir().unwrap();
     let mut owner = repository(temp.path().join("repo")).await;
+    // A new task needs its project, so the project of Gest's tasks comes first.
+    let project: Json = serde_json::from_str(&run(&["project", "--json"])).unwrap();
+    let values = crate::gest_project_values::project_from_values(
+        crate::gest_project_values::ProjectValueInputs {
+            gest_id: project["id"].clone(),
+            archived_at: project["archived_at"].clone(),
+            created_at: project["created_at"].clone(),
+            updated_at: project["updated_at"].clone(),
+        },
+    )
+    .unwrap();
+    let date = NativeDate::parse(b"2026-11-18T12:00:00Z").unwrap();
+    let k = format!("{:040x}", 3);
+    let bytes =
+        crate::gest_ticket::project_creation_bytes(&values, k.as_bytes(), b"agent", date, 65_536)
+            .unwrap();
+    put(&mut owner, &bytes).await;
     for (index, short) in [first.trim(), second.trim()].into_iter().enumerate() {
         let reference = run(&["task", "show", short, "--json"]);
         let shown: Json = serde_json::from_str(&reference).unwrap();

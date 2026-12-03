@@ -195,11 +195,18 @@ check:
 - a task row that another connection changes, which the list prints and the show refuses with 74
   before any output. A new open admits the repository, and `verify` refuses it.
 
-`just issue-read-oracle` compares the JSON with a reference `gest`. It creates two tasks with `gest`,
-stores the same values in a Gossil repository and requires equal bytes from `task show --json`, `task
-list --json` and `task list --all --json`. It runs the `gest` that `GOSSIL_GEST_REFERENCE` names, or else
-the `gest` on the path. The installed `gest` 0.6.0 is a fork, not the Gest pin `eaf821b`, so a pass
-checks that build only. Without a `gest`, the recipe exits with 5, which means `not-run` and not a pass.
+The unit test `gest_reference_json_matches` compares the JSON with a reference `gest`. It creates two
+tasks with `gest`, and stores their project and their values in a Gossil repository. It then requires
+equal bytes from `task show --json`, `task list --json` and `task list --all --json`. It runs the
+`gest` that `GOSSIL_GEST_REFERENCE` names, or else the `gest` on the path.
+
+The test runs in each `just test`, and it fails when it finds no `gest`. `just tools-check` already
+requires `gest`. The installed `gest` 0.6.0 is a fork, not the Gest pin `eaf821b`, so a pass checks
+that build only.
+
+`just issue-read-oracle` runs only that test. To run it with another `gest`, set
+`GOSSIL_GEST_REFERENCE`. Without a `gest`, the recipe exits with 5, which means `not-run` and not a
+pass.
 
 ## Recommendations
 
