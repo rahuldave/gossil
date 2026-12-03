@@ -101,6 +101,9 @@ impl From<StorageError> for Failure {
 }
 
 /// Open the repository and run the proof that the request asks for.
+///
+/// The open and the proof read one snapshot and take no write lock, so a commit of
+/// another process can run beside them, and the proof does not see it.
 /// # Arguments
 /// * `repository` - The repository file.
 /// * `issue` - The ID or prefix of one issue, or `None` for the whole repository.
@@ -111,7 +114,7 @@ impl From<StorageError> for Failure {
 /// prefix that names no issue or more than one.
 async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Failure> {
     let limits = crate::vcs_open::limits();
-    let mut owner = LocalOwnerRepository::open(&repository, limits).await?;
+    let mut owner = LocalOwnerRepository::open_read_only(&repository, limits).await?;
     let Some(prefix) = issue else {
         let summary = owner.verify(limits).await?;
         return Ok(format!(

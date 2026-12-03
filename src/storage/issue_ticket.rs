@@ -925,7 +925,7 @@ impl LocalOwnerRepository {
     ) -> Result<Option<String>, StorageError> {
         let mut budget = Budget::new(limits.admission.content)?;
         ParseWork::new(limits.admission.parser)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -1057,7 +1057,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<IssueTicket>, StorageError> {
         // Ceilings bound each row, not the whole list, as in `verify`.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits.admission)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -1099,7 +1099,7 @@ impl LocalOwnerRepository {
     ) -> Result<IssueTicket, StorageError> {
         let mut budget = Budget::new(limits.admission.content)?;
         let mut parse = ParseWork::new(limits.admission.parser)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;

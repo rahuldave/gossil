@@ -520,10 +520,21 @@ replay gives. A pull or sync that receives a public artifact adds rows to `blob`
 commit in a checkout of a clone has the same effect, because autosync pushes the
 commit back into the Gossil file. Gossil does not support receiving artifacts yet.
 
-A command keeps no snapshot of the repository between transactions. So an owner
-sees each commit that another process makes after the open, and needs no
-second open. Each connection waits up to 15,000 ms for the write lock. Fossil
-sets the same timeout, but a `fossil commit` behind a held lock fails at once.
+An owner from `LocalOwnerRepository::open` keeps no snapshot of the repository
+between transactions. So it sees each commit that another process makes after
+the open, and needs no second open. A write begins with `BEGIN IMMEDIATE`, and
+each connection waits up to 15,000 ms for the write lock. Fossil sets the same
+timeout, but a `fossil commit` behind a held lock fails at once. A method that
+only reads, such as `checkout_view` or `verify`, runs in a deferred read
+transaction under `PRAGMA query_only`, so it takes no write lock.
+
+An owner from `LocalOwnerRepository::open_read_only` keeps one deferred read
+transaction from its open until it is dropped. Every method of the owner reads
+that one snapshot, and each write method refuses with
+`a read command cannot write to the repository`. The open changes no journal
+mode. In WAL mode the snapshot waits for no writer and no writer waits for it.
+The read commands of the CLI use such an owner.
+
 The CLI retries a command once, and only after `database is locked`. It does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
 before it waits.

@@ -113,7 +113,7 @@ impl LocalOwnerRepository {
     /// ```
     pub async fn verify(&mut self, limits: AdmissionLimits) -> Result<VerifySummary, StorageError> {
         let (content, mut budget, mut parse) = proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -180,7 +180,7 @@ impl LocalOwnerRepository {
             return Err(StorageError::state("invalid issue ID prefix"));
         }
         let (_, mut budget, _) = proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -245,7 +245,7 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
     ) -> Result<IssueTicket, StorageError> {
         let (_, mut budget, mut parse) = proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;

@@ -227,6 +227,8 @@ fn write_output(mut writer: impl Write, output: &[u8]) -> Result<(), Error> {
 }
 
 /// Admit an existing locator, complete the history API and then write bounded NDJSON.
+///
+/// The admission and the page read one snapshot and take no write lock.
 /// # Arguments
 /// * `args` - Command suffix; standalone help requires no repository or checkout.
 /// # Returns
@@ -256,7 +258,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 let (repository, checkout) = (repository.clone(), checkout.clone());
                 async move {
                     let (mut owner, view) =
-                        crate::vcs_open::admit_existing(repository, checkout).await?;
+                        crate::vcs_open::admit_existing_read(repository, checkout).await?;
                     owner
                         .recorded_timeline_page(
                             &view.checkout_id,

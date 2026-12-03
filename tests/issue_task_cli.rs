@@ -348,9 +348,9 @@ fn created_tasks_read_back_through_list_and_show() {
 
 #[test]
 /// A `task list` and a `task show` that start while another connection holds the write
-/// lock for 7 seconds both succeed. Each waits within the busy timeout of 15 seconds.
-/// A `task create` beside a `task list` also both succeed.
-fn reads_retry_after_a_held_write_lock() {
+/// lock both end with their output before the lock is released, because a read takes
+/// no write lock. A `task create` beside a `task list` also both succeed.
+fn reads_answer_beside_a_held_write_lock() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     bound(home);
@@ -375,17 +375,11 @@ fn reads_retry_after_a_held_write_lock() {
     runtime
         .block_on(holder.execute("BEGIN IMMEDIATE", ()))
         .unwrap();
-    let mut children = [
+    let children = [
         spawn(&["i", "task", "list", "--json"]),
         spawn(&["i", "task", "show", &id[..8], "--json"]),
     ];
-    std::thread::sleep(std::time::Duration::from_secs(7));
-    // Both reads are still waiting for the lock.
-    for child in &mut children {
-        assert!(child.try_wait().unwrap().is_none());
-    }
-    runtime.block_on(holder.execute("ROLLBACK", ())).unwrap();
-    drop(holder);
+    // Both reads end while the lock is still held.
     for child in children {
         let out = child.wait_with_output().unwrap();
         assert_eq!(
@@ -397,6 +391,8 @@ fn reads_retry_after_a_held_write_lock() {
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(json.to_string().contains(&id));
     }
+    runtime.block_on(holder.execute("ROLLBACK", ())).unwrap();
+    drop(holder);
     let children = [
         spawn(&["i", "task", "create", "Beside"]),
         spawn(&["i", "task", "list", "--json"]),

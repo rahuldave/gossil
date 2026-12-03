@@ -120,8 +120,12 @@ pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
     let attempt = || {
         let options = options.clone();
         async move {
-            let (mut owner, view) =
-                crate::vcs_open::admit_existing(options.repository, options.checkout).await?;
+            // `status` only reads, so it reads one snapshot and takes no write lock.
+            let (mut owner, view) = if verb == Verb::Status {
+                crate::vcs_open::admit_existing_read(options.repository, options.checkout).await?
+            } else {
+                crate::vcs_open::admit_existing(options.repository, options.checkout).await?
+            };
             let mut warnings = Vec::new();
             let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
             if verb == Verb::Remove {

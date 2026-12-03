@@ -157,8 +157,8 @@ pub(crate) fn large_file_warnings(root: &Path, paths: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The text inside the storage refusal of a command that waited for the write lock
-/// past its timeout.
+/// The text inside the storage refusal of a command that waited for a lock past its
+/// busy timeout.
 pub(crate) const LOCKED: &str = "database is locked";
 
 /// Say whether an error, or any error that caused it, is a lock timeout.
@@ -179,12 +179,14 @@ pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
 
 /// Run one attempt of a command, and run it once more after a lock timeout.
 ///
-/// Every command takes the write lock, even a command that only reads. So a command
-/// can wait for that lock past its busy timeout and fail with [`LOCKED`]. That failure
-/// rolls back its own transaction, and a second attempt opens the repository again.
+/// A command that writes takes the write lock, so it can wait for that lock past its
+/// busy timeout and fail with [`LOCKED`]. That failure rolls back its own transaction,
+/// and a second attempt opens the repository again. A command that only reads takes
+/// no write lock. In WAL mode it can still meet [`LOCKED`] while SQLite recovers or
+/// closes the log of another process, and it then reads once more from the start.
 ///
 /// `vcs add` adds the files in one transaction and reads the list that it prints in
-/// three more transactions. So a failure in one of those three comes after the files
+/// five more transactions. So a failure in one of those five comes after the files
 /// are added. The second attempt is still safe, because add skips each path that is
 /// already tracked.
 ///
@@ -318,6 +320,44 @@ pub(crate) async fn admit_existing(
     repository: PathBuf,
     checkout: String,
 ) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
+    admit(repository, checkout, false).await
+}
+
+/// Admit the locator and the native binding of a command that only reads.
+///
+/// It runs the checks of [`admit_existing`] inside the one read snapshot of
+/// [`LocalOwnerRepository::open_read_only`]. The owner keeps that snapshot, so the
+/// command reads one state of the repository from its open to its end, and takes no
+/// write lock. Each write through the owner is refused.
+/// # Arguments
+/// * `repository` - Explicit existing repository path.
+/// * `checkout` - Explicit exact registered identity.
+/// # Returns
+/// The read-only owner and the checkout view of its snapshot.
+/// # Errors
+/// Gives the refusals of [`admit_existing`].
+pub(crate) async fn admit_existing_read(
+    repository: PathBuf,
+    checkout: String,
+) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
+    admit(repository, checkout, true).await
+}
+
+/// Admit the locator and the native binding, for writes or for one read snapshot.
+/// # Arguments
+/// * `repository` - Explicit existing repository path.
+/// * `checkout` - Explicit exact registered identity.
+/// * `read` - Open with [`LocalOwnerRepository::open_read_only`] instead of
+///   [`LocalOwnerRepository::open`].
+/// # Returns
+/// Admitted owner and lean snapshot after complete locator/native binding checks.
+/// # Errors
+/// Reject conflicting selections, malformed locators, missing markers and native admission errors.
+async fn admit(
+    repository: PathBuf,
+    checkout: String,
+    read: bool,
+) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
     let options = Options {
         repository,
         checkout,
@@ -333,7 +373,11 @@ pub(crate) async fn admit_existing(
             "checkout operation requires a complete checkout locator; run vcs open first".into(),
         );
     };
-    let mut owner = LocalOwnerRepository::open(&repository, limits()).await?;
+    let mut owner = if read {
+        LocalOwnerRepository::open_read_only(&repository, limits()).await?
+    } else {
+        LocalOwnerRepository::open(&repository, limits()).await?
+    };
     let view = owner
         .checkout_view_for_root(&selected_root, limits())
         .await?;

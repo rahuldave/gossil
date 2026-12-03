@@ -408,7 +408,7 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Rejects a changed owner, missing or malformed native identities and transaction errors.
     pub async fn initialization_identity(&mut self) -> Result<(String, String), StorageError> {
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission(&self.principal, &self.admission).await?;
             let rows = tx.query_bound("SELECT (SELECT value FROM config WHERE name='project-code'),(SELECT value FROM config WHERE name='server-code')", vec![]).await?;
