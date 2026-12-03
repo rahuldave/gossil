@@ -729,3 +729,59 @@ async fn file_or_symlink_in_place_of_a_directory() {
         "the tracked file \"d/c\" is missing from the checkout; restore it, or run gos v rm to stop tracking it"
     );
 }
+
+#[tokio::test]
+/// A walk of a directory leaves a path that rm marked still marked, and puts it
+/// neither in `added` nor in `skipped`. An add that names the path tracks it
+/// again, and puts it in `added`.
+/// # Panics
+/// Panics if a walk restores the path, or the named add leaves it out of `added`.
+async fn a_named_add_lists_a_path_that_rm_marked() {
+    use gossil::storage::AddOptions;
+    let mut f = Fixture::new().await;
+    f.commit(1).await;
+    f.remove(&["d/c"]).await.unwrap();
+    let walked = f
+        .owner
+        .add_paths(
+            "work",
+            &["d"],
+            &AddOptions::default(),
+            &f.view,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert!(walked.added.is_empty(), "{:?}", walked.added);
+    assert!(walked.skipped.is_empty(), "{:?}", walked.skipped);
+    assert_eq!(walked.view, f.view);
+    let removed = f
+        .owner
+        .removed_paths("work", limits(), tracking())
+        .await
+        .unwrap();
+    assert_eq!(removed, ["d/c"]);
+    let named = f
+        .owner
+        .add_paths(
+            "work",
+            &["d/c"],
+            &AddOptions::default(),
+            &f.view,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(named.added, ["d/c"]);
+    assert_eq!(named.view.pending_version, f.view.pending_version + 1);
+    f.view = named.view;
+    let removed = f
+        .owner
+        .removed_paths("work", limits(), tracking())
+        .await
+        .unwrap();
+    assert!(removed.is_empty(), "{removed:?}");
+    f.reopen_and_verify().await;
+}

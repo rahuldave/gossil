@@ -127,16 +127,27 @@ catalog6.
 
 ## Track native pending additions
 
-This source checkout exposes `LocalOwnerRepository::add_files`,
+This source checkout exposes `LocalOwnerRepository::add_paths`, `LocalOwnerRepository::add_files`,
 `LocalOwnerRepository::remove_files` and `LocalOwnerRepository::pending_adds`,
-with `TrackingLimits` and `PendingAdd`.
+with `AddOptions`, `AddOutcome`, `SkippedPath`, `TrackingLimits` and `PendingAdd`.
 
-Call `add_files(checkout, paths, wanted, limits, tracking)` with the exact
+Call `add_paths(checkout, paths, options, wanted, limits, tracking)` with the exact
 `CheckoutView` from this owner as `wanted`, plus finite admission and tracking
 limits. The `wanted` view states the complete checkout state that the caller
 expects before mutation.
-The method validates the whole batch and cumulative inventory, reads and
-rechecks each regular file, then returns the committed view. The method rejects the batch if the heads,
+
+A path can name a regular file, a directory or the root
+as `CHECKOUT_ROOT`, which is `.`. The method walks each directory as `gos v add`
+does, by the rules of the [CLI guide](cli.md#add-every-file-under-a-directory).
+`AddOptions` holds `--dotfiles`, `--ignore` and `--clean`.
+`add_files` is `add_paths` with the default options, and returns only the view.
+
+The method validates the whole batch and cumulative inventory. It reads the
+metadata of each regular file, such as its size and times, and no byte of its content. It rechecks each file, then
+returns an `AddOutcome`. The outcome holds the committed view, the paths that
+the add tracked, and each entry that a walk skipped with its reason.
+
+The method rejects the batch if the heads,
 generation or pending version are stale, or if the owner changed. It also checks that each table that
 must stay empty, such as the pending removes, is empty.
 Use the returned view for the next mutation.
@@ -150,8 +161,9 @@ tracked, it refuses the whole batch.
 
 A batch that changes a row advances `pending_version` once. A batch that drops
 the last row before the first commit sets it back to 0, the value of a fresh
-registration. `add_files` of a marked
-path sets `deleted=0` again and keeps its scope.
+registration. `add_paths` of a marked
+path sets `deleted=0` again and keeps its scope. A walk of a directory skips a
+marked path, as `fossil add DIR` does.
 
 `removed_paths` lists the marked paths. `missing_paths` lists each tracked path
 that is not marked and has nothing at it in the working tree. It also lists such
@@ -630,7 +642,8 @@ A commit first stores each new version in full. Then it makes the same calls of
 4. The public root, the merge parent of each check-in after the first.
 
 One `gos v add` gives its new checkout rows the order of their paths, as
-`fossil add` does. So the first calls also come in the order of Fossil.
+`fossil add` does. The files that a walk of a directory finds take that order too.
+So the first calls also come in the order of Fossil.
 
 Each call applies the rules of Fossil, in the order of Fossil:
 

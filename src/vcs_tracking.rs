@@ -2,7 +2,8 @@
 //!
 //! ## Recommendations
 //! Run `vcs open` to establish or recover the locator first. Add explicit regular
-//! files, stop tracking files with `rm`, choose scopes explicitly through the
+//! files, or every file under a directory as `fossil add DIR` does, stop tracking
+//! files with `rm`, choose scopes explicitly through the
 //! library, and inspect recorded, pending, removed and missing paths.
 use crate::storage::TrackingLimits;
 use crate::vcs_open::tracking_limits as limits;
@@ -15,7 +16,7 @@ const HEADING: &str =
 /// Name the tracking command that the product entry dispatched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verb {
-    /// `add`: track explicit files.
+    /// `add`: track the named files, and every file under each named directory.
     Add,
     /// `rm`, also named `forget`: stop tracking explicit files, and leave them on disk.
     Remove,
@@ -43,6 +44,8 @@ struct Options {
     checkout: String,
     /// Exact caller paths, retained only within finite ceilings.
     paths: Vec<String>,
+    /// The options of a directory walk, which only `add` takes.
+    walk: crate::storage::AddOptions,
 }
 /// Parse exact long options; reject unsupported status paths and ambiguous selections.
 /// # Arguments
@@ -58,10 +61,31 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
     let mut repository = None;
     let mut checkout = None;
     let mut paths = Vec::new();
+    let mut walk = crate::storage::AddOptions::default();
+    let mut dotfiles = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        // `--dotfiles` alone takes no value, as in `fossil add`.
+        if arg == "--dotfiles" && verb == Verb::Add && !dotfiles {
+            dotfiles = true;
+            walk.dotfiles = true;
+            continue;
+        }
         let value = args.next().ok_or("tracking option requires a value")?;
-        if arg == "--repository" && repository.is_none() {
+        let list = |value: &OsString| -> Result<String, Error> {
+            let text = value
+                .to_str()
+                .ok_or("an ignore pattern list must be UTF-8")?;
+            if text.len() > 1 << 20 {
+                return Err("an ignore pattern list has more than 1048576 bytes".into());
+            }
+            Ok(text.to_owned())
+        };
+        if arg == "--ignore" && verb == Verb::Add && walk.ignore.is_none() {
+            walk.ignore = Some(list(value)?);
+        } else if arg == "--clean" && verb == Verb::Add && walk.clean.is_none() {
+            walk.clean = Some(list(value)?);
+        } else if arg == "--repository" && repository.is_none() {
             repository = Some(PathBuf::from(value));
         } else if arg == "--checkout" && checkout.is_none() {
             let text = value.to_str().ok_or("checkout ID must be UTF-8")?;
@@ -79,10 +103,12 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
             }
             paths.push(text.to_owned());
         } else {
-            return Err(
-                "Usage: gos v add|rm|status --repository REPO --checkout ID [--path PATH ...]"
-                    .into(),
-            );
+            return Err(match verb {
+                Verb::Add => "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
+                Verb::Remove => "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]",
+                Verb::Status => "Usage: gos v status --repository REPO --checkout ID",
+            }
+            .into());
         }
     }
     if add && paths.is_empty() {
@@ -92,6 +118,7 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
         repository: repository.ok_or("tracking requires --repository REPO")?,
         checkout: checkout.ok_or("tracking requires --checkout ID")?,
         paths,
+        walk,
     })
 }
 /// Refuse a command that names more paths than one command may name.
@@ -140,16 +167,35 @@ pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
                     .await?;
             }
             if verb == Verb::Add {
-                owner
-                    .add_files(
+                let outcome = owner
+                    .add_paths(
                         &view.checkout_id,
                         &paths,
+                        &options.walk,
                         &view,
                         crate::vcs_open::limits(),
                         limits(),
                     )
                     .await?;
-                warnings = crate::vcs_open::large_file_warnings(&view.registered_root, &paths);
+                // Fossil prints SKIP for a file that it leaves out; Gossil says why.
+                for skipped in &outcome.skipped {
+                    warnings.push(format!(
+                        "add skipped {:?}: {}",
+                        skipped.path, skipped.reason
+                    ));
+                }
+                // A named file warns even when it is already tracked, and a walk warns
+                // for each file that it added.
+                let read: std::collections::BTreeSet<&str> = paths
+                    .iter()
+                    .copied()
+                    .chain(outcome.added.iter().map(String::as_str))
+                    .collect();
+                let read: Vec<&str> = read.into_iter().collect();
+                warnings.extend(crate::vcs_open::large_file_warnings(
+                    &view.registered_root,
+                    &read,
+                ));
             }
             let entries = owner
                 .pending_adds(&view.checkout_id, crate::vcs_open::limits(), limits())
@@ -272,11 +318,90 @@ mod tests {
             .err()
             .unwrap()
             .to_string(),
-            "Usage: gos v add|rm|status --repository REPO --checkout ID [--path PATH ...]"
+            "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
         );
         assert_eq!(
             [Verb::Add, Verb::Remove, Verb::Status].map(Verb::name),
             ["add", "rm", "status"]
+        );
+    }
+    /// Add takes `--dotfiles` with no value and `--ignore` and `--clean` with a list,
+    /// each at most once. Rm and status take none of them.
+    /// # Panics
+    /// Panics if a walk option is parsed wrongly or accepted where it is refused.
+    #[test]
+    fn walk_options_belong_to_add_alone() {
+        let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let base = ["--repository", "repo", "--checkout", "work", "--path", "d"];
+        let with = |extra: &[&str]| {
+            let mut values = base.to_vec();
+            values.extend_from_slice(extra);
+            args(&values)
+        };
+        let parsed = options(
+            &with(&["--dotfiles", "--ignore", "*.o", "--clean", ""]),
+            Verb::Add,
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.walk,
+            crate::storage::AddOptions {
+                dotfiles: true,
+                ignore: Some("*.o".into()),
+                clean: Some(String::new()),
+            }
+        );
+        // `--dotfiles` before `--path` takes no value from it.
+        let first = args(&[
+            "--dotfiles",
+            "--repository",
+            "repo",
+            "--checkout",
+            "work",
+            "--path",
+            "d",
+        ]);
+        assert!(options(&first, Verb::Add, limits()).unwrap().walk.dotfiles);
+        assert_eq!(
+            options(&with(&[]), Verb::Add, limits()).unwrap().walk,
+            crate::storage::AddOptions::default()
+        );
+        for refused in [
+            vec!["--dotfiles", "--dotfiles"],
+            vec!["--ignore", "a", "--ignore", "b"],
+            vec!["--clean", "a", "--clean", "b"],
+            vec!["--ignore"],
+        ] {
+            assert!(options(&with(&refused), Verb::Add, limits()).is_err());
+        }
+        for verb in [Verb::Remove, Verb::Status] {
+            for extra in [
+                vec!["--dotfiles"],
+                vec!["--ignore", "a"],
+                vec!["--clean", "a"],
+            ] {
+                assert!(options(&with(&extra), verb, limits()).is_err());
+            }
+        }
+        let long = "x".repeat((1 << 20) + 1);
+        assert_eq!(
+            options(&with(&["--ignore", &long]), Verb::Add, limits())
+                .err()
+                .unwrap()
+                .to_string(),
+            "an ignore pattern list has more than 1048576 bytes"
+        );
+        assert_eq!(
+            options(
+                &args(&["--repository", "r", "--bad", "x"]),
+                Verb::Add,
+                limits()
+            )
+            .err()
+            .unwrap()
+            .to_string(),
+            "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
         );
     }
     /// A command names as many paths as the ceiling, and one more is refused with a

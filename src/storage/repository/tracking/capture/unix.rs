@@ -148,6 +148,56 @@ fn open_directory(parent: &File, child: &CStr) -> std::io::Result<File> {
 /// # Errors
 /// Returns the error of `fstatat`.
 fn entry_mode(parent: &File, child: &CStr) -> std::io::Result<libc::mode_t> {
+    entry_stat(parent, child).map(|stat| stat.st_mode)
+}
+/// The kind of one directory entry, as `lstat` gives it, with no symlink followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// A directory.
+    Directory,
+    /// A regular file.
+    File,
+    /// A symbolic link, whatever it names.
+    Symlink,
+    /// Any other object, such as a FIFO, a socket or a device.
+    Other,
+}
+impl Kind {
+    /// Classify a `st_mode`.
+    /// # Arguments
+    /// * `mode` - The mode of the entry.
+    /// # Returns
+    /// The kind that the type bits of the mode give.
+    fn of(mode: libc::mode_t) -> Self {
+        match mode & libc::S_IFMT {
+            libc::S_IFDIR => Self::Directory,
+            libc::S_IFREG => Self::File,
+            libc::S_IFLNK => Self::Symlink,
+            _ => Self::Other,
+        }
+    }
+}
+/// One entry of a directory that a walk reads.
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    /// The exact bytes of the name of the entry.
+    pub(super) name: Vec<u8>,
+    /// The kind of the entry, with no symlink followed.
+    pub(super) kind: Kind,
+    /// The device of the entry.
+    pub(super) device: u64,
+    /// The inode of the entry.
+    pub(super) inode: u64,
+}
+/// Read the status of one directory entry, without following a symlink.
+/// # Arguments
+/// * `parent` - The open directory that holds the entry.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The `stat` record of the entry.
+/// # Errors
+/// Returns the error of `fstatat`.
+fn entry_stat(parent: &File, child: &CStr) -> std::io::Result<libc::stat> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: the descriptor and the name stay live through the call, and fstatat
     // writes one whole stat record into the buffer when it returns 0.
@@ -163,7 +213,159 @@ fn entry_mode(parent: &File, child: &CStr) -> std::io::Result<libc::mode_t> {
         return Err(std::io::Error::last_os_error());
     }
     // SAFETY: fstatat returned 0, so it wrote the whole record.
-    Ok(unsafe { stat.assume_init() }.st_mode)
+    Ok(unsafe { stat.assume_init() })
+}
+/// Set `errno` to 0, so that a later null result of `readdir` tells the end of the
+/// directory from an error.
+fn clear_errno() {
+    // SAFETY: each function gives the address of the errno of this thread, which
+    // stays valid while the thread runs.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        *libc::__errno_location() = 0;
+    }
+    // SAFETY: as above, for the macOS name of the same function.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        *libc::__error() = 0;
+    }
+}
+/// Stat one entry of an open directory, with no symlink followed, and give `None`
+/// for an absent entry.
+/// # Arguments
+/// * `parent` - The open directory.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The `stat` record, or `None` when no entry has the name.
+/// # Errors
+/// Refuses each failure of `fstatat` other than `ENOENT`.
+pub(super) fn entry_stat_if_present(
+    parent: &File,
+    child: &CStr,
+) -> Result<Option<libc::stat>, StorageError> {
+    match entry_stat(parent, child) {
+        Ok(stat) => Ok(Some(stat)),
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+        Err(error) => Err(io(error)),
+    }
+}
+/// Tell the end of a directory from a failed read, after `readdir` gave no record.
+/// # Arguments
+/// * `error` - The error that `errno` held after the call.
+/// # Returns
+/// Success at the end of the directory, when `errno` is still 0 or holds no code.
+/// # Errors
+/// Refuses a nonzero `errno`, which means the read failed.
+pub(super) fn read_end(error: std::io::Error) -> Result<(), StorageError> {
+    match error.raw_os_error() {
+        Some(0) | None => Ok(()),
+        Some(_) => Err(io(error)),
+    }
+}
+/// Read every entry of an open directory, with the `lstat` facts of each.
+///
+/// The names `.` and `..` are left out. An entry that goes away between the read of
+/// the directory and its `lstat` is left out too, as if the read came after.
+/// # Arguments
+/// * `directory` - An open directory. The read uses a new descriptor of the same
+///   open directory, and starts from its first entry.
+/// # Returns
+/// The entries, in the order of the directory.
+/// # Errors
+/// Refuses a failure of `dup`, `fdopendir`, `readdir` or `fstatat`, other than an
+/// entry that went away.
+pub(super) fn entries(directory: &File) -> Result<Vec<Entry>, StorageError> {
+    use std::os::fd::IntoRawFd;
+    let fd = directory.try_clone().map_err(io)?.into_raw_fd();
+    // SAFETY: fd is a new descriptor that nothing else owns; on success the stream
+    // owns it and closedir closes it, and on failure it is closed here.
+    let stream = unsafe { libc::fdopendir(fd) };
+    if stream.is_null() {
+        let error = std::io::Error::last_os_error();
+        // SAFETY: fdopendir failed, so fd is still owned here and is closed once.
+        unsafe { libc::close(fd) };
+        return Err(io(error));
+    }
+    /// Close the stream on every path out of the read.
+    struct Stream(*mut libc::DIR);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a successful fdopendir and is closed once.
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+    let stream = Stream(stream);
+    // The new descriptor shares its offset with `directory`, so start from the top.
+    // SAFETY: the stream is open.
+    unsafe { libc::rewinddir(stream.0) };
+    let mut result = Vec::new();
+    loop {
+        clear_errno();
+        // SAFETY: the stream is open; the record stays valid until the next readdir.
+        let entry = unsafe { libc::readdir(stream.0) };
+        if entry.is_null() {
+            read_end(std::io::Error::last_os_error())?;
+            break;
+        }
+        // SAFETY: readdir returned a record whose d_name is NUL-terminated.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        // An entry removed since readdir gave it is left out.
+        result.extend(entry_stat_if_present(directory, name)?.map(|stat| {
+            // The casts match `MetadataExt::dev` and `ino`, which [`Facts`] uses;
+            // `dev_t` is signed on macOS.
+            #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+            let (device, inode) = (stat.st_dev as u64, stat.st_ino as u64);
+            Entry {
+                name: name.to_bytes().to_vec(),
+                kind: Kind::of(stat.st_mode),
+                device,
+                inode,
+            }
+        }));
+    }
+    Ok(result)
+}
+/// Say whether a directory is the root of another checkout, which a walk leaves out.
+///
+/// A directory is such a root when it holds a `.gossil` directory, or a regular
+/// file `_FOSSIL_`, `.fslckout` or `.fos` of at least 1,024 bytes, as
+/// `vfile_top_of_checkout` of Fossil's `vfile.c` asks.
+/// # Arguments
+/// * `directory` - The open directory.
+/// # Returns
+/// Whether the directory holds the database of a checkout.
+/// # Errors
+/// Refuses filesystem failures other than an absent name.
+pub(super) fn top_of_checkout(directory: &File) -> Result<bool, StorageError> {
+    for (child, wanted) in [
+        (&b".gossil"[..], Kind::Directory),
+        (b"_FOSSIL_", Kind::File),
+        (b".fslckout", Kind::File),
+        (b".fos", Kind::File),
+    ] {
+        let stat = entry_stat_if_present(directory, &name(child)?)?;
+        if stat.is_some_and(|stat| {
+            Kind::of(stat.st_mode) == wanted && (wanted == Kind::Directory || stat.st_size >= 1024)
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+/// Open one directory entry of an open directory, without following a symlink.
+/// # Arguments
+/// * `parent` - The open directory.
+/// * `child` - The exact name of the entry.
+/// # Returns
+/// The open child directory.
+/// # Errors
+/// Refuses a name with NUL, a symlink or other non-directory, a spelling mismatch
+/// and filesystem failures.
+pub(super) fn child_directory(parent: &File, child: &[u8]) -> Result<File, StorageError> {
+    directory_at(parent, &name(child)?)
 }
 /// Say whether an error of a lookup means that nothing is at the path.
 /// # Arguments
@@ -309,6 +511,37 @@ impl OpenedRoot {
             Err(error) if absent(&error) => Ok(false),
             Err(error) => Err(io(error)),
         }
+    }
+    /// Give the kind of the entry at a path, without following a symlink.
+    /// # Arguments
+    /// * `path` - Already validated relative path.
+    /// # Returns
+    /// The kind of the entry, or `None` when nothing is at the path.
+    /// # Errors
+    /// Refuses an absent directory of the path, a symlink or a file in its place, and
+    /// other filesystem failures.
+    pub(super) fn kind_within(&self, path: &str) -> Result<Option<Kind>, StorageError> {
+        let parent = self.parent_within(path)?;
+        let leaf = name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
+        Ok(entry_stat_if_present(&parent.directory, &leaf)?.map(|stat| Kind::of(stat.st_mode)))
+    }
+    /// Open a directory of the checkout from the held root, with no symlink followed.
+    /// # Arguments
+    /// * `path` - Already validated relative path of the directory, or `""` for the root.
+    /// # Returns
+    /// The open directory.
+    /// # Errors
+    /// Refuses a symlink or other non-directory on the path, a spelling mismatch and
+    /// filesystem failures.
+    pub(super) fn directory_within(&self, path: &str) -> Result<File, StorageError> {
+        if path.is_empty() {
+            return self.directory.try_clone().map_err(io);
+        }
+        let parent = self.parent_within(path)?;
+        directory_at(
+            &parent.directory,
+            &name(path.rsplit('/').next().unwrap_or(path).as_bytes())?,
+        )
     }
     /// Retain no-follow directory edges for an already validated relative file path.
     /// # Errors

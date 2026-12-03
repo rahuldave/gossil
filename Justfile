@@ -166,6 +166,17 @@ remove-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_remove_cli stock_fossil_matches_removals -- --ignored --exact
 
+# Add the same tree with fossil add DIR and gos v add --path DIR in the pinned Fossil reference, compare the tracked paths, their row order and the file list of each check-in, and check the gos repository with stock Fossil; exit 5 means not-run.
+add-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_add_directory_cli stock_fossil_adds_the_same_tree -- --ignored --exact
+
 # Run one history in gos and in the pinned Fossil reference and compare how each stores every file version; read the gos repository with Fossil (test-integrity and every artifact), and run gos after fossil repack and rebuild --compress-only; exit 5 means not-run.
 delta-oracle:
     #!/usr/bin/env bash

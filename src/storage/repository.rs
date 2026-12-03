@@ -28,7 +28,9 @@ mod signature;
 mod tracking;
 pub use path_scope::{PathScope, PathScopeSelection};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
-pub use tracking::{PendingAdd, TrackingLimits};
+pub use tracking::{
+    AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,
+};
 mod initialization;
 /// Store and replay private issue tickets. The file is `src/storage/issue_ticket.rs`.
 /// The module is a child of this one so that it shares the owner's admission.

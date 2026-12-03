@@ -45,7 +45,7 @@ const SOURCE: &str = "0d6e897";
 const CEILING: u64 = 2_147_418_109;
 /// The commits after one changed line of a tree case, whose median time it compares.
 const EDITS: u32 = 5;
-/// The paths that one `add` or `scope` of a case names.
+/// The paths that one `scope` of a case names.
 const BATCH: usize = 5000;
 /// The most memory that the page of the shared root in long-history may take over the
 /// first page. The content cache of the chain reader keeps each manifest that the page
@@ -1454,29 +1454,29 @@ fn gos_init(case: &mut Case, place: &Place) -> bool {
     init.ok() && open.ok()
 }
 
-/// Track and select the private scope for some files, in batches.
+/// Track every file of a place with one add of the root, as `fossil add --dotfiles .`
+/// does, and select the private scope of some files, in batches.
 /// # Arguments
 /// * `case` - The case.
 /// * `place` - The folders of `gos`.
-/// * `names` - The files.
+/// * `names` - The files, which are every regular file below the root.
 /// # Returns
-/// True when every batch succeeded.
+/// True when every step succeeded.
 fn gos_track(case: &mut Case, place: &Place, names: &[String]) -> bool {
+    let mut command = gos_v(place, &["add", "--dotfiles", "--path", "."]);
+    if !case.step("gos", "add", &mut command, Expect::Success).ok() {
+        return false;
+    }
     let batches = names.len().div_ceil(BATCH);
-    for verb in ["add", "scope"] {
-        for (n, batch) in names.chunks(BATCH).enumerate() {
-            let mut args = vec![verb];
-            if verb == "scope" {
-                args.extend(["--scope", "private"]);
-            }
-            for name in batch {
-                args.extend(["--path", name]);
-            }
-            let name = format!("{verb}, batch {} of {batches}", n + 1);
-            let mut command = gos_v(place, &args);
-            if !case.step("gos", &name, &mut command, Expect::Success).ok() {
-                return false;
-            }
+    for (n, batch) in names.chunks(BATCH).enumerate() {
+        let mut args = vec!["scope", "--scope", "private"];
+        for name in batch {
+            args.extend(["--path", name]);
+        }
+        let name = format!("scope, batch {} of {batches}", n + 1);
+        let mut command = gos_v(place, &args);
+        if !case.step("gos", &name, &mut command, Expect::Success).ok() {
+            return false;
         }
     }
     true

@@ -356,6 +356,225 @@ impl<'a> Pass<'a> {
     }
 }
 
+/// The rules of a directory walk, from the options of `add` and the settings of the
+/// repository, as `fossil add` takes them.
+pub(in crate::storage::repository) struct WalkRules {
+    /// Whether the walk enters names that begin with `.`.
+    pub(in crate::storage::repository) dotfiles: bool,
+    /// The patterns of `--ignore` or of the setting `ignore-glob`.
+    pub(in crate::storage::repository) ignore: crate::glob::Glob,
+    /// The patterns of `--clean` or of the setting `clean-glob`, which `fossil add`
+    /// also leaves out.
+    pub(in crate::storage::repository) clean: crate::glob::Glob,
+}
+
+impl WalkRules {
+    /// Say whether a path matches an ignore or a clean pattern.
+    /// # Arguments
+    /// * `path` - The path relative to the root; a directory ends with `/`.
+    /// # Returns
+    /// Whether a pattern of either list matches the path.
+    /// # Errors
+    /// Refuses a path over the candidate ceiling of the patterns.
+    fn ignored(&self, path: &str) -> Result<bool, StorageError> {
+        for glob in [&self.ignore, &self.clean] {
+            let hit = glob
+                .glob_match(path.as_bytes())
+                .map_err(|e| StorageError::caused("add ignore pattern", e))?;
+            if hit > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// What a walk found below a directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::repository) enum Found {
+    /// A regular file that add may track.
+    File(String),
+    /// An entry that the walk left out, with the reason that add tells the user.
+    Skipped(String, &'static str),
+}
+
+/// Say whether a name is one that Fossil gives its checkout database and the
+/// journals of it, which `fossil add` never adds.
+///
+/// It follows `file_is_reserved_name` of Fossil's `file.c`: the name, less a suffix
+/// `-wal`, `-shm` or `-journal`, is `_FOSSIL_` or `.fslckout`, in any case, or ends
+/// with one of them when it has a suffix. At the root the legacy name `.fos` counts
+/// too, as `fossil_reserved_name` lists it.
+/// # Arguments
+/// * `name` - The name of the entry.
+/// * `top` - Whether the entry is at the root of the checkout.
+/// # Returns
+/// Whether Fossil reserves the name.
+fn fossil_reserved(name: &[u8], top: bool) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let mut base: &[u8] = &lower;
+    let mut suffixed = false;
+    for tail in [&b"-wal"[..], b"-shm", b"-journal"] {
+        if let Some(rest) = base.strip_suffix(tail) {
+            base = rest;
+            suffixed = true;
+            break;
+        }
+    }
+    let names: &[&[u8]] = &[b"_fossil_", b".fslckout"];
+    names.contains(&base)
+        || (top && base == b".fos")
+        || (suffixed && names.iter().any(|reserved| base.ends_with(reserved)))
+}
+
+impl Pass<'_> {
+    /// Give the kind of the entry at a path, with no symlink followed.
+    /// # Arguments
+    /// * `path` - Exact relative path, already checked.
+    /// # Returns
+    /// Whether the path names a directory.
+    /// # Errors
+    /// Refuses an absent directory of the path, a symlink in its place and other
+    /// filesystem failures.
+    pub(in crate::storage::repository) fn is_directory(
+        &self,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(self.root.kind_within(path)? == Some(unix::Kind::Directory))
+    }
+
+    /// Walk a directory of the checkout, as `fossil add DIR` does, and give each
+    /// regular file below it that add may track.
+    ///
+    /// The walk follows `vfile_scan` of Fossil's `vfile.c` and `add_files_in_sfile`
+    /// of its `add.c`. It opens each directory from the held root, with no symlink
+    /// followed, and reads each entry with `lstat`. It leaves out:
+    ///
+    /// - a name that begins with `.`, unless the rules ask for dot files;
+    /// - a path that an ignore or clean pattern matches, and a directory whose path
+    ///   with a final `/` a pattern matches;
+    /// - the `.gossil` directory at the root, the selected repository and its
+    ///   sidecars, and Fossil's checkout database names;
+    /// - a directory below the start that is the root of another Gossil or Fossil
+    ///   checkout, as `vfile_top_of_checkout` does;
+    /// - a FIFO, socket or device.
+    ///
+    /// It reports a symlink, a name that is not UTF-8 and a path that Gossil does not
+    /// track as skipped, with the reason. Fossil follows a symlink. Gossil opens the
+    /// checkout without following one, so a path cannot lead out of it.
+    /// # Arguments
+    /// * `start` - Exact relative path of the directory, or `""` for the root.
+    /// * `rules` - The dot-file rule and the patterns.
+    /// * `limits` - Finite path and component bounds.
+    /// * `work` - Shared operation ledger, charged for each entry.
+    /// * `found` - Receives each file and each skipped entry, in the order of the walk.
+    /// # Returns
+    /// Success after the whole walk.
+    /// # Errors
+    /// Refuses a directory that is replaced or unreadable during the walk, a pattern
+    /// failure and exhausted work.
+    pub(in crate::storage::repository) fn walk(
+        &self,
+        start: &str,
+        rules: &WalkRules,
+        limits: TrackingLimits,
+        work: &mut crate::storage::content::Budget,
+        found: &mut Vec<Found>,
+    ) -> Result<(), StorageError> {
+        // vfile_scan matches the start directory, with a final `/`, before it reads it.
+        if !start.is_empty() && rules.ignored(&format!("{start}/"))? {
+            return Ok(());
+        }
+        let directory = self.root.directory_within(start)?;
+        self.walk_directory(&directory, start, rules, limits, work, found)
+    }
+
+    /// Walk one open directory, and each directory below it.
+    /// # Arguments
+    /// * `directory` - The open directory.
+    /// * `path` - Its path relative to the root, or `""` for the root.
+    /// * `rules` - The dot-file rule and the patterns.
+    /// * `limits` - Finite path and component bounds.
+    /// * `work` - Shared operation ledger.
+    /// * `found` - Receives each file and each skipped entry.
+    /// # Returns
+    /// Success after the whole directory.
+    /// # Errors
+    /// As for [`Pass::walk`].
+    fn walk_directory(
+        &self,
+        directory: &File,
+        path: &str,
+        rules: &WalkRules,
+        limits: TrackingLimits,
+        work: &mut crate::storage::content::Budget,
+        found: &mut Vec<Found>,
+    ) -> Result<(), StorageError> {
+        let top = path.is_empty();
+        for entry in unix::entries(directory)? {
+            // A saturated sum is over every budget, so the charge refuses it.
+            work.charge_decoded(
+                entry
+                    .name
+                    .len()
+                    .saturating_add(path.len())
+                    .saturating_add(256),
+            )?;
+            if entry.name.first() == Some(&b'.') && !rules.dotfiles {
+                continue;
+            }
+            let lossy = String::from_utf8_lossy(&entry.name);
+            let child = if top {
+                lossy.to_string()
+            } else {
+                format!("{path}/{lossy}")
+            };
+            let Ok(name) = std::str::from_utf8(&entry.name) else {
+                found.push(Found::Skipped(child, "its name is not UTF-8"));
+                continue;
+            };
+            if top && name.eq_ignore_ascii_case(".gossil") {
+                continue;
+            }
+            // A path over the ceiling of a path cannot be matched or tracked.
+            if child.len() <= limits.path_bytes && rules.ignored(&child)? {
+                continue;
+            }
+            match entry.kind {
+                unix::Kind::Directory => {
+                    if checked_path(&child, limits).is_err() {
+                        found.push(Found::Skipped(child, "Gossil does not track its path"));
+                        continue;
+                    }
+                    if rules.ignored(&format!("{child}/"))? {
+                        continue;
+                    }
+                    let opened = unix::child_directory(directory, name.as_bytes())?;
+                    if unix::top_of_checkout(&opened)? {
+                        continue;
+                    }
+                    self.walk_directory(&opened, &child, rules, limits, work, found)?;
+                }
+                unix::Kind::File => {
+                    if fossil_reserved(name.as_bytes(), top)
+                        || self.protected.contains(&(entry.device, entry.inode))
+                    {
+                        continue;
+                    }
+                    if checked_path(&child, limits).is_err() {
+                        found.push(Found::Skipped(child, "Gossil does not track its path"));
+                        continue;
+                    }
+                    found.push(Found::File(child));
+                }
+                unix::Kind::Symlink => found.push(Found::Skipped(child, "it is a symlink")),
+                unix::Kind::Other => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Share descriptor validation while optionally charging recording work.
 /// # Arguments
 /// * `root` - Retained registered root descriptor.
@@ -858,6 +1077,294 @@ mod tests {
             std::fs::read(base.join("moved/dir/file")).unwrap(),
             b"twelve bytes"
         );
+    }
+
+    /// Build the rules of a walk from pattern lists.
+    /// # Arguments
+    /// * `dotfiles` - Whether dot files are walked.
+    /// * `ignore` - The ignore list.
+    /// * `clean` - The clean list.
+    /// # Returns
+    /// The rules.
+    fn rules(dotfiles: bool, ignore: &str, clean: &str) -> WalkRules {
+        let limits = crate::glob::Limits {
+            list_bytes: 1024,
+            candidate_bytes: 4097,
+            patterns: 64,
+            expression_bytes: 4096,
+        };
+        WalkRules {
+            dotfiles,
+            ignore: crate::glob::glob_create(Some(ignore.as_bytes()), limits).unwrap(),
+            clean: crate::glob::glob_create(Some(clean.as_bytes()), limits).unwrap(),
+        }
+    }
+
+    /// Walk a directory of a pass and sort what it found.
+    /// # Arguments
+    /// * `pass` - The pass.
+    /// * `start` - The start directory.
+    /// * `rules` - The rules.
+    /// # Returns
+    /// The files and the skipped entries, each in path order.
+    fn walked(pass: &Pass<'_>, start: &str, rules: &WalkRules) -> (Vec<String>, Vec<String>) {
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        let mut found = Vec::new();
+        pass.walk(start, rules, limits(), &mut work, &mut found)
+            .unwrap();
+        let (mut files, mut skipped) = (Vec::new(), Vec::new());
+        for entry in found {
+            match entry {
+                Found::File(path) => files.push(path),
+                Found::Skipped(path, reason) => skipped.push(format!("{path}: {reason}")),
+            }
+        }
+        files.sort();
+        skipped.sort();
+        (files, skipped)
+    }
+
+    /// A walk follows `fossil add DIR`: it leaves out dot files unless asked, ignored
+    /// and clean paths, ignored directories, Fossil's checkout database names, the
+    /// protected database, the `.gossil` directory, nested checkouts and special
+    /// files, and reports each symlink and each name that is not UTF-8.
+    /// # Panics
+    /// Panics if the walk finds another set of files or of skipped entries.
+    #[test]
+    fn a_walk_follows_fossil_add_of_a_directory() {
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let root = base.join("root");
+        for dir in [
+            "d/sub/deep",
+            "d/back\\dir",
+            "d/.hid",
+            "d/skip",
+            "d/nested/.gossil",
+            "d/fossil",
+            ".gossil",
+            ".git",
+            "outside",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "d/a",
+            "d/B",
+            "d/sub/b",
+            "d/sub/deep/c",
+            "d/.dot",
+            "d/.hid/x",
+            "d/skip/s",
+            "d/x.o",
+            "d/x.tmp",
+            "d/back\\slash",
+            "d/back\\dir/inner",
+            "d/_FOSSIL_",
+            "d/sub/.fslckout-wal",
+            "d/sub/a_FOSSIL_-journal",
+            "d/nested/n",
+            "d/fossil/f",
+            ".gossil/locator",
+            ".git/config",
+            ".fos",
+            "top",
+            "outside/o",
+            "repo",
+        ] {
+            std::fs::write(root.join(file), file.as_bytes()).unwrap();
+        }
+        // A Fossil checkout database of at least 1,024 bytes marks a nested checkout.
+        std::fs::write(root.join("d/fossil/.fslckout"), vec![0u8; 1024]).unwrap();
+        // A smaller file of that name does not, as in Fossil.
+        std::fs::write(root.join("d/sub/deep/_FOSSIL_"), b"small").unwrap();
+        symlink("../outside", root.join("d/linkdir")).unwrap();
+        symlink("a", root.join("d/linkfile")).unwrap();
+        std::fs::hard_link(root.join("repo"), root.join("d/repo-alias")).unwrap();
+        let fifo = unix::name(root.join("d/fifo").as_os_str().as_bytes()).unwrap();
+        // SAFETY: the live CString supplies a NUL-terminated path; mkfifo creates only this fixture FIFO.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"d/bad-\xff")), b"x").unwrap();
+        let opened = opened(&root);
+        let repo = root.join("repo");
+        let pass = Pass::begin(&opened, &[&repo]).unwrap();
+        let (files, skipped) = walked(&pass, "d", &rules(false, "*.o,*/skip", "*.tmp"));
+        assert_eq!(files, ["d/B", "d/a", "d/sub/b", "d/sub/deep/c"]);
+        assert_eq!(
+            skipped,
+            [
+                "d/back\\dir: Gossil does not track its path",
+                "d/back\\slash: Gossil does not track its path",
+                "d/bad-\u{fffd}: its name is not UTF-8",
+                "d/linkdir: it is a symlink",
+                "d/linkfile: it is a symlink",
+            ]
+        );
+        // With dot files, `.hid` and `.dot` come in; `.gossil`, `.git` by its pattern
+        // and the legacy `.fos` at the root stay out.
+        let (files, _) = walked(&pass, "", &rules(true, ".git/*,*.o,*.tmp,d/skip/", ""));
+        assert_eq!(
+            files,
+            [
+                "d/.dot",
+                "d/.hid/x",
+                "d/B",
+                "d/a",
+                "d/sub/b",
+                "d/sub/deep/c",
+                "outside/o",
+                "top",
+            ]
+        );
+        // A start directory that a pattern matches with a final `/` gives nothing.
+        assert_eq!(
+            walked(&pass, "d", &rules(false, "d/", "")).0,
+            Vec::<String>::new()
+        );
+        // A start directory is walked even when it is a nested checkout, as in Fossil.
+        assert_eq!(
+            walked(&pass, "d/nested", &rules(false, "", "")).0,
+            ["d/nested/n"]
+        );
+        pass.finish().unwrap();
+    }
+
+    /// Fossil's checkout database names, with their suffixes, are reserved in any
+    /// case. `.fos` is reserved only at the root.
+    /// # Panics
+    /// Panics if a name is classed wrongly.
+    #[test]
+    fn fossil_reserved_names_follow_file_is_reserved_name() {
+        for name in [
+            "_FOSSIL_",
+            "_fossil_",
+            ".fslckout",
+            ".FSLCKOUT-wal",
+            "_FOSSIL_-shm",
+            "_FOSSIL_-journal",
+            "x_FOSSIL_-wal",
+            "x.fslckout-journal",
+        ] {
+            assert!(fossil_reserved(name.as_bytes(), false), "{name}");
+        }
+        for name in [
+            "x_FOSSIL_",
+            "_FOSSIL_x",
+            ".fos",
+            ".fos-wal",
+            "fossil",
+            "_FOSSIL_-log",
+        ] {
+            assert!(!fossil_reserved(name.as_bytes(), false), "{name}");
+        }
+        assert!(fossil_reserved(b".fos", true));
+        assert!(fossil_reserved(b".fos-shm", true));
+    }
+
+    /// The listing helpers refuse a descriptor that is not a directory, give `None`
+    /// for an absent entry, and tell the end of a directory from a failed read.
+    /// # Panics
+    /// Panics if a helper accepts a failure or refuses a success.
+    #[test]
+    fn the_listing_helpers_refuse_failures() {
+        let temp = tempfile::tempdir().unwrap();
+        let file_path = temp.path().join("f");
+        std::fs::write(&file_path, b"f").unwrap();
+        let file = std::fs::File::open(&file_path).unwrap();
+        let directory = std::fs::File::open(temp.path()).unwrap();
+        assert!(unix::entries(&file).is_err());
+        let absent = unix::name(b"absent").unwrap();
+        assert!(
+            unix::entry_stat_if_present(&directory, &absent)
+                .unwrap()
+                .is_none()
+        );
+        assert!(unix::entry_stat_if_present(&file, &absent).is_err());
+        assert!(unix::read_end(std::io::Error::from_raw_os_error(0)).is_ok());
+        assert!(unix::read_end(std::io::Error::from_raw_os_error(libc::EIO)).is_err());
+    }
+
+    /// A pattern list whose candidate ceiling is too small refuses the walk.
+    /// # Panics
+    /// Panics if the walk accepts the path over the ceiling.
+    #[test]
+    fn a_pattern_failure_refuses_the_walk() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join("long-directory")).unwrap();
+        std::fs::write(root.join("long-directory/file"), b"x").unwrap();
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        let limits = crate::glob::Limits {
+            list_bytes: 64,
+            candidate_bytes: 4,
+            patterns: 4,
+            expression_bytes: 64,
+        };
+        let narrow = WalkRules {
+            dotfiles: false,
+            ignore: crate::glob::glob_create(Some(b"*.o"), limits).unwrap(),
+            clean: crate::glob::glob_create(None, limits).unwrap(),
+        };
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        assert_eq!(
+            pass.walk(
+                "",
+                &narrow,
+                super::tests::limits(),
+                &mut work,
+                &mut Vec::new()
+            )
+            .unwrap_err()
+            .operation,
+            "add ignore pattern"
+        );
+        // Exhausted work refuses the walk too.
+        let mut tiny = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 1,
+            max_output_bytes: 1,
+            max_total_stored_bytes: 1,
+            max_total_decoded_bytes: 1,
+        })
+        .unwrap();
+        assert!(
+            pass.walk(
+                "",
+                &rules(false, "", ""),
+                super::tests::limits(),
+                &mut tiny,
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+        // A start path that is not a directory refuses the walk.
+        assert!(
+            pass.walk(
+                "long-directory/file",
+                &rules(false, "", ""),
+                super::tests::limits(),
+                &mut work,
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+        assert!(pass.is_directory("long-directory").unwrap());
+        assert!(!pass.is_directory("long-directory/file").unwrap());
+        assert!(!pass.is_directory("absent").unwrap());
+        assert!(pass.is_directory("absent/child").is_err());
     }
 
     /// Refuse zero bounds, unqualified spelling, unreadable protected paths and replaced leaves.

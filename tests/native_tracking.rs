@@ -144,7 +144,9 @@ async fn invalid_batch_and_aggregate_budget_preserve_exact_pending_state() {
     let root = checkout_root(temp.path());
     std::fs::write(root.join("one"), b"1234").unwrap();
     std::fs::write(root.join("two"), b"5678").unwrap();
+    // A walk of this directory finds a file over the read ceiling of 16,384 bytes.
     std::fs::create_dir(root.join("directory")).unwrap();
+    std::fs::write(root.join("directory/big"), vec![b'x'; 16385]).unwrap();
     symlink("one", root.join("link")).unwrap();
     let mut owner = initialize(&path).await;
     let before = owner
@@ -575,5 +577,248 @@ async fn add_refuses_folded_aliases_of_tracked_paths() {
             .await
             .unwrap(),
         view
+    );
+}
+
+/// Set or clear one row of the table `config`, as `fossil settings NAME VALUE` does.
+/// # Arguments
+/// * `path` - The repository.
+/// * `name` - The name of the setting.
+/// * `value` - The value, or `None` to delete the row.
+/// # Panics
+/// Panics if the statement fails.
+async fn set_setting(path: &Path, name: &str, value: Option<&str>) {
+    let db = libsql::Builder::new_local(path).build().await.unwrap();
+    let c = db.connect().unwrap();
+    c.execute("DELETE FROM config WHERE name=?1", [name])
+        .await
+        .unwrap();
+    if let Some(value) = value {
+        c.execute(
+            "INSERT INTO config(name,value,mtime) VALUES(?1,?2,0)",
+            [name, value],
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// Write files below a root, with their directories.
+/// # Arguments
+/// * `root` - The checkout root.
+/// * `files` - The relative paths; each file holds its own path.
+fn write_tree(root: &Path, files: &[&str]) {
+    for file in files {
+        let full = root.join(file);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, file.as_bytes()).unwrap();
+    }
+}
+
+/// Give the tracked paths in the order of their row IDs, which commit follows.
+/// # Arguments
+/// * `path` - The repository.
+/// # Returns
+/// The paths by row ID.
+/// # Panics
+/// Panics if the query fails.
+async fn rows_by_id(path: &Path) -> Vec<String> {
+    let db = libsql::Builder::new_local(path).build().await.unwrap();
+    let c = db.connect().unwrap();
+    let mut rows = c
+        .query("SELECT pathname FROM g_vfile ORDER BY id", ())
+        .await
+        .unwrap();
+    let mut paths = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        paths.push(row.get::<String>(0).unwrap());
+    }
+    paths
+}
+
+/// An add of a directory tracks every file below it in path order, with a named file
+/// in the same batch, skips tracked paths, dot files, ignored paths and symlinks, and
+/// reads the settings `ignore-glob`, `clean-glob` and `dotfiles`, which the options
+/// replace.
+/// # Panics
+/// Panics if the add tracks another set, another order, or skips another set.
+#[tokio::test]
+async fn add_of_a_directory_walks_it_as_fossil_add_does() {
+    use gossil::storage::{AddOptions, SkippedPath};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    write_tree(
+        &root,
+        &[
+            "d/z", "d/b/y", "d/a", "d/.dot", "d/x.o", "d/x.tmp", "top", "z-named",
+        ],
+    );
+    std::os::unix::fs::symlink("a", root.join("d/link")).unwrap();
+    std::fs::create_dir(root.join("empty")).unwrap();
+    let mut owner = initialize(&path).await;
+    let before = owner
+        .register_checkout("work", &root, limits())
+        .await
+        .unwrap();
+    // An empty directory adds nothing and changes nothing.
+    let same = owner
+        .add_paths(
+            "work",
+            &["empty"],
+            &AddOptions::default(),
+            &before,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((same.view, same.added.len()), (before.clone(), 0));
+    drop(owner);
+    set_setting(&path, "ignore-glob", Some("*.o")).await;
+    set_setting(&path, "clean-glob", Some("*.tmp")).await;
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    let outcome = owner
+        .add_paths(
+            "work",
+            &["z-named", "d"],
+            &AddOptions::default(),
+            &before,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.added, ["d/a", "d/b/y", "d/z", "z-named"]);
+    assert_eq!(
+        outcome.skipped,
+        [SkippedPath {
+            path: "d/link".into(),
+            reason: "it is a symlink"
+        }]
+    );
+    assert_eq!(outcome.view.pending_version, before.pending_version + 1);
+    drop(owner);
+    assert_eq!(rows_by_id(&path).await, ["d/a", "d/b/y", "d/z", "z-named"]);
+    // The setting `dotfiles` brings the dot file in; the walk skips tracked paths, and
+    // the root `.` walks the whole checkout.
+    set_setting(&path, "dotfiles", Some("on")).await;
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    let next = owner
+        .add_paths(
+            "work",
+            &["."],
+            &AddOptions::default(),
+            &outcome.view,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.added, ["d/.dot", "top"]);
+    // Options replace the settings: no ignore and no clean pattern.
+    let options = AddOptions {
+        ignore: Some(String::new()),
+        clean: Some(String::new()),
+        ..AddOptions::default()
+    };
+    let last = owner
+        .add_paths("work", &["d"], &options, &next.view, limits(), tracking())
+        .await
+        .unwrap();
+    assert_eq!(last.added, ["d/x.o", "d/x.tmp"]);
+    // A walk that finds nothing new is a checked no-op.
+    let none = owner
+        .add_paths(
+            "work",
+            &["d", "."],
+            &options,
+            &last.view,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((none.view, none.added.len()), (last.view.clone(), 0));
+    drop(owner);
+    assert_eq!(
+        rows_by_id(&path).await,
+        [
+            "d/a", "d/b/y", "d/z", "z-named", "d/.dot", "top", "d/x.o", "d/x.tmp"
+        ]
+    );
+}
+
+/// A walk that finds a file over the file ceiling, or two names that differ only in
+/// case, refuses the whole add and tracks nothing.
+/// # Panics
+/// Panics if such an add passes or leaves a row.
+#[tokio::test]
+async fn a_walk_refuses_an_oversized_file_and_a_case_alias_atomically() {
+    use gossil::storage::AddOptions;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    write_tree(&root, &["big/a", "case/Readme", "case/README", "named"]);
+    std::fs::write(root.join("big/b"), vec![b'x'; 16385]).unwrap();
+    let mut owner = initialize(&path).await;
+    let before = owner
+        .register_checkout("work", &root, limits())
+        .await
+        .unwrap();
+    for (dir, refusal) in [
+        (
+            "big",
+            "the file \"big/b\" has 16385 bytes, more than the 4096 bytes that one file may have",
+        ),
+        ("case", "aliased tracked path"),
+    ] {
+        assert_eq!(
+            owner
+                .add_paths(
+                    "work",
+                    &["named", dir],
+                    &AddOptions::default(),
+                    &before,
+                    limits(),
+                    tracking()
+                )
+                .await
+                .unwrap_err()
+                .operation,
+            refusal
+        );
+    }
+    // A named file that aliases a file of a walk is refused too.
+    assert_eq!(
+        owner
+            .add_paths(
+                "work",
+                &["CASE/readme", "case"],
+                &AddOptions::default(),
+                &before,
+                limits(),
+                tracking()
+            )
+            .await
+            .unwrap_err()
+            .operation,
+        "aliased tracked path"
+    );
+    drop(owner);
+    assert!(rows_by_id(&path).await.is_empty());
+    // A pattern list over 1 MiB refuses the add.
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    let options = AddOptions {
+        ignore: Some("x".repeat((1 << 20) + 1)),
+        ..AddOptions::default()
+    };
+    assert_eq!(
+        owner
+            .add_paths("work", &["named"], &options, &before, limits(), tracking())
+            .await
+            .unwrap_err()
+            .operation,
+        "add ignore pattern"
     );
 }
