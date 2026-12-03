@@ -52,20 +52,10 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 
 /// The conditions that today's Gossil cannot meet, as `CASE/CONDITION` and the missing
 /// feature. Remove a line when its feature lands; the case then fails until it does.
-const EXPECTED_FAILURES: &[(&str, &str)] = &[
-    (
-        "deltas/old-version-is-a-small-delta",
-        "delta storage at commit, package 5b of the limits plan",
-    ),
-    (
-        "long-history/repository-within-1.5x-fossil",
-        "delta storage at commit, package 5b of the limits plan",
-    ),
-    (
-        "large-issue/cli-creates-the-task",
-        "a task description read from stdin with -d -; the operating system refuses one argument of 1 MiB",
-    ),
-];
+const EXPECTED_FAILURES: &[(&str, &str)] = &[(
+    "large-issue/cli-creates-the-task",
+    "a task description read from stdin with -d -; the operating system refuses one argument of 1 MiB",
+)];
 
 /// The two tiers of the suite.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3067,12 +3057,12 @@ fn by_hand_random_file_of_999_mb() {
 /// `unexpected-pass` when it holds, which fails the case; an unlisted one gives `fail`.
 fn expected_failures_flip_to_unexpected_pass() {
     let status = |case: &Case| case.conditions.last().unwrap()["status"].clone();
-    let mut case = Case::new("deltas", Tier::Small, "classification", json!({}));
+    let mut case = Case::new("large-issue", Tier::Small, "classification", json!({}));
     case.finished = true;
-    case.check("old-version-is-a-small-delta", "listed", false, json!({}));
+    case.check("cli-creates-the-task", "listed", false, json!({}));
     assert_eq!(status(&case), "fail-expected");
     assert_eq!(case.result(), "fail-expected");
-    case.check("old-version-is-a-small-delta", "listed", true, json!({}));
+    case.check("cli-creates-the-task", "listed", true, json!({}));
     assert_eq!(status(&case), "unexpected-pass");
     assert_eq!(case.result(), "fail");
     let mut case = Case::new("deltas", Tier::Small, "classification", json!({}));

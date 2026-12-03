@@ -169,7 +169,7 @@ are expected failures.
 | many-issues | `verify` of 10,000 tasks | 8.6 s | not applicable | not applicable |
 | busy-writer | `commit` behind a lock of 20 s | waits, then succeeds in 20.1 s | refuses at once, status 1 | refuses at once, status 128 |
 
-The expected failures are these:
+The expected failures of this run are these. The end of this section says which of them now pass.
 
 - **deltas.** `gos` stores the old version whole, in 16,473 bytes, and Fossil stores it as a delta
   of 29 bytes. The missing feature is delta storage at commit, package 5b of the limits plan.
@@ -195,3 +195,9 @@ long cases. A record gives that memory as `spawner_rss_bytes`, beside the peak.
 At `91b03af`, `task list` still took the write lock. So the busy-writer record of this run holds the old
 condition `task-list-waits-and-succeeds`. In that record, `task list` waited 20.1 s, then succeeded. Since `3eea605`, read
 commands take no write lock, and the case checks `task-list-reads-without-waiting` instead.
+
+At `91b03af`, `gos` wrote no delta at commit. So the deltas and long-history records of this run give
+`old-version-is-a-small-delta` and `repository-within-1.5x-fossil` as expected failures. Since version
+0.24.0, `commit` stores the old version of each changed file as a delta, as `fossil commit` does. Both
+are now ordinary conditions that must pass. The small tier checks the first, and the full tier checks
+both.
