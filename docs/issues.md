@@ -31,12 +31,14 @@ Opened checkout work at ~/demo/work (repository e11a10948be0b79e1159f51d7b89693b
 ```
 
 Add a file, give it the private scope and record it. Private history stays in
-this repository and is not shared. The date of a check-in must come after the
-date of the empty check-in that `gos v init` made. Otherwise `gos v commit`
-exits with status 1 and prints `private manifest date must follow all parents`.
+this repository and is not shared. `--path .` gives the scope to every tracked
+file. A directory, such as `--path notes`, gives it to each tracked file below
+that directory. A file that has a scope keeps it.
 
-The dates are in UTC, and each check-in must also come after the one before it.
-So give a UTC date after the time of your own run, not the dates below. `me` is
+The date of a check-in must come after the date of the empty check-in that
+`gos v init` made. Otherwise `gos v commit` exits with status 1 and prints
+`private manifest date must follow all parents`. The dates are in UTC, and each
+check-in must also come after the one before it. So give a UTC date after the time of your own run, not the dates below. `me` is
 the user name that `gos v init` prints as `admin-user`, so give `--user` your
 own user name:
 
@@ -45,7 +47,7 @@ $ echo hello > README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
 Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	"README.txt"
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path README.txt
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
 Selected scopes: 1
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add the readme" --date-override 2026-11-25T14:00:00
 Recorded private check-in: 4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7
@@ -198,7 +200,8 @@ guide](issue-read.md) explains each field and the search by prefix.
 ## Record more files after the tasks
 
 The file commands work as before after you create tasks. Record a second file, then read
-the history and the tracked files:
+the history and the tracked files. The scope of `.` counts both files, and
+`README.txt` keeps its private scope:
 
 ```text
 $ echo notes > NOTES.txt
@@ -206,8 +209,8 @@ $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
 Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	"NOTES.txt"
 R	private	"README.txt"
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path NOTES.txt
-Selected scopes: 1
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
+Selected scopes: 2
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add the notes" --date-override 2026-11-25T14:05:00
 Recorded private check-in: a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work

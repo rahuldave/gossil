@@ -26,7 +26,7 @@ mod recording_manifest;
 /// Decide from size and modification time whether a tracked file needs a read.
 mod signature;
 mod tracking;
-pub use path_scope::{PathScope, PathScopeSelection};
+pub use path_scope::{PathScope, PathScopeSelection, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,

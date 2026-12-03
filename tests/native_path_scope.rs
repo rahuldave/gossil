@@ -732,3 +732,128 @@ async fn real_recorded_and_pending_paths_share_complete_scope_inventory() {
         b"new unselected content"
     );
 }
+
+#[tokio::test]
+/// `select_scopes` reports the selected and the new choices, keeps an equal repeat as a
+/// checked no-op, and gives a directory only its unselected paths.
+/// # Panics
+/// Panics if a count, the view or the stored scopes differ from the request.
+async fn select_scopes_counts_selected_and_new_choices() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    let (mut owner, before) = fixture(&path, &root).await;
+    std::fs::create_dir(root.join("dir")).unwrap();
+    for name in ["one", "two"] {
+        std::fs::write(root.join("dir").join(name), name).unwrap();
+    }
+    let before = owner
+        .add_files("work", &["dir"], &before, limits(), tracking())
+        .await
+        .unwrap();
+    let first = owner
+        .select_scopes(
+            "work",
+            &before,
+            &["dir/one"],
+            PathScope::Private,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((first.selected, first.changed), (1, 1));
+    assert_eq!(first.view.pending_version, before.pending_version + 1);
+    let directory = owner
+        .select_scopes(
+            "work",
+            &first.view,
+            &["dir"],
+            PathScope::Private,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((directory.selected, directory.changed), (2, 1));
+    assert_eq!(
+        directory.view.pending_version,
+        first.view.pending_version + 1
+    );
+    let expected = snapshot(&path).await;
+    let repeat = owner
+        .select_scopes(
+            "work",
+            &directory.view,
+            &["dir"],
+            PathScope::Private,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((repeat.selected, repeat.changed), (2, 0));
+    assert_eq!(repeat.view, directory.view);
+    assert_eq!(snapshot(&path).await, expected);
+    let all = owner
+        .select_scopes(
+            "work",
+            &repeat.view,
+            &[gossil::storage::CHECKOUT_ROOT],
+            PathScope::Private,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((all.selected, all.changed), (4, 2));
+    assert_eq!(
+        owner
+            .path_scopes("work", limits(), tracking())
+            .await
+            .unwrap(),
+        ["alpha", "beta", "dir/one", "dir/two"].map(|p| selection(p, PathScope::Private))
+    );
+    // The exact-path method still takes no directory.
+    assert!(
+        owner
+            .select_path_scopes(
+                "work",
+                &all.view,
+                &[selection("dir", PathScope::Private)],
+                limits(),
+                tracking()
+            )
+            .await
+            .unwrap_err()
+            .operation
+            .starts_with("scope path is not tracked")
+    );
+}
+
+#[tokio::test]
+/// `select_scopes` refuses an empty batch and one over the path ceiling, and writes nothing.
+/// # Panics
+/// Panics if either batch passes or changes the repository.
+async fn select_scopes_refuses_an_empty_or_oversized_batch() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    let (mut owner, view) = fixture(&path, &root).await;
+    let before = snapshot(&path).await;
+    let small = TrackingLimits {
+        paths: 1,
+        ..tracking()
+    };
+    for (paths, bounds) in [(&[][..], tracking()), (&["alpha", "beta"][..], small)] {
+        assert_eq!(
+            owner
+                .select_scopes("work", &view, paths, PathScope::Private, limits(), bounds)
+                .await
+                .unwrap_err()
+                .operation,
+            "scope batch count limit"
+        );
+    }
+    assert_eq!(snapshot(&path).await, before);
+}

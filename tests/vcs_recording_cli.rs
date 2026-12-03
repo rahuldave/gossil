@@ -809,3 +809,235 @@ fn commit_skips_files_by_size_and_time() {
         assert_eq!(state(&repo), expected);
     }
 }
+
+/// Read the pending version of the checkout `work`.
+/// # Arguments
+/// * `path` - Existing fixture repository.
+/// # Returns
+/// The stored `pending_version`.
+/// # Panics
+/// Panics on fixture SQL failure or a missing checkout.
+fn pending_version(path: &Path) -> i64 {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(path).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT pending_version FROM g_checkout WHERE checkout_id='work'",
+                    (),
+                )
+                .await
+                .unwrap();
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap()
+        })
+}
+
+#[test]
+/// A directory selects every tracked path below it, `.` selects every tracked path,
+/// and each refusal changes nothing.
+/// # Panics
+/// Panics if a directory selects the wrong paths, changes a stored scope, or a
+/// refused command leaves a trace.
+fn scope_of_a_directory_selects_the_tracked_paths_below_it() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let repo = home.join("repo");
+    let init = command(binary, home)
+        .args(["v", "init"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let run = |verb: &str, flags: &[&str]| invoke(binary, home, &root, &repo, verb, flags);
+    assert!(
+        run("open", &["--root", root.to_str().unwrap()])
+            .status
+            .success()
+    );
+    let refused = |flags: &[&str], message: &str| {
+        let before = state(&repo);
+        let output = run("scope", flags);
+        assert!(!output.status.success(), "{flags:?} passed");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(stderr.contains(message), "{flags:?}: {stderr}");
+        assert_eq!(state(&repo), before, "{flags:?} changed the repository");
+    };
+    // A checkout that tracks nothing has nothing below the root.
+    refused(
+        &["--scope", "private", "--path", "."],
+        "scope path is not tracked: no tracked path is \".\" or lies below it",
+    );
+    for (file, bytes) in [
+        ("a.txt", "a"),
+        ("src/x.rs", "x"),
+        ("src/sub/y.rs", "y"),
+        ("srcfoo/z.rs", "z"),
+        ("docs/.hidden", "h"),
+        ("untracked/u.txt", "u"),
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let add = run(
+        "add",
+        &[
+            "--path",
+            "a.txt",
+            "--path",
+            "src",
+            "--path",
+            "srcfoo",
+            "--path",
+            "docs/.hidden",
+        ],
+    );
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let status = |rows: &[(&str, &str, &str)]| {
+        let output = run("status", &[]);
+        assert!(output.status.success());
+        let mut expected = String::from(
+            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n",
+        );
+        for (state, scope, path) in rows {
+            expected.push_str(&format!("{state}\t{scope}\t{path:?}\n"));
+        }
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    };
+    let pending = pending_version(&repo);
+    let scope = run("scope", &["--scope", "private", "--path", "src"]);
+    assert!(
+        scope.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scope.stderr)
+    );
+    assert_eq!(scope.stdout, b"Selected scopes: 2\n");
+    assert_eq!(pending_version(&repo), pending + 1);
+    // `srcfoo` shares the prefix `src` but lies outside the directory `src`.
+    status(&[
+        ("A", "unselected", "a.txt"),
+        ("A", "unselected", "docs/.hidden"),
+        ("A", "private", "src/sub/y.rs"),
+        ("A", "private", "src/x.rs"),
+        ("A", "unselected", "srcfoo/z.rs"),
+    ]);
+    // A repeat is a checked no-op that keeps the pending version.
+    let before = state(&repo);
+    let again = run("scope", &["--scope", "private", "--path", "src"]);
+    assert!(again.status.success());
+    assert_eq!(again.stdout, b"Selected scopes: 2\n");
+    assert_eq!(state(&repo), before);
+    // A directory on disk that holds no tracked path, a missing name, another case, a
+    // final slash and an overlap are refused.
+    for (flags, message) in [
+        (
+            vec!["--path", "untracked"],
+            "no tracked path is \"untracked\" or lies below it",
+        ),
+        (
+            vec!["--path", "nothere"],
+            "no tracked path is \"nothere\" or lies below it",
+        ),
+        (
+            vec!["--path", "SRC"],
+            "no tracked path is \"SRC\" or lies below it",
+        ),
+        (vec!["--path", "src/"], "invalid tracking path"),
+        (
+            vec!["--path", "src", "--path", "src/x.rs"],
+            "duplicate or aliased scope path: \"src/x.rs\" is selected twice",
+        ),
+        (
+            vec!["--path", ".", "--path", "a.txt"],
+            "duplicate or aliased scope path: \"a.txt\" is selected twice",
+        ),
+        (
+            vec!["--path", "a.txt", "--path", "nothere"],
+            "no tracked path is \"nothere\" or lies below it",
+        ),
+    ] {
+        let mut args = vec!["--scope", "private"];
+        args.extend(flags);
+        refused(&args, message);
+    }
+    // One stored scope that differs refuses the whole command, and names the first such
+    // path in path order. No unselected path takes the shared scope.
+    refused(
+        &["--scope", "shared", "--path", "."],
+        "scope selection is immutable: \"src/sub/y.rs\" already has the private scope",
+    );
+    refused(
+        &["--scope", "shared", "--path", "src"],
+        "scope selection is immutable: \"src/sub/y.rs\" already has the private scope",
+    );
+    let shared = run("scope", &["--scope", "shared", "--path", "srcfoo"]);
+    assert!(shared.status.success());
+    refused(
+        &["--scope", "private", "--path", "."],
+        "scope selection is immutable: \"srcfoo/z.rs\" already has the shared scope",
+    );
+    status(&[
+        ("A", "unselected", "a.txt"),
+        ("A", "unselected", "docs/.hidden"),
+        ("A", "private", "src/sub/y.rs"),
+        ("A", "private", "src/x.rs"),
+        ("A", "shared", "srcfoo/z.rs"),
+    ]);
+    // Without the shared path, `.` selects every tracked path, the dot file that the
+    // add named included, and advances the pending version once.
+    assert!(run("rm", &["--path", "srcfoo/z.rs"]).status.success());
+    let pending = pending_version(&repo);
+    let all = run("scope", &["--scope", "private", "--path", "."]);
+    assert!(
+        all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&all.stderr)
+    );
+    assert_eq!(all.stdout, b"Selected scopes: 4\n");
+    assert_eq!(pending_version(&repo), pending + 1);
+    let recorded = run("commit", &commit_flags());
+    assert!(
+        recorded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    // A path that `rm` marked is a row of the checkout, so `.` selects it too.
+    assert!(run("rm", &["--path", "a.txt"]).status.success());
+    std::fs::write(root.join("src/new.rs"), b"n").unwrap();
+    assert!(run("add", &["--path", "src"]).status.success());
+    let next = run("scope", &["--scope", "private", "--path", "."]);
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    assert_eq!(next.stdout, b"Selected scopes: 5\n");
+    status(&[
+        ("D", "private", "a.txt"),
+        ("R", "private", "docs/.hidden"),
+        ("A", "private", "src/new.rs"),
+        ("R", "private", "src/sub/y.rs"),
+        ("R", "private", "src/x.rs"),
+    ]);
+    // The other executable name takes the same directory form.
+    let other = invoke(
+        env!("CARGO_BIN_EXE_gossil"),
+        home,
+        &root,
+        &repo,
+        "scope",
+        &["--scope", "private", "--path", "src"],
+    );
+    assert!(other.status.success());
+    assert_eq!(other.stdout, b"Selected scopes: 3\n");
+}

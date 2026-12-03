@@ -837,8 +837,8 @@ shows such a path as `NOT_A_FILE`.
 An output failure returns status 1, and an add may already have committed.
 
 New paths have unselected scope, and so does each file that a directory add finds. Add grants no
-recording or sync authority. The scope command takes each file by name. So after a directory add,
-take the `unselected` paths from status.
+recording or sync authority. After a directory add, give the same directory to
+the scope command, as [Select immutable path scopes](#select-immutable-path-scopes) says.
 The [library API](native-storage.md#private-recording-library) can persist explicit
 immutable scopes and record all tracked files when every scope is private.
 The scope and commit commands below use that API, and commit finds files
@@ -993,14 +993,56 @@ checks described for open also apply.
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes/plan.md --path notes/review.md
 ```
 
-`--scope shared|private` is required exactly once. Supply at least one
-`--path PATH`; repeat that option for each exact tracked path relative to the
-registered root. The one chosen scope applies to every path in this request.
-Paths must already be tracked. Duplicate paths, conflicting choices and unsupported
-path spellings fail without persisting a partial batch.
+`--scope shared|private` is required exactly once. Give at least one
+`--path PATH`, relative to the registered root, and repeat that option for each
+path. The one chosen scope applies to every path in this request.
+
+`PATH` names a tracked file, a directory or `.`:
+
+- A tracked file selects that file.
+- A directory selects each tracked path below it, at any depth. The match is
+  exact in case, and ends at a `/`, so `src` selects `src/a.rs` and not
+  `srcfoo/b.rs`.
+- `.` selects every tracked path of the checkout.
+
+A directory selects among the rows of the checkout, and not among the files on
+disk. So the command reads no directory, and the dot-file rule and the ignore
+patterns of a directory add do not apply. A file that add never tracked gets no
+scope. A path that `rm` marked is still a row until the next commit, so a
+directory selects it too.
+
+```sh
+/path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes
+/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes
+```
 
 The choice is immutable. Repeating the same choice is a checked no-op, but changing
 it is refused. New choices advance the pending version once.
+
+The command changes nothing when one of these holds:
+
+- A selected path already has the other scope. A directory follows the same
+  rule as a file name, so it cannot change a stored scope either. The
+  refusal names the first such path in path order, such as
+  `scope selection is immutable: "notes/plan.md" already has the private scope`.
+- A path is not tracked, and no tracked path lies below it. The refusal is
+  `scope path is not tracked: no tracked path is "notes" or lies below it`. A
+  checkout that tracks nothing refuses `.` the same way.
+- Two paths of the command select the same tracked path, such as `notes` and
+  `notes/plan.md`.
+- A path is written in a form that add refuses, such as `notes/` with a final `/`.
+
+Each refusal comes before the first write, so no part of the command is stored.
+The command refuses a conflict as a whole, and does not skip the conflicting
+path. A skip would leave a scope that the command did not ask for, and the
+first commit would then refuse that scope.
+
+Use `--scope shared` on a directory with care. Gossil does not yet know which
+paths are agent files, such as `.agents/plan.md`. So `--scope shared --path .`
+gives the shared scope to each agent file that has no scope yet. Check status
+first, and give each agent file the private scope. After that,
+`--scope shared --path .` refuses, because `.` selects the private paths too.
+Name the directories and files to share instead.
 
 A checkout can reopen with some scopes unselected or with both shared and private
 choices. Those states grant no recording or synchronization authority.
@@ -1008,7 +1050,9 @@ Choosing shared scope prevents private recording of the complete tracked set.
 Shared recording and changing a persisted scope are not supported.
 
 Success prints `Selected scopes: N` followed by a newline. `N` is the number of
-requested paths, including choices already stored unchanged.
+tracked paths that the command selected, including choices already stored
+unchanged. Before 0.28.0, the command took tracked files only, and refused a
+directory as a path that is not tracked.
 
 ### Record the complete private tree
 

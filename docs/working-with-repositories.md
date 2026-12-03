@@ -345,8 +345,9 @@ no new evidence about the installed preview or its reopen behavior.
 
 The prepared [glob module](glob.md) and repository-free
 [`test-glob` diagnostic](cli.md#inspect-a-fossil-glob-list) inspect pattern lists.
-They add no wildcard tracking or directory traversal. Continue to pass exact
-paths to add and scope commands. The [focused source checkpoint](glob.md#current-source-status)
+They add no wildcard tracking. Pass paths, not patterns, to the add and scope
+commands. For a directory path, add finds each file below it, and scope
+selects each tracked path below it. The [focused source checkpoint](glob.md#current-source-status)
 passed its recorded controls; complete delivery qualification and the installed
 development preview are separate.
 
