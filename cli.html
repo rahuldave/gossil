@@ -1027,6 +1027,9 @@ paths because their filesystem name comparisons have not been qualified.</p>
 <p>The <code>.gossil</code> namespace, selected database, SQLite sidecars and
 known hard-link aliases are protected. Parent directories and leaves are opened
 without following symlinks, and their identities are rechecked before commit.
+Add and commit check the path of the checkout root once before the first file
+and once after the last. If the path names another directory after the last
+file, the command refuses and changes nothing.
 Keep the filesystem namespace stable during the command. These checks do not
 promise protection against hostile concurrent replacement.</p>
 <p>Each path has at most 4096 bytes and 128 components. The CLI bounds the tracked
@@ -1036,6 +1039,12 @@ check-in manifest has at most 2,147,418,109 bytes, the ceiling of every artifact
 A manifest of that size holds about 20,000,000 files with paths of 30 bytes.
 The arguments of one command set the real ceiling of one batch, and <code>ARG_MAX</code>
 is 1,048,576 bytes on macOS.</p>
+<p>Commit counts the size of the manifest from the tracked paths before it reads a
+file. If the manifest cannot fit, commit refuses at once, with
+<code>the check-in manifest of N files needs at least M bytes, more than the 2147418109 bytes of one manifest</code>.
+The count takes the smallest entry that each file can have in the manifest. So a
+commit can pass the count and still refuse after its reads. The message then says <code>needs M bytes</code>, without
+<code>at least</code>.</p>
 <p>Add reads no byte of a file, as <code>fossil add</code> does. It reads the size, mode and
 times of each file. Add and commit share one file ceiling, so add never
 accepts a file that commit refuses for its size. But commit can still refuse a
@@ -1523,7 +1532,7 @@ memory and disk size of each case. See <a href="capacity.html">the capacity suit
 </tr>
 <tr>
 <td>Size of one manifest, task or other artifact</td>
-<td>2,147,418,109 bytes; a larger manifest is refused with <code>the check-in manifest of N files needs M bytes, more than the 2147418109 bytes of one manifest</code></td>
+<td>2,147,418,109 bytes; a manifest that cannot fit is refused before commit reads a file, with <code>the check-in manifest of N files needs at least M bytes, more than the 2147418109 bytes of one manifest</code>, and one that only the reads make too large is refused after them, with <code>needs M bytes</code></td>
 <td>The ceiling of one stored value</td>
 <td>No ceiling</td>
 </tr>

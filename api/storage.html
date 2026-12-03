@@ -851,7 +851,7 @@ separate cleanup failures are preserved.</p>
 </section>
 <section id="LocalOwnerRepository.commit_private_tracked_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.commit_private_tracked_files">LocalOwnerRepository::commit_private_tracked_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L111" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L115" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_private_tracked_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -877,7 +877,10 @@ transaction commits.</p>
 <p>Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
 metadata, and a tracked file that is missing from the checkout, which the refusal
 names. Rejects an actor and a comment of more than 999,998,976 bytes
-together before it opens a transaction, since one <code>event</code> row holds both. Also
+together before it opens a transaction, since one <code>event</code> row holds both.
+Rejects a manifest over the parser input ceiling of <code>limits</code>. When the smallest
+manifest that the tracked paths can give is already over it, the refusal comes
+before the first read; otherwise it comes after the reads, with the exact size. Also
 rejects corrupt history, a delta that does not read back, descriptor
 drift, exhausted bounds and SQL failures. Each refusal changes nothing.</p>
 </section>
@@ -2464,7 +2467,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PrivateRecordingOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="PrivateRecordingOutcome">enum PrivateRecordingOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L45" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L46" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb82"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> PrivateRecordingOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Report the durable recording result. <code>NoChange</code> creates no receipt or native mutation.</p>
 <div class="sd-table">
@@ -2491,7 +2494,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PrivateRecordingRequest" class="level2">
 <h2 class="anchored" data-anchor-id="PrivateRecordingRequest">struct PrivateRecordingRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L22" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L23" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb83"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PrivateRecordingRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Request an explicit recording of the complete tree. No field grants owner authority.</p>
 <div class="sd-table">
