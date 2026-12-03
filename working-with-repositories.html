@@ -165,9 +165,12 @@ Keep these states distinct:</p>
 explicit paths differently from recursive addition. Recursive addition normally
 omits dotfiles, while explicitly named ignored files can require confirmation
 or force. See its <a href="https://fossil-scm.org/home/help?cmd=add">add reference</a>.</p>
-<p>Gossil’s planned default ignore pattern is <code>.git,*/.git,.git/*,*/.git/*</code>.
-It excludes Git metadata, including <code>.git</code> directories and Git worktree <code>.git</code> files. It must still be possible to see
-what was selected. The preset does not protect private content by itself.</p>
+<p><code>gos v init</code> writes the pattern <code>.git,*/.git,.git/*,*/.git/*</code> as the setting
+<code>ignore-glob</code>. When <code>gos v add</code> walks a directory with <code>--dotfiles</code>, the pattern
+leaves out Git metadata, which is <code>.git</code> directories and the <code>.git</code> files of Git worktrees.
+Without <code>--dotfiles</code>, the walk skips every name that begins with <code>.</code>. Status lists
+each path that add tracked. The pattern does not protect private content by itself.
+See <a href="cli.html#add-every-file-under-a-directory">Add every file under a directory</a>.</p>
 </section>
 <section id="review-a-change-before-recording-it" class="level2">
 <h2 class="anchored" data-anchor-id="review-a-change-before-recording-it">Review a change before recording it</h2>
