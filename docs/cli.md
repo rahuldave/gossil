@@ -749,6 +749,9 @@ paths because their filesystem name comparisons have not been qualified.
 The `.gossil` namespace, selected database, SQLite sidecars and
 known hard-link aliases are protected. Parent directories and leaves are opened
 without following symlinks, and their identities are rechecked before commit.
+Add and commit check the path of the checkout root once before the first file
+and once after the last. If the path names another directory after the last
+file, the command refuses and changes nothing.
 Keep the filesystem namespace stable during the command. These checks do not
 promise protection against hostile concurrent replacement.
 

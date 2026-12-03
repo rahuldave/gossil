@@ -177,10 +177,21 @@ pub(super) fn capture(
     limits: TrackingLimits,
     remaining: u64,
 ) -> Result<Captured, StorageError> {
-    capture_inner(root, path, protected, limits, remaining, None)
+    capture_inner(
+        root,
+        path,
+        protected,
+        limits,
+        remaining,
+        None,
+        RootCheck::EachFile,
+    )
 }
 
 /// Capture using the whole recording operation's borrowed work ledger.
+///
+/// It checks the registered root path before and after the file. A command uses
+/// [`Pass::capture`], which checks the root path once for the whole pass.
 /// # Arguments
 /// * `root` - Retained registered root descriptor.
 /// * `path` - Exact relative tracked path.
@@ -192,7 +203,8 @@ pub(super) fn capture(
 /// Complete bytes, unchanged descriptor facts and retained parent edges.
 /// # Errors
 /// Refuses exhausted work, invalid paths, identity changes and I/O failures.
-pub(in crate::storage::repository) fn capture_budget(
+#[cfg(test)]
+pub(super) fn capture_budget(
     root: &OpenedRoot,
     path: &str,
     protected: &[&Path],
@@ -202,7 +214,27 @@ pub(in crate::storage::repository) fn capture_budget(
 ) -> Result<Captured, StorageError> {
     checked_path(path, limits)?;
     work.charge_decoded(root.capture_work_bytes(path, protected.len())?)?;
-    capture_inner(root, path, protected, limits, remaining, Some(work))
+    capture_inner(
+        root,
+        path,
+        protected,
+        limits,
+        remaining,
+        Some(work),
+        RootCheck::EachFile,
+    )
+}
+
+/// Choose where a capture checks the registered root path.
+#[derive(Clone, Copy)]
+enum RootCheck {
+    /// The capture checks the root path before the walk of the file and again after
+    /// its read.
+    #[cfg(test)]
+    EachFile,
+    /// The capture never checks the root path. The [`Pass`] that runs the capture
+    /// checks it once before its first file and once after its last.
+    Pass,
 }
 
 /// `Stat` holds the facts of a tracked file that a command read without its bytes.
@@ -222,10 +254,13 @@ pub(in crate::storage::repository) struct Stat {
 ///
 /// A pass checks the registered root path once when it begins, and the caller checks
 /// it again with [`Pass::finish`] after the last file. Each file opens relative to the
-/// held root descriptor, whose identity matched the registration when it opened, so
+/// held root descriptor, whose identity matched the registration when it opened. So
 /// a pass reaches the files of the registered directory whatever the path names
-/// meanwhile. The pass also reads the identity of each protected path once, and
-/// compares each file with them.
+/// meanwhile. If the path names another directory at the end, [`Pass::finish`]
+/// refuses the command, which then stores nothing. The pass also reads the identity
+/// of each protected path once, and compares each observed or rechecked file with
+/// them. Instead, [`Pass::capture`] reads the protected paths again for each file,
+/// since a command can create a database sidecar during its pass.
 pub(in crate::storage::repository) struct Pass<'a> {
     /// The held registered root.
     root: &'a OpenedRoot,
@@ -287,6 +322,47 @@ impl<'a> Pass<'a> {
             return Err(StorageError::state("selected repository path is reserved"));
         }
         Ok((parent, facts))
+    }
+
+    /// Read a tracked file whole, as commit does for each changed file.
+    ///
+    /// The capture walks from the held root descriptor and does not check the root
+    /// path. The pass checks the root path before its first file and after its last.
+    /// The capture still makes every other check for each file. It follows no
+    /// symlink. The leaf must be a regular file, and it must not be a protected path,
+    /// whose metadata the capture reads again for this file. After the read, each
+    /// directory edge opens again from its retained parent, and the leaf opens again
+    /// with the same facts.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path.
+    /// * `protected` - Database and sidecar names from the retained provider identity.
+    /// * `limits` - Finite capture bounds.
+    /// * `remaining` - Largest working file that this capture reads.
+    /// * `work` - Shared operation ledger, charged before reading or allocation.
+    /// # Returns
+    /// Complete bytes, unchanged descriptor facts and retained parent edges.
+    /// # Errors
+    /// Refuses exhausted work, invalid paths, protected, nonregular or replaced leaves,
+    /// replaced directory edges, read races and filesystem failures.
+    pub(in crate::storage::repository) fn capture(
+        &self,
+        path: &str,
+        protected: &[&Path],
+        limits: TrackingLimits,
+        remaining: u64,
+        work: &mut crate::storage::content::Budget,
+    ) -> Result<Captured, StorageError> {
+        checked_path(path, limits)?;
+        work.charge_decoded(self.root.capture_work_bytes(path, protected.len())?)?;
+        capture_inner(
+            self.root,
+            path,
+            protected,
+            limits,
+            remaining,
+            Some(work),
+            RootCheck::Pass,
+        )
     }
 
     /// Read the facts of a tracked file, and not its bytes.
@@ -583,6 +659,7 @@ impl Pass<'_> {
 /// * `limits` - Finite capture bounds.
 /// * `remaining` - Largest working file that this capture reads.
 /// * `work` - Optional shared recording ledger.
+/// * `check` - Whether this capture checks the root path itself, or its pass does.
 /// # Returns
 /// Complete bytes, stable descriptor facts and retained parent edges.
 /// # Errors
@@ -594,9 +671,14 @@ fn capture_inner(
     limits: TrackingLimits,
     remaining: u64,
     work: Option<&mut crate::storage::content::Budget>,
+    check: RootCheck,
 ) -> Result<Captured, StorageError> {
     checked_path(path, limits)?;
-    let parent = root.parent(path)?;
+    let parent = match check {
+        #[cfg(test)]
+        RootCheck::EachFile => root.parent(path)?,
+        RootCheck::Pass => root.parent_within(path)?,
+    };
     let name = unix::name(path.rsplit('/').next().unwrap().as_bytes())?;
     let mut file = parent.regular(&name)?;
     reject_protected(&file, protected)?;
@@ -604,7 +686,11 @@ fn capture_inner(
         Some(work) => unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?,
         None => unix::read(&mut file, path, remaining, limits.io_buffer_bytes)?,
     };
-    parent.recheck(root)?;
+    match check {
+        #[cfg(test)]
+        RootCheck::EachFile => parent.recheck(root)?,
+        RootCheck::Pass => parent.recheck_edges()?,
+    }
     let live = parent.regular(&name)?;
     require_same_leaf(&facts, &live)?;
     Ok(Captured {
@@ -1365,6 +1451,93 @@ mod tests {
         assert!(!pass.is_directory("long-directory/file").unwrap());
         assert!(!pass.is_directory("absent").unwrap());
         assert!(pass.is_directory("absent/child").is_err());
+    }
+
+    /// A pass refuses a root path that names another directory between two of its
+    /// captures. The second capture still reads the registered directory through the
+    /// held descriptor, and never the other one, and [`Pass::finish`] refuses the pass.
+    /// Also, a directory edge replaced after the walk of a capture is refused without a
+    /// root recheck.
+    /// # Panics
+    /// Panics if a capture reads the other directory, or if the pass accepts the swap.
+    #[test]
+    fn a_root_swapped_between_two_captures_of_a_pass_is_refused() {
+        /// Select what takes the place of the registered root path.
+        enum Change {
+            /// The root moves away, and another directory takes its name.
+            Renamed,
+            /// The root moves away, and a symlink to another directory takes its name.
+            Symlink,
+            /// An ancestor of the root moves away, and another tree takes its name.
+            Ancestor,
+        }
+        for change in [Change::Renamed, Change::Symlink, Change::Ancestor] {
+            let temp = tempfile::tempdir().unwrap();
+            let base = std::fs::canonicalize(temp.path()).unwrap();
+            let ancestor = base.join("ancestor");
+            let root = ancestor.join("root");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(root.join("dir")).unwrap();
+            std::fs::create_dir_all(outside.join("root/dir")).unwrap();
+            std::fs::write(root.join("one"), b"first").unwrap();
+            std::fs::write(root.join("dir/two"), b"registered").unwrap();
+            std::fs::write(outside.join("root/dir/two"), b"outside").unwrap();
+            std::fs::write(outside.join("root/one"), b"outside").unwrap();
+            let opened = opened(&root);
+            let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+                max_stored_bytes: 128,
+                max_output_bytes: 128,
+                max_total_stored_bytes: 128,
+                max_total_decoded_bytes: 16 << 20,
+            })
+            .unwrap();
+            let pass = Pass::begin(&opened, &[]).unwrap();
+            let first = pass.capture("one", &[], limits(), 1024, &mut work).unwrap();
+            assert_eq!(first.bytes, b"first");
+            match change {
+                Change::Renamed => {
+                    std::fs::rename(&root, base.join("moved")).unwrap();
+                    std::fs::rename(outside.join("root"), &root).unwrap();
+                }
+                Change::Symlink => {
+                    std::fs::rename(&root, base.join("moved")).unwrap();
+                    symlink(outside.join("root"), &root).unwrap();
+                }
+                Change::Ancestor => {
+                    std::fs::rename(&ancestor, base.join("moved")).unwrap();
+                    std::fs::rename(&outside, &ancestor).unwrap();
+                }
+            }
+            let second = pass
+                .capture("dir/two", &[], limits(), 1024, &mut work)
+                .unwrap();
+            assert_eq!(second.bytes, b"registered");
+            // The walk from `/` refuses a symlink before it compares identities.
+            let refusal = match change {
+                Change::Symlink => "checkout filesystem syscall failed",
+                Change::Renamed | Change::Ancestor => "registered root or ancestor replaced",
+            };
+            assert_eq!(pass.finish().unwrap_err().operation, refusal);
+            assert!(Pass::begin(&opened, &[]).is_err());
+            assert_eq!(std::fs::read(root.join("dir/two")).unwrap(), b"outside");
+        }
+        // A directory edge that changes after the walk is refused by the edges alone.
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/file"), b"original").unwrap();
+        let opened = opened(&root);
+        let parent = opened.parent_within("dir/file").unwrap();
+        parent.recheck_edges().unwrap();
+        std::fs::rename(root.join("dir"), root.join("saved")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        assert_eq!(
+            parent.recheck_edges().unwrap_err().operation,
+            "checkout parent replaced"
+        );
+        std::fs::remove_dir(root.join("dir")).unwrap();
+        symlink(root.join("saved"), root.join("dir")).unwrap();
+        assert!(parent.recheck_edges().is_err());
     }
 
     /// Refuse zero bounds, unqualified spelling, unreadable protected paths and replaced leaves.

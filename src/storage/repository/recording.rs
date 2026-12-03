@@ -255,7 +255,7 @@ impl LocalOwnerRepository {
                         continue;
                     }
                 }
-                let mut captured = capture::capture_budget(&root,path,&protected,tracking,largest,&mut work)?;
+                let mut captured = pass.capture(path,&protected,tracking,largest,&mut work)?;
                 #[cfg(test)]
                 if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
                     step();
@@ -1547,6 +1547,96 @@ mod rollback_controls {
             let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
             assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
         }
+    }
+
+    #[tokio::test]
+    /// A commit refuses a root path that becomes a symlink to another tree between the
+    /// reads of two of its files. The commit refuses at the end of its pass, and stores
+    /// nothing. The same commit passes once the root is back.
+    /// # Panics
+    /// Panics if the commit accepts the swap or changes the repository.
+    async fn a_root_swapped_between_two_reads_of_a_commit_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let repo = base.join("repo");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            std::fs::write(outside.join(name), b"outside").unwrap();
+        }
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a", "b"], &view, b, tracking())
+            .await
+            .unwrap();
+        let selections: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|path| super::super::path_scope::PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        let view = owner
+            .select_path_scopes("work", &view, &selections, b, tracking())
+            .await
+            .unwrap();
+        let request = || PrivateRecordingRequest {
+            hash_every_file: false,
+            expected: &view,
+            paths: &["a", "b"],
+            scope: PathScope::Private,
+            actor: b"Owner",
+            comment: b"swap",
+            date: b"2026-11-20T00:00:01",
+        };
+        let before = snapshot(&mut owner).await;
+        let (moved, swapped, target) = (base.join("moved"), root.clone(), outside.clone());
+        let (from, to) = (root.clone(), moved.clone());
+        RECORDING_READ.with(|slot| {
+            slot.set(Some(Box::new(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &swapped).unwrap();
+            })))
+        });
+        let error = owner
+            .commit_private_tracked_files("work", request(), b, tracking())
+            .await
+            .unwrap_err();
+        RECORDING_READ.with(|slot| slot.set(None));
+        // The walk from `/` meets the symlink, and refuses it before any comparison.
+        assert_eq!(error.operation, "checkout filesystem syscall failed");
+        assert_eq!(snapshot(&mut owner).await, before);
+        assert_eq!(std::fs::read(moved.join("b")).unwrap(), b"other");
+        assert_eq!(std::fs::read(outside.join("b")).unwrap(), b"outside");
+        std::fs::remove_file(&root).unwrap();
+        std::fs::rename(&moved, &root).unwrap();
+        let outcome = owner
+            .commit_private_tracked_files("work", request(), b, tracking())
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            PrivateRecordingOutcome::Recorded { changed, .. } if changed == ["a", "b"]
+        ));
     }
 
     #[tokio::test]
