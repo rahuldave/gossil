@@ -467,8 +467,9 @@ async fn mode_only_retains_payload_receipt_and_uses_zero_auxiliary_parent_conten
 }
 
 #[tokio::test]
-/// A manifest over the parser input ceiling is refused with its own message, and
-/// the refusal changes no table.
+/// A manifest over the parser input ceiling is refused with its own message before
+/// the commit reads a file, and the refusal changes no table. One tracked file has
+/// no read permission, so a read of it would give another refusal.
 /// # Panics
 /// Panics if the commit passes, gives another message, or changes a table.
 async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
@@ -487,6 +488,8 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
     paths.extend(added.iter().copied());
     f.private(&paths).await;
     let before = snapshot(&f.repo).await;
+    let unreadable = f.root.join(&names[0]);
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
     let mut small = limits();
     small.parser.input_bytes = 2048;
     let error = f
@@ -507,8 +510,9 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
         )
         .await
         .unwrap_err();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
     let (start, end) = (
-        "the check-in manifest of 12 files needs ",
+        "the check-in manifest of 12 files needs at least ",
         " bytes, more than the 2048 bytes of one manifest",
     );
     let needed = error

@@ -10,6 +10,7 @@ use super::recorded_history::{
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
     ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents, build_private_manifest,
+    check_private_manifest_floor,
 };
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
@@ -91,7 +92,10 @@ impl LocalOwnerRepository {
     /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
     /// metadata, and a tracked file that is missing from the checkout, which the refusal
     /// names. Rejects an actor and a comment of more than 999,998,976 bytes
-    /// together before it opens a transaction, since one `event` row holds both. Also
+    /// together before it opens a transaction, since one `event` row holds both.
+    /// Rejects a manifest over the parser input ceiling of `limits`. When the smallest
+    /// manifest that the tracked paths can give is already over it, the refusal comes
+    /// before the first read; otherwise it comes after the reads, with the exact size. Also
     /// rejects corrupt history, a delta that does not read back, descriptor
     /// drift, exhausted bounds and SQL failures. Each refusal changes nothing.
     /// # Examples
@@ -197,6 +201,15 @@ impl LocalOwnerRepository {
             if scopes.len() != paths.len() + removed.len() || paths.iter().chain(&removed).any(|path|!private.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires explicit private scope for every tracked path"));
             }
+            let current: std::collections::BTreeMap<&str, &RecordedFile> = history.current_files().iter().map(|f|(f.path.as_str(),f)).collect();
+            let shared = ManifestParent{hash:&history.shared.hash,date:&history.shared.date};
+            let parents = match history.commits.last() {
+                None => PrivateParents::First{shared},
+                Some(previous) => PrivateParents::Later{previous:ManifestParent{hash:&previous.hash,date:&previous.date},shared},
+            };
+            // The size of the manifest follows from the paths, so a manifest that cannot
+            // fit is refused here, before the first file is read.
+            check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))),limits.parser.input_bytes)?;
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
             let [row] = bindings.as_slice() else { return Err(StorageError::state("recording root binding unavailable")); };
             let [Value::Text(device),Value::Text(inode)] = row.as_slice() else { return Err(StorageError::state("recording root binding invalid")); };
@@ -215,7 +228,6 @@ impl LocalOwnerRepository {
             // Read, hash and store one file at a time, so memory follows the largest file.
             // A file whose hash is that of the same path in the parent keeps its row and
             // is not read from the repository. The first new content opens the receipt.
-            let current: std::collections::BTreeMap<&str, &RecordedFile> = history.current_files().iter().map(|f|(f.path.as_str(),f)).collect();
             let mut observed = Vec::new();
             let mut files = Vec::new();
             let mut receipt = None;
@@ -243,7 +255,7 @@ impl LocalOwnerRepository {
                         continue;
                     }
                 }
-                let mut captured = capture::capture_budget(&root,path,&protected,tracking,largest,&mut work)?;
+                let mut captured = pass.capture(path,&protected,tracking,largest,&mut work)?;
                 #[cfg(test)]
                 if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
                     step();
@@ -269,11 +281,6 @@ impl LocalOwnerRepository {
             // Build and parse even a no-op so malformed comments/actors/dates never
             // bypass validation. The caller's operation ledgers remain borrowed.
             let references:Vec<_> = files.iter().map(|f|ManifestFile{path:&f.path,hash:&f.hash,mode:f.mode}).collect();
-            let shared = ManifestParent{hash:&history.shared.hash,date:&history.shared.date};
-            let parents = match history.commits.last() {
-                None => PrivateParents::First{shared},
-                Some(previous) => PrivateParents::Later{previous:ManifestParent{hash:&previous.hash,date:&previous.date},shared},
-            };
             let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&references,actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},&mut work,limits.parser.input_bytes)?;
             work.charge_decoded(bytes.len())?;
             let artifact=parse_recording_budgeted(&mut tx,&bytes,&mut parse,&mut work).await?;
@@ -1543,6 +1550,96 @@ mod rollback_controls {
     }
 
     #[tokio::test]
+    /// A commit refuses a root path that becomes a symlink to another tree between the
+    /// reads of two of its files. The commit refuses at the end of its pass, and stores
+    /// nothing. The same commit passes once the root is back.
+    /// # Panics
+    /// Panics if the commit accepts the swap or changes the repository.
+    async fn a_root_swapped_between_two_reads_of_a_commit_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let repo = base.join("repo");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            std::fs::write(outside.join(name), b"outside").unwrap();
+        }
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a", "b"], &view, b, tracking())
+            .await
+            .unwrap();
+        let selections: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|path| super::super::path_scope::PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        let view = owner
+            .select_path_scopes("work", &view, &selections, b, tracking())
+            .await
+            .unwrap();
+        let request = || PrivateRecordingRequest {
+            hash_every_file: false,
+            expected: &view,
+            paths: &["a", "b"],
+            scope: PathScope::Private,
+            actor: b"Owner",
+            comment: b"swap",
+            date: b"2026-11-20T00:00:01",
+        };
+        let before = snapshot(&mut owner).await;
+        let (moved, swapped, target) = (base.join("moved"), root.clone(), outside.clone());
+        let (from, to) = (root.clone(), moved.clone());
+        RECORDING_READ.with(|slot| {
+            slot.set(Some(Box::new(move || {
+                std::fs::rename(&from, &to).unwrap();
+                std::os::unix::fs::symlink(&target, &swapped).unwrap();
+            })))
+        });
+        let error = owner
+            .commit_private_tracked_files("work", request(), b, tracking())
+            .await
+            .unwrap_err();
+        RECORDING_READ.with(|slot| slot.set(None));
+        // The walk from `/` meets the symlink, and refuses it before any comparison.
+        assert_eq!(error.operation, "checkout filesystem syscall failed");
+        assert_eq!(snapshot(&mut owner).await, before);
+        assert_eq!(std::fs::read(moved.join("b")).unwrap(), b"other");
+        assert_eq!(std::fs::read(outside.join("b")).unwrap(), b"outside");
+        std::fs::remove_file(&root).unwrap();
+        std::fs::rename(&moved, &root).unwrap();
+        let outcome = owner
+            .commit_private_tracked_files("work", request(), b, tracking())
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            PrivateRecordingOutcome::Recorded { changed, .. } if changed == ["a", "b"]
+        ));
+    }
+
+    #[tokio::test]
     /// The guard of a racy file counts from the start of the commit, and not from its
     /// first stored content. Here the commit reads "a" and then, more than two seconds
     /// later, stores "b". The next commit still finds a same-size edit of "a" that keeps
@@ -2031,6 +2128,14 @@ mod rollback_controls {
         let image = std::fs::read(&repo).unwrap();
         std::fs::write(root.join("a"), b"changed payload").unwrap();
         std::fs::write(root.join("b"), b"\0\xfe second").unwrap();
+        // The executable flag adds 2 bytes that only the read of the file gives. So the
+        // ceiling one byte below the smallest that passes still fits the floor that
+        // commit checks before its reads, and the build after the reads refuses it.
+        std::fs::set_permissions(
+            root.join("a"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
         // Totals of one byte would refuse the first read; they are not used.
         let mut tiny = b;
         tiny.content.max_total_stored_bytes = 1;

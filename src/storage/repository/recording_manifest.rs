@@ -129,26 +129,34 @@ fn token(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Encode a complete native private manifest with exact parent ordering and Z.
+/// Holds the sizes and the parents of one manifest, as [`measure`] counts them.
+struct Plan<'a> {
+    /// The exact length of the manifest, with its Z card.
+    total: usize,
+    /// The bytes of the encoded tokens that the build holds for a moment.
+    temporary: usize,
+    /// The first parent of the P card.
+    primary: ManifestParent<'a>,
+    /// The second parent of the P card, after the first check-in.
+    secondary: Option<ManifestParent<'a>>,
+}
+
+/// Check the grammar of a manifest and count its bytes, without building it.
 ///
 /// # Arguments
-/// * `spec` - Borrowed complete tree and privately authenticated parent/branch facts.
-/// * `work` - The same caller-owned budget used for capture, content and later work.
-/// * `max_manifest_bytes` - Finite output ceiling, checked before allocating.
+/// * `spec` - The cards other than F; its own `files` are not read.
+/// * `files` - The F cards, in order.
+/// * `max` - The manifest ceiling, which is also the ceiling of one token.
 /// # Returns
-/// Canonical full manifest bytes, retaining the exact accepted date/comment bytes.
+/// The exact size of the manifest and of its temporary tokens, and the parents.
 /// # Errors
-/// Rejects malformed tokens, names, order, duplicates, modes, dates and capacity.
-/// Invalid input does not charge work; valid input charges all planned output,
-/// temporary token retention and checksum work before allocation. Later allocation
-/// failure may consume budget; callers must abandon the failed whole operation.
-/// No parent or branch authority is manufactured by successful syntax validation.
-pub(super) fn build_private_manifest(
-    spec: &PrivateManifestSpec<'_>,
-    work: &mut Budget,
-    max_manifest_bytes: usize,
-) -> Result<Vec<u8>, StorageError> {
-    let max = max_manifest_bytes.min(isize::MAX as usize);
+/// Rejects malformed tokens, names, order, duplicates, modes and dates, and
+/// arithmetic overflow. It does not refuse a manifest over `max`; the caller does.
+fn measure<'a, 'f>(
+    spec: &PrivateManifestSpec<'a>,
+    files: impl Iterator<Item = ManifestFile<'f>>,
+    max: usize,
+) -> Result<Plan<'a>, StorageError> {
     // Explicit grammar validation precedes all output allocation and budget mutation.
     if spec.comment.len() > max || spec.actor.is_empty() || spec.date.len() > 30 {
         return Err(StorageError::state("unsupported private manifest grammar"));
@@ -204,7 +212,7 @@ pub(super) fn build_private_manifest(
         add(&mut temporary, n)?;
     }
     let mut prior = None;
-    for file in spec.files {
+    for file in files {
         if file.path.is_empty()
             || prior.is_some_and(|p: &str| p >= file.path)
             || !canonical_name(file.hash)
@@ -224,6 +232,82 @@ pub(super) fn build_private_manifest(
             add(&mut total, 2)?;
         }
     }
+    Ok(Plan {
+        total,
+        temporary,
+        primary,
+        secondary,
+    })
+}
+
+/// Refuse a commit whose manifest cannot fit, before the commit reads a file.
+///
+/// The size of a manifest follows from its paths and its fixed cards, with two
+/// facts that only the read of each file gives: the length of the hash and the
+/// executable flag. The count takes the smallest value of each. A carried path
+/// counts the hash of its parent, which is never longer than the 64-digit SHA3-256
+/// name of new content. A new path gets a 64-digit name, and no file has the
+/// flag. So the count never refuses a manifest that would fit, and the build after
+/// the reads still refuses the rest.
+/// # Arguments
+/// * `spec` - The cards other than F; its own `files` are not read.
+/// * `files` - Each path, in order, with the hash of its parent version, if any.
+/// * `max_manifest_bytes` - The manifest ceiling.
+/// # Returns
+/// Success when the smallest manifest fits.
+/// # Errors
+/// Refuses a manifest whose smallest size is over the ceiling, with that size, and
+/// each refusal of the grammar that the build gives.
+pub(super) fn check_private_manifest_floor<'p>(
+    spec: &PrivateManifestSpec<'_>,
+    files: impl ExactSizeIterator<Item = (&'p str, Option<&'p str>)>,
+    max_manifest_bytes: usize,
+) -> Result<(), StorageError> {
+    /// A name of the length of every new hash, for the count only.
+    const NEW: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    let max = max_manifest_bytes.min(isize::MAX as usize);
+    let count = files.len();
+    let floor = measure(
+        spec,
+        files.map(|(path, parent)| ManifestFile {
+            path,
+            hash: parent.filter(|hash| hash.len() < NEW.len()).unwrap_or(NEW),
+            mode: 0,
+        }),
+        max,
+    )?
+    .total;
+    if floor > max {
+        return Err(StorageError::state(format!(
+            "the check-in manifest of {count} files needs at least {floor} bytes, more than the {max} bytes of one manifest"
+        )));
+    }
+    Ok(())
+}
+
+/// Encode a complete native private manifest with exact parent ordering and Z.
+///
+/// # Arguments
+/// * `spec` - Borrowed complete tree and privately authenticated parent/branch facts.
+/// * `work` - The same caller-owned budget used for capture, content and later work.
+/// * `max_manifest_bytes` - Finite output ceiling, checked before allocating.
+/// # Returns
+/// Canonical full manifest bytes, retaining the exact accepted date/comment bytes.
+/// # Errors
+/// Rejects malformed tokens, names, order, duplicates, modes, dates and capacity.
+/// Invalid input does not charge work; valid input charges all planned output,
+/// temporary token retention and checksum work before allocation. Later allocation
+/// failure may consume budget; callers must abandon the failed whole operation.
+/// No parent or branch authority is manufactured by successful syntax validation.
+pub(super) fn build_private_manifest(
+    spec: &PrivateManifestSpec<'_>,
+    work: &mut Budget,
+    max_manifest_bytes: usize,
+) -> Result<Vec<u8>, StorageError> {
+    let max = max_manifest_bytes.min(isize::MAX as usize);
+    let plan = measure(spec, spec.files.iter().copied(), max)?;
+    let (total, temporary, primary, secondary) =
+        (plan.total, plan.temporary, plan.primary, plan.secondary);
     if total > max {
         return Err(StorageError::state(format!(
             "the check-in manifest of {} files needs {total} bytes, more than the {max} bytes of one manifest",
@@ -344,6 +428,75 @@ mod tests {
             hash: CONTENT,
             mode: 0,
         }]
+    }
+
+    #[test]
+    /// The floor of a manifest is its exact size when each file keeps the hash of its
+    /// parent and has no executable flag. It is never larger than the built manifest,
+    /// so the build after the reads refuses each manifest over the ceiling that the
+    /// floor lets through.
+    /// # Panics
+    /// Panics if the floor refuses a manifest that fits, accepts one that cannot fit,
+    /// or differs from the size of the built manifest.
+    fn the_floor_refuses_only_a_manifest_that_cannot_fit() {
+        let exact = build_private_manifest(&spec(&files()), &mut budget(1 << 20), 4096)
+            .unwrap()
+            .len();
+        let floor = |max| {
+            check_private_manifest_floor(&spec(&[]), [("a.txt", Some(CONTENT))].into_iter(), max)
+        };
+        floor(exact).unwrap();
+        assert_eq!(
+            floor(exact - 1).unwrap_err().operation,
+            format!(
+                "the check-in manifest of 1 files needs at least {exact} bytes, more than the {} bytes of one manifest",
+                exact - 1
+            )
+        );
+        // A new path counts a 64-digit name, as a carried path with a 64-digit hash.
+        let new = 24 + exact;
+        let sha3 = "3".repeat(64);
+        for parent in [None, Some(sha3.as_str())] {
+            let files = [("a.txt", parent)];
+            check_private_manifest_floor(&spec(&[]), files.into_iter(), new).unwrap();
+            assert!(check_private_manifest_floor(&spec(&[]), files.into_iter(), new - 1).is_err());
+        }
+        // An executable file and a changed file of a 40-digit parent are larger than
+        // the floor, and the build refuses them with the size of the whole manifest.
+        for file in [
+            ManifestFile {
+                path: "a.txt",
+                hash: CONTENT,
+                mode: 1,
+            },
+            ManifestFile {
+                path: "a.txt",
+                hash: &sha3,
+                mode: 0,
+            },
+        ] {
+            let files = [file];
+            let error = build_private_manifest(&spec(&files), &mut budget(1 << 20), exact)
+                .unwrap_err()
+                .operation;
+            assert!(
+                error.starts_with("the check-in manifest of 1 files needs ")
+                    && error.ends_with(&format!(
+                        "bytes, more than the {exact} bytes of one manifest"
+                    ))
+                    && !error.contains("at least"),
+                "{error}"
+            );
+        }
+        // The floor checks the grammar as the build does.
+        assert!(
+            check_private_manifest_floor(
+                &spec(&[]),
+                [("b", None), ("a", None)].into_iter(),
+                1 << 20
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -550,6 +550,7 @@ impl OpenedRoot {
     /// * `path` - Already validated relative file path whose final component is excluded.
     /// # Returns
     /// Opened parent descriptor and retained edges from the registered root.
+    #[cfg(test)]
     pub(super) fn parent(&self, path: &str) -> Result<Parent, StorageError> {
         self.recheck()?;
         self.parent_within(path)
@@ -617,8 +618,22 @@ impl Parent {
     /// * `root` - Registered root whose identity and ancestry must still match.
     /// # Returns
     /// Success when the root and all retained parent edges remain reachable unchanged.
+    #[cfg(test)]
     pub(super) fn recheck(&self, root: &OpenedRoot) -> Result<(), StorageError> {
         root.recheck()?;
+        self.recheck_edges()
+    }
+    /// Verify that every retained parent edge still names the same directory, without
+    /// a recheck of the registered root path.
+    ///
+    /// Each edge opens again from the retained descriptor of its parent, with no
+    /// symlink followed, so the check needs no walk from `/`. A caller that captures
+    /// many files checks the root path once before and once after them.
+    /// # Errors
+    /// Refuses replaced directory edges and filesystem failures.
+    /// # Returns
+    /// Success when all retained parent edges remain reachable unchanged.
+    pub(super) fn recheck_edges(&self) -> Result<(), StorageError> {
         for (parent, name, facts) in &self.edges {
             let child = directory_at(parent, name)?;
             if !facts.same_object(&Facts::read(&child)?) {

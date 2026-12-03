@@ -193,8 +193,9 @@ stored by add. Working bytes remain unchanged.
 
 `TrackingLimits` bounds the complete inventory and batch count, bytes per path,
 path components, the bytes of one captured file and the size of the read buffer.
-Add and commit capture one file at a time. For a file that commit does not read,
-commit reads only the status of the file. Both keep only the facts of each file.
+Add reads only the status of each file, and no bytes. Commit reads each changed
+file whole, one file at a time, and only the status of each other file. Both keep
+only the facts of each file.
 The facts are the device, inode, mode, size and times of the leaf, and the
 identity of each directory on its path.
 
@@ -209,6 +210,22 @@ after its last file. Each file opens relative to the held root descriptor, whose
 device and inode matched the registration. So the recheck reaches the files of
 the registered directory. The recheck also reads the identity of each protected
 database path once, and compares each file with those identities.
+
+Commit reads each changed file in the same kind of pass. The pass checks the root
+path once before the first file and once after the last. The check walks the root
+path from `/` and compares the identity of each directory on it. Up to 0.27.0, each
+file that commit read had two such walks.
+
+Commit still makes each other check of a read for each file. The read follows no
+symlink. The leaf must be a regular file, and its identity must differ from the
+identity of each protected path. The read takes those identities again for each
+file. After the read, each directory of the path opens again from its parent, and
+the leaf opens again with the same facts.
+
+Suppose that the root path names another directory between two files, for
+example a symlink to another tree. The next file still opens through the held
+descriptor, so commit reads only files of the registered directory. The check
+after the last file then refuses the commit, and the commit stores nothing.
 
 The methods reject zero structural or buffer bounds. The content and parser
 ceilings bound each file, each artifact and each SQL row. No ceiling applies to
@@ -299,6 +316,17 @@ be strictly later than every parent, including under native SQL date conversion.
 The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
 so the cost of a commit follows the count and size of the files that it reads.
+
+The recorder refuses a manifest that cannot fit the parser input ceiling, before it
+reads the first file. The tracked paths and the fixed cards give the size of the
+manifest, except for two facts that only the read of a file gives. They are the
+length of each hash and the executable flag. So the recorder counts the smallest
+manifest that the reads can give. In that manifest, a path of the parent keeps the
+hash of the parent, a new path has a 64-digit SHA3-256 name, and no file has the
+flag. Its size is the exact size when no file changes and no file has the flag.
+
+So the early check refuses only a manifest that cannot fit. The build of the
+manifest after the reads refuses the rest, with the exact size.
 
 The recorder decides which files to read by the rule of `vfile_check_signature`
 in Fossil's `src/vfile.c`. It joins each `g_vfile` row to the `blob` row of its

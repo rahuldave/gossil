@@ -749,6 +749,9 @@ paths because their filesystem name comparisons have not been qualified.
 The `.gossil` namespace, selected database, SQLite sidecars and
 known hard-link aliases are protected. Parent directories and leaves are opened
 without following symlinks, and their identities are rechecked before commit.
+Add and commit check the path of the checkout root once before the first file
+and once after the last. If the path names another directory after the last
+file, the command refuses and changes nothing.
 Keep the filesystem namespace stable during the command. These checks do not
 promise protection against hostile concurrent replacement.
 
@@ -759,6 +762,13 @@ check-in manifest has at most 2,147,418,109 bytes, the ceiling of every artifact
 A manifest of that size holds about 20,000,000 files with paths of 30 bytes.
 The arguments of one command set the real ceiling of one batch, and `ARG_MAX`
 is 1,048,576 bytes on macOS.
+
+Commit counts the size of the manifest from the tracked paths before it reads a
+file. If the manifest cannot fit, commit refuses at once, with
+`the check-in manifest of N files needs at least M bytes, more than the 2147418109 bytes of one manifest`.
+The count takes the smallest entry that each file can have in the manifest. So a
+commit can pass the count and still refuse after its reads. The message then says `needs M bytes`, without
+`at least`.
 
 Add reads no byte of a file, as `fossil add` does. It reads the size, mode and
 times of each file. Add and commit share one file ceiling, so add never
@@ -1193,7 +1203,7 @@ memory and disk size of each case. See [the capacity suite](capacity.md).
 | Largest file in `add` and `commit` | 2,147,418,109 bytes; one more is refused with `the file "PATH" has N bytes, more than the 2147418109 bytes that one file may have` | No ceiling of its own; `fossil commit` of 2,147,000,000 bytes stops with `out of memory`, and `fossil test-integrity` reads a file of at most 2,147,418,109 bytes | No ceiling |
 | Largest stored envelope of one file | 999,998,976 bytes, so an incompressible file fits up to about 999,700,000 bytes; more is refused with `the content HASH of N bytes does not compress into the 999998976 bytes that one stored artifact may have` | One SQLite value of 1,000,000,000 bytes | No ceiling; a file over 512 MiB is streamed |
 | Warning for a large file | A line on stderr above 20,000,000 bytes, and no question; a commit warns only for a file whose content changed | A question above 20,000,000 bytes | None |
-| Size of one manifest, task or other artifact | 2,147,418,109 bytes; a larger manifest is refused with `the check-in manifest of N files needs M bytes, more than the 2147418109 bytes of one manifest` | The ceiling of one stored value | No ceiling |
+| Size of one manifest, task or other artifact | 2,147,418,109 bytes; a manifest that cannot fit is refused before commit reads a file, with `the check-in manifest of N files needs at least M bytes, more than the 2147418109 bytes of one manifest`, and one that only the reads make too large is refused after them, with `needs M bytes` | The ceiling of one stored value | No ceiling |
 | Cards and entries of one artifact | 1,073,709,054, half the artifact ceiling, so they never bind first | No ceiling | Not applicable |
 | Tracked files and paths in one `add`, `rm` or `scope` | 1,073,709,054; a command that names more paths is refused with `add names more than the M paths that one command may name`, with `rm` or `scope` in place of `add` for those commands, and an add that makes the checkout track more is refused with `the checkout would track N files, more than the M files that one checkout may track` | No ceiling | No ceiling |
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
