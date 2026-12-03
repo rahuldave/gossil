@@ -20,8 +20,8 @@
 //! license.
 //!
 //! This build supports one shape only. Each ticket ID has one creation artifact,
-//! the ticket is private, and no text field contains `[`. It writes no selector,
-//! tag, link, audit or undo row.
+//! and the ticket is private. A text field may hold `[`, and the writer stores it
+//! as written. It writes no selector, tag, link, `backlink`, audit or undo row.
 //!
 //! The writer and the readers run the checks of each command in their own
 //! transaction. The cost of those checks does not grow with the history. The
@@ -298,8 +298,9 @@ fn htmlize(text: &str) -> String {
 /// # Returns
 /// The kind, cards and validated record of the creation.
 /// # Errors
-/// Refuses a malformed artifact, a J value that contains `[`, and every artifact that
-/// is not a complete canonical task or project creation.
+/// Refuses a malformed artifact and every artifact that is not a complete canonical
+/// task or project creation. A J value may hold `[`. The writer keeps it as written
+/// and writes no `backlink` row for it, since backlinks are not ported.
 async fn derive_creation(
     tx: &mut WriteTransaction<'_>,
     bytes: &[u8],
@@ -309,15 +310,6 @@ async fn derive_creation(
     let parsed = parse_recording_budgeted(tx, bytes, parse, budget).await?;
     if parsed.artifact_type() != ArtifactType::Ticket {
         return Err(StorageError::state(UNSUPPORTED));
-    }
-    if parsed
-        .ticket_fields()
-        .iter()
-        .any(|field| field.value().bytes.contains(&b'['))
-    {
-        return Err(StorageError::state(
-            "an issue text field cannot contain '[' in this build, because Markdown backlinks are not ported",
-        ));
     }
     let ticket_id = parsed.ticket_id().unwrap_or_default().to_vec();
     let actor = parsed
@@ -843,7 +835,7 @@ impl LocalOwnerRepository {
     /// The stored ticket ID, native name and record.
     /// # Errors
     /// Refuses a shared scope, the refusals of the checks of each command and an
-    /// artifact that is not one canonical creation. Also refuses a `[` in a J value, a
+    /// artifact that is not one canonical creation. Also refuses a
     /// ticket ID, tag, artifact or Gest ID that a row already holds, a task whose project
     /// is missing or archived, exhausted ceilings and SQL failures. The refusal writes
     /// nothing.
@@ -933,7 +925,7 @@ impl LocalOwnerRepository {
     ) -> Result<Option<String>, StorageError> {
         let mut budget = Budget::new(limits.admission.content)?;
         ParseWork::new(limits.admission.parser)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -1065,7 +1057,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<IssueTicket>, StorageError> {
         // Ceilings bound each row, not the whole list, as in `verify`.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits.admission)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -1107,7 +1099,7 @@ impl LocalOwnerRepository {
     ) -> Result<IssueTicket, StorageError> {
         let mut budget = Budget::new(limits.admission.content)?;
         let mut parse = ParseWork::new(limits.admission.parser)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;

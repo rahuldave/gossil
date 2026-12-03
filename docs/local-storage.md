@@ -59,6 +59,17 @@ The returned `WriteTransaction`, the transaction owner, exclusively borrows the 
 A second owner cannot borrow it at the same time.
 There is no public SQL, connection, statement or lazy query interface.
 
+The repository methods that only read use an internal read transaction instead.
+It sets `PRAGMA query_only` and issues `BEGIN DEFERRED`, and its end rolls back
+and clears `query_only`. So SQLite refuses each write of a read, and in WAL mode
+a read waits for no writer.
+
+A store that `LocalOwnerRepository::open_read_only` opens sets no journal mode. It accepts WAL, or the rollback journal that another
+tool set. Its open begins one such read transaction and keeps it until the store
+is dropped, so every read of the store sees one snapshot. `begin_write` on that
+store refuses with `a read command cannot write to the repository`, and the store
+stays usable.
+
 An internal execution error marks the owner rollback-only, which means later
 internal operations cannot issue SQL and commit must reject the operation.
 Queries materialize results by collecting rows into owned values before returning.

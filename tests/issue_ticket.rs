@@ -471,6 +471,58 @@ async fn metadata_priority_and_status_values_round_trip() {
     );
 }
 
+#[tokio::test]
+/// Store each Fossil link form in the title, the description and the metadata of a
+/// task. The reader and the typed row give each byte back, no `backlink` row is
+/// written, and open and the full proof admit the repository.
+async fn link_forms_in_task_text_round_trip_with_no_backlink() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let mut owner = repository(&path).await;
+    create(&mut owner, &project_artifact()).await.unwrap();
+    let title = "See [abcdef1234] and [wiki page]";
+    let description = "[x](0123456789abcdef) [https://x|label] [/info/abcd]\n- [ ] item ]][[";
+    let inputs = TaskValueInputs {
+        title: json!(title),
+        description: json!(description),
+        metadata: json!({"tags": ["a", "[b]"], "nested": [[1]]}),
+        ..task_inputs()
+    };
+    let stored = create(&mut owner, &task_artifact(inputs.clone(), TASK_K))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored.record,
+        IssueRecord::Task(task_from_values(inputs).unwrap())
+    );
+    assert_eq!(
+        owner.read_private_issue(TASK_K, limits()).await.unwrap(),
+        stored
+    );
+    let summary = owner.verify(limits().admission).await.unwrap();
+    assert_eq!(summary.issues, 2);
+    drop(owner);
+    assert_eq!(
+        rows(&path, "SELECT title,description,metadata FROM g_gest_tasks").await,
+        vec![vec![
+            text(title),
+            text(description),
+            text("{\"nested\":[[1]],\"tags\":[\"a\",\"[b]\"]}"),
+        ]]
+    );
+    assert_eq!(
+        rows(&path, "SELECT count(*) FROM backlink").await,
+        vec![vec![Value::Integer(0)]]
+    );
+    let mut owner = LocalOwnerRepository::open(&path, limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(
+        owner.read_private_issue(TASK_K, limits()).await.unwrap(),
+        stored
+    );
+}
+
 /// Add the Z card to an artifact body.
 /// # Arguments
 /// * `body` - Every card before Z.
@@ -499,7 +551,6 @@ async fn other_ticket_shapes_are_refused_without_effect() {
     let other_k = "ffffffffffffffffffffffffffffffffffffffff";
     let unsupported =
         "only one complete Gest task or project creation per ticket ID is supported in this build";
-    let bracket = "an issue text field cannot contain '[' in this build";
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         (
             "a second artifact for one ticket ID",
@@ -511,28 +562,6 @@ async fn other_ticket_shapes_are_refused_without_effect() {
             "the same Gest ID under another ticket ID",
             task_artifact(task_inputs(), other_k),
             unsupported,
-        ),
-        (
-            "a left bracket in the title",
-            task_artifact(
-                TaskValueInputs {
-                    title: json!("see [link]"),
-                    ..other_id.clone()
-                },
-                other_k,
-            ),
-            bracket,
-        ),
-        (
-            "a JSON array in the metadata",
-            task_artifact(
-                TaskValueInputs {
-                    metadata: json!([1]),
-                    ..other_id.clone()
-                },
-                other_k,
-            ),
-            bracket,
         ),
         (
             "a change that is not a creation",

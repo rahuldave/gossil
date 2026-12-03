@@ -250,7 +250,6 @@ This build has these limits:
 
 - The project is private only.
 - `init` writes no audit row and no undo history.
-- A text field cannot hold `[`.
 - `init` writes no selectors, tags or links.
 - `init` does not bind a project that the repository already holds. Gest binds
   the one live project, or refuses several of them as ambiguous. Gossil refuses
@@ -328,7 +327,6 @@ The command refuses these inputs:
 | `--assign`, `--batch`, `-i` or `--iteration`, `-l` or `--link`, `--phase` or `--tag` | 69 | `gossil: issue task create: --assign is not available in this build` |
 | No title | 69 | `gossil: issue task create: reading the title from stdin is not available in this build; give TITLE` |
 | A `-m` pair without `=`, a key of more than 32 parts, or `--metadata-json` that is not a JSON object | 64 | The Gest message, such as `gossil: issue task create: --metadata-json must be a JSON object` |
-| A `[` in the title, the description or the metadata, including a JSON array | 64 | `gossil: issue task create: the title contains "[", ...` |
 | A task artifact of more than 2,147,418,109 bytes, the ceiling of one artifact | 64 | `gossil: issue task create: the task has at least N bytes, more than the 2147418109 bytes of one artifact` |
 | No open checkout | 78 | `gossil: no open checkout holds this directory; run gos v init and gos v open first` |
 | A repository at an older catalog, or one that lost its Gossil tables | 78 | The message of the [exit section](#exit-status-and-errors) |
@@ -340,32 +338,37 @@ The command refuses these inputs:
 
 The command checks the usage errors first, then the refused options, then the
 title. It then opens the repository and checks the project. The checks of the
-metadata, of `[` and of the size of the artifact come last. Gest uses another
+metadata and of the size of the artifact come last. Gest uses another
 order, and checks the project first, before the title and the metadata.
 
 The command never reads stdin and never opens an editor. Gest reads the title or
 the description from stdin or from `$EDITOR` when they are missing. This build
 refuses a missing title and stores an empty description.
 
-Each command checks what it reads and writes in its own transaction. So a
-command sees each commit that another command made after the open, and needs no
-second open for it. A command can wait for the write lock longer than its
-timeout and refuse with `database is locked`. Every issue command takes that
-lock, the two read commands included.
+`init` and `task create` check what they read and write in their own
+transaction. So each of them sees each commit that another command made after
+the open, and needs no second open for it. Each of them can wait for the write
+lock longer than its timeout and refuse with `database is locked`.
 
-A command waits up to 15 seconds for the lock. Fossil sets the same timeout, but
+A write waits up to 15 seconds for the lock. Fossil sets the same timeout, but
 a `fossil commit` behind a held lock fails at once. The refusal
-`database is locked` comes before the commit. After it, `init`, `task create`,
-`task list` and `task show` open the repository again and try once more. So a
-command waits up to about 30 seconds in all. A second refusal gives 74, so many commands
-at once can still fail.
+`database is locked` comes before the commit. After it, `init` and `task create`
+open the repository again and try once more. So a write waits up to about 30
+seconds in all. A second refusal gives 74, so many writes at once can still fail.
+
+`task list` and `task show` take no write lock. They read one snapshot of the
+repository from their open to their end, as the
+[read commands](#read-commands-beside-a-writer) section says. So they answer at
+once beside a writer, and many of them run at the same time.
 
 This build has these limits:
 
 - The command stores private tasks only.
 - The command writes no audit row and no undo history, so a task that this build
   creates cannot be undone.
-- A text field cannot hold `[`, because Markdown backlinks are not ported.
+- A text field may hold `[`, and the command stores it as written. Gossil
+  builds no backlinks yet, so the command writes no `backlink` row for a link
+  in the text. See [Link forms in the text](issue-ticket.md#link-forms-in-the-text).
 - The command writes no tags, links, iteration membership or assignment.
 - Repositories of older Gossil versions are not supported.
 - A task artifact holds at most 2,147,418,109 bytes, the ceiling of every
@@ -424,11 +427,12 @@ It accepts `-j` or `--json`, `--no-color` and `--no-pager`. It refuses `-q` or
 [issue read guide](issue-read.md#find-a-task-by-prefix) gives the search and the
 output.
 
-While other commands write, a read can wait too long for the lock, as a write
-can. Then `task list` and `task show` open the repository again and read once
-more. They print the output only after the read succeeds, so a second try does
-not print it twice. A second
-refusal gives 74.
+A read does not wait for a writer. It meets `database is locked` only while
+SQLite recovers or closes the log of another process, as the
+[read commands](#read-commands-beside-a-writer) section says. Then `task list`
+and `task show` open the repository again and read once more. They print the
+output only after the read succeeds, so a second try does not print it twice. A
+second refusal gives 74.
 
 The two read commands exit with these statuses of CLI-05:
 
@@ -930,8 +934,9 @@ the previous private check-in and that shared root. The shared head stays unchan
 
 Dates must satisfy the [native date grammar](task-ticket.md#date-domain) and be
 strictly later than every parent under native SQL date conversion. Actor, comment
-and date text must be UTF-8 without NUL. Comments containing `[` are refused,
-including on a no-change request. This restriction narrows Fossil's comment grammar.
+and date text must be UTF-8 without NUL. A comment may hold `[`, and the
+command stores it as written, as Fossil does. Gossil builds no backlinks yet,
+so the command writes no `backlink` row for a link in the comment.
 
 The command prints one of these lines, followed by a newline:
 
@@ -1011,7 +1016,7 @@ and disk size of each case.
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
 | Memory of one `timeline` page | 1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with `this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit` | No memory ceiling | No memory ceiling |
-| Wait for a held write lock | 15,000 ms, then one retry, about 30 s in all | Sets 15,000 ms, but `fossil commit` behind a held lock fails at once | Fails at once on `index.lock` |
+| Wait for a held write lock | A write waits 15,000 ms, then one retry, about 30 s in all; a read command does not wait | Sets 15,000 ms; `fossil timeline` answers at once, but `fossil commit` behind a held lock fails at once | `git commit` fails at once on `index.lock`; a read takes no lock |
 
 A commit holds the whole file in memory, as Fossil does. Git streams a file of
 more than 512 MiB, its `core.bigFileThreshold`.
@@ -1065,7 +1070,7 @@ Open, `verify` and every command that reads a repository check the catalog marke
 before they set any SQLite pragma that writes to the file. So a plain SQLite file, a
 stock Fossil repository or a file at an older catalog keeps every byte, and its header too.
 
-Each command waits up to 15 seconds for the write lock that another process
+Each command that writes waits up to 15 seconds for the write lock that another process
 holds. When the wait ends with `database is locked`, the transaction that waited is
 rolled back. Every command that opens an existing repository then opens it again and tries
 once more, except `vcs open`. A first registration of `vcs open` makes the
@@ -1074,9 +1079,46 @@ incomplete marker. `vcs init` makes a new file, which no other process holds. A
 second refusal returns the usual failure status of the command.
 
 `vcs add` adds the files in one transaction. Then it reads the list that it
-prints in three more transactions. When one of those three waits the full 15
+prints in five more transactions. When one of those five waits the full 15
 seconds, the files are already added. The second attempt is still safe, because
 add skips each path that is already tracked.
+
+### Read commands beside a writer
+
+`info`, `status`, `timeline`, `log`, `verify`, `task list` and `task show` write
+nothing. Each of them opens the repository in one read transaction, which SQLite
+calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
+repository. A commit of another process after the open stays unseen, so a proof
+or a page never mixes two states. Every repository of Gossil uses WAL, the
+write-ahead log of SQLite. In WAL mode a read waits for no writer, no writer
+waits for a read, and many reads run at the same time.
+
+A read command changes no byte of the repository. It sets no journal mode, and
+SQLite refuses each write of the command, because the command sets
+`PRAGMA query_only`. When another tool has set the rollback journal on the
+repository, a read command reads it in that mode. There, a write and a read can
+each wait a short time for the other, within the timeout. The next command that
+writes sets WAL again.
+
+A read meets `database is locked` in two cases only, each after a wait of 15
+seconds. In one, SQLite recovers the log of a process that crashed. In the other,
+the last connection of another process closes the log. The command then reads
+once more from the start, as a write does. It never prints a part of a result.
+
+A second refusal returns the usual failure status of the command. That status is
+1 for `info`, `status` and `timeline`, and 74 for `verify`, `task list` and
+`task show`.
+
+A read keeps its snapshot until it ends. So while a long `verify` runs beside
+commits, the log grows past its snapshot. When the last connection closes, SQLite
+moves the log into the repository file and deletes the log.
+
+Fossil also reads in a deferred transaction and writes after `BEGIN IMMEDIATE`.
+But `fossil timeline` runs each query in its own transaction, so it can mix two
+states. The first `fossil timeline` on a repository of Gossil also stores the
+setting `hash-policy`. The store is a write, so that first run waits for a held
+write lock.
+Git reads its objects and references with no lock.
 
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
 drops each `g_` table. A repository that holds Fossil tables but no Gossil
@@ -1249,7 +1291,7 @@ finite allowance. They do not form one aggregate budget for the whole invocation
 The API operation gives each manifest the parser ceilings of one artifact and
 each row the ceilings of one row. It has no parser or content ceiling on the
 whole chain. Fossil stores each manifest full or as a delta of the next newer
-one. In that form, the cost of a page follows its offset and limit, and not the
+one. When the manifests are stored that way, the cost of a page follows its offset and limit, and not the
 length of the history. A manifest that is a delta at the end of a long chain
 costs one step for each link, as in Fossil.
 
@@ -1309,7 +1351,7 @@ The four forms `gossil vcs verify`, `gossil v verify`, `gos vcs verify` and
 of the repository.
 
 Without `--issue`, the command first proves every stored artifact. It rebuilds
-each delta from its full source, so it applies each delta once. It refuses a
+each delta outward from the full artifacts, so it applies each delta once. It refuses a
 loop, a missing source, a wrong hash or size and a public artifact with a private
 source. [Delta storage](native-storage.md#delta-storage) gives each refusal.
 

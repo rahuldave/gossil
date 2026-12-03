@@ -1,0 +1,1206 @@
+[
+ {
+  "title": "Initialize and strictly reopen checkout-free native repositories",
+  "description": "Implement real initialize and initialization_identity with exact canonical empty catalog4 admission, preserved catalog1, native settings and finite bounds. Lean ten-path symbol cut; no template/global preferences/project labels/audit graph/dummy checkout. External public positive/negative tests and source docs, actual fresh normal gates. Prepared isolated source must be reanchored on real C1 commit before qualification; no borrowed ancestry or runtime credit.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "rejected": [
+      "session"
+     ],
+     "reviewed": true,
+     "selected": [
+      "gossil",
+      "leaf"
+     ]
+    }
+   },
+   "github": {
+    "issue": 22,
+    "url": "https://github.com/rahuldave/gossil/issues/22"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "language": {
+    "profile": "rust"
+   },
+   "owner": {
+    "agent": "fossil_supervisor",
+    "model": "gpt-6.1-sol"
+   },
+   "parent_task": "pkxyqupxqkukntunyxuxwsooplntmvzu",
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "scope": "full",
+    "strategy": "test-after"
+   },
+   "vcs": {
+    "base_branch": "gest/pkxyqupx-native-initializer",
+    "base_sha": "13691dea21375927f9fdc839320972906c35ca58",
+    "integration_branch": "main"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Expose native init and new commands and deliver the initializer feature",
+  "description": "Add real gossil/gos vcs/v init/new commands, lean admin/date/SHA1/help/separator, environment fallback/native entropy and subprocess regressions. Reject deferred flags before effects, preserve delta commands/default full preview. Complete matching docs/normal gates, issue22 PR/GPA/CI/merge under standing authorization, exact-source versioned binary and matching published/live docs. General checkout/files/history remain separate.",
+  "priority": null,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "rejected": [
+      "session"
+     ],
+     "reviewed": true,
+     "selected": [
+      "gossil",
+      "leaf"
+     ]
+    }
+   },
+   "github": {
+    "issue": 22,
+    "merged_commit": "2fc3fa1f0bdf4a32a3efefa4d75e235d3a29440d",
+    "url": "https://github.com/rahuldave/gossil/issues/22"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "language": {
+    "profile": "rust"
+   },
+   "owner": {
+    "agent": "issue22_c3_author",
+    "model": "gpt-6.1-sol"
+   },
+   "parent_task": "pkxyqupxqkukntunyxuxwsooplntmvzu",
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "scope": "full",
+    "strategy": "test-after"
+   },
+   "vcs": {
+    "base_sha": "305e750b0e295b5d00e1fce9e8cff76f635ebc6f",
+    "branch": "gest/pkxyqupx-native-init-cli",
+    "workspace_owner": "issue22_c3_author",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-pkxyqupx-native-init-cli"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Emit Fossil tickets for artifact and project entity kinds",
+  "description": "## User Story\nAs an implementer of change records, I want artifact and project entities written as Fossil tickets so that a logical change has its carrier.\n\n## Context\nPlan item W2 2.3. New code generalizing src/task_ticket.rs over the value converters on main. Implements GEST-01, GEST-02, CHANGE-01 carrier.\n\n## Acceptance Criteria\n- [ ] GEST-T01 artifact rows; byte equality with the inherited field mapping\n- [ ] Stock Fossil 2.29 reads the emitted ticket (rebuild, ticket show, test-integrity)\n- [ ] Module guide and commit gate pass\n\n## Out of Scope\n- Ticket replay and attachments",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Cut the cost of the commit gate",
+  "description": "## User Story\nAs the owner, I want each commit to pass the gate in far less time so that work lands in small commits.\n\n## Context\nMeasurements: AIProjectInfra/docs/experiments/evidence/gossil-audit-2026-11-21/gate-speed-measurements.txt. Resume plan: UNPAUSE.md in the same folder. No check may be weakened.\n\n## Acceptance Criteria\n- [ ] Workflow packages updated to the releases that carry the gate fixes\n- [ ] Coverage no longer rebuilds libSQL because of the glob test target\n- [ ] Slowest integration tests found and shortened with no case removed\n\n## Out of Scope\n- Changes inside the workflow packages themselves",
+  "priority": null,
+  "status": "open",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 1,
+   "vcs": {
+    "branch": "chore/skills-update"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Specify payload byte encoding for the nine record kinds and the attachment carrier",
+  "description": "## User Story\nAs an implementer, I want one canonical byte encoding for each record payload so that two writers produce the same payload hash.\n\n## Context\nPlan item S.3. compartments.md leaves wire encodings and payload codecs open; CHANGE-06 asks for review before use.\n\n## Acceptance Criteria\n- [ ] Canonical JSON rules, filename and mime of the attachment carrier specified for all nine record kinds\n- [ ] Limits and refusal rules (duplicate keys, unknown fields) stated\n- [ ] Independent review, nossaifd pass and adoption receipt\n\n## Out of Scope\n- Rust code",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Accept a [ in issue text and in a check-in comment",
+  "description": "Remove the refusal of [ in task create, issue init and commit; text is stored as written; backlink stays empty until the backlink port; test what fossil rebuild does to a copy. Plan: ~/Projects/AIProjectInfra/docs/experiments/evidence/gossil-audit-2026-11-21/limits-plan-2026-11-26.md, package 7. Compare each behaviour with Fossil 2.29 and Git.",
+  "priority": 2,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   }
+  }
+ },
+ {
+  "title": "Explain the Gossil model in the public docs: Fossil, Git, jj ideas, forward changes and compartments",
+  "description": "## User Story\nAs a new reader of the Gossil docs site, I want one clear explanation of what Gossil is in relation to Fossil, Git and Jujutsu (jj), so that I understand forward changes, compartments and issue-code mapping before I read any command or module page.\n\n## Context\nOwner direction, 2026-11-21: the relation of Gossil to Fossil, how it relates to Git, and the ideas taken from jj should be part of the public docs. The previous team did not work this out, and the current smalldocs site is not adequate. The site has 24 pages, mostly module guides; `concepts.md` covers library concepts; `compare-with-git.md` exists; no page mentions jj, forward changes or compartments. Content depends on the compartment interface spec and the Fossil mapping experiment.\n\n## Acceptance Criteria\n- [ ] A concepts page explains: what Gossil keeps from Fossil; the two modes (alone, and beside Git); forward changes and the jj ideas behind them; compartments for code and agentic material; how a code commit is matched to its agentic record; how issues relate to changes and how an issue is closed.\n- [ ] Each statement is marked as shipped, or as design that is not yet built.\n- [ ] Every Fossil claim is checked against the pinned reference Fossil.\n- [ ] The site navigation leads a new reader to this page first; `index.md`, `compare-with-git.md` and `concepts.md` agree with it.\n- [ ] The pages pass the nossaifd steps, `just docs-check` and `just check`.\n\n## Out of Scope\n- Changing the specification itself.\n- Documenting commands that do not exist as if they did.",
+  "priority": null,
+  "status": "open",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "docs",
+     "reviewed": true
+    }
+   },
+   "depth": 1,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "strategy": "no-test-needed"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Deliver bounded Fossil glob APIs and test-glob",
+  "description": "Integrate and deliver the existing accepted-local bounded Fossil glob checkpoint 9b4fdffb9a17e753d490aa2ba88071461c20a2ae on current main after PR45. Preserve glob parsing, quote/delimiter rules, first-match indices, SQLite GLOB semantics, SQL expressions and the narrow vcs test-glob adapter; adapt only current selected engine dependency and CLI/export/docs seams. Reuse the accepted donor and enumerate its source-derived tests, adding current-composition controls where needed. No filesystem traversal, tracking selection expansion, settings, history feature or native catalog5/6 interoperability. Separate reviewed PR, current normal gates, next available minor version selected during assembly, exact merged three-binary installation, installed aliases and source provenance, release tag and complete public HTML parity. Historical donor task nqmzptsq remains a truthful local checkpoint; this leaf owns mainline delivery. Runtime lane is assigned to Gest checked-commit fix; source-only preparation may proceed without compiler concurrency.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil",
+      "leaf"
+     ]
+    }
+   },
+   "delivery": {
+    "installed_checks": 111,
+    "public_html_pages": 43,
+    "tag": "v0.9.0",
+    "tag_object": "d680c82d9960d506d928eb3c5a4b508aa0f2e6fb",
+    "version": "0.9.0"
+   },
+   "depth": 1,
+   "donor": {
+    "commit": "9b4fdffb9a17e753d490aa2ba88071461c20a2ae",
+    "task": "nqmzptsqzttomyqopnquluxooouruoot"
+   },
+   "github": {
+    "issue": 46,
+    "pr": 48,
+    "pr_url": "https://github.com/rahuldave/gossil/pull/48",
+    "url": "https://github.com/rahuldave/gossil/issues/46"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "implementation": {
+    "agent": "/root/glob_integration_author",
+    "phase": "Delivered and stopped; no further work authorized in this closeout"
+   },
+   "review": {
+    "base_sha": "86dd0c4a4f77a8c6a92b04e2767ccfafa0daa29b",
+    "delivery": "Independent whole-PR and final source-tag/install/public-HTML reviews accepted with no findings",
+    "depth": "adversarial",
+    "head_sha": "4874201a0de26bcf889504758300fa0625aba74e",
+    "model": "gpt-6.1-sol"
+   },
+   "test": {
+    "strategy": "preserve source-derived controls; add composition regressions"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "86dd0c4a4f77a8c6a92b04e2767ccfafa0daa29b",
+    "branch": "gest-ovxukyus-glob-delivery",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "head_sha": "4874201a0de26bcf889504758300fa0625aba74e",
+    "integration_branch": "main",
+    "integration_sha": "768aa84b9e8387399e31ab8e14d2613f66bb47ef",
+    "parallel_allowed": false,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-rxpptpwz-file-tracking"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Implement repository initialization through gos v",
+  "description": "Deliver the first ordinary VCS command from the accepted native repository core, retaining Fossil init/new semantics and source-derived inherited tests while respecting the adopted Gossil authority and private/shared contracts. Inventory the exact native source/flags and current CLI dependers, implement command dispatch and required missing core behavior in an isolated current-main worktree, preserve existing delta commands and aliases, verify real CLI repository creation and reopen with unchanged Git state, update runnable docs, and deliver an independently reviewed PR. Continue the VCS track toward open, explicit tracking, status and first check-in by reusing existing private-file candidates rather than inventing mechanisms. Source/test assessment is the first implementation step, not the deliverable. Existing PF1 coverage and admission gaps must not be hidden by wrappers.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "delivery": {
+    "acceptance_commit": "2fc3fa1f0bdf4a32a3efefa4d75e235d3a29440d",
+    "issue22_scope": "lean initializer API and init/new only",
+    "release": "v0.2.0",
+    "status": "accepted-released-installed-docs-published",
+    "target": "mainline-plus-versioned-binary-and-live-docs"
+   },
+   "github": {
+    "issue": 22,
+    "merged_commit": "2fc3fa1f0bdf4a32a3efefa4d75e235d3a29440d",
+    "url": "https://github.com/rahuldave/gossil/issues/22"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "fossil_supervisor",
+    "model": "gpt-6.1-sol"
+   },
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "strategy": "test-after"
+   },
+   "vcs": {
+    "base_sha": "56f9094e2181b129116227f6d9ea1171dd6afead",
+    "workspace_owner": "fossil_supervisor"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Implement native history and content reads for VCS commands",
+  "description": "Own native admitted history/revision-content/working-file read API adapters and focused native tests for the first usable Fossil-like VCS. Coordinate exact signatures with Fossil supervisor native_provider, who retains CLI status/history/diff handlers. Reuse existing content-addressed artifacts/manifests, checked checkout descriptors, history DAG and delivered diff library; no new store/schema, tracker prerequisite, synthetic clean state or fake empty history. Same admitted repository/principal/work snapshot, bounded queries/output, real immutable IDs. New read module files are owned here; existing storage exports/shared helpers go as pinned external patches to the core integrator. Propose exact file list first. Use source from reviewed VCS candidate and frozen source libraries, do not re-port. Required tests include pure VCS init/add/repeated commits/reopen and actual revision pairs and working differences. Source/test authoring now, runtime only under coordinated lane. Sol6.1 implementation and independent review.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "scoped_command_probe",
+    "model": "gpt-6.1-sol"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "89e05a3c13220c89a6f6e1bc7faf46d959aaef05",
+    "branch": "gest/pyvvxzzk-native-vcs-reads",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "scoped_command_probe",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-pyvvxzzk-native-vcs-reads"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Explain the Gossil model in the public docs: Fossil, Git, jj ideas, forward changes and compartments",
+  "description": "## User Story\nAs a new reader of the Gossil docs site, I want one clear explanation of what Gossil is in relation to Fossil, Git and Jujutsu (jj), so that I understand forward changes, compartments and issue-code mapping before I read any command or module page.\n\n## Context\nOwner direction, 2026-11-21: the relation of Gossil to Fossil, how it relates to Git, and the ideas taken from jj should be part of the public docs. The previous team did not work this out, and the current smalldocs site is not adequate. The site has 24 pages, mostly module guides; `concepts.md` covers library concepts; `compare-with-git.md` exists; no page mentions jj, forward changes or compartments. Content depends on the compartment interface spec and the Fossil mapping experiment.\n\n## Acceptance Criteria\n- [ ] A concepts page explains: what Gossil keeps from Fossil; the two modes (alone, and beside Git); forward changes and the jj ideas behind them; compartments for code and agentic material; how a code commit is matched to its agentic record; how issues relate to changes and how an issue is closed.\n- [ ] Each statement is marked as shipped, or as design that is not yet built.\n- [ ] Every Fossil claim is checked against the pinned reference Fossil.\n- [ ] The site navigation leads a new reader to this page first; `index.md`, `compare-with-git.md` and `concepts.md` agree with it.\n- [ ] The pages pass the nossaifd steps, `just docs-check` and `just check`.\n\n## Out of Scope\n- Changing the specification itself.\n- Documenting commands that do not exist as if they did.",
+  "priority": null,
+  "status": "open",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "docs",
+     "reviewed": true
+    }
+   },
+   "depth": 1,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "strategy": "no-test-needed"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Salvage content, policy and retained-file storage additions",
+  "description": "## User Story\nAs an implementer, I want the content boundary additions, policy and retained-file modules on main so that catalog and ticket work can build on them.\n\n## Context\nPlan item W1 1.2. Salvage source (read-only): gest-native-core-integration content.rs additions, policy.rs, retained_file.rs. Not checkout_fs or native_checkout.\n\n## Acceptance Criteria\n- [ ] Modules land with behavior tests and storage.md content-boundary cases\n- [ ] Module guide and full commit gate pass\n\n## Out of Scope\n- Checkout materialization",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Persist explicit multi-path tracking and list pending adds",
+  "description": "Deliver persistent, bounded multi-path tracking after #29. `gos v add --repository REPO --checkout ID --path notes.md --path assets/chart.csv` records explicit regular/executable files in one transaction; `gos v status --repository REPO --checkout ID` lists pending adds truthfully. Reopen preserves every tracked path, repeated add retains earlier paths, and add changes no working bytes or check-in. Refuse directories, symlinks and unsupported state in this slice. Later commit must reread all tracked working files, including edits without re-add.\n\nExtend admission for exactly the tracked state this operation produces, in the same coherent checkpoint as the write. Preserve #29 lean CheckoutView, sealed owner/root identity and complete native admission; do not replace them with broad donor views or import whole native_checkout/file_command modules. Extract bounded descriptor-rooted read/capture and selected-file mechanics from the existing vcs-core donor. Coordinator owns existing admission/export/routing boundaries; isolated source worker owns new tracking/capture/test modules.\n\nRequired controls: multi-path atomic rollback, invalid/path-kind refusal, cumulative budgets, stale expectations, repeated separate adds retaining both paths, unchanged working bytes, produced-state reopen, and fresh-process init/open/add/reopen/list/add-again. Record applicable pinned Fossil add.c/vfile.c mechanisms and inherited test dispositions. This is pending-add metadata listing, not full working-tree status or Fossil suffix parity. Directory recursion/globs/ignores/symlinks/remove/rename/full options and check-in remain separate. Qualification uses actual committed #29 prerequisites; source-only preparation may proceed now.\n",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil",
+      "leaf"
+     ]
+    }
+   },
+   "delivery": {
+    "default_installation_changed": false,
+    "evidence": "/tmp/gossil-pr38-operational-delivery-20261121",
+    "installation_root": "~/.local/share/gossil/checkpoints/fa841b1a914c17dfbd8378bae4ef9ab7e26fb5cc",
+    "pages_run": 44867498088,
+    "public_html_exact_matches": 41,
+    "release_run": 44867498116,
+    "smoke": "both gos v and gossil vcs passed",
+    "source_release": "v0.5.0",
+    "version": "0.5.0"
+   },
+   "github": {
+    "issue": 32,
+    "pr": 38,
+    "pr_url": "https://github.com/rahuldave/gossil/pull/38",
+    "url": "https://github.com/rahuldave/gossil/issues/32"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "coordinator": "fossil_supervisor",
+    "implementation": "director-owned additional Sol6.1 worker"
+   },
+   "ownership": {
+    "base": "1ddd617c624167e9b18beb52f671f3a8726d40ce",
+    "branch": "gest-rxpptpwz-file-tracking",
+    "coordinator_only": [
+     "src/storage/repository/checkout.rs",
+     "src/storage/repository.rs",
+     "src/storage.rs",
+     "src/storage/policy.rs",
+     "src/product.rs",
+     "src/lib.rs",
+     "Cargo.toml",
+     "Cargo.lock"
+    ],
+    "new_paths": [
+     "src/storage/repository/tracking.rs",
+     "src/storage/repository/tracking/capture.rs",
+     "src/storage/repository/tracking/capture/unix.rs",
+     "tests/native_tracking.rs"
+    ],
+    "no_runtime": true,
+    "owner": "director-owned additional Sol6.1 tracking worker",
+    "prerequisite": "actual committed issue29 locator/CLI ancestry before qualification",
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "workspace": "~/Projects/gossil.worktrees/gest-rxpptpwz-file-tracking"
+   },
+   "qualification": {
+    "fullcheck": "23d8dbb8-5243-41c9-a0a7-46e7afb91898",
+    "prerequisite": "actual committed issue29 locator/CLI ancestry",
+    "source_preparation_only": false
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "bd2b37722749783742988f9112579e008b8c2e1c",
+    "branch": "gest-rxpptpwz-file-tracking",
+    "branch_role": "topic",
+    "head_sha": "26543aaacb4977fba0ea17de5b9a481da84ac68e",
+    "integration_branch": "main",
+    "merge_sha": "fa841b1a914c17dfbd8378bae4ef9ab7e26fb5cc",
+    "merged_tree": "acc1aaee9f7781c78828e452784d3c44fa3bfa0d",
+    "workspace": "~/Projects/gossil.worktrees/gest-rxpptpwz-file-tracking"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Implement ordinary-folder issue initialization and current project display",
+  "description": "Deliver gos i init [--local], gos i project and gos i project --json through all gossil/gos and issue/i prefixes. Compose exact independently reviewed parser, issue and VCS inputs without replacing their unchanged surfaces. Resolve the Gossil marker/config mapping explicitly, preserve inherited precedence and existing Gest data, and implement project creation plus checkout registration, owner binding and current selection in one core transaction. Resolve existing binding before creating identity; repeat and nested init reuse identity and timestamps. Use real temporary-folder CLI tests adapted from pinned Gest, plus owner, ambiguity, clone-root, incompatible-store and rollback controls. Keep ordinary VCS init unbound and preserve init/new plus all diagnostic commands. No list or task-create claim. Existing issue/VCS coverage failures remain visible; no policy exception or threshold change is authorized. Update runnable user/API docs and deliver an independently reviewed topic PR to main when all required checks pass.",
+  "priority": null,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "test": {
+    "strategy": "test-first"
+   },
+   "vcs": {
+    "base_sha": "668f835c479ccc94f427541014169594ca70ce37",
+    "branch": "gest-rzpzllkz-issue-init-project",
+    "current_base_sha": "de30325b17d31abebee18ada4f118f7c34b09b50",
+    "execution": "physical-worktree",
+    "integration_branch": "main",
+    "local_only": false,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "workspace_owner": "issue_init_runtime_impl",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-rzpzllkz-issue-init-project"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Refuse stale recovery sidecars in public repository creation",
+  "description": "Qualify the prepared four-path create-safety slice: existing create refuses all native recovery neighbors before effects, preserves original causes and caller bytes, retains adjacent create/reopen and four literal native path controls. Source test-after while resource lane unavailable; run actual parent RED and fresh normal full checks, independent docs/prose/code/test reviews, then one coherent tested commit. No initializer or CLI capability claimed.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "rejected": [
+      "session"
+     ],
+     "reviewed": true,
+     "selected": [
+      "gossil",
+      "leaf"
+     ]
+    }
+   },
+   "github": {
+    "issue": 22,
+    "url": "https://github.com/rahuldave/gossil/issues/22"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "language": {
+    "profile": "rust"
+   },
+   "owner": {
+    "agent": "fossil_supervisor",
+    "model": "gpt-6.1-sol"
+   },
+   "parent_task": "pkxyqupxqkukntunyxuxwsooplntmvzu",
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "scope": "full",
+    "strategy": "test-after"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "56f9094e2181b129116227f6d9ea1171dd6afead",
+    "branch": "gest/pkxyqupx-native-initializer",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "fossil_supervisor",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-pkxyqupx-native-initializer"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Record owner decisions on Git object access and path-role setting storage",
+  "description": "## User Story\nAs an implementer, I want the Git reader choice and the path-role storage choice recorded so that the Git reader and path-role work can start.\n\n## Context\nPlan item S.4, decisions 5.3 and 5.4. Recommendations: pinned gix with minimal read-only features; path-role list as a local-durable repository setting, not synced in the first release.\n\n## Acceptance Criteria\n- [ ] Owner decision on each point recorded in the decisions file and in the specification\n- [ ] nossaifd pass and adoption receipt\n\n## Out of Scope\n- Rust code",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Implement audited native authors and task sidecars",
+  "description": "Implement native borrowed-writer Human resolution first, then typed tags, relationships and iteration membership used by the existing Gest task-create/claim workflows. Reuse canonical ticket producers, field NULL semantics and native validators. One native transaction and cumulative work object across prepare, author resolution, inherited audit begin, task/sidecars/events/finalize; no eager committing wrapper, new store or fabricated author IDs. New sealed native capture is retained inside task workflow state before outward return. Own new repository/task_sidecars.rs and children, new unit storage task_sidecars tests; shared registrations, ticket/replay/schema changes remain external patches through native core integrator. Coordinate exact API with task workflow owner vxwtnuot. Qualify actual fresh create and claim; compound failures roll back wholly. Use Sol6.1 implementation and independent review. Keep source-only until the coordinated compiler lane is assigned.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "rejected": [
+      "leaf",
+      "session"
+     ],
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "language": {
+    "profile": "rust"
+   },
+   "owner": {
+    "agent": "fossil_engine_parity_audit",
+    "model": "gpt-6.1-sol"
+   },
+   "review": {
+    "depth": "adversarial"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "de30325b17d31abebee18ada4f118f7c34b09b50",
+    "branch": "gest/umrqrxrv-task-sidecars",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "fossil_engine_parity_audit",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-umrqrxrv-task-sidecars"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Expose bounded checkout timeline and log",
+  "description": "Add reusable recorded_timeline API and timeline/log CLI over the current accepted catalog4 owner admission and complete recorded ancestry. Return full IDs and native date/actor/comment bytes with scope; CLI emits exact compact JSON lines in current-first ancestry order including shared root. Preserve checks, budgets, errors and logical state; coordinate shared history/admission exports and accounting with core before source edits. No cat donor overlay, schema/producer expansion or broad Fossil parity. Qualify inherited assertion subsets and normal API/CLI tests, independent reviews, full gates, small commits/PR, exact merged executable installation and live docs release.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true
+    }
+   },
+   "delivery": {
+    "receipt": "/tmp/gossil-next-read-feature-20261121/operational-delivery/completion.json",
+    "target": "source release plus exact merged three-binary installation, installed aliases/version/provenance, full matching live documentation",
+    "version": "0.8.0"
+   },
+   "depth": 1,
+   "github": {
+    "issue": 44,
+    "issue_decision": "new bounded timeline feature under initiative17; historical cat18 remains separate",
+    "pr": 45,
+    "pr_url": "https://github.com/rahuldave/gossil/pull/45",
+    "url": "https://github.com/rahuldave/gossil/issues/44"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "implementation": {
+    "agent": "/root/timeline44_author",
+    "model": "gpt-6.1-sol",
+    "owned_files": [
+     "tests/recorded_timeline.rs",
+     "tests/vcs_timeline_cli.rs"
+    ],
+    "phase": "Delivered v0.8.0; exact merge installation, smoke, release tag and complete live HTML verified"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol",
+    "scope_review": "/tmp/gossil-next-read-feature-20261121/scope-review.json"
+   },
+   "spec": {
+    "contract": "/tmp/gossil-next-read-feature-20261121/final-contract.json",
+    "coordinator_decisions": "/tmp/gossil-next-read-feature-20261121/coordinator-decisions.json",
+    "scope_review": "/tmp/gossil-next-read-feature-20261121/scope-review.json"
+   },
+   "test": {
+    "strategy": "test-first"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "0c6b4605bcac740414c1f678d88a80e89b3d3780",
+    "branch": "gest-uttpsvkt-checkout-timeline",
+    "branch_mode": "development-branch",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "integration_sha": "4250b87380d2f12f941130807a05e3b286323530",
+    "parallel_allowed": false,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "VCS supervisor; source author pending core coordination",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-rxpptpwz-file-tracking"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Initialize fresh issue repositories for real task workflows",
+  "description": "Implement a genuine fresh ISSUE-init native path and typed entry call so a new directory reaches the supported audited issue catalog with project and identity before locator publication, then real gos i task create can operate without fixture seeding or manual migrations. Current source cli/context.rs initialize newstorage504-568 calls LocalOwnerRepository initialize/create_configured catalog4 commit, then init_project/initialization_identity/locator with no production5/6upgrade. Reuse admitted bounded native schema/projection/initialization mechanisms, preserve actual StorageError and committed-unpublished recovery; no fabricated atomicity or fresh fixture acceptance. Keep generic gos v init catalog4 unchanged and never silently upgrade existing repositories. Own new repository/issue_initialization.rs and focused native integration tests; cli/context and shared exports/schema/helper changes are external patches through core integrator, not writes to frozen title bundle. Work in isolated topic, existing Sol6.1 owner, independent review, no compiler until lane assigned. Acceptance new empty directory -> production gos i init -> real CLI create/show/list/reopen, failures publish no usable locator; report exact actual persistence/recovery boundary.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "existing issue-entry worker",
+    "model": "gpt-6.1-sol",
+    "supervisor": "Gest"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "89e05a3c13220c89a6f6e1bc7faf46d959aaef05",
+    "branch": "gest/vkonqzvq-fresh-issue-init",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "Gest existing issue-entry worker",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-vkonqzvq-fresh-issue-init"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Implement the read-only Git object reader on pinned gix crates",
+  "description": "## User Story\nAs a user working beside Git, I want Gossil to read commits, parents, HEAD and branch tips from my Git repository without ever writing to it.\n\n## Context\nPlan item W6 6.2; owner decisions P4, P5, P10 (2026-11-22). Draft: spec-gaps/s4-git-access-and-path-roles.md part A.\n\n## Acceptance Criteria\n- [ ] One module holds all gix use; six pinned crates; sha1 and sha256\n- [ ] Write paths banned by clippy disallowed lists; lint proves it (GIT-T07)\n- [ ] GIT-T01..T06, T09 pass with scratch git fixtures; reftable and shallow clones refused\n- [ ] Module guide and commit gate pass\n\n## Out of Scope\n- bind, hooks, registry storage",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "First issues slice: gos i init and task create, list and show beside code in one repository",
+  "description": "Owner chose the full slice on 2026-11-24. Plan: ~/Projects/AIProjectInfra/docs/experiments/evidence/gossil-audit-2026-11-21/issues-slice-plan-2026-11-24.txt. Seven commits C1 to C7 on one branch, one PR. Limits: only init, task create, list, show; private only; no undo or edit; refuse [ in text fields; provisional list output; catalog 6 lands before the undo amendment; demo runs fossil rebuild on a copy.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   }
+  }
+ },
+ {
+  "title": "Land one copy of the Gest model and primitives",
+  "description": "## User Story\nAs an implementer of issue commands, I want one Gest model module on main, reconciled with the value converters, so that storage and CLI share types.\n\n## Context\nPlan item W4a 4a.1. Salvage (read-only): gest-native-core-integration gest_service/model and primitives; delete the duplicate gest_values module (review-native M6); reuse main's src/gest_*_values.rs.\n\n## Acceptance Criteria\n- [ ] One model, no duplicate of the converters\n- [ ] Inherited Gest model primitive tests pass\n- [ ] No ui/web/avatar code, no Unavailable-default families, no mock-dispatch tests\n- [ ] Module guide and commit gate pass\n\n## Out of Scope\n- Repo traits (next child), storage adapters",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Specify the compartment interface between code history and agentic history",
+  "description": "## User Story\nAs the owner of a project that uses Gossil alone or beside Git, I want code history and agentic history kept in separate compartments with a defined interface, so that traces, logs, plans and other agentic files never burden the code repository and each code commit can still be matched to its agentic record.\n\n## Context\nOwner direction, 2026-11-21. Gossil must work on its own or along with Git. Beside Git, all agentic material is stored in Gossil. Traces and logs need no marking for now. A commit match to Git is needed (jj later, expected to be easier). Even when everything is in Gossil, the compartments stay separate. The adopted planned-changes contract gives each logical change one source repository and no tie between a Git commit and the native check-in that holds its agentic record.\n\n## Acceptance Criteria\n- [ ] A spec artifact defines what a compartment is and which compartments exist.\n- [ ] It defines the commit match between a code commit (Git first) and the agentic check-in, in both modes.\n- [ ] It states how it reuses or amends the planned-changes, sync and tracking contracts, and Fossil compatibility.\n- [ ] It lists acceptance cases and open questions for the owner.\n\n## Out of Scope\n- Implementation.\n- Marking or indexing individual traces or logs.\n- jj support.",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "spec",
+     "reviewed": true
+    }
+   },
+   "depth": 2,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "review": {
+    "depth": "adversarial"
+   },
+   "test": {
+    "strategy": "no-test-needed"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Qualify small VCS workflows against Fossil behavior",
+  "description": "Own tests/checkout_view.rs immediate fixture corrections and new tests/vcs_core_acceptance.rs plus tests/fixtures/vcs_core only. Production correction stays with Fossil engine owner. Preserve latest VCS frozen source. First fix three macOS canonical path expectations and guarded corruption fixture: INSERT g_vmerge requires native mhash; do not disable native guards or weaken corruption assertion. Verify actual failure log before edit. Then port appropriate existing Fossil controls into meaningful small-core scenarios: pure init/open/add/status/diff/history, multiple files, repeated edits/commits/reopen, selected files below nested Git folders. Use actual retained CLI grammar and native Fossil reference (timeline/history command may differ; do not invent parity). Independent expected outcomes, atomic failure/recovery and filesystem safety controls; no issue/author fixture prerequisite. Coordinate product commands and APIs with other owners, mark unimplemented expectations honestly; no ignored tests as success. Native reference/runtime tests need coordinated lane; source-only until granted. Sol6.1 writer and independent review.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "fossil_engine_parity_audit",
+    "model": "gpt-6.1-sol"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "89e05a3c13220c89a6f6e1bc7faf46d959aaef05",
+    "branch": "gest/vynzmplk-vcs-acceptance",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "fossil_engine_parity_audit",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-vynzmplk-vcs-acceptance"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Support repeated multi-file VCS commits",
+  "description": "Implement routine repeated and multiple-file selection/check-in using existing native checkout, manifest, capture, inverse/recovery and audited-work mechanisms. Preserve the reviewed first-file path and native Fossil behavior; no separate store or new VCS protocol. Own native generalized selected-file mutation API and its tests in an isolated worktree; existing shared native modules are delivered as pinned external patches to the core integrator. Supervisor confirms exact changed file list before writes. Start source work after audited-vcs2 source review closure while its frozen integration/runtime qualification proceeds; no need wait for all release gates. Acceptance: select several files, first commit, edit/add/remove supported selected paths, second and third commits, reopen and verify trees/history; atomic rollback/recovery and inherited native controls. Sol6.1 implementation and independent review. Source-only until coordinated build lane.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "execution": {
+    "state": "queued_after_current_source_review"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "engine_qualification",
+    "model": "gpt-6.1-sol",
+    "supervisor": "Fossil"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "89e05a3c13220c89a6f6e1bc7faf46d959aaef05",
+    "branch": "gest/wtqukuzp-general-vcs",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "engine_qualification",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-wtqukuzp-general-vcs"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Specify the catalog line: issue catalog 6, compartment catalog 7 and the explicit migration route",
+  "description": "## User Story\nAs an implementer, I want the catalog numbers, their tables and the migration route written in the specification so that issue and VCS commands can open one repository file.\n\n## Context\nPlan item S.1 (plan-compartments-and-vcs.txt). Owner decision 2026-11-22: catalog 6 is the issue catalog, catalog 7 holds compartment tables, each with an explicit migration. Sources: review-native M3, review-cli H1.\n\n## Acceptance Criteria\n- [ ] storage.md amendment specifies catalog 6 and catalog 7 tables and state classes\n- [ ] The explicit migration route for issue init on a VCS repository is stated, with which catalogs each VCS command admits\n- [ ] One locator file for both command groups is stated\n- [ ] Migration and interop test cases are defined for the storage workstream\n- [ ] Independent technical review, nossaifd prose pass and adoption receipt\n\n## Out of Scope\n- Any Rust code",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Connect VCS status history and diff to real repository data",
+  "description": "Implement normal working-file status, admitted repository history/revision-content reads and CLI log/diff, reusing existing checkout inspection, native manifests/content store, history DAG and delivered diff library. Own the bounded read adapters and CLI consumers/tests in an isolated worktree; shared module/grammar/storage changes are pinned external patches through the core integrator. Supervisor confirms exact file paths before writes. Start after current CLI3 source freeze/review while its real runtime qualification continues. No fabricated clean status, empty history, filesystem reads before root admission, or separate backend/store. Preserve real immutable revision identities and same operation budgets. Acceptance: actual repeated commits yield correct history, selected file edits yield correct status/working diff, exact revision pairs yield native-compatible diffs, reopen and failures preserve state. Existing history library delivery/gates remain explicit and cannot be assumed complete. Sol6.1 implementation and independent review; no compiler until coordinated lane.",
+  "priority": 1,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true,
+     "selected": [
+      "gossil"
+     ]
+    }
+   },
+   "execution": {
+    "state": "queued_after_current_source_review"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner": {
+    "agent": "native_provider",
+    "model": "gpt-6.1-sol",
+    "supervisor": "Fossil"
+   },
+   "review": {
+    "depth": "adversarial",
+    "model": "gpt-6.1-sol"
+   },
+   "vcs": {
+    "base_branch": "main",
+    "base_sha": "89e05a3c13220c89a6f6e1bc7faf46d959aaef05",
+    "branch": "gest/xlwlppyu-vcs-read-commands",
+    "branch_mode": "parallel-worktrees",
+    "branch_role": "topic",
+    "execution": "git-worktrees",
+    "integration_branch": "main",
+    "parallel_allowed": true,
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "tool": "git",
+    "workspace_owner": "native_provider",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-xlwlppyu-vcs-read-commands"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Expose audited historical file API and vcs cat",
+  "description": "Add reusable vcs_revision_file single-revision read over existing Complete admission/audits/checked termination and byte-exact historical vcs cat CLI. Own narrow API/CLI/tests/docs delta over explicitly borrowed frozen core snapshot; main Git base is not snapshot ancestry. Preserve all budgets/error causes/logical state; no storage/schema mechanism, tracker/UI or publication. No Cargo/heavy tests until central compiler lane is granted. Independent Sol6.1 review and actual normal harness verification required.",
+  "priority": null,
+  "status": "in-progress",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "new": "",
+     "reviewed": true
+    }
+   },
+   "delivery": {
+    "checkpoint": "each-merged-pr",
+    "commit_policy": "small coherent locally tested commits, one feature PR after a few commits",
+    "requires": [
+     "exact-commit executable build and installation",
+     "installed smoke tests",
+     "matching API/user docs rebuild and publication",
+     "live-site verification",
+     "announce PR/version/commit/new behavior/limitations/docs link"
+    ]
+   },
+   "depth": 1,
+   "github": {
+    "issue": 18,
+    "issue_decision": "promoted to independent feature",
+    "url": "https://github.com/rahuldave/gossil/issues/18"
+   },
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "owner_agent": "fossil_supervisor",
+   "qualification": {
+    "compiler_lane": "released after41focusedPASS and5expectedbaselineRED",
+    "scope": "focused only; parent integration and full gates pending"
+   },
+   "review": {
+    "owner": "engine_qualification"
+   },
+   "test": {
+    "scope": "public-api-cli-regression",
+    "strategy": "test-first"
+   },
+   "vcs": {
+    "borrowed_snapshot_is_git_parent": false,
+    "borrowed_snapshot_manifest": "/tmp/gossil-supervisor-fossil-20261119/historical-cat-implementation-1/borrowed-source-final.json",
+    "branch": "gest/ytplrpyo-revision-file",
+    "cli_branch": "gest/ytplrpyo-vcs-cat",
+    "cli_workspace_owner": "path_admission_fix",
+    "cli_workspace_path": "~/Projects/gossil.worktrees/gest-ytplrpyo-vcs-cat",
+    "primary_branch": "gest/wovmllom-delta-encoder",
+    "primary_path": "~/Projects/gossil",
+    "workspace_owner": "native_provider",
+    "workspace_path": "~/Projects/gossil.worktrees/gest-ytplrpyo-revision-file"
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Specify the source-repository registry record and local path map",
+  "description": "## User Story\nAs an implementer, I want the registry record and path map specified so that change versions can name a code repository durably.\n\n## Context\nPlan item S.2. Implements SCOPE-04, CHANGE-02, COMP-02. The registry ID is named by shared change_version records, so it is shared and stable; the path map stays local.\n\n## Acceptance Criteria\n- [ ] Durable registry ID, backend kind and encoding specified\n- [ ] State class of each part and its sync treatment stated\n- [ ] Independent review, nossaifd pass and adoption receipt\n\n## Out of Scope\n- Rust code",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": false
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ },
+ {
+  "title": "Salvage operation limits, metered queries and the strict command codec",
+  "description": "## User Story\nAs an implementer of records, I want bounded operation limits and a strict closed JSON codec on main so that every later record reader shares one budget and refuses malformed input.\n\n## Context\nPlan item W1 1.1. Salvage source (read-only): gossil.worktrees/gest-native-core-integration, files storage/operation_limits.rs, metered_query.rs, command_codec.rs with serde_preflight. Keep metered_query internal (review-native L4). Drop mock-only tests (review-native H3). Old gate records do not carry over.\n\n## Acceptance Criteria\n- [ ] The three modules land on the workstream branch with behavior tests only\n- [ ] Codec-level limit exhaustion cases of CHANGE-T12 pass\n- [ ] Duplicate keys and unknown fields are refused\n- [ ] Module guide in docs/ and full commit gate pass\n\n## Out of Scope\n- Catalog 5 schema and migration (next children)\n- Payload codecs of record kinds",
+  "priority": null,
+  "status": "done",
+  "metadata": {
+   "classification": {
+    "tags": {
+     "reviewed": true
+    }
+   },
+   "depth": 3,
+   "impact": {
+    "ast_grep": {
+     "required": true
+    }
+   },
+   "workflow": {
+    "kind": "development"
+   }
+  }
+ }
+]

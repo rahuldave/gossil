@@ -68,9 +68,9 @@ impl Limits {
     }
 }
 
-/// The most entries that the content cache keeps, as in `content_cache_insert` of Fossil.
+/// The content cache keeps at most this many entries, as `content_cache_insert` of Fossil does.
 const CACHE_ENTRIES: usize = 2000;
-/// The most bytes that the content cache keeps, as in `content_cache_insert` of Fossil.
+/// The content cache keeps at most this many bytes, as `content_cache_insert` of Fossil does.
 ///
 /// The cache keeps no artifact over an eighth of this, 32,000,000 bytes. Fossil keeps
 /// only intermediates of a chain. This cache also keeps the artifact that a read
@@ -80,7 +80,7 @@ const CACHE_BYTES: usize = 256_000_000;
 /// A reconstruction keeps every eighth intermediate, as `content_get` of Fossil does.
 const CACHE_STEP: usize = 8;
 
-/// One reconstructed artifact that the cache keeps.
+/// A `Cached` entry holds one reconstructed artifact that the cache keeps.
 struct Cached {
     /// Full native name of the bytes, which a hit must match.
     hash: String,
@@ -90,7 +90,7 @@ struct Cached {
     age: u64,
 }
 
-/// The verified artifacts that one operation reconstructed, by RID.
+/// A `Cache` holds the verified artifacts that one operation reconstructed, by RID.
 ///
 /// A read of an old version stops at the first artifact of its chain that the cache
 /// holds. So a walk from the newest check-in to the oldest applies one delta for each
@@ -482,13 +482,13 @@ const DELTA_CHECKS: [(&str, &str); 4] = [
         "public content has a private delta source",
     ),
 ];
-/// One page of the full artifacts after a RID, in RID order.
+/// The query reads one page of the full artifacts after a RID, in RID order.
 const FULL_ROOTS: &str = "SELECT rid FROM blob WHERE rid>?1 AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=blob.rid) ORDER BY rid LIMIT 256";
-/// The artifacts stored as a delta against one RID.
+/// The query reads the artifacts stored as a delta against one RID.
 const DELTA_CHILDREN: &str = "SELECT rid FROM delta WHERE srcid=?1 ORDER BY rid";
-/// The size, name and envelope of one RID, for the proof.
+/// The query reads the size, name and envelope of one RID, for the proof.
 const PROOF_ROW: &str = "SELECT size,uuid,content FROM blob WHERE rid=?1";
-/// The count of delta rows.
+/// The query counts the delta rows.
 const DELTA_COUNT: &str = "SELECT count(*) FROM delta";
 
 /// Decode the one RID of a proof row.
@@ -667,7 +667,7 @@ fn visit_availability(seen: &mut BTreeSet<i64>, rid: i64) -> Result<(), StorageE
     Ok(())
 }
 
-/// How a chain read meters its SQL.
+/// A `SqlMeter` says how a chain read meters its SQL.
 pub(super) enum SqlMeter<'a> {
     /// Each query runs with no SQL ledger.
     Unmetered,

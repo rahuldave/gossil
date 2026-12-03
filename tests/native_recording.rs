@@ -142,7 +142,7 @@ impl Fixture {
     /// # Arguments
     /// * `paths` - Exact duplicate-free complete tracked set.
     /// * `date` - Explicit native date token.
-    /// * `comment` - Decoded bounded bracket-free comment.
+    /// * `comment` - Decoded bounded comment without NUL.
     /// # Returns
     /// The recorder result without suppressing failures.
     /// # Errors
@@ -417,11 +417,7 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
         _ => panic!("unexpected change"),
     }
     for (date, comment) in [
-        (
-            b"2026-11-20T00:00:02".as_slice(),
-            b"harmless [ text".as_slice(),
-        ),
-        (b"2026-11-20T00:00:01", b"bad date"),
+        (b"2026-11-20T00:00:01".as_slice(), b"bad date".as_slice()),
         (b"invalid", b"bad date"),
         (b"2026-11-20T00:00:02", b"\0"),
     ] {
@@ -1226,12 +1222,12 @@ async fn replace_fixture_manifest(repo: &Path, old: &str, body: &str, sha1: bool
     );
 }
 
-/// The number of tests that split the 9 parser-valid unsupported histories.
+/// The number of tests that split the 8 parser-valid unsupported histories.
 const PARSER_PARTS: usize = 3;
 
 /// Parser-valid native artifacts outside the private family are refused without repair.
 /// # Arguments
-/// * `part` - The share of the 9 parser-valid unsupported histories, below `PARSER_PARTS`. Each case gets its own fixture.
+/// * `part` - The share of the 8 parser-valid unsupported histories, below `PARSER_PARTS`. Each case gets its own fixture.
 /// # Returns
 /// Unit after every independent family violation reaches its exact intended guard.
 /// # Panics
@@ -1253,7 +1249,6 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
             // projections and the tracked row of the file that it drops.
             ("deletion", "recording native projection differs"),
             ("extra-card", "recording noncanonical full manifest"),
-            ("bracket-comment", "unsupported private manifest grammar"),
         ],
         part,
         PARSER_PARTS,
@@ -1316,12 +1311,6 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
                 }
             }
             "deletion" => cards.retain(|line| !line.starts_with("F b ")),
-            "bracket-comment" => {
-                *cards
-                    .iter_mut()
-                    .find(|line| line.starts_with("C "))
-                    .unwrap() = "C [literal".into();
-            }
             "extra-card" => {
                 let at = cards
                     .iter()

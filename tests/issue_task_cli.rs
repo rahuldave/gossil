@@ -348,9 +348,9 @@ fn created_tasks_read_back_through_list_and_show() {
 
 #[test]
 /// A `task list` and a `task show` that start while another connection holds the write
-/// lock for 7 seconds both succeed. Each waits within the busy timeout of 15 seconds.
-/// A `task create` beside a `task list` also both succeed.
-fn reads_retry_after_a_held_write_lock() {
+/// lock both end with their output before the lock is released, because a read takes
+/// no write lock. A `task create` beside a `task list` also both succeed.
+fn reads_answer_beside_a_held_write_lock() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     bound(home);
@@ -375,17 +375,11 @@ fn reads_retry_after_a_held_write_lock() {
     runtime
         .block_on(holder.execute("BEGIN IMMEDIATE", ()))
         .unwrap();
-    let mut children = [
+    let children = [
         spawn(&["i", "task", "list", "--json"]),
         spawn(&["i", "task", "show", &id[..8], "--json"]),
     ];
-    std::thread::sleep(std::time::Duration::from_secs(7));
-    // Both reads are still waiting for the lock.
-    for child in &mut children {
-        assert!(child.try_wait().unwrap().is_none());
-    }
-    runtime.block_on(holder.execute("ROLLBACK", ())).unwrap();
-    drop(holder);
+    // Both reads end while the lock is still held.
     for child in children {
         let out = child.wait_with_output().unwrap();
         assert_eq!(
@@ -397,6 +391,8 @@ fn reads_retry_after_a_held_write_lock() {
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(json.to_string().contains(&id));
     }
+    runtime.block_on(holder.execute("ROLLBACK", ())).unwrap();
+    drop(holder);
     let children = [
         spawn(&["i", "task", "create", "Beside"]),
         spawn(&["i", "task", "list", "--json"]),
@@ -640,7 +636,7 @@ fn stamp<'a>(
 
 #[test]
 /// CLI-05 and CLI-T03: usage errors give 2 before any refusal; refused options and a
-/// missing title give 69; bad metadata and a `[` give 64; a checkout with no project
+/// missing title give 69; bad metadata gives 64; a checkout with no project
 /// gives 78. None of them changes a byte of the repository.
 fn refusals_keep_every_byte() {
     let temp = tempfile::tempdir().unwrap();
@@ -675,9 +671,6 @@ fn refusals_keep_every_byte() {
         ),
         (vec!["T", "-m", "bad"], 64, "gossil: issue task create: invalid --metadata pair (expected key=value): bad\n".into()),
         (vec!["T", "--metadata-json", "[1]"], 64, "gossil: issue task create: --metadata-json must be a JSON object\n".into()),
-        (vec!["See [[x]]"], 64, "gossil: issue task create: the title contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
-        (vec!["T", "-d", "a [link]"], 64, "gossil: issue task create: the description contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
-        (vec!["T", "--metadata-json", "{\"a\":[1]}"], 64, "gossil: issue task create: the metadata contains \"[\", and this build refuses it, because Markdown backlinks are not ported; a JSON array in the metadata holds \"[\" too\n".into()),
     ];
     let files = file_bytes(&repo);
     for (args, status, message) in cases {

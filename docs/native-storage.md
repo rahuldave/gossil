@@ -277,9 +277,10 @@ Catalog1 stores loose private content bytes without a file tree. Catalog6
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
-UTF-8 without NUL. The comment is UTF-8 with no NUL or literal left bracket.
-Fossil's comment format uses left brackets to start links. Excluding them keeps
-the backlink table outside this bounded family. No alternative escape for a literal left bracket is supported.
+UTF-8 without NUL. The comment is UTF-8 with no NUL, and it may hold `[`.
+Fossil's comment format uses `[` to start a link, and Fossil fills the
+`backlink` table from a link to a hash. Gossil builds no backlinks yet. The
+recorder writes no `backlink` row, so the table stays empty.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
 be strictly later than every parent, including under native SQL date conversion.
@@ -520,10 +521,21 @@ replay gives. A pull or sync that receives a public artifact adds rows to `blob`
 commit in a checkout of a clone has the same effect, because autosync pushes the
 commit back into the Gossil file. Gossil does not support receiving artifacts yet.
 
-A command keeps no snapshot of the repository between transactions. So an owner
-sees each commit that another process makes after the open, and needs no
-second open. Each connection waits up to 15,000 ms for the write lock. Fossil
-sets the same timeout, but a `fossil commit` behind a held lock fails at once.
+An owner from `LocalOwnerRepository::open` keeps no snapshot of the repository
+between transactions. So it sees each commit that another process makes after
+the open, and needs no second open. A write begins with `BEGIN IMMEDIATE`, and
+each connection waits up to 15,000 ms for the write lock. Fossil sets the same
+timeout, but a `fossil commit` behind a held lock fails at once. A method that
+only reads, such as `checkout_view` or `verify`, runs in a deferred read
+transaction under `PRAGMA query_only`, so it takes no write lock.
+
+An owner from `LocalOwnerRepository::open_read_only` keeps one deferred read
+transaction from its open until it is dropped. Every method of the owner reads
+that one snapshot, and each write method refuses with
+`a read command cannot write to the repository`. The open changes no journal
+mode. In WAL mode the snapshot waits for no writer and no writer waits for it.
+The read commands of the CLI use such an owner.
+
 The CLI retries a command once, and only after `database is locked`. It does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
 before it waits.
@@ -687,8 +699,8 @@ A version from the cache must still match the name and the size of its row.
 The cache makes the common walks linear. A walk from the newest version to the
 oldest finds the next newer version in the cache at each step, so it applies one
 delta per version. A walk from the oldest version to the newest finds a cached
-version at most eight steps away. A chain of N versions then costs about N
-applications of a delta, or 8N in the second order. A walk in an order that
+version at most eight steps away. So a chain of N versions costs about N
+applications of a delta in the first order, and about 8N in the second. A walk in an order that
 defeats the cache costs at most N steps for each read. In the worst case, it costs
 N squared steps over all the reads, as in Fossil.
 

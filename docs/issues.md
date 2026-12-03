@@ -341,8 +341,10 @@ This build is the first part of the issue commands, and it has these limits:
 - **Tasks are private.** No command shares a task or syncs it.
 - **No command changes a task.** There is no edit, undo or delete, and a task
   has no tags, links, notes, iteration or assignment.
-- **A text field cannot hold `[`.** `task create` refuses a `[` in the title,
-  the description or the metadata, because Markdown backlinks are not ported.
+- **Backlinks are not built yet.** A title, a description, the metadata and a
+  check-in comment may hold `[`, and Gossil stores the text as written. Fossil
+  reads a link such as `[abcdef1234]` in that text as a backlink, and Gossil
+  writes no `backlink` row for it. See [Link forms in the text](issue-ticket.md#link-forms-in-the-text).
 - **The text output is provisional.** Its bytes can change. Use `--json` in a
   script.
 - **Run `fossil rebuild` on a copy only.** Gossil refuses a rebuilt repository,

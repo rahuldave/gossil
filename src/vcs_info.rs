@@ -53,6 +53,8 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
     })
 }
 /// Admit the existing checkout before writing its five current identity fields.
+///
+/// The admission reads one snapshot and takes no write lock.
 /// # Arguments
 /// * `args` - Arguments after the info subcommand; standalone help needs no checkout.
 /// # Returns
@@ -71,7 +73,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         .build()?
         .block_on(crate::vcs_open::retry_locked(
             || {
-                crate::vcs_open::admit_existing(
+                crate::vcs_open::admit_existing_read(
                     PathBuf::from(&options.repository),
                     options.checkout.clone(),
                 )

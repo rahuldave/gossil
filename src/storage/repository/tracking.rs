@@ -350,7 +350,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<String>, StorageError> {
         // Ceilings bound each row, not the whole command.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -403,7 +403,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<String>, StorageError> {
         // Ceilings bound each row, not the whole command.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -457,7 +457,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<super::path_scope::PathScopeSelection>, StorageError> {
         // Ceilings bound each row, not the whole command.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -503,7 +503,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<String>, StorageError> {
         // Ceilings bound each row, not the whole command.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
@@ -546,7 +546,7 @@ impl LocalOwnerRepository {
     ) -> Result<Vec<PendingAdd>, StorageError> {
         // Ceilings bound each row, not the whole command.
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
-        let mut tx = self.store.begin_write().await?;
+        let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
