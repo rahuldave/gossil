@@ -1362,7 +1362,7 @@ memory and disk size of each case. See <a href="capacity.html">the capacity suit
 </tr>
 <tr>
 <td>Memory of one <code>timeline</code> page</td>
-<td>1 GiB of check-in records older than the newest check-in, which the page always keeps outside the ceiling; a page that would hold more is refused with <code>this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit</code></td>
+<td>No ceiling; the page holds one manifest at a time and the entries that it prints, so <code>--offset</code> adds only the content cache of at most 256,000,000 bytes</td>
 <td>No memory ceiling</td>
 <td>No memory ceiling</td>
 </tr>
@@ -1623,16 +1623,20 @@ whole chain. Fossil stores each manifest full or as a delta of the next newer
 one. When the manifests are stored that way, the cost of a page follows its offset and limit, and not the
 length of the history. A manifest that is a delta at the end of a long chain
 costs one step for each link, as in Fossil.</p>
-<p>A page keeps in memory each manifest that it walks, and the parse of each, until
-it prints. The older check-ins hold at most 1 GiB together, and the newest
-check-in does not count toward that ceiling. A page that would hold more refuses
-with <code>this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit</code>. So a large newest check-in is always shown, and it
-leaves the whole 1 GiB to the older ones. An older check-in whose manifest has more than about 250 MB cannot
-be shown yet. A check-in of 5,000 files with short paths takes about 1.8 MiB,
-so on such a tree the ceiling binds past an offset of about 570.</p>
-<p>The ceiling of 1 GiB does not count the content cache of
-<a href="native-storage.html#delta-storage">delta storage</a>. When the page reads manifests
-that are deltas, that cache holds at most 256,000,000 bytes more.</p>
+<p>A page reads one manifest at a time. It takes the facts of the check-in from the
+manifest, and then drops the manifest and its parse. For a check-in that the page
+skips, it keeps only the hash, which it uses to find a loop in the chain. For each entry of
+the page, it keeps the hash, the date, the user and the comment. So the memory of
+a page follows the largest manifest that it reads and the entries that it prints.
+No page refuses because an older check-in has a large comment or manifest.</p>
+<p>The content cache of <a href="native-storage.html#delta-storage">delta storage</a> keeps a
+copy of each manifest that the page reads, up to 256,000,000 bytes in all. It
+keeps no artifact over 32,000,000 bytes. So a large <code>--offset</code> adds at most
+the memory of that cache to the memory of the page.</p>
+<p>Versions up to 0.25.0 kept each manifest that the page walked, and the parse of
+each. A page refused when its older check-ins held more than 1 GiB together, with
+<code>this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit</code>. Each page that reached a check-in with a comment
+of more than about 400 MB refused.</p>
 <p>Versions up to 0.17.0 parsed the whole chain under one ledger of 4,096 cards,
 and refused with <code>recording native artifact validation</code> at about 455 one-file
 check-ins, or 75 check-ins of 50 files.</p>
@@ -1675,8 +1679,13 @@ do not. They check only the facts that each one reads, as
 <a href="native-storage.html#check-a-repository">check a repository</a> says.</p>
 <p>In one run, the first step of the proof decodes and hashes each stored artifact
 once. The replay then reads only the name and row of each file. The proof keeps nothing
-from one run to the next. Unlike a page of the timeline, the proof has no
-ceiling on the memory of the check-ins that it walks.</p>
+from one run to the next.</p>
+<p>Like a page of the timeline, the proof drops each manifest
+and its parse once it has checked the check-in against its parent. It holds at most
+two manifests and one parse at a time. But it keeps the files and the comment of
+every check-in, to compare them with the native tables, and it reads each table
+whole. So the memory of the proof grows with the history, and the proof sets no
+ceiling on it.</p>
 <p>On success the command prints one line and exits 0:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The first count gives the private check-ins and the second the task and project

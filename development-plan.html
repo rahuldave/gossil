@@ -453,7 +453,8 @@ ceilings of one artifact and sets no ceiling on the whole chain. Before it, one
 parser ledger covered the whole chain, and the commands refused a history of
 about 455 one-file check-ins. A later change limits one page to 1 GiB of older
 manifests and their parses, and does not count the newest check-in toward that
-ceiling.</p>
+ceiling. A change after 0.25.0 makes the walk of the chain keep only the facts
+of each check-in, and removes that ceiling.</p>
 <p>The <a href="capacity.html">capacity suite</a> makes 5,000 check-ins in <code>gos</code>, in Fossil and in
 Git, and compares the times of the last 10 commits with those of the first 10. The checkpoint
 results above do not qualify this change.</p>

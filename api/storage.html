@@ -682,7 +682,7 @@ paths, conflicting choices, corrupt inventories, counter overflow and SQL failur
 </section>
 <section id="LocalOwnerRepository.recorded_timeline_page" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline_page">LocalOwnerRepository::recorded_timeline_page</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L113" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L114" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline_page</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -706,10 +706,12 @@ chain.</p>
 In that form, the cost of the read follows <code>offset</code> and <code>limit</code>, and not the
 length of the history. A manifest that is a delta at the end of a long chain
 costs one step for each link, as in Fossil.</p>
-<p>The page keeps each manifest that it walks, and the parse of each, up to 1 GiB
-in all. The first manifest, the current check-in, does not count toward that
-ceiling, so only the older manifests count toward it. The content cache of the
-chain reader, at most 256,000,000 bytes, does not count toward it either.</p>
+<p>The walk drops each manifest and its parse once it has read them. It keeps only
+the hash of a check-in that the page skips, and keeps the hash, date, user and
+comment of each entry of the page. So the memory of a page follows the largest
+manifest and the entries that it prints, and not <code>offset</code> or the size of the
+older manifests. The content cache of the chain reader adds at most
+256,000,000 bytes.</p>
 <p>The read refuses an event whose user or comment is not the U or C card of its
 manifest. When the walk reaches the shared root, it also refuses a chain whose
 length is not the generation of the checkout. It reads no file content, makes
@@ -718,8 +720,7 @@ do not change the result.</p>
 <section id="errors-5" class="level5">
 <h5 class="anchored" data-anchor-id="errors-5">Errors</h5>
 <p>Refuses missing/foreign checkout, changed authority, unsupported or corrupt
-state, invalid limits, an artifact or row over its ceiling, a page whose
-manifests and parses after the first would pass 1 GiB,
+state, invalid limits, an artifact or row over its ceiling,
 allocation/provider and checked cleanup errors. Existing operation causes and
 separate cleanup failures are preserved.</p>
 </section>
@@ -1663,7 +1664,7 @@ work and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.verify" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.verify">LocalOwnerRepository::verify</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L114" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L113" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">verify</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, limits: AdmissionLimits) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>VerifySummary, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Run the full proof of the repository and count what it checked.</p>
 <p>The proof replays every check-in and every issue artifact, and compares every
@@ -1708,7 +1709,7 @@ artifact or row over its ceiling, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.find_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.find_issue">LocalOwnerRepository::find_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L171" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L170" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb55"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">find_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     prefix: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1761,7 +1762,7 @@ It changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.verify_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.verify_issue">LocalOwnerRepository::verify_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L242" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L241" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb57"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">verify_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     id: <span class="kw">&amp;</span><span class="dt">str</span>,
