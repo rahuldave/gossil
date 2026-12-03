@@ -1182,6 +1182,60 @@ fn gest_in(gest: &OsStr, home: &Path, args: &[&str], input: &[u8]) -> Output {
     out
 }
 
+/// Take the fields that the oracle compares from the output of `task show --json`.
+/// # Arguments
+/// * `shown` - The JSON text of `task show --json`.
+/// # Returns
+/// The title, description, priority, status and metadata.
+fn shown_fields(shown: &str) -> [serde_json::Value; 5] {
+    let shown: serde_json::Value = serde_json::from_str(shown).unwrap();
+    ["title", "description", "priority", "status", "metadata"].map(|key| shown[key].clone())
+}
+
+/// Run one `task create` case in the reference `gest`, in a new home each time. The
+/// pinned gest 0.6.0 release build sometimes dies on SIGSEGV while it closes its
+/// database. A run that ends on a signal says nothing about the task, so the case
+/// runs again, up to 5 runs in all.
+/// # Arguments
+/// * `gest` - The reference `gest`.
+/// * `args` - The arguments of `task create`.
+/// * `input` - The bytes of stdin.
+/// # Returns
+/// The exit status of `task create`, and the compared fields when it succeeded.
+fn reference_case(
+    gest: &OsStr,
+    args: &[&str],
+    input: &[u8],
+) -> (Option<i32>, Option<[serde_json::Value; 5]>) {
+    let killed = |out: &Output| out.status.code().is_none();
+    for _ in 0..5 {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        let init = gest_in(gest, home, &["init"], b"");
+        if killed(&init) {
+            continue;
+        }
+        assert!(init.status.success(), "{init:?}");
+        let created = gest_in(gest, home, args, input);
+        if killed(&created) {
+            continue;
+        }
+        if !created.status.success() {
+            return (created.status.code(), None);
+        }
+        let id = String::from_utf8(created.stdout).unwrap();
+        let shown = gest_in(gest, home, &["task", "show", id.trim(), "--json"], b"");
+        if killed(&shown) {
+            continue;
+        }
+        assert!(shown.status.success(), "{shown:?}");
+        let fields = shown_fields(&String::from_utf8(shown.stdout).unwrap());
+        return (created.status.code(), Some(fields));
+    }
+    panic!("the reference gest died on a signal 5 times for {args:?}");
+}
+
 #[test]
 /// The same `task create` command line and the same stdin give the same task in the
 /// reference `gest` and in `gos`. The exit status is the same, and so are the title,
@@ -1194,19 +1248,8 @@ fn gest_reference_stores_the_same_task_from_stdin() {
     let reference = std::env::var_os("GOSSIL_GEST_REFERENCE").unwrap_or_else(|| "gest".into());
     let temp = tempfile::tempdir().unwrap();
     let ours = temp.path().join("gos");
-    let theirs = temp.path().join("gest");
     std::fs::create_dir_all(&ours).unwrap();
-    std::fs::create_dir_all(theirs.join("proj")).unwrap();
     bound(&ours);
-    assert!(
-        gest_in(&reference, &theirs, &["init"], b"")
-            .status
-            .success()
-    );
-    let fields = |shown: &str| {
-        let shown: serde_json::Value = serde_json::from_str(shown).unwrap();
-        ["title", "description", "priority", "status", "metadata"].map(|key| shown[key].clone())
-    };
     for (args, input) in [
         (&["T1"][..], &b"line1\nline2\n"[..]),
         (&[], b"intro\n  #  x\n   # My Head  \r\nbody\n"),
@@ -1232,28 +1275,16 @@ fn gest_reference_stores_the_same_task_from_stdin() {
     ] {
         let mut full = vec!["task", "create", "-q"];
         full.extend(args);
-        let expected = gest_in(&reference, &theirs, &full, input);
+        let (status, want) = reference_case(&reference, &full, input);
         let mut mine = vec!["i"];
         mine.extend(&full);
         let got = gos_in(&ours, &mine, input);
-        assert_eq!(
-            got.status.code(),
-            expected.status.code(),
-            "{args:?} {input:?}"
-        );
-        if !expected.status.success() {
+        assert_eq!(got.status.code(), status, "{args:?} {input:?}");
+        let Some(want) = want else {
             continue;
-        }
-        let id = String::from_utf8(expected.stdout).unwrap();
-        let out = gest_in(
-            &reference,
-            &theirs,
-            &["task", "show", id.trim(), "--json"],
-            b"",
-        );
-        let want = fields(&String::from_utf8(out.stdout).unwrap());
+        };
         let id = String::from_utf8(got.stdout).unwrap();
-        let have = fields(&ok(&ours, &["i", "task", "show", id.trim(), "--json"]));
+        let have = shown_fields(&ok(&ours, &["i", "task", "show", id.trim(), "--json"]));
         assert_eq!(have, want, "{args:?} {input:?}");
     }
 }
