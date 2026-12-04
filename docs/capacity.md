@@ -21,6 +21,10 @@ scratch folder. To run only some cases, name their tests:
 just capacity full_deltas full_busy_writer
 ```
 
+A name selects each test whose name holds it, as in `cargo test`. The script
+`scripts/capacity-cases.py` lists the selected tests before the run makes its folder of records. When no
+test matches, or when the tests do not build, the recipe exits with 1 and makes no folder.
+
 The recipe works on Linux and on macOS. It uses these variables:
 
 | Variable | Meaning | Default |
@@ -59,7 +63,8 @@ expected status. Five cases give the `gos` repository to Fossil with `fossil tes
 which must report no error. They are own-source, deltas, many-issues, large-issue and file-at-ceiling.
 
 A by-hand test, `by_hand_random_file_of_999_mb`, stores a random file of 999,000,000 bytes. It needs
-several gigabytes of memory, so `just capacity` skips it. Run it with
+several gigabytes of memory, so `just capacity` never runs it, even when a name such as `file` matches
+it. Run it with
 `cargo test --release --test capacity -- --ignored by_hand`.
 
 ## Read a record
@@ -154,7 +159,8 @@ when it stalls the test for longer than the lock.
 The memory condition of large-file in the small tier subtracts the peak of `gos v open` from the peak of
 each step. That peak is about 11 MB in the debug build. The full tier compares the whole peak.
 
-On Linux the peak of a command is never lower than the memory of the test process that starts it. That
+On Linux the peak of a command is about the memory of the test process that starts it, or more. The
+test reads that memory a moment before the command starts, so a peak can be a little below it. That
 memory grows when other tests run in the same process. A peak within 1 MiB of it may belong to the test
 process. If the peak of `open` may belong to it, the condition is `not-run`, because the subtraction
 would hide memory of the step. A step whose peak may belong to the test process can pass the condition,
@@ -252,3 +258,9 @@ At `91b03af`, `task create` read no stdin. So the large-issue record of this run
 `cli-creates-the-task` as an expected failure, and the case wrote the task through the library. Since
 version 0.26.0, `task create` without `-d` reads the description from stdin, as Gest 0.6.0 does. The
 case now gives the description on stdin with no `-d`, and the condition must pass.
+
+On 4 December 2026, a full run of `just capacity` on commit `63f6b08` exited with 0. Its records are
+in `evidence/capacity/2026-12-04T184822Z-linux-63f6b08/`. Every case passed except many-issues and
+large-issue. Those two cases are incomplete because Fossil is still blocked in them. In that run,
+`verify` of 5,000 check-ins took 50 MB and 10.7 s, and `verify` of 10,001 tasks took 6.7 s. The
+peak of the second `verify`, 43 MB, is the memory of the test process, which read 44 MB a moment before.

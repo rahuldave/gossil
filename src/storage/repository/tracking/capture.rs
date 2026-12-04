@@ -946,6 +946,10 @@ impl Pass<'_> {
             work.charge_decoded(name.len().saturating_add(path.len()).saturating_add(256))
         })
         .map_err(|error| at_path(error, path))?;
+        #[cfg(test)]
+        if let Some(step) = WALK_LISTED.with(|slot| slot.take()) {
+            step();
+        }
         for entry in listed {
             if entry.name.first() == Some(&b'.') && !rules.dotfiles {
                 continue;
@@ -981,8 +985,8 @@ impl Pass<'_> {
                 continue;
             };
             // A walk never enters a `.gossil` directory below its start, at any depth:
-            // it holds the locator of a checkout. A file of that name is tracked, as in
-            // Fossil.
+            // it holds the locator of a checkout. Add refuses a named start in one. A
+            // file of that name is tracked, as in Fossil.
             if entry.kind == unix::Kind::Directory && name.eq_ignore_ascii_case(".gossil") {
                 continue;
             }
@@ -1034,6 +1038,10 @@ thread_local! {
     /// A test sets a step here, and a capture runs it after it reads its file and
     /// before it opens the file again.
     static CAPTURE_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+    /// A test sets a step here, and a walk runs it after it lists a directory and
+    /// before it opens the directories that it found.
+    static WALK_LISTED: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -1639,7 +1647,9 @@ mod tests {
             max_stored_bytes: 128,
             max_output_bytes: 128,
             max_total_stored_bytes: 128,
-            max_total_decoded_bytes: 64 << 20,
+            // Each lookup charges each directory of the root path, so the work must not
+            // depend on the depth of the temporary folder.
+            max_total_decoded_bytes: u64::MAX,
         })
         .unwrap();
         let pass = Pass::guarded(&opened, &protected, &guard).unwrap();
@@ -2050,7 +2060,9 @@ mod tests {
             max_stored_bytes: 128,
             max_output_bytes: 128,
             max_total_stored_bytes: 128,
-            max_total_decoded_bytes: 64 << 20,
+            // Each lookup charges each directory of the root path, so the work must not
+            // depend on the depth of the temporary folder.
+            max_total_decoded_bytes: u64::MAX,
         })
         .unwrap();
         // A hard link in the checkout to a sidecar: only its two names make it suspect.
@@ -2252,7 +2264,9 @@ mod tests {
             "d/notdir",
             "d/dirdb/_FOSSIL_",
             "d/gfile",
+            "d/sub/.GoSsIl",
             ".gossil",
+            ".GOSSIL",
             ".git",
             "outside",
         ] {
@@ -2284,7 +2298,9 @@ mod tests {
             "d/dirdb/f",
             "d/gfile/.gossil",
             "d/nested/.gossil/locator",
+            "d/sub/.GoSsIl/locator",
             ".gossil/locator",
+            ".GOSSIL/locator",
             ".git/config",
             ".fos",
             "top",
@@ -2368,8 +2384,8 @@ mod tests {
                 "d/notdir/_FOSSIL_: it is a symlink",
             ]
         );
-        // With dot files, `.hid` and `.dot` come in; `.gossil` at any depth, `.git` by
-        // its pattern and the legacy `.fos` at the root stay out.
+        // With dot files, `.hid` and `.dot` come in; `.gossil` at any depth and in any
+        // case, `.git` by its pattern and the legacy `.fos` at the root stay out.
         let (files, _) = walked(&pass, "", &rules(true, ".git/*,*.o,*.tmp,d/skip/", ""));
         assert_eq!(
             files,
@@ -2459,14 +2475,76 @@ mod tests {
         assert!(unix::read_end(std::io::Error::from_raw_os_error(libc::EIO)).is_err());
     }
 
+    /// The listing charges each name while it reads the directory, and stops at the
+    /// first charge that refuses. A walk with work for three entries refuses a
+    /// directory of ten during the read, before it reports any file.
+    /// # Panics
+    /// Panics if the listing reads on after a refused charge, or the walk passes.
+    #[test]
+    fn a_listing_stops_at_the_first_refused_charge() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        for index in 0..10 {
+            std::fs::write(root.join(format!("f{index}")), b"x").unwrap();
+        }
+        let directory = std::fs::File::open(&root).unwrap();
+        let mut charged = 0;
+        let error = unix::entries(&directory, |_| {
+            charged += 1;
+            if charged == 3 {
+                Err(StorageError::state("stop"))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!((error.operation.as_str(), charged), ("stop", 3));
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        // Each entry of the root charges its name, of 2 bytes, and 256 bytes.
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 3 * 258,
+        })
+        .unwrap();
+        let mut found = Vec::new();
+        let error = pass
+            .walk("", &rules(false, "", ""), limits(), &mut work, &mut found)
+            .unwrap_err();
+        assert_eq!(error.operation, "total decoded content limit");
+        assert!(found.is_empty());
+    }
+
     /// A walk refuses a directory that it cannot open or read, and names the path in
     /// the refusal. A Fossil database symlink whose target it cannot look up is no
-    /// refusal, as in Fossil.
+    /// refusal, as in Fossil. Root opens and reads every directory, so the walks run
+    /// only for another user.
     /// # Panics
     /// Panics if the walk passes, or the refusal names another path.
     #[test]
     fn a_walk_names_the_directory_that_it_cannot_read() {
+        let failed = |path: &str| format!("checkout filesystem syscall failed at {path:?}");
+        // Another refusal keeps its text.
+        let other = StorageError::state("other");
+        assert_eq!(at_path(other, "d").operation, "other");
+        assert_eq!(
+            at_path(StorageError::state(SYSCALL_FAILED), "").operation,
+            failed(".")
+        );
+        for _ in 0..runs_unless_root() {
+            unreadable_walks();
+        }
+    }
+
+    /// Run the walks of [`a_walk_names_the_directory_that_it_cannot_read`] over
+    /// directories that they cannot open or read.
+    /// # Panics
+    /// Panics if a walk passes, or names another path.
+    fn unreadable_walks() {
         use std::os::unix::fs::PermissionsExt;
+        let failed = |path: &str| format!("checkout filesystem syscall failed at {path:?}");
         let temp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(temp.path()).unwrap();
         let root = base.join("root");
@@ -2503,7 +2581,6 @@ mod tests {
             .unwrap_err()
             .operation
         };
-        let failed = |path: &str| format!("checkout filesystem syscall failed at {path:?}");
         let cases = [
             ("shut", failed("shut/none")),
             ("shut/none", failed("shut/none")),
@@ -2526,13 +2603,6 @@ mod tests {
             found
                 .iter()
                 .any(|entry| matches!(entry, Found::File(path) if path == "ln/x/f"))
-        );
-        // Another refusal keeps its text.
-        let other = StorageError::state("other");
-        assert_eq!(at_path(other, "d").operation, "other");
-        assert_eq!(
-            at_path(StorageError::state(SYSCALL_FAILED), "").operation,
-            failed(".")
         );
     }
 
@@ -2610,6 +2680,75 @@ mod tests {
         assert!(!pass.is_directory("long-directory/file").unwrap());
         assert!(!pass.is_directory("absent").unwrap());
         assert!(pass.is_directory("absent/child").is_err());
+        // A path over the path ceiling is reported, and no pattern is matched against it,
+        // even one that would leave it out.
+        let short = TrackingLimits {
+            path_bytes: 8,
+            ..super::tests::limits()
+        };
+        let mut found = Vec::new();
+        pass.walk(
+            "",
+            &rules(false, "long-*", ""),
+            short,
+            &mut work,
+            &mut found,
+        )
+        .unwrap();
+        assert!(matches!(
+            found.as_slice(),
+            [Found::Skipped(path, "Gossil does not track its path", _)] if path == "long-directory"
+        ));
+    }
+
+    /// A walk refuses a directory that is replaced between its listing and its open,
+    /// by a symlink or by a file, and names it in the refusal.
+    /// # Panics
+    /// Panics if the walk passes, or names another path.
+    #[test]
+    fn a_walk_refuses_a_directory_replaced_during_the_walk() {
+        for replacement in ["symlink", "file"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(temp.path()).unwrap();
+            std::fs::create_dir_all(root.join("d/sub")).unwrap();
+            std::fs::write(root.join("d/sub/f"), b"x").unwrap();
+            std::fs::create_dir(root.join("elsewhere")).unwrap();
+            let opened = opened(&root);
+            let pass = Pass::begin(&opened, &[]).unwrap();
+            let sub = root.join("d/sub");
+            let (moved, elsewhere) = (root.join("moved"), root.join("elsewhere"));
+            WALK_LISTED.with(|slot| {
+                slot.set(Some(Box::new(move || {
+                    std::fs::rename(&sub, &moved).unwrap();
+                    if replacement == "symlink" {
+                        symlink(&elsewhere, &sub).unwrap();
+                    } else {
+                        std::fs::write(&sub, b"file").unwrap();
+                    }
+                })))
+            });
+            let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+                max_stored_bytes: 128,
+                max_output_bytes: 128,
+                max_total_stored_bytes: 128,
+                max_total_decoded_bytes: 16 << 20,
+            })
+            .unwrap();
+            let error = pass
+                .walk(
+                    "d",
+                    &rules(false, "", ""),
+                    limits(),
+                    &mut work,
+                    &mut Vec::new(),
+                )
+                .unwrap_err();
+            WALK_LISTED.with(|slot| slot.set(None));
+            assert_eq!(
+                error.operation, "checkout filesystem syscall failed at \"d/sub\"",
+                "{replacement}"
+            );
+        }
     }
 
     /// A pass refuses a root path that names another directory between two of its

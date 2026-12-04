@@ -1,0 +1,400 @@
+{
+  "case": "busy-writer",
+  "conditions": [
+    {
+      "id": "commit-waits-and-succeeds",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the command waits for the lock to go, then succeeds and records a check-in",
+      "values": {
+        "checkin": "a7578f7e49cf7b54e5d7fe83e5f396f48b5c8b40393fa4b778edfe5b6d6ef9a2",
+        "ended_after_release": true,
+        "lock_s": 20,
+        "started_before_release": true,
+        "wall_s": 20.067
+      }
+    },
+    {
+      "id": "task-list-reads-without-waiting",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the command takes no write lock, so it succeeds while the lock is still held",
+      "values": {
+        "lock_cap_s": 60,
+        "lock_held_to_end": true,
+        "wall_s": 0.01
+      }
+    },
+    {
+      "id": "gos-commands-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every gos command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "fossil-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every fossil command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "git-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every git command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    }
+  ],
+  "finished": true,
+  "gossil": {
+    "build": "release",
+    "commit": "63f6b082497adf0fd2d34378651ff7fc7a373624",
+    "product_source_changed_since_commit": false
+  },
+  "machine": {
+    "cpu_model": "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "load_after": [
+      2.39697265625,
+      1.99560546875,
+      2.5234375
+    ],
+    "load_before": [
+      1.2998046875,
+      1.77734375,
+      2.47998046875
+    ],
+    "memory_bytes": 29172404224,
+    "os": "Linux 7.2.15-4-omarchy x86_64",
+    "scratch_filesystem": "btrfs"
+  },
+  "notes": [
+    "fossil commit behind the lock: exit Some(1) after 0.044 s",
+    "git commit with index.lock present: exit Some(128) after 0.001 s"
+  ],
+  "result": "pass",
+  "schema": "gossil.capacity.v1",
+  "size": {
+    "lock_s": 20
+  },
+  "started_at": "2026-12-04T18:48:39Z",
+  "tier": "full",
+  "title": "a write lock held by another connection: commit and task list from a second process",
+  "tools": {
+    "fossil": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "init",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 6586368,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7131136,
+          "wall_s": 0.066
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "open",
+            "--force",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 6586368,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7135232,
+          "wall_s": 0.116
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "add",
+            "a.txt"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 6586368,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7139328,
+          "wall_s": 0.019
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "commit",
+            "--no-warnings",
+            "-m",
+            "save"
+          ],
+          "exit": 1,
+          "expected_exit": 1,
+          "met": true,
+          "name": "commit behind the lock",
+          "peak_rss_bytes": 6717440,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7221248,
+          "wall_s": 0.044
+        }
+      ],
+      "version": "This is fossil version 2.29 [7e8ecf0ce4] 2026-11-16 11:41:54 UTC"
+    },
+    "git": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "init",
+            "-q"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 6717440,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7225344,
+          "wall_s": 0.003
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "add",
+            "-A"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 6717440,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7229440,
+          "wall_s": 0.002
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "-q",
+            "-m",
+            "save"
+          ],
+          "exit": 128,
+          "expected_exit": 128,
+          "met": true,
+          "name": "commit with index.lock present",
+          "peak_rss_bytes": 6717440,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7237632,
+          "wall_s": 0.001
+        }
+      ],
+      "version": "git version 2.56.0"
+    },
+    "gos": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "gos",
+            "v",
+            "init",
+            "--date-override",
+            "2026-11-20T00:00:00",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 8773632,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 4739072,
+          "wall_s": 0.037
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "open",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--root",
+            "$SCRATCH/run/gos/root"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 7802880,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 5107712,
+          "wall_s": 0.022
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "add",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--dotfiles",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 8372224,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 5115904,
+          "wall_s": 0.021
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "scope",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "scope",
+          "peak_rss_bytes": 8110080,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 5120000,
+          "wall_s": 0.014
+        },
+        {
+          "command": [
+            "gos",
+            "i",
+            "init"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "issue init",
+          "peak_rss_bytes": 8638464,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 5128192,
+          "wall_s": 0.015
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:01"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit behind the lock",
+          "peak_rss_bytes": 8536064,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7000064,
+          "wall_s": 20.067
+        },
+        {
+          "command": [
+            "gos",
+            "i",
+            "task",
+            "list"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "task list behind the lock",
+          "peak_rss_bytes": 8192000,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7155712,
+          "wall_s": 0.01
+        }
+      ],
+      "version": "gossil 0.28.6"
+    }
+  },
+  "wall_s": 40.397
+}

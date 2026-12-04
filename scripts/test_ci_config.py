@@ -68,6 +68,10 @@ class CheckCiConfig(unittest.TestCase):
     def test_an_override_with_no_group_and_no_threads_is_found(self):
         self.edit(".config/nextest.toml", "test-group = 'serial'\nthreads-required = 'num-test-threads'\n", "")
         self.assertTrue(any('needs threads-required = "num-test-threads"' in p for p in self.problems()))
+    def test_a_dropped_lock_retry_test_is_found(self):
+        name = "a_retry_after_a_held_lock_keeps_the_comment_from_stdin"
+        self.edit(".config/nextest.toml", f" | test({name})", "")
+        self.assertTrue(any(f"does not name test({name})" in p for p in self.problems()))
     def test_a_regex_term_is_found(self):
         self.edit(".config/nextest.toml", "test(plan_cli_and_evidence)", "test(/plan_cli_and_evidenze/)")
         self.assertTrue(any("not a plain name" in p for p in self.problems()))

@@ -1835,7 +1835,30 @@ mod controls {
         assert_eq!(error.operation, "recording parser capacity overflow");
         let error = charge_recording_parse(usize::MAX / 64 - 100, &parse, &mut work).unwrap_err();
         assert_eq!(error.operation, "recording parser charge overflow");
-        assert!(charge_recording_parse(16, &parse, &mut work).is_ok());
+        // A refused overflow charges nothing.
+        assert_eq!(work.decoded(), 0);
+        // 16 bytes give an owned ceiling of 16 * 64 + 4096 bytes, and the charge adds
+        // the bytes and 256.
+        let ceilings = charge_recording_parse(16, &parse, &mut work).unwrap();
+        let fields = |limits: crate::artifact::ParseLimits| {
+            (
+                limits.input_bytes,
+                limits.cards,
+                limits.owned_bytes,
+                limits.entries,
+            )
+        };
+        let remaining = parse.remaining;
+        assert_eq!(
+            fields(ceilings),
+            (
+                remaining.input_bytes,
+                remaining.cards,
+                5120,
+                remaining.entries
+            )
+        );
+        assert_eq!(work.decoded(), 16 + 5120 + 256);
     }
 
     /// Supply finite native and parser bounds for decoder and real-provider controls.

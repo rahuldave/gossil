@@ -764,6 +764,11 @@ of the Fossil checkout database, such as `d/_FOSSIL_`. It rejects the legacy nam
 `.fos` at the root too. But add walks a named directory with such a name, as
 Fossil does.
 
+Add also rejects a named directory `.gossil`, and a named path inside one, at
+any depth and in any letter case, such as `d/.gossil` or `d/.Gossil/checkout.json`.
+Such a directory holds the locator of a checkout. Add still tracks a file called
+`.gossil` below the root when the command names it.
+
 On macOS, paths must also be ASCII. This implementation rejects non-ASCII
 paths because their filesystem name comparisons have not been qualified.
 
@@ -901,14 +906,13 @@ The walk leaves out these entries without a line on stderr, as Fossil does:
   with a final `/`, so the pattern `build/` leaves out the whole directory.
 - A path that is already tracked. A path that `rm` marked stays `D`. Name the file
   itself to track it again, as with `fossil add FILE`.
-- A `.gossil` directory at any depth below the walked one. Add still tracks a
-  file named `.gossil` below the root, as Fossil does.
 - A file with a name of a Fossil checkout database, such as `_FOSSIL_` and
   `.fslckout`. Case does not matter, and the walk also leaves out such a name
-  with a suffix, such as `-wal`.
+  with a suffix, such as `-wal`. At the root, the walk also leaves out the legacy
+  names `.fos`, `.fos-wal`, `.fos-shm` and `.fos-journal`.
 - The selected repository, its SQLite sidecars and the locator, which the walk finds by device and inode.
-- A directory below the walked one that holds a `.gossil` directory, or an entry
-  `_FOSSIL_`, `.fslckout` or `.fos` of at least 1,024 bytes. That directory is
+- A directory below the walked one that holds an entry `_FOSSIL_`, `.fslckout`
+  or `.fos` of at least 1,024 bytes. That directory is
   another checkout. As in Fossil, the size is the size that `stat` gives, and
   `stat` follows a symlink. The entry can be of any type, so a directory of that
   name counts when its size is 1,024 bytes or more. An entry that `stat` cannot
@@ -951,9 +955,13 @@ An empty directory adds nothing, and the command passes.
 
 A walk opens each directory without following a symlink. It reads each entry with
 one `lstat`, and looks up four names in each directory below the walked one to find
-another checkout. Add then looks up and opens each new file twice from the root.
+another checkout.
+
+Add then looks up and opens each new file twice from the root.
 The first time, it reads the size, time and mode of the file. The second time,
-before the transaction commits, it checks them again. Add reads no byte of a file.
+before the transaction commits, it checks them again. If add cannot open a file at
+that check, it refuses the add, and the refusal names the path, as in the walk.
+Add reads no byte of a file.
 
 `gos v add` of a directory differs from `fossil add DIR` in these ways:
 
@@ -965,9 +973,16 @@ before the transaction commits, it checks them again. Add reads no byte of a fil
 - Fossil adds a file of any size, and its commit then fails. Gossil refuses the
   add of a file over the file ceiling.
 - Fossil adds a path of any length. Gossil skips a path over its path ceiling.
+- Fossil does not know `.gossil`. Gossil leaves out a `.gossil` directory at any
+  depth below the walked one, in any letter case, because it holds the locator of
+  a checkout. Gossil also leaves out a directory below the walked one that holds a
+  `.gossil` directory, because that directory is another Gossil checkout. Gossil
+  still tracks a file named `.gossil` below the root.
 - At the root, Fossil leaves out only the exact names of its checkout database,
   in their case. It adds `_fossil_` or `x_FOSSIL_-wal`, and its next commit then
   fails. Gossil leaves out these names at the root as it does below the root, in
+  any case. On Linux, Fossil leaves out only the lower-case legacy names `.fos`,
+  `.fos-wal`, `.fos-shm` and `.fos-journal` at the root. Gossil leaves them out in
   any case.
 - Fossil also reads the versioned settings in `.fossil-settings` and the global
   settings. Gossil reads only the settings of the repository.
@@ -1424,6 +1439,11 @@ also meet the error `locking protocol` of SQLite while another process changes
 the log. In each case the command reads once more from the start, as a write
 does. It never prints a part of a result.
 
+A command finds these refusals by the result code of SQLite, 5 for
+`database is locked` and 15 for `locking protocol`, and not by their text. So
+the command does not run again after another refusal whose message holds that
+text, for example in a path.
+
 A second refusal returns the usual failure status of the command. That status is
 1 for `info`, `status` and `timeline`, and 74 for `verify`, `task list` and
 `task show`.
@@ -1627,7 +1647,8 @@ check-in has a large comment or manifest.
 The content cache of [delta storage](native-storage.md#delta-storage) keeps a
 copy of each manifest that the page reads, up to 256,000,000 bytes in all. It
 keeps no artifact over 32,000,000 bytes. So a large `--offset` adds at most
-the memory of that cache to the memory of the page.
+the memory of that cache, and the hashes of the skipped check-ins, to the memory
+of the page.
 
 Versions up to 0.25.0 kept each manifest that the page walked, and the parse of
 each. A page refused when its check-ins older than the newest one held more than

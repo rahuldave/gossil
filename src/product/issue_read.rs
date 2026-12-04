@@ -1008,11 +1008,14 @@ fn usage_failure(error: UsageError) -> IssueFailure {
 /// Status 64, 66 or 74. A storage error prints as it is, as `issue init` prints it.
 /// Every other failure gets the prefix `gossil: `.
 fn read_failure(error: ReadError) -> IssueFailure {
-    let message = match &error {
-        ReadError::Storage(cause) => cause.to_string(),
-        other => format!("gossil: {other}"),
+    let (message, locked) = match &error {
+        ReadError::Storage(cause) => (cause.to_string(), crate::vcs_open::is_locked(cause)),
+        other => (format!("gossil: {other}"), false),
     };
-    IssueFailure::new(error.exit_code(), message)
+    IssueFailure {
+        locked,
+        ..IssueFailure::new(error.exit_code(), message)
+    }
 }
 
 /// Run one command on a runtime of the current thread.

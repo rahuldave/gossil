@@ -159,40 +159,50 @@ pub(crate) fn large_file_warnings(root: &Path, paths: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The text inside the storage refusal of a command that waited for a lock past its
-/// busy timeout.
+/// The text of `SQLITE_BUSY`, which SQLite gives to a command that waited for a lock
+/// past its busy timeout.
+#[cfg(test)]
 pub(crate) const LOCKED: &str = "database is locked";
 
 /// The text of `SQLITE_PROTOCOL`, which SQLite gives when it cannot take a lock of the
 /// WAL while another process changes the log. A second attempt can then pass.
+#[cfg(test)]
 pub(crate) const PROTOCOL: &str = "locking protocol";
+
+/// The primary result code `SQLITE_BUSY`.
+const SQLITE_BUSY: i32 = 5;
+
+/// The primary result code `SQLITE_PROTOCOL`.
+const SQLITE_PROTOCOL: i32 = 15;
 
 /// Say whether an error, or any error that caused it, is a lock timeout or a failure
 /// of the WAL locking protocol.
+///
+/// The test reads the result code of the SQLite failure in the chain, and not its
+/// text. So the text `locking protocol` in a message, for example in a user path,
+/// never counts.
 /// # Arguments
 /// * `error` - The failure of one attempt.
 /// # Returns
-/// True when the message of the error or of one of its sources holds [`LOCKED`] or
-/// [`PROTOCOL`].
+/// True when the error or one of its sources is a SQLite failure whose primary result
+/// code is `SQLITE_BUSY` (5) or `SQLITE_PROTOCOL` (15).
 pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
-    let mut next = Some(error);
-    while let Some(error) = next {
-        let text = error.to_string();
-        if text.contains(LOCKED) || text.contains(PROTOCOL) {
-            return true;
-        }
-        next = error.source();
-    }
-    false
+    std::iter::successors(Some(error), |error| error.source()).any(|error| {
+        matches!(
+            error.downcast_ref::<libsql::Error>(),
+            Some(libsql::Error::SqliteFailure(code, _))
+                if matches!(code & 0xff, SQLITE_BUSY | SQLITE_PROTOCOL)
+        )
+    })
 }
 
 /// Run one attempt of a command, and run it once more after a lock timeout or a
 /// failure of the WAL locking protocol.
 ///
 /// A command that writes takes the write lock, so it can wait for that lock past its
-/// busy timeout and fail with [`LOCKED`]. That failure rolls back its own transaction,
+/// busy timeout and fail with `database is locked`. That failure rolls back its own transaction,
 /// and a second attempt opens the repository again. A command that only reads takes
-/// no write lock. In WAL mode it can still meet [`LOCKED`] while SQLite recovers or
+/// no write lock. In WAL mode it can still meet `database is locked` while SQLite recovers or
 /// closes the log of another process, and it then reads once more from the start.
 ///
 /// `vcs add` and `vcs rm` write in one transaction and read the list that they print
@@ -593,7 +603,11 @@ mod tests {
     /// Panics if the count of attempts or a result differs.
     #[tokio::test]
     async fn a_lock_timeout_is_retried_once() {
-        let locked = || -> Error { "SQLite failure: `database is locked`".into() };
+        let locked = || -> Error {
+            Box::new(crate::storage::StorageError::from(
+                libsql::Error::SqliteFailure(5, LOCKED.into()),
+            ))
+        };
         let retryable = |error: &Error| is_locked(&**error);
         for (failures, attempts, passed) in [(0, 1, true), (1, 2, true), (2, 2, false)] {
             let mut count = 0;
@@ -621,16 +635,25 @@ mod tests {
             (count, result.unwrap_err().to_string().as_str()),
             (1, "tracking path limit")
         );
-        // A cause that holds the lock text counts too.
-        let wrapped = std::io::Error::other(crate::storage::StorageError::from(
-            libsql::Error::SqliteFailure(5, LOCKED.into()),
-        ));
-        assert!(is_locked(&wrapped));
-        let protocol = std::io::Error::other(crate::storage::StorageError::from(
-            libsql::Error::SqliteFailure(15, PROTOCOL.into()),
-        ));
-        assert!(is_locked(&protocol));
+        // A cause with the code of a lock counts too, an extended code as well.
+        for code in [5, 15, 261, 517] {
+            let wrapped = std::io::Error::other(crate::storage::StorageError::from(
+                libsql::Error::SqliteFailure(code, "any text".into()),
+            ));
+            assert!(is_locked(&wrapped), "{code}");
+        }
         assert!(!is_locked(&std::io::Error::other("other")));
+        // The text of a lock without its code does not count, so a user path such as
+        // `locking protocol` in a refusal is not retried.
+        for text in [LOCKED, PROTOCOL] {
+            assert!(!is_locked(&std::io::Error::other(format!(
+                "no such path {text:?}"
+            ))));
+        }
+        // Another SQLite failure does not count, whatever its text.
+        let other =
+            crate::storage::StorageError::from(libsql::Error::SqliteFailure(1, LOCKED.into()));
+        assert!(!is_locked(&other));
     }
 
     /// The parser owns less than [`OWNED_RATIO`] bytes for each byte of a large

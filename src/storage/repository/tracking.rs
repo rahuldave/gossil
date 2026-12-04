@@ -202,9 +202,10 @@ impl LocalOwnerRepository {
     /// Refuses stale views, unsupported state, invalid paths, aliases and nonregular
     /// named files. Refuses a named file whose last name is a name of the Fossil
     /// checkout database, the named file `.fos` at the root, and a file over the file
-    /// ceiling.
+    /// ceiling. Refuses a named `.gossil` directory, and a named path in one, at any
+    /// depth and in any letter case.
     /// The refusal names the path for an alias, and for a failed filesystem call in
-    /// the walk or in the read of the facts of a file. Refuses changed descriptors,
+    /// the walk, in the read of the facts of a file or in their final recheck. Refuses changed descriptors,
     /// exhausted bounds and SQL failures, and invalid patterns when a path names a
     /// directory. Each refusal is atomic.
     pub async fn add_paths(
@@ -273,18 +274,26 @@ impl LocalOwnerRepository {
             // The settings of the walk are read only when a path names a directory, so
             // an add of named files reads no setting.
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let walks = paths.iter().any(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true)));
-            let rules = if walks { Some(tx.walk_rules(options, tracking).await?) } else { None };
+            // One lookup of each named path; a failed lookup counts as a file.
+            let directories: Vec<bool> = paths.iter().map(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true))).collect();
+            let rules = if directories.contains(&true) { Some(tx.walk_rules(options, tracking).await?) } else { None };
             // Fossil add.c add_cmd: each named file goes into sfile, and vfile_scan adds
             // each file below a named directory that vfile does not hold yet.
             let mut named = BTreeSet::new();
             let mut found = Vec::new();
-            for path in paths {
+            for (path, directory) in paths.iter().zip(directories) {
+                if gossil_directory(path, directory) {
+                    // A walk never enters a `.gossil` directory, which holds the locator
+                    // of a checkout, and a named path does not enter one either.
+                    return Err(StorageError::state(format!(
+                        "the path {path:?} is a .gossil directory or is in one, which holds the locator of a checkout"
+                    )));
+                }
                 if let (true, Some(rules)) = (*path == CHECKOUT_ROOT, &rules) {
                     pass.walk("", rules, tracking, &mut budget, &mut found)?;
                 // A path that is not a directory, or whose lookup fails, is a named file,
                 // and its observation below gives the refusal.
-                } else if let (Ok(true), Some(rules)) = (pass.is_directory(path), &rules) {
+                } else if let (true, Some(rules)) = (directory, &rules) {
                     pass.walk(path, rules, tracking, &mut budget, &mut found)?;
                 } else if crate::artifact::reserved(path.as_bytes())
                     // At the root, Fossil also reserves the legacy name `.fos` and its
@@ -384,7 +393,7 @@ impl LocalOwnerRepository {
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            for (path,stat) in &observed { pass.recheck(path,&stat.observed)?; }
+            for (path,stat) in &observed { pass.recheck(path,&stat.observed).map_err(|error| capture::at_path(error, path))?; }
             pass.finish()?;
             // Observe the retained provider again after all descriptor rechecks.
             // Its namespace/suffix vector is immutable; observe refuses any drift.
@@ -1122,6 +1131,24 @@ impl WriteTransaction<'_> {
     }
 }
 
+/// Say whether a named path of add is a `.gossil` directory or lies in one.
+///
+/// A `.gossil` directory holds the locator of a checkout. Any name of the path
+/// other than the last counts, in any letter case. The last name counts only when
+/// the path names a directory, so a file named `.gossil` can be tracked.
+/// # Arguments
+/// * `path` - The named path, relative to the root.
+/// * `directory` - Whether the path names a directory.
+/// # Returns
+/// Whether add must refuse the path.
+fn gossil_directory(path: &str, directory: bool) -> bool {
+    let mut names = path.split('/').rev();
+    let last = names
+        .next()
+        .is_some_and(|name| directory && name.eq_ignore_ascii_case(".gossil"));
+    last || names.any(|name| name.eq_ignore_ascii_case(".gossil"))
+}
+
 /// Find a path that aliases one already seen, in time that grows with its components.
 ///
 /// Two paths alias when their ASCII-folded spellings are equal, or when one is a
@@ -1312,6 +1339,28 @@ mod boundary_controls {
         }
         for other in ["a.b", "a/bc", "a/c", "ab", "cd", "b"] {
             assert!(!folded_alias(&names, other), "{other}");
+        }
+    }
+    /// A named `.gossil` directory, and a path in one, count in any letter case; a
+    /// file named `.gossil` does not.
+    #[test]
+    fn a_named_gossil_directory_counts_at_any_depth() {
+        for (path, directory) in [
+            ("d/.gossil", true),
+            ("d/.GoSsIl", true),
+            ("d/.gossil/checkout.json", false),
+            ("e/.Gossil/x/y", true),
+            (".gossil/x", false),
+        ] {
+            assert!(gossil_directory(path, directory), "{path}");
+        }
+        for (path, directory) in [
+            ("d/.gossil", false),
+            ("d/gossil", true),
+            ("d/.gossilx/y", false),
+            (".", true),
+        ] {
+            assert!(!gossil_directory(path, directory), "{path}");
         }
     }
     /// A boolean setting reads as Fossil's `is_truth` reads it.

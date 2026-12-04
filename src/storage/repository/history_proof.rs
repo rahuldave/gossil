@@ -503,7 +503,9 @@ impl WriteTransaction<'_> {
         }
         // Only the digest of each card is compared. The block `{ comment }` moves the
         // text into a temporary that the statement drops, so the proof keeps no copy of
-        // a long comment while it reads the `event` row.
+        // a long comment while it reads the `event` row. No test measures this drop:
+        // the parse and the built manifest already hold two copies at the peak, so the
+        // peak of `verify_comment_memory` is the same without it.
         let actor = walked
             .user
             .take()

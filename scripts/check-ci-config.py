@@ -51,8 +51,10 @@ TERM_START = re.compile(r"\b(test|binary)\(")
 RAW = re.compile(r"raw\.githubusercontent\.com", re.IGNORECASE)
 # The only form of such a URL that the check accepts: https, an owner, a repository and a full commit hash.
 PINNED = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/", re.IGNORECASE)
-# The terms that must run alone, because the tests of the binary conformance start programs with short timeouts.
-ALONE = {("test", "plan_cli_and_evidence"), ("binary", "conformance")}
+# The terms that must run alone. The tests of the binary conformance start programs with short timeouts, and
+# a_retry_after_a_held_lock_keeps_the_comment_from_stdin holds a lock for a time that has a margin of about 7 s.
+ALONE = {("test", "plan_cli_and_evidence"), ("binary", "conformance"),
+         ("test", "a_retry_after_a_held_lock_keeps_the_comment_from_stdin")}
 # The keys that the one override may hold.
 OVERRIDE_KEYS = {"filter", "test-group", "threads-required"}
 # The line of the step with the id rust that writes the image of the runner to its outputs.

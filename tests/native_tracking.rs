@@ -775,16 +775,19 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         std::fs::Permissions::from_mode(0o000),
     )
     .unwrap();
-    let refusal = owner
-        .add_paths("work", &["d"], &options, &last.view, limits(), tracking())
-        .await
-        .unwrap_err()
-        .operation;
+    // Root reads a file whatever its mode, so the case cannot arise there.
+    if std::fs::read(root.join("d/secret")).is_err() {
+        let refusal = owner
+            .add_paths("work", &["d"], &options, &last.view, limits(), tracking())
+            .await
+            .unwrap_err()
+            .operation;
+        assert_eq!(
+            refusal,
+            "checkout filesystem syscall failed at \"d/secret\""
+        );
+    }
     std::fs::remove_file(root.join("d/secret")).unwrap();
-    assert_eq!(
-        refusal,
-        "checkout filesystem syscall failed at \"d/secret\""
-    );
     drop(owner);
     assert_eq!(
         rows_by_id(&path).await,
@@ -792,6 +795,73 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
             "d/a", "d/b/y", "d/z", "z-named", "d/.dot", "top", "d/x.o", "d/x.tmp"
         ]
     );
+}
+
+/// Add refuses a named `.gossil` directory below the root, and a named path in one,
+/// in any letter case, so it never tracks the locator of another checkout. It still
+/// tracks a named file called `.gossil`, and a walk of the parent leaves the
+/// directory out.
+/// # Panics
+/// Panics if add tracks a path in a `.gossil` directory, or refuses the file.
+#[tokio::test]
+async fn add_refuses_a_named_gossil_directory_below_the_root() {
+    use gossil::storage::AddOptions;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    write_tree(
+        &root,
+        &["d/.gossil/checkout.json", "e/.GoSsIl/x", "f/.gossil", "d/a"],
+    );
+    let mut owner = initialize(&path).await;
+    let before = owner
+        .register_checkout("work", &root, limits())
+        .await
+        .unwrap();
+    for named in [
+        "d/.gossil",
+        "d/.gossil/checkout.json",
+        "e/.GoSsIl",
+        "e/.GoSsIl/x",
+    ] {
+        assert_eq!(
+            owner
+                .add_paths(
+                    "work",
+                    &["f/.gossil", named],
+                    &AddOptions::default(),
+                    &before,
+                    limits(),
+                    tracking(),
+                )
+                .await
+                .unwrap_err()
+                .operation,
+            format!(
+                "the path {named:?} is a .gossil directory or is in one, which holds the locator of a checkout"
+            ),
+            "{named}"
+        );
+    }
+    drop(owner);
+    assert!(rows_by_id(&path).await.is_empty());
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    let options = AddOptions {
+        dotfiles: true,
+        ..AddOptions::default()
+    };
+    let outcome = owner
+        .add_paths(
+            "work",
+            &["f/.gossil", "d", "e"],
+            &options,
+            &before,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.added, ["d/a", "f/.gossil"]);
 }
 
 /// A walk that finds a file over the file ceiling, or two names that differ only in
@@ -849,6 +919,26 @@ async fn a_walk_refuses_an_oversized_file_and_a_case_alias_atomically() {
             .unwrap_err()
             .operation,
         "aliased tracked path \"case/README\""
+    );
+    // A walk that finds more files than one checkout may track is refused too.
+    let one = TrackingLimits {
+        paths: 1,
+        ..tracking()
+    };
+    assert_eq!(
+        owner
+            .add_paths(
+                "work",
+                &["big"],
+                &AddOptions::default(),
+                &before,
+                limits(),
+                one
+            )
+            .await
+            .unwrap_err()
+            .operation,
+        "the checkout would track 2 files, more than the 1 files that one checkout may track"
     );
     drop(owner);
     assert!(rows_by_id(&path).await.is_empty());

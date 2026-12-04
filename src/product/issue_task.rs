@@ -721,11 +721,11 @@ async fn create_bounded(
             let failure = IssueFailure::from_error(&error);
             if crate::storage::row_too_large(&error) {
                 argument(&failure.message)
-            } else if failure.message.contains(super::LOCKED) {
-                IssueFailure::new(
-                    74,
-                    format!("gossil: issue task create: {}", failure.message),
-                )
+            } else if failure.locked {
+                IssueFailure {
+                    message: format!("gossil: issue task create: {}", failure.message),
+                    ..failure
+                }
             } else {
                 failure
             }

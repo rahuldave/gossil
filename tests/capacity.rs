@@ -1813,19 +1813,37 @@ fn tree_case(
         );
         let mut command = gos_v(&g, &["status"]);
         let run = case.step("gos", "status", &mut command, Expect::Success);
-        // After the heading, status gives one line for each tracked file.
+        // After the heading, status gives one line for each tracked file, in path order,
+        // and the tracked files are every file of the tree, dot files too.
         let out = run.out();
-        let recorded = out
-            .lines()
-            .skip(1)
+        let listed: Vec<&str> = out.lines().skip(1).collect();
+        let expected: Vec<String> = names
+            .iter()
+            .map(|name| format!("R\tprivate\t{name:?}"))
+            .collect();
+        let recorded = listed
+            .iter()
             .filter(|line| line.starts_with("R\tprivate\t"))
             .count();
-        let lines = out.lines().count().saturating_sub(1);
+        let first_difference = listed
+            .iter()
+            .zip(&expected)
+            .position(|(line, wanted)| line != wanted)
+            .or((listed.len() != expected.len()).then(|| listed.len().min(expected.len())));
         case.check(
             "status-lists-every-file-as-recorded",
-            "status lists every tracked file as recorded and private, and nothing else",
-            run.ok() && recorded == names.len() && lines == names.len(),
-            json!({"recorded": recorded, "lines": lines, "tracked": names.len()}),
+            "status lists each file of the tree, by its path, as recorded and private, and nothing else",
+            run.ok() && first_difference.is_none(),
+            json!({
+                "recorded": recorded,
+                "lines": listed.len(),
+                "tracked": names.len(),
+                "first_difference": first_difference.map(|index| json!({
+                    "index": index,
+                    "listed": listed.get(index),
+                    "expected": expected.get(index),
+                })),
+            }),
         );
         let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         // The first commit and the commits after one changed line; the commit with no change
@@ -2166,8 +2184,9 @@ fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json)
     let open_hidden = tier == Tier::Small && open.is_none_or(hidden);
     let values = json!({
         "peak_rss_bytes": peak,
-        "open_rss_bytes": baseline,
-        "above_open_bytes": above,
+        "open_rss_bytes": open.map_or(0, |s| field(s, "peak_rss_bytes")),
+        "baseline_bytes": baseline,
+        "above_baseline_bytes": above,
         "largest_file_bytes": largest,
         "ratio": above as f64 / largest as f64,
         "limit": 4.0,
@@ -3573,4 +3592,46 @@ fn file_memory_needs_the_own_peak_of_open() {
     assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(true));
     let steps = [step("open", 11, 7), step("commit", 40, 7)];
     assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(false));
+    // The record keeps the peak of open in both tiers, and the baseline that the tier
+    // subtracts.
+    for (tier, baseline) in [(Tier::Full, 0), (Tier::Small, 11 * mb)] {
+        let values = file_memory(tier, &steps, largest).1;
+        assert_eq!(values["open_rss_bytes"], 11 * mb);
+        assert_eq!(values["baseline_bytes"], baseline);
+        assert_eq!(values["above_baseline_bytes"], 40 * mb - baseline);
+    }
+}
+
+#[test]
+/// [`integrity`] passes the output of a clean `fossil test-integrity --parse` and drops
+/// its progress lines. It fails a blob error, a failed integrity check and a nonzero exit.
+fn integrity_reads_the_counts_of_fossil() {
+    let run = |code: i32, stdout: &str| Run {
+        code: Some(code),
+        signal: None,
+        spawn_error: None,
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: Vec::new(),
+        start: Instant::now(),
+        time: Duration::ZERO,
+        peak: 0,
+        spawner: 0,
+    };
+    let clean = "  1/3\r  3/3\rall 3 blobs checked: 0 errors\n0 control artifacts failed to parse\n2 total control artifacts\n  2 manifests\nlow-level database integrity-check: ok\n";
+    assert_eq!(
+        integrity(&run(0, clean)),
+        (
+            true,
+            "all 3 blobs checked: 0 errors\n0 control artifacts failed to parse\n2 total control artifacts\n  2 manifests\nlow-level database integrity-check: ok".to_owned()
+        )
+    );
+    let blob = "wrong hash on artifact 2\nall 3 blobs checked: 1 errors\n0 control artifacts failed to parse\nlow-level database integrity-check: ok\n";
+    assert!(!integrity(&run(0, blob)).0);
+    assert!(!integrity(&run(1, blob)).0);
+    let damaged = clean.replace(
+        "integrity-check: ok",
+        "integrity-check: *** in database main ***",
+    );
+    assert!(!integrity(&run(0, &damaged)).0);
+    assert!(!integrity(&run(1, clean)).0);
 }
