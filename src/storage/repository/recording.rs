@@ -5,7 +5,7 @@
 use super::path_scope::PathScope;
 use super::recorded_history::{
     ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, native_name,
-    parse_recording_budgeted, scalar_i64,
+    parse_owned_recording_budgeted, scalar_i64,
 };
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
@@ -288,11 +288,9 @@ impl LocalOwnerRepository {
             let references:Vec<_> = files.iter().map(|f|ManifestFile{path:&f.path,hash:&f.hash,mode:f.mode}).collect();
             let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&references,actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},&mut work,limits.parser.input_bytes)?;
             work.charge_decoded(bytes.len())?;
-            let artifact=parse_recording_budgeted(&mut tx,&bytes,&mut parse,&mut work).await?;
-            let julian=artifact.date().ok_or_else(||StorageError::state("recording native date unavailable"))?;
-            if !julian.is_finite() || julian<=history.shared.julian || history.commits.last().is_some_and(|parent|julian<=parent.julian) {return Err(StorageError::state("recording SQL date must follow every parent"));}
             let changed = files.len()!=history.current_files().len() || files.iter().zip(history.current_files()).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
             if !changed {
+                parse_check_in(&mut tx, bytes, &history, &mut parse, &mut work).await?;
                 let pass = capture::Pass::guarded(&root, &protected, &guard)?;
                 for (path,(_,seen)) in paths.iter().zip(&observed) {
                     pass.recheck(path,seen)?;
@@ -308,11 +306,14 @@ impl LocalOwnerRepository {
             let receipt = match receipt { Some(receipt) => receipt, None => tx.recording_receipt(began, &mut work).await? };
             recording_boundary(RecordingPhase::Payloads)?;
             let name=native_name(&bytes,&mut work)?;
+            // Store the manifest before the parse, which then takes the bytes and holds
+            // no copy, so a long comment is held at most three times at once.
             let rid=tx.recording_put(&self.principal,&name,&bytes,receipt,limits,&mut work).await?;
+            let artifact = parse_check_in(&mut tx, bytes, &history, &mut parse, &mut work).await?;
             let inserted=bounded_scalar(&mut tx,"SELECT rcvid FROM blob WHERE rid=?1",vec![Value::Integer(rid)],&mut work).await?;
             if inserted != receipt { return Err(StorageError::state("recording manifest must own operation receipt")); }
             recording_boundary(RecordingPhase::Manifest)?;
-            tx.project_recording(&history,ProjectionInput{rid,bytes:&bytes,files:&files},limits,&mut work,&mut parse).await?;
+            tx.project_recording(&history,ProjectionInput{rid,artifact,files:&files},limits,&mut work).await?;
             recording_boundary(RecordingPhase::Projections)?;
             // As fossil commit does, store the previous version of each changed file and
             // the parent manifest as deltas of the new ones, then read each back.
@@ -499,6 +500,44 @@ impl WriteTransaction<'_> {
         .await?;
         Ok(rid)
     }
+}
+
+/// Parse the manifest of a new check-in, which the parse keeps without a copy, and
+/// check that its date follows each parent.
+/// # Arguments
+/// * `tx` - The transaction of the commit, which converts the date.
+/// * `bytes` - The manifest, which the artifact keeps.
+/// * `history` - The history that the check-in extends.
+/// * `parse` - Shared cumulative parser ledger.
+/// * `work` - Shared total content/SQL/hash ledger.
+/// # Returns
+/// The parsed manifest.
+/// # Errors
+/// Refuses a manifest that does not parse or has no date, and a manifest whose date
+/// does not follow every parent. Fails when a ledger is exhausted.
+async fn parse_check_in(
+    tx: &mut WriteTransaction<'_>,
+    bytes: Vec<u8>,
+    history: &super::recorded_history::RecordedHistory,
+    parse: &mut super::ParseWork,
+    work: &mut Budget,
+) -> Result<crate::artifact::ParsedArtifact, StorageError> {
+    let artifact = parse_owned_recording_budgeted(tx, bytes, parse, work).await?;
+    let julian = artifact
+        .date()
+        .ok_or_else(|| StorageError::state("recording native date unavailable"))?;
+    if !julian.is_finite()
+        || julian <= history.shared.julian
+        || history
+            .commits
+            .last()
+            .is_some_and(|parent| julian <= parent.julian)
+    {
+        return Err(StorageError::state(
+            "recording SQL date must follow every parent",
+        ));
+    }
+    Ok(artifact)
 }
 
 /// `TrackedRow` holds the checkout record of one tracked path, as the commit read it.
@@ -913,7 +952,6 @@ mod rollback_controls {
             // borrowed through real receipt/content staging and projection without reset.
             let mut tx = owner.store.begin_write().await.unwrap();
             let mut work = Budget::new(projection_limits.content).unwrap();
-            let mut parse = ParseWork::new(projection_limits.parser).unwrap();
             tx.recording_execute(
                 "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)",
                 vec![],
@@ -993,6 +1031,12 @@ mod rollback_controls {
                 .unwrap(),
                 vec![vec![Value::Integer(receipt)]]
             );
+            // The commit parses the manifest before the projection, under the ceilings
+            // of the CLI, so the entry ceiling of the projection does not stop the parse.
+            let mut parse = ParseWork::new(b.parser).unwrap();
+            let artifact = parse_owned_recording_budgeted(&mut tx, bytes, &mut parse, &mut work)
+                .await
+                .unwrap();
             if case == "tag-identity" {
                 // Deliberately unsupported private-boundary state, never public producer output.
                 tx.execute(
@@ -1012,24 +1056,16 @@ mod rollback_controls {
                 assert_eq!(work.packed_output_ceiling(), 1);
             }
             assert_eq!(files.len(), 2);
-            assert_eq!(parse.remaining.entries, projection_limits.parser.entries);
-            let parser_before = [
-                parse.remaining.input_bytes,
-                parse.remaining.cards,
-                parse.remaining.owned_bytes,
-                parse.remaining.entries,
-            ];
             let result = tx
                 .project_recording(
                     &history,
                     ProjectionInput {
                         rid,
-                        bytes: &bytes,
+                        artifact,
                         files: &files,
                     },
                     projection_limits,
                     &mut work,
-                    &mut parse,
                 )
                 .await;
             if case == "entry-limit" {
@@ -1041,15 +1077,6 @@ mod rollback_controls {
                     transaction_snapshot(&mut tx).await,
                     staged,
                     "projection wrote before entry preflight"
-                );
-                assert_eq!(
-                    [
-                        parse.remaining.input_bytes,
-                        parse.remaining.cards,
-                        parse.remaining.owned_bytes,
-                        parse.remaining.entries
-                    ],
-                    parser_before
                 );
             } else if case == "copy-budget" {
                 assert_eq!(result.unwrap_err().operation, "total decoded content limit");
@@ -1151,6 +1178,97 @@ mod rollback_controls {
         fn drop(&mut self) {
             RECORDING_FAILURE.with(|slot| slot.set(None));
         }
+    }
+    #[tokio::test]
+    /// The parse of a new check-in refuses an artifact with no date, and an artifact
+    /// whose date does not follow the root. The manifest builder refuses an early date
+    /// first, so only a direct call reaches these refusals.
+    /// # Arguments
+    /// No arguments.
+    /// # Returns
+    /// Unit after both refusals.
+    /// # Panics
+    /// Panics if either artifact parses as a check-in.
+    async fn the_parse_of_a_check_in_refuses_a_missing_or_early_date() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &temp.path().join("repo"),
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        let mut parse = ParseWork::new(b.parser).unwrap();
+        let mut history = tx
+            .validate_recorded_history(
+                &owner.principal,
+                &view.shared_head,
+                b,
+                &mut work,
+                &mut parse,
+            )
+            .await
+            .unwrap();
+        // A cluster is a valid artifact with no D card.
+        let mut cluster = format!("M {}\n", history.shared.hash).into_bytes();
+        let sum: String = crate::artifact_checksum::md5(&cluster)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        cluster.extend_from_slice(format!("Z {sum}\n").as_bytes());
+        let refusal = parse_check_in(&mut tx, cluster, &history, &mut parse, &mut work)
+            .await
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("recording native date unavailable")
+        );
+        let manifest = build_private_manifest(
+            &PrivateManifestSpec {
+                parents: PrivateParents::First {
+                    shared: ManifestParent {
+                        hash: &history.shared.hash,
+                        date: &history.shared.date,
+                    },
+                },
+                files: &[],
+                actor: b"Owner",
+                comment: b"late",
+                date: b"2026-11-20T00:00:01",
+                branch: &history.branch,
+            },
+            &mut work,
+            b.parser.input_bytes,
+        )
+        .unwrap();
+        // A root that is later than the manifest stands for a parent that the builder
+        // did not see.
+        history.shared.julian = f64::INFINITY;
+        let refusal = parse_check_in(&mut tx, manifest, &history, &mut parse, &mut work)
+            .await
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("recording SQL date must follow every parent")
+        );
+        tx.rollback().await.unwrap();
     }
     #[tokio::test]
     /// Inject after each mutation phase and require complete rollback plus reopen.

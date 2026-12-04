@@ -180,13 +180,13 @@ timeline took 13 MB. `verify` took 17 MB with the old walk and 14 MB with the ne
 under the limit, 64 MB more than the first page. In the small tier these conditions only catch a large
 growth of memory. Only the full tier tests the walk.
 
-## Results of 2 December 2026
+## Results of version 0.22.1 on 2 December 2026
 
 One run on Linux took 16 minutes, on a machine with 16 CPUs, 29 GB of memory and a btrfs scratch
 folder. Other jobs ran on the machine, with load averages from 4 to 19. The run used a release build of
 the product source at `91b03af`, Fossil 2.29 at `7e8ecf0ce4` and Git 2.56.0. The records are in
 `evidence/capacity/2026-12-02T234755Z-linux-91b03af/`. No case failed unexpectedly, and three conditions
-are expected failures.
+were expected failures. All three pass from version 0.26.0 on, as the end of this section says.
 
 | Case | Measure | gos | Fossil | Git |
 |---|---|---|---|---|
@@ -202,15 +202,15 @@ are expected failures.
 | many-issues | `verify` of 10,000 tasks | 8.6 s | not applicable | not applicable |
 | busy-writer | `commit` behind a lock of 20 s | waits, then succeeds in 20.1 s | refuses at once, status 1 | refuses at once, status 128 |
 
-The expected failures of this run are these. The end of this section says which of them now pass.
+The expected failures of that run were these:
 
-- **deltas.** `gos` stores the old version whole, in 16,473 bytes, and Fossil stores it as a delta
-  of 29 bytes. The missing feature is delta storage at commit, package 5b of the limits plan.
-- **long-history.** The `gos` repository is 4.4 times the size of Fossil's, over the limit of 1.5, for
+- **deltas.** `gos` stored the old version whole, in 16,473 bytes, and Fossil stored it as a delta
+  of 29 bytes. The missing feature was delta storage at commit, package 5b of the limits plan.
+- **long-history.** The `gos` repository was 4.4 times the size of Fossil's, over the limit of 1.5, for
   the same reason.
-- **large-issue.** `gos i task create -d -` stores the description "-", and does not read stdin. The
-  case then writes the task through the library, and `task show`, `task list`, `verify` and Fossil read
-  it. The missing feature is a description read from stdin. An argument cannot carry it, because Linux
+- **large-issue.** `gos i task create -d -` stored the description "-", and did not read stdin. The
+  case then wrote the task through the library, and `task show`, `task list`, `verify` and Fossil read
+  it. The missing feature was a description read from stdin. An argument cannot carry it, because Linux
   refuses one argument of more than 131,071 bytes.
 
 Fossil is blocked in both issue cases, so the record compares no ticket time. In many-issues,

@@ -20,9 +20,9 @@ Use [working with repositories](working-with-repositories.md) to plan agent
 files alongside Git. It explains checkouts, stored history and the intended
 private and shared workflows.
 
-For an already installed development preview, try
-the [disposable file-history walkthrough](working-with-repositories.md#try-the-installed-development-preview).
-The preview is unmerged.
+An old development preview, older than `v0.6.0`, has its own
+[walkthrough](working-with-repositories.md#try-the-installed-development-preview).
+For the current commands, use the [CLI reference](cli.md).
 
 Read [compare Gossil with Git](compare-with-git.md) for the planned coordination
 of file history, exact issue state and versioned links to code.
@@ -77,8 +77,8 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 | Build Gest model records from validated snapshots | [Gest model](gest-model.md) |
 
 The [concepts guide](concepts.md) explains how these modules fit together.
-Gossil is under development. General version-control commands, Gest task
-management, a server and a user interface remain planned.
+Gossil is under development. Shared recording, sync, checkout of files, diff, branches, merge, the other Gest
+commands, a server and a user interface remain planned.
 See [development](development-plan.md) for current limits and contribution steps.
 
 ## Tracking and private recording
@@ -96,8 +96,8 @@ requires explicit private scope for every tracked path and captures all current
 bytes and executable modes. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
 require explicit repository, checkout, scope and recording metadata. Try the
 [private recording walkthrough](getting-started.md#record-private-files-from-source).
-[Development status](development-plan.md#private-recording-qualification) separates
-this source contract from released and installed versions.
+Scope and commit were first released in `v0.6.0`.
+[Development](development-plan.md#current-scope) lists what remains.
 
 ## Glob source checkpoint
 

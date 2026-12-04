@@ -26,9 +26,16 @@ environment. It uses this strict catalog6 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
-sets the native hash policy and hashes the actual root with SHA1.
-Otherwise the root uses SHA3-256. `initialization_identity()` returns the stored
-project-code and server-code after checking admission.
+hashes the actual root with SHA1. Otherwise the root uses SHA3-256.
+`initialization_identity()` returns the stored project-code and server-code
+after checking admission.
+
+Initialization also stores the setting `hash-policy`, as `fossil init` does. Its
+value is `0` (sha1) with SHA1 selection, and `2` (sha3) otherwise. A stock Fossil
+that opens the repository reads that setting and does not write it. Up to 0.28.8,
+init stored the setting only with SHA1, so the first Fossil command on the
+repository wrote it. No check of Gossil reads the setting, so a
+repository without it still works.
 
 This constructor installs catalog6 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner` and `g_public_receipt`.
@@ -539,6 +546,18 @@ stores both in one row of `event`, and SQLite holds a row of at most
 transaction. Without that check, the provider stored such a comment as NULL, and
 the proof then refused the history.
 
+The size of the comment sets the memory of a commit. The commit builds the manifest and
+stores it. Then it parses the manifest, and the parse keeps those bytes without a
+copy. The event row takes the decoded comment, and the manifest is freed before
+SQLite writes the row. So the Rust code of the commit holds at most three copies of
+the comment. They are the caller's comment, the manifest and the decoded comment.
+
+SQLite copies the row that it writes. A check-in with a comment of 600,000,000 bytes of
+base64 text took 2.52 GB of memory with `gos v commit --message-file`. `fossil commit -M`
+of the same file took 5.32 GB. Up to 0.28.8 the commit took 5.28 GB. It parsed
+the manifest twice, each parse copied it, and the event row copied the comment
+once more.
+
 Call the initial shared empty root S and private recordings L1, L2 and so on.
 For example, recording edited notes creates L2 while S stays the shared view.
 The shared empty root S remains immutable. The first private manifest L1 has
@@ -697,8 +716,8 @@ this repository has lost its Gossil tables (was `fossil rebuild` run on it?); re
 ```
 
 A stock `fossil push` or `fossil sync` sends no private artifact and empties
-`unsent`. A push, sync or pull adds the config rows `last-sync-url` and
-`hash-policy`. The push is safe. `verify` admits an `unsent` table that holds any subset of the rows that
+`unsent`. A push, sync or pull adds the config row `last-sync-url`, and
+`hash-policy` in a repository made by 0.28.8 or earlier. The push is safe. `verify` admits an `unsent` table that holds any subset of the rows that
 replay gives, and every command still works after the push. But `verify` still
 refuses an `unsent` row that replay does not give.
 
@@ -868,8 +887,8 @@ reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
 `fossil rebuild --compress-only` both leave a repository that Gossil admits. Each
-keeps the `g_` tables and adds the config row `hash-policy`, which no check of
-Gossil reads. A plain `fossil rebuild` drops the `g_` tables, as
+keeps the `g_` tables, and adds the config row `hash-policy` in a repository
+made by 0.28.8 or earlier. No check of Gossil reads that row. A plain `fossil rebuild` drops the `g_` tables, as
 [check a repository](#check-a-repository) says.
 
 `just delta-oracle` checks these claims with the pinned Fossil. It runs one

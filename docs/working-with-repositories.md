@@ -26,8 +26,10 @@ are not Gossil aliases.
 
 ## Try the installed development preview
 
-A separately installed development preview supports a small local file workflow.
-This unmerged preview is not a release, and full qualification is incomplete.
+An old development preview, separate from the releases and older than `v0.6.0`,
+supports a small local file workflow. It was never merged and is not a release.
+Each release since `v0.6.0` has the source CLI that the [CLI reference](cli.md)
+describes, and `just install-bin` installs it.
 Use a disposable folder and copies of files, and keep Git
 as the source authority.
 

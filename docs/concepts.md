@@ -216,8 +216,8 @@ count and size of the tracked files.
 An unchanged tree returns `NoChange` without
 a new receipt or changed head or counter. Working files remain unchanged.
 Read [native storage](native-storage.md#private-recording-library) for request
-metadata and limits. Shared recording, synchronization and integrated issue
-operations remain planned.
+metadata and limits. Shared recording, synchronization, the other issue commands
+and links between issues and code remain planned.
 
 The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
 use these library contracts. They require the complete locator binding and explicit

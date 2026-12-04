@@ -381,7 +381,10 @@ impl WriteTransaction<'_> {
         if options.user.contains(&0) || options.password.contains('\0') { return Err(StorageError::state("invalid native administrator or password")); }
         self.connection().execute_batch(include_str!("default-reports.sql")).await?;
         self.execute_bound("INSERT INTO config(name,value,mtime) VALUES('rebuilt',?1,unixepoch()),('ignore-glob','.git,*/.git,.git/*,*/.git/*',unixepoch())",vec![Value::Text(format!("gossil {}",env!("CARGO_PKG_VERSION")))]).await?;
-        if options.sha1 { self.execute_bound("INSERT INTO config(name,value,mtime) VALUES('hash-policy','0',unixepoch())",vec![]).await?; }
+        // As `fossil init` does, store the hash policy: 0 (sha1) with --sha1, else 2
+        // (sha3). A stock Fossil that opens the repository then reads the row and does
+        // not write it, so its first read waits for no write lock.
+        self.execute_bound("INSERT INTO config(name,value,mtime) VALUES('hash-policy',?1,unixepoch())",vec![Value::Text(if options.sha1 { "0" } else { "2" }.into())]).await?;
         self.install_ticket_table_config().await?;
         let mut secret=Vec::new();secret.extend_from_slice(options.repository_id.as_bytes());secret.push(b'/');secret.extend_from_slice(options.user);secret.push(b'/');secret.extend_from_slice(options.password.as_bytes());
         let secret=crate::content_hash::hex(&crate::content_hash::sha1(&secret));

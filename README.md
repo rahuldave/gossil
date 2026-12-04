@@ -60,9 +60,7 @@ See [initialization options](docs/cli.md#initialize-a-repository) for dates and 
 To register an existing directory and publish its lookup locator, use the source
 [`vcs open` command](docs/cli.md#open-a-native-checkout). It selects no files.
 Open can also recover a missing locator. Build the commands from this source
-checkout; installation and publication require separate delivery checks.
-An already installed mini-VCS preview has a separate
-[command contract](docs/working-with-repositories.md#try-the-installed-development-preview).
+checkout, or install the release binaries with `just install-bin`.
 
 ## Use the library
 
@@ -120,8 +118,9 @@ selects no files and publishes no checkout locator. See the
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
 supports bounded private content operations. Catalog6 starts at an empty shared
-check-in and accepts the private history described below. General history commands, shared recording, Gest task
-management, a server and a user interface remain planned.
+check-in and accepts the private history described below. Shared recording, sync, checkout of files, diff, branches, merge, the other Gest
+commands, a server and a user interface remain planned.
+[Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 
 ## Contribute
 
@@ -157,8 +156,8 @@ with explicit repository, checkout and scope choices. Commit also requires
 The [source walkthrough](docs/getting-started.md#record-private-files-from-source)
 records an edit without adding the file again.
 See [native storage](docs/native-storage.md#private-recording-library) for the
-request, limits and no-change result, and [development status](docs/development-plan.md#private-recording-qualification)
-for the remaining qualification work.
+request, limits and no-change result. Scope and commit were first released in
+`v0.6.0`.
 
 The library can read [complete recorded checkout ancestry](docs/native-storage.md#read-recorded-checkout-ancestry)
 through `LocalOwnerRepository::recorded_timeline` and `RecordedCheckin`.
@@ -167,8 +166,7 @@ shared root last, within explicit operation limits. The source
 [`vcs timeline` and `vcs log` commands](docs/cli.md#read-recorded-ancestry)
 print that ancestry as compact NDJSON with explicit repository and checkout selections,
 20 check-ins at a time unless `--limit` and `--offset` choose another page.
-See the [checkpoint status](docs/development-plan.md#recorded-ancestry-api-qualification)
-before treating this source feature as released or installed.
+Timeline and log were first released in `v0.8.0`.
 
 ## Recommendations
 

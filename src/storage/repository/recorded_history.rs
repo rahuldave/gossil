@@ -139,8 +139,8 @@ const MISMATCH: &str = "recording generation/history mismatch";
 pub(super) struct ProjectionInput<'a> {
     /// Native identity of the newly inserted manifest.
     pub(super) rid: i64,
-    /// Canonical full manifest bytes.
-    pub(super) bytes: &'a [u8],
+    /// The parse of the canonical full manifest, which the projection takes.
+    pub(super) artifact: crate::artifact::ParsedArtifact,
     /// Complete captured tree with actual native content identities.
     pub(super) files: &'a [RecordedFile],
 }
@@ -828,7 +828,7 @@ pub(super) async fn parse_recording_budgeted(
 /// The parsed artifact after both ledgers accept the charge.
 /// # Errors
 /// Refuses what [`parse_recording_budgeted`] refuses.
-async fn parse_owned_recording_budgeted(
+pub(super) async fn parse_owned_recording_budgeted(
     tx: &mut WriteTransaction<'_>,
     bytes: Vec<u8>,
     parse: &mut ParseWork,
@@ -1503,11 +1503,15 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state("recording tracked row identity"));
             }
             super::tracking::capture::checked_path(path, bounds)?;
-            let folded = path.to_ascii_lowercase();
-            if super::tracking::folded_alias(&names, &folded) {
-                return Err(StorageError::state("recording tracked alias"));
+            // Only the paths that stay tracked may not alias. A path that `rm` marked
+            // leaves at the next commit, so a new path may alias it, as in Fossil.
+            if *removed == 0 {
+                let folded = path.to_ascii_lowercase();
+                if super::tracking::folded_alias(&names, &folded) {
+                    return Err(StorageError::state("recording tracked alias"));
+                }
+                names.insert(folded);
             }
-            names.insert(folded);
             let prior = by_path.get(path.as_str());
             // A row that `rm` marked names a file of the current check-in. An added
             // path that `rm` names loses its row at once, as in Fossil.
@@ -1636,15 +1640,15 @@ impl WriteTransaction<'_> {
     /// Install the exact native crosslinks for a newly inserted private full manifest.
     /// # Arguments
     /// * `history` - Privately authenticated complete previous history.
-    /// * `projection` - Newly inserted manifest identity, bytes and complete file tree.
+    /// * `projection` - Newly inserted manifest identity, its parse, which this method
+    ///   takes and frees before the event row, and the complete file tree.
     /// * `limits` - Finite native/parser bounds.
     /// * `work` - Borrowed cumulative operation budget.
-    /// * `parse` - Borrowed cumulative parser compartments.
     /// # Returns
     /// Success after parent/file links, the removal links of the files that the
     /// manifest leaves out, three tag cards, event and leaf effects.
     /// # Errors
-    /// Rejects an oversized tree before retention, parsing or writes, then rejects
+    /// Rejects an oversized tree before retention or writes, then rejects
     /// malformed canonical input, impossible prior state, other bounds or SQL errors.
     pub(super) async fn project_recording(
         &mut self,
@@ -1652,18 +1656,23 @@ impl WriteTransaction<'_> {
         projection: ProjectionInput<'_>,
         limits: AdmissionLimits,
         work: &mut Budget,
-        parse: &mut ParseWork,
     ) -> Result<(), StorageError> {
-        let ProjectionInput { rid, bytes, files } = projection;
-        // Reject an oversized complete tree before parser retention or projection writes.
+        let ProjectionInput {
+            rid,
+            artifact,
+            files,
+        } = projection;
+        // Reject an oversized complete tree before retention or projection writes.
         if files.len() > limits.parser.entries {
             return Err(StorageError::state("recording projection entry limit"));
         }
-        charge_manifest_retention(bytes, work)?;
-        let artifact = parse_recording_budgeted(self, bytes, parse, work).await?;
+        charge_manifest_retention(artifact.raw(), work)?;
         let julian = artifact
             .date()
             .ok_or_else(|| StorageError::state("recording projection date"))?;
+        // Keep only the U and C cards, without a copy, and free the manifest, so the
+        // event row holds the one copy of a long comment.
+        let (actor, comment) = artifact.into_user_and_comment();
         let previous = history.commits.last().unwrap_or(&history.shared);
         self.recording_execute(
             "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES(?1,?2,1,?3,NULL)",
@@ -1749,15 +1758,11 @@ impl WriteTransaction<'_> {
             )
             .await?;
         }
-        let actor = artifact
-            .user()
-            .ok_or_else(|| StorageError::state("recording projection actor"))?;
-        let comment = artifact
-            .comment()
-            .ok_or_else(|| StorageError::state("recording projection comment"))?;
-        let actor = String::from_utf8(actor.bytes.clone())
+        let actor = actor.ok_or_else(|| StorageError::state("recording projection actor"))?;
+        let comment = comment.ok_or_else(|| StorageError::state("recording projection comment"))?;
+        let actor = String::from_utf8(actor.bytes)
             .map_err(|e| StorageError::caused("recording actor UTF-8", e))?;
-        let comment = String::from_utf8(comment.bytes.clone())
+        let comment = String::from_utf8(comment.bytes)
             .map_err(|e| StorageError::caused("recording comment UTF-8", e))?;
         self.recording_execute(
             "INSERT INTO event(type,mtime,objid,user,comment,omtime) VALUES('ci',?1,?2,?3,?4,?1)",
