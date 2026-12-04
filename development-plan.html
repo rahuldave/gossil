@@ -137,7 +137,7 @@ rustdoc with private items and fails on each warning. So <code>just typecheck</c
 <code>just check</code> with it, fails on a broken intra-doc link. A broken intra-doc link is
 a link in a doc comment that rustdoc cannot resolve to an item.</p>
 <p><code>just test</code> first runs nine focused Python installer controls. Next it runs
-<code>scripts/check-ci-config.py</code> and the 51 tests of that checker in
+<code>scripts/check-ci-config.py</code> and the 63 tests of that checker in
 <code>scripts/test_ci_config.py</code>, and the seven tests of the capacity summary in
 <code>scripts/test_capacity_summary.py</code>. Then it runs the Rust unit tests through the
 installed coverage workflow. <code>just integration</code> uses that Rust coverage
@@ -179,8 +179,19 @@ come right after the line that fails the step when the runner gives no
 line <code>key:</code>. No line of the step may hold a comment.</p>
 <p>Each <code>key:</code> and each line of a <code>restore-keys: |</code> block must hold
 <code>${{ steps.rust.outputs.image }}</code>. The checker finds the lines of that block by
-their indent. The save step may instead reuse the primary key of an earlier
-restore step with the id <code>rust-cache</code> in its job.</p>
+their indent. A save step may instead reuse the primary key of an earlier
+restore step of its job, as <code>key: ${{ steps.ID.outputs.cache-primary-key }}</code>.</p>
+<p>The release workflow builds the reference <code>gest</code> from source, so the checker
+checks that build. Each line that names the repository <code>rahuldave/gest</code> must be
+a <code>git fetch</code> of <code>https://github.com/rahuldave/gest</code> at <code>&quot;$GEST_COMMIT&quot;</code>. So a
+download of a release of <code>gest</code>, or a build at a tag or a branch, fails. The
+workflow must set <code>GEST_COMMIT</code> once, as <code>GEST_COMMIT:</code> and a full commit hash,
+and set it nowhere else. It must check that the fetched <code>HEAD</code> is that commit.
+Each workflow that sets <code>GEST_COMMIT</code> must set the same commit.</p>
+<p>The key of the cache step of <code>gest</code> must hold <code>${{ env.GEST_COMMIT }}</code> and
+<code>${{ steps.rust.outputs.toolchain }}</code>, and the step may have no <code>restore-keys</code>.
+So a run never takes a build of another commit or another compiler. Each
+<code>cargo build</code> or <code>cargo install</code> in a workflow must have <code>--locked</code>.</p>
 <p>Last, the checker checks that the release workflow, <code>release.yml</code>, exists.
 That workflow no longer removes the coverage stamp
 <code>target/llvm-cov-target/jnprofile-rust-build.txt</code> after the restore. The stamp

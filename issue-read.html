@@ -175,6 +175,11 @@ that build only.</p>
 checks <code>task create</code> the same way. It runs the same command line with the same stdin in <code>gest</code> and in
 <code>gos</code>. It then requires the same exit status, and the same title, description, priority, status and
 metadata in <code>task show --json</code>.</p>
+<p>Each of the two tests runs each case once. A reference <code>gest</code> that dies on a signal fails the test,
+and the message names the signal. The job <code>check</code> of the release workflow builds the reference <code>gest</code>
+from the source of the fork, with glibc, at the commit of the fork’s tag v0.6.0. The workflow does not
+use the musl release binary of v0.6.0, because that binary dies at random on SIGSEGV when it closes its
+database.</p>
 <p><code>just issue-read-oracle</code> runs only these two tests. To run them with another <code>gest</code>, set
 <code>GOSSIL_GEST_REFERENCE</code>. Without a <code>gest</code>, the recipe exits with 5, which means <code>not-run</code> and not a
 pass.</p>
