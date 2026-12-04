@@ -70,6 +70,8 @@ struct Failure {
     status: u8,
     /// The diagnostic line for stderr.
     message: String,
+    /// Whether a SQLite lock timeout or `SQLITE_PROTOCOL` caused the failure.
+    locked: bool,
 }
 
 /// Make a failure from its exit status and its diagnostic line.
@@ -79,7 +81,11 @@ struct Failure {
 /// # Returns
 /// The failure.
 fn fail(status: u8, message: String) -> Failure {
-    Failure { status, message }
+    Failure {
+        status,
+        message,
+        locked: false,
+    }
 }
 
 impl From<StorageError> for Failure {
@@ -96,6 +102,7 @@ impl From<StorageError> for Failure {
                 74
             },
             message: error.to_string(),
+            locked: crate::vcs_open::is_locked(&error),
         }
     }
 }
@@ -126,16 +133,13 @@ async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Fa
     let id = match owner.find_issue(&prefix, limits).await? {
         IssueMatch::One(id) => id,
         IssueMatch::None => {
-            return Err(Failure {
-                status: 66,
-                message: format!("gossil: not found: id prefix '{prefix}'"),
-            });
+            return Err(fail(66, format!("gossil: not found: id prefix '{prefix}'")));
         }
         IssueMatch::Many(n) => {
-            return Err(Failure {
-                status: 66,
-                message: format!("gossil: ambiguous id prefix '{prefix}': matches {n} entities"),
-            });
+            return Err(fail(
+                66,
+                format!("gossil: ambiguous id prefix '{prefix}': matches {n} entities"),
+            ));
         }
     };
     let ticket = owner.verify_issue(&id, limits).await?;
@@ -154,7 +158,7 @@ async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Fa
 /// proof and 78 for an older catalog.
 pub(crate) fn run(args: &[OsString]) -> ExitCode {
     let result = match request(args) {
-        Err(message) => Err(Failure { status: 1, message }),
+        Err(message) => Err(fail(1, message)),
         Ok(Request::Help) => Ok(format!("{USAGE}\n")),
         Ok(Request::Verify { repository, issue }) => tokio::runtime::Builder::new_current_thread()
             .build()
@@ -170,10 +174,7 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
         std::io::stdout()
             .lock()
             .write_all(text.as_bytes())
-            .map_err(|error| Failure {
-                status: 1,
-                message: format!("gossil: unable to write the summary: {error}"),
-            })
+            .map_err(|error| fail(1, format!("gossil: unable to write the summary: {error}")))
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -189,12 +190,10 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
 /// # Arguments
 /// * `failure` - The failure of one attempt.
 /// # Returns
-/// True for a storage failure, status 74, whose message holds `database is locked`
-/// or the `locking protocol` error of the WAL.
+/// True for a storage failure, status 74, that a lock timeout or the `locking
+/// protocol` error of the WAL caused, as the result code of SQLite shows.
 fn retryable(failure: &Failure) -> bool {
-    failure.status == 74
-        && (failure.message.contains(crate::vcs_open::LOCKED)
-            || failure.message.contains(crate::vcs_open::PROTOCOL))
+    failure.status == 74 && failure.locked
 }
 
 #[cfg(test)]
@@ -203,15 +202,26 @@ mod tests {
     use super::*;
 
     #[test]
-    /// Only a storage failure that names the lock timeout or the `locking protocol`
-    /// error of the WAL is tried again.
+    /// Only a storage failure with the SQLite code of a lock timeout or of the
+    /// `locking protocol` error of the WAL is tried again, and not its text alone.
     /// # Panics
     /// Panics if another failure is retried, or a lock failure is not.
     fn only_a_lock_timeout_is_retried() {
-        assert!(retryable(&fail(74, "storage: database is locked".into())));
-        assert!(retryable(&fail(74, "storage: locking protocol".into())));
-        assert!(!retryable(&fail(74, "storage: corrupt".into())));
-        assert!(!retryable(&fail(78, "database is locked".into())));
+        let sqlite = |code| {
+            Failure::from(StorageError::from(libsql::Error::SqliteFailure(
+                code,
+                "text".into(),
+            )))
+        };
+        assert!(retryable(&sqlite(5)));
+        assert!(retryable(&sqlite(15)));
+        assert!(!retryable(&sqlite(11)));
+        assert!(!retryable(&fail(74, "storage: database is locked".into())));
+        assert!(!retryable(&fail(74, "storage: locking protocol".into())));
+        assert!(!retryable(&Failure {
+            status: 78,
+            ..sqlite(5)
+        }));
     }
 
     /// Turn string slices into arguments.

@@ -219,6 +219,13 @@ async fn once<T: Clone>(
     Ok(value)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test sets this, and the next attempt then fails its first read after the
+    /// write with a lock timeout of SQLite, once.
+    static READ_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Authenticate the locator/native binding, then enroll or remove paths, and list tracked status.
 /// # Arguments
 /// * `args` - Exact command suffix after add, rm or status.
@@ -231,30 +238,87 @@ async fn once<T: Clone>(
 /// # Panics
 /// Panics if invoked within an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
+    run_with(args, verb, admit)
+}
+
+/// Admit the locator and the native binding of one attempt.
+/// # Arguments
+/// * `repository` - Explicit existing repository path.
+/// * `checkout` - Explicit exact registered identity.
+/// * `read` - Whether the command only reads, so that it reads one snapshot and takes
+///   no write lock.
+/// # Returns
+/// The admitted owner and its checkout view.
+/// # Errors
+/// Gives the refusals of [`crate::vcs_open::admit_existing`].
+async fn admit(
+    repository: std::path::PathBuf,
+    checkout: String,
+    read: bool,
+) -> Result<
+    (
+        crate::storage::LocalOwnerRepository,
+        crate::storage::CheckoutView,
+    ),
+    Error,
+> {
+    if read {
+        crate::vcs_open::admit_existing_read(repository, checkout).await
+    } else {
+        crate::vcs_open::admit_existing(repository, checkout).await
+    }
+}
+
+/// Run [`run`] with another admission, which a test gives.
+/// # Arguments
+/// * `args` - Exact command suffix after add, rm or status.
+/// * `verb` - The command.
+/// * `admit` - Opens the repository of each attempt, as [`admit`] does.
+/// # Returns
+/// Success after the output.
+/// # Errors
+/// As for [`run`].
+fn run_with<A, F>(args: &[OsString], verb: Verb, admit: A) -> Result<(), Error>
+where
+    A: Fn(std::path::PathBuf, String, bool) -> F,
+    F: std::future::Future<
+            Output = Result<
+                (
+                    crate::storage::LocalOwnerRepository,
+                    crate::storage::CheckoutView,
+                ),
+                Error,
+            >,
+        >,
+{
     let options = options(args, verb, limits())?;
     // The warnings of a write that committed. A lock timeout in a later read runs the
     // attempt again, and the second attempt then skips the write. So rm does not remove
     // again a path whose row it already dropped, and report that path as not tracked.
     let written: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
     let written = &written;
+    let admit = &admit;
     let attempt = || {
         let options = options.clone();
         async move {
             // `status` only reads, so it reads one snapshot and takes no write lock.
-            let (mut owner, view) = if verb == Verb::Status {
-                crate::vcs_open::admit_existing_read(
-                    options.repository.clone(),
-                    options.checkout.clone(),
-                )
-                .await?
-            } else {
-                crate::vcs_open::admit_existing(
-                    options.repository.clone(),
-                    options.checkout.clone(),
-                )
-                .await?
-            };
+            let (mut owner, view) = admit(
+                options.repository.clone(),
+                options.checkout.clone(),
+                verb == Verb::Status,
+            )
+            .await?;
             let warnings = once(written, write(&mut owner, &view, verb, &options)).await?;
+            #[cfg(test)]
+            if READ_LOCKED.with(|slot| slot.replace(false)) {
+                return Err(
+                    crate::storage::StorageError::from(libsql::Error::SqliteFailure(
+                        5,
+                        "database is locked".into(),
+                    ))
+                    .into(),
+                );
+            }
             let entries = owner
                 .pending_adds(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
@@ -351,6 +415,84 @@ mod tests {
         );
         assert_eq!(runs.get(), calls);
     }
+    /// An rm of a pending addition whose first read after the write fails with a lock
+    /// timeout runs once more, and the second attempt skips the write. So rm passes and
+    /// does not refuse the path, whose row it already dropped, as not tracked.
+    /// # Panics
+    /// Panics if rm fails, or if the path is still tracked.
+    #[test]
+    fn a_read_that_fails_after_rm_skips_the_write_on_its_retry() {
+        use crate::storage::{InitializeOptions, LocalOwnerRepository};
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let (repo, root) = (base.join("repo.fossil"), base.join("root"));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("f"), b"f").unwrap();
+        let bounds = crate::vcs_open::limits();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut owner = LocalOwnerRepository::initialize(
+                &repo,
+                InitializeOptions {
+                    repository_id: "0123456789abcdef0123456789abcdef01234567",
+                    owner_id: "owner",
+                    date: "2026-11-20T00:00:00",
+                    user: b"Owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: bounds.content,
+                    parse_limits: bounds.parser,
+                },
+            )
+            .await
+            .unwrap();
+            owner
+                .register_checkout("work", &root, bounds)
+                .await
+                .unwrap();
+        });
+        drop(runtime);
+        // The test opens the repository by its path, with no locator.
+        let admitted = |repository: std::path::PathBuf, checkout: String, read: bool| async move {
+            let mut owner = if read {
+                LocalOwnerRepository::open_read_only(&repository, bounds).await?
+            } else {
+                LocalOwnerRepository::open(&repository, bounds).await?
+            };
+            let view = owner.checkout_view(&checkout, bounds).await?;
+            Ok::<_, Error>((owner, view))
+        };
+        let named: Vec<OsString> = [
+            "--repository".as_ref(),
+            repo.as_os_str(),
+            "--checkout".as_ref(),
+            "work".as_ref(),
+            "--path".as_ref(),
+            "f".as_ref(),
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        run_with(&named, Verb::Add, admitted).unwrap();
+        READ_LOCKED.with(|slot| slot.set(true));
+        let removed = run_with(&named, Verb::Remove, admitted);
+        let fired = !READ_LOCKED.with(|slot| slot.replace(false));
+        removed.unwrap();
+        assert!(fired, "the read never failed");
+        let paths = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut owner, view) = admitted(repo.clone(), "work".into(), true).await.unwrap();
+                owner
+                    .tracked_paths(&view.checkout_id, bounds, limits())
+                    .await
+                    .unwrap()
+            });
+        assert!(paths.is_empty());
+    }
     /// Exact bounded grammar rejects unknown flags, duplicate selectors and status paths.
     #[test]
     fn grammar_is_explicit_and_bounded() {
@@ -373,6 +515,12 @@ mod tests {
             values.extend(suffix);
             assert!(options(&args(&values), false).is_err());
         }
+        let mut extra = base.to_vec();
+        extra.extend(["--path", "a"]);
+        assert_eq!(
+            options(&args(&extra), false).err().unwrap().to_string(),
+            "Usage: gos v status --repository REPO --checkout ID"
+        );
         let valid = args(&[
             "--repository",
             "repo",

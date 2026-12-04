@@ -1561,9 +1561,10 @@ mod rollback_controls {
 
     #[tokio::test]
     /// A commit refuses a root path that becomes a symlink to another tree between the
-    /// reads of two of its files. The commit stores nothing, and the same commit passes
-    /// once the root is back. The test does not show which check refuses. The walk of a
-    /// later read from `/` and the root check at the end of the pass give the same error.
+    /// reads of two of its files. The second read goes through the held root
+    /// descriptor, so it still reads the registered tree, and the root check at the end
+    /// of the pass refuses the commit. The commit stores nothing, and the same commit
+    /// passes once the root is back.
     /// # Panics
     /// Panics if the commit accepts the swap or changes the repository.
     async fn a_root_swapped_between_two_reads_of_a_commit_is_refused() {
@@ -1620,6 +1621,7 @@ mod rollback_controls {
             date: b"2026-11-20T00:00:01",
         };
         let before = snapshot(&mut owner).await;
+        RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
         let (moved, swapped, target) = (base.join("moved"), root.clone(), outside.clone());
         let (from, to) = (root.clone(), moved.clone());
         RECORDING_READ.with(|slot| {
@@ -1633,7 +1635,9 @@ mod rollback_controls {
             .await
             .unwrap_err();
         RECORDING_READ.with(|slot| slot.set(None));
-        // The walk from `/` meets the symlink, and refuses it before any comparison.
+        // Both files were read, so the refusal comes after the last read, from the root
+        // check of `Pass::finish`: its walk from `/` meets the symlink.
+        assert_eq!(RECORDING_CAPTURED.with(|slot| slot.take()), ["a", "b"]);
         assert_eq!(error.operation, "checkout filesystem syscall failed");
         assert_eq!(snapshot(&mut owner).await, before);
         assert_eq!(std::fs::read(moved.join("b")).unwrap(), b"other");
@@ -2130,6 +2134,44 @@ mod rollback_controls {
                 std::fs::rename(&moved, &layout.directory).unwrap();
             }
             assert_eq!(snapshot(&mut layout.owner).await, before, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    /// If add cannot open a file between its observation and the final recheck, it
+    /// refuses the add, and the refusal names the path. Root opens every file, so the
+    /// test runs only for another user.
+    /// # Panics
+    /// Panics if the add passes, gives another refusal or tracks the file.
+    async fn the_final_recheck_of_add_names_the_path_that_it_cannot_open() {
+        // SAFETY: geteuid reads the effective user of the process and cannot fail.
+        let runs = usize::from(unsafe { libc::geteuid() } != 0);
+        for _ in 0..runs {
+            use std::os::unix::fs::PermissionsExt;
+            let mut layout = guarded_layout(false).await;
+            std::fs::create_dir(layout.root.join("d")).unwrap();
+            std::fs::write(layout.root.join("d/c"), b"third").unwrap();
+            let before = snapshot(&mut layout.owner).await;
+            let file = layout.root.join("d/c");
+            let shut = file.clone();
+            super::super::tracking::ADD_OBSERVED.with(|slot| {
+                slot.set(Some(Box::new(move || {
+                    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000))
+                        .unwrap();
+                })))
+            });
+            let view = layout.view.clone();
+            let result = layout
+                .owner
+                .add_files("work", &["d/c"], &view, bounds(), tracking())
+                .await;
+            super::super::tracking::ADD_OBSERVED.with(|slot| slot.set(None));
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(
+                result.unwrap_err().operation,
+                "checkout filesystem syscall failed at \"d/c\""
+            );
+            assert_eq!(snapshot(&mut layout.owner).await, before);
         }
     }
 

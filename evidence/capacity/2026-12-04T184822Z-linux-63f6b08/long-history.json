@@ -1,0 +1,736 @@
+{
+  "case": "long-history",
+  "conditions": [
+    {
+      "id": "timeline-lists-every-check-in",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "timeline -n 0 lists every check-in and the shared root",
+      "values": {
+        "expected": 5001,
+        "lines": 5001
+      }
+    },
+    {
+      "id": "deep-page-memory-follows-the-page",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the page of the shared root, which walks every check-in, takes at most 64 MB more memory than the first page",
+      "values": {
+        "deep_peak_bytes": 26624000,
+        "first_peak_bytes": 16396288,
+        "limit_bytes": 64000000,
+        "lines": 1
+      }
+    },
+    {
+      "id": "verify-counts-every-check-in",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "verify proves every check-in",
+      "values": {
+        "expected_start": "verified: 5000 check-ins, ",
+        "stdout": "verified: 5000 check-ins, 0 issues, 15 tables compared\n"
+      }
+    },
+    {
+      "id": "verify-memory-follows-the-page",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "verify, which compares every check-in, takes at most 64 MB more memory than the first page of the timeline",
+      "values": {
+        "first_peak_bytes": 16396288,
+        "limit_bytes": 64000000,
+        "verify_peak_bytes": 50434048
+      }
+    },
+    {
+      "id": "last-commits-within-2x-first",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the median of the last 10 gos commits takes no longer than 2 times the median of the first 10 one-file commits",
+      "values": {
+        "first_10_median_s": 0.033,
+        "last_10_median_s": 0.044,
+        "limit": 2.0
+      }
+    },
+    {
+      "id": "verify-memory-within-64mb-of-fossil-and-git",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "verify takes at most 64 MB more memory than the larger of fossil test-integrity and git fsck",
+      "values": {
+        "limit_bytes": 64000000,
+        "reference_peak_bytes": 19730432,
+        "verify_peak_bytes": 50434048
+      }
+    },
+    {
+      "id": "repository-within-1.5x-fossil",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the gos repository on disk is no larger than 1.5 times Fossil's",
+      "values": {
+        "fossil_bytes": 6799360,
+        "gos_bytes": 8249344,
+        "limit": 1.5,
+        "ratio": 1.2132530120481928
+      }
+    },
+    {
+      "id": "gos-commands-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every gos command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "fossil-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every fossil command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "git-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every git command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    }
+  ],
+  "finished": true,
+  "gossil": {
+    "build": "release",
+    "commit": "63f6b082497adf0fd2d34378651ff7fc7a373624",
+    "product_source_changed_since_commit": false
+  },
+  "machine": {
+    "cpu_model": "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "load_after": [
+      2.27587890625,
+      3.86376953125,
+      3.9619140625
+    ],
+    "load_before": [
+      1.830078125,
+      1.8994140625,
+      2.470703125
+    ],
+    "memory_bytes": 29172404224,
+    "os": "Linux 7.2.15-4-omarchy x86_64",
+    "scratch_filesystem": "btrfs"
+  },
+  "notes": [],
+  "result": "pass",
+  "schema": "gossil.capacity.v1",
+  "size": {
+    "checkins": 5000,
+    "file_bytes": 2000,
+    "files": 100
+  },
+  "started_at": "2026-12-04T18:49:58Z",
+  "tier": "full",
+  "title": "one-file check-ins on a tree of 100 files of 2,000 bytes, then timeline -n 0 and verify",
+  "tools": {
+    "fossil": {
+      "reason": null,
+      "series": [
+        {
+          "command_of_first_run": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "commit",
+            "--no-warnings",
+            "-m",
+            "change 2"
+          ],
+          "failures": 0,
+          "first_10_median_s": 0.141,
+          "first_failure": null,
+          "last_10_median_s": 0.069,
+          "max_s": 0.441,
+          "name": "commits 2 to the last, one file each",
+          "peak_rss_bytes": 16527360,
+          "runs": 4999,
+          "spawner_rss_bytes": 16318464,
+          "total_s": 570.227
+        }
+      ],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 6799360,
+          "bytes": 6799360
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "init",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 16396288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16318464,
+          "wall_s": 0.106
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "open",
+            "--force",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 16396288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16318464,
+          "wall_s": 0.207
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "add",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 16396288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16318464,
+          "wall_s": 0.042
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "commit",
+            "--no-warnings",
+            "-m",
+            "save"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit 1, every file",
+          "peak_rss_bytes": 16396288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16318464,
+          "wall_s": 0.179
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "timeline",
+            "-n",
+            "0",
+            "-t",
+            "ci"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "timeline -n 0",
+          "peak_rss_bytes": 16003072,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.029
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "timeline",
+            "--offset",
+            "5000",
+            "-n",
+            "1",
+            "-t",
+            "ci"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "timeline of the root",
+          "peak_rss_bytes": 16003072,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.007
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "test-integrity"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "test-integrity",
+          "peak_rss_bytes": 19730432,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.229
+        }
+      ],
+      "version": "This is fossil version 2.29 [7e8ecf0ce4] 2026-11-16 11:41:54 UTC"
+    },
+    "git": {
+      "reason": null,
+      "series": [
+        {
+          "command_of_first_run": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "-q",
+            "-a",
+            "-m",
+            "change 2"
+          ],
+          "failures": 0,
+          "first_10_median_s": 0.003,
+          "first_failure": null,
+          "last_10_median_s": 0.003,
+          "max_s": 0.006,
+          "name": "commits 2 to the last, one file each",
+          "peak_rss_bytes": 16658432,
+          "runs": 4999,
+          "spawner_rss_bytes": 16285696,
+          "total_s": 17.175
+        }
+      ],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 63459328,
+          "bytes": 17493439
+        },
+        "repository after gc": {
+          "allocated_bytes": 3780608,
+          "bytes": 3695229
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "init",
+            "-q"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 16003072,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.002
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "add",
+            "-A"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 16003072,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.008
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "-q",
+            "-m",
+            "save"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit 1, every file",
+          "peak_rss_bytes": 16003072,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.003
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "log",
+            "--oneline"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "log",
+          "peak_rss_bytes": 16265216,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.055
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "log",
+            "--oneline",
+            "--skip=4999",
+            "-n",
+            "1"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "log of the first commit",
+          "peak_rss_bytes": 16265216,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.042
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "fsck",
+            "--no-progress"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "fsck",
+          "peak_rss_bytes": 16265216,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 0.311
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "gc",
+            "--quiet"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "gc",
+          "peak_rss_bytes": 16265216,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16285696,
+          "wall_s": 1.004
+        }
+      ],
+      "version": "git version 2.56.0"
+    },
+    "gos": {
+      "reason": null,
+      "series": [
+        {
+          "command_of_first_run": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:02"
+          ],
+          "failures": 0,
+          "first_10_median_s": 0.033,
+          "first_failure": null,
+          "last_10_median_s": 0.044,
+          "max_s": 0.433,
+          "name": "commits 2 to the last, one file each",
+          "peak_rss_bytes": 16527360,
+          "runs": 4999,
+          "spawner_rss_bytes": 16314368,
+          "total_s": 179.193
+        }
+      ],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 8249344,
+          "bytes": 8249344
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "gos",
+            "v",
+            "init",
+            "--date-override",
+            "2026-11-20T00:00:00",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 15609856,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.048
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "open",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--root",
+            "$SCRATCH/run/gos/root"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 15609856,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.029
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "add",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--dotfiles",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 15609856,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.028
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "scope",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "scope",
+          "peak_rss_bytes": 15609856,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.026
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:01"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit 1, every file",
+          "peak_rss_bytes": 15609856,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.045
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "timeline",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "-n",
+            "0"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "timeline -n 0",
+          "peak_rss_bytes": 29552640,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 3.914
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "timeline",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "timeline",
+          "peak_rss_bytes": 16396288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 0.023
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "timeline",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--offset",
+            "5000",
+            "-n",
+            "1"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "timeline of the root",
+          "peak_rss_bytes": 26624000,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 3.663
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "verify",
+            "--repository",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "verify",
+          "peak_rss_bytes": 50434048,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 16314368,
+          "wall_s": 10.651
+        }
+      ],
+      "version": "gossil 0.28.6"
+    }
+  },
+  "wall_s": 789.054
+}

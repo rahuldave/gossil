@@ -31,10 +31,10 @@ _reference-tools:
 _reference-tools-tests:
     jlog run python3 tests/test_reference_tools.py -v
 
-# Test the summary of the capacity records: which records fail a run of just capacity.
+# Test the summary of the capacity records, which records fail a run of just capacity, and the list of the tests that names select.
 [private]
 _capacity-summary-tests:
-    jlog run python3 -m unittest discover -s scripts -p 'test_capacity_summary.py' -v
+    jlog run python3 -m unittest discover -s scripts -p 'test_capacity_*.py' -v
 
 # Check the test isolation of nextest and the CI cache and pins, then test that checker.
 [private]
@@ -116,7 +116,7 @@ issue-demo:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_demo stock_fossil_reads_the_demo_repository -- --ignored --exact
 
-# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas; each test that the names select must write its record. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default ~/.cache/gossil-capacity, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
+# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas; each test that the names select must write its record, and the by-hand tests never run. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default gossil-capacity in XDG_CACHE_HOME or ~/.cache, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
 capacity *tests:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -128,25 +128,23 @@ capacity *tests:
     else
         echo "not-run: the pinned Fossil reference is absent at $fossil; each record gives Fossil as not-run" >&2
     fi
-    run="evidence/capacity/$(date -u +%Y-%m-%dT%H%M%SZ)-$(uname -s | tr '[:upper:]' '[:lower:]')-$(git rev-parse --short HEAD)"
-    mkdir -p evidence/capacity
-    mkdir "$run"
-    export GOSSIL_CAPACITY_EVIDENCE="{{justfile_directory()}}/$run"
-    export GOSSIL_CAPACITY_SCRATCH="${GOSSIL_CAPACITY_SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/gossil-capacity}"
     cases=()
     if [ "$#" -eq 0 ]; then
         set -- full_
         cases=(own-source many-files large-file long-history deltas many-issues large-issue busy-writer file-over-ceiling file-at-ceiling)
     else
         # Each test that the names select must write a record; the summary maps a test to its case.
-        mapfile -t cases < <(cargo test --locked --release --test capacity -q -- --ignored --list --format terse "$@" | sed -n 's/: test$//p')
-        if [ "${#cases[@]}" -eq 0 ]; then
-            echo "capacity: no ignored test matches $*" >&2
-            exit 1
-        fi
+        # The script exits 1 when the listing fails or nothing matches, before the run folder exists.
+        listed="$(python3 scripts/capacity-cases.py "$@")"
+        mapfile -t cases <<< "$listed"
     fi
+    run="evidence/capacity/$(date -u +%Y-%m-%dT%H%M%SZ)-$(uname -s | tr '[:upper:]' '[:lower:]')-$(git rev-parse --short HEAD)"
+    mkdir -p evidence/capacity
+    mkdir "$run"
+    export GOSSIL_CAPACITY_EVIDENCE="{{justfile_directory()}}/$run"
+    export GOSSIL_CAPACITY_SCRATCH="${GOSSIL_CAPACITY_SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/gossil-capacity}"
     status=0
-    jlog run cargo test --locked --release --test capacity -- --ignored --test-threads 1 --nocapture "$@" || status=$?
+    jlog run cargo test --locked --release --test capacity -- --ignored --skip by_hand_ --test-threads 1 --nocapture "$@" || status=$?
     jlog run python3 scripts/capacity-summary.py "$run" ${cases[@]+"${cases[@]}"} || status=1
     exit "$status"
 

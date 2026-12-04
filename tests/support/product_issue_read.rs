@@ -935,6 +935,12 @@ async fn the_handlers_refuse_a_changed_repository_and_a_failed_write() {
     assert_eq!(error.exit_code(), 74);
     assert_eq!(read_failure(error), IssueFailure::new(74, differs));
     assert!(out.is_empty());
+    // A lock timeout or `SQLITE_PROTOCOL` in a read gives a failure that the retry
+    // runs again, by its SQLite code; another SQLite failure does not.
+    for (code, locked) in [(5, true), (15, true), (517, true), (1, false)] {
+        let failure = read_failure(ReadError::Storage(gossil_storage_error(code)));
+        assert_eq!((failure.status, failure.locked), (74, locked), "{code}");
+    }
     drop(owner);
     // A new open admits the repository, and the full proof refuses it.
     let path = temp.path().join("repo");
@@ -1115,10 +1121,10 @@ async fn the_read_commands_open_once_more_after_a_lock_timeout() {
                 let first = opened == 1;
                 async move {
                     if locked_first && first {
-                        return Err(IssueFailure::new(
-                            74,
-                            "gossil: SQLite failure: `database is locked`",
-                        ));
+                        return Err(IssueFailure {
+                            locked: true,
+                            ..IssueFailure::new(74, "gossil: SQLite failure: `database is locked`")
+                        });
                     }
                     match given {
                         Some(found) => Ok(found),
@@ -1164,4 +1170,13 @@ async fn the_read_commands_open_once_more_after_a_lock_timeout() {
     .unwrap_err();
     assert_eq!(failure, IssueFailure::new(78, "refused"));
     assert_eq!(calls.get(), 2);
+}
+
+/// Make the storage refusal of a SQLite failure with a result code.
+/// # Arguments
+/// * `code` - The SQLite result code.
+/// # Returns
+/// The refusal, with the engine error as its source.
+fn gossil_storage_error(code: i32) -> crate::storage::StorageError {
+    crate::storage::StorageError::from(libsql::Error::SqliteFailure(code, "text".into()))
 }

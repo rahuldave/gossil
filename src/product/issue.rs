@@ -38,6 +38,9 @@ pub(crate) struct IssueFailure {
     pub(crate) status: u8,
     /// The diagnostic for stderr, without a final newline.
     pub(crate) message: String,
+    /// Whether a SQLite lock timeout or `SQLITE_PROTOCOL` caused the failure, as
+    /// [`crate::vcs_open::is_locked`] reads the chain of its error.
+    pub(crate) locked: bool,
 }
 
 impl IssueFailure {
@@ -51,6 +54,7 @@ impl IssueFailure {
         Self {
             status,
             message: message.into(),
+            locked: false,
         }
     }
 
@@ -77,7 +81,10 @@ impl IssueFailure {
         } else {
             78
         };
-        Self::new(status, error.to_string())
+        Self {
+            locked: crate::vcs_open::is_locked(error),
+            ..Self::new(status, error.to_string())
+        }
     }
 
     /// Write the diagnostic to stderr and return the exit status.
@@ -123,19 +130,15 @@ pub(crate) fn limits() -> IssueLimits {
     }
 }
 
-/// The text inside the storage refusal of a command that waited for a lock past its busy timeout.
-pub(crate) const LOCKED: &str = crate::vcs_open::LOCKED;
-
 /// Say whether a failure is one that a second attempt may get past.
 /// # Arguments
 /// * `failure` - The failure of one attempt.
 /// # Returns
-/// True for status 74 with a message that holds [`LOCKED`] or the `locking protocol`
-/// error of the WAL. Both refusals come when SQLite takes a lock, before the commit, so
-/// the attempt wrote nothing.
+/// True for status 74 caused by a lock timeout or by the `locking protocol` error of
+/// the WAL, as the result code of SQLite shows. Both refusals come when SQLite takes a lock,
+/// before the commit, so the attempt wrote nothing.
 fn retryable(failure: &IssueFailure) -> bool {
-    failure.status == 74
-        && (failure.message.contains(LOCKED) || failure.message.contains(crate::vcs_open::PROTOCOL))
+    failure.status == 74 && failure.locked
 }
 
 /// Run one attempt of an issue command, and run it once more after a lock timeout or
@@ -831,14 +834,20 @@ mod tests {
     #[tokio::test]
     async fn a_lock_timeout_is_retried_once() {
         let other = || IssueFailure::new(74, "other");
-        let locked = || IssueFailure::new(74, "SQLite failure: `database is locked`");
+        let sqlite = |code| {
+            IssueFailure::from_error(&crate::storage::StorageError::from(
+                libsql::Error::SqliteFailure(code, "text".into()),
+            ))
+        };
+        let locked = || sqlite(5);
         type Case = (
             Vec<Result<u8, IssueFailure>>,
             Result<u8, IssueFailure>,
             usize,
         );
-        let protocol = || IssueFailure::new(74, "SQLite failure: `locking protocol`");
-        let cases: [Case; 7] = [
+        let protocol = || sqlite(15);
+        let lock_text = || IssueFailure::new(74, crate::vcs_open::LOCKED);
+        let cases: [Case; 9] = [
             (vec![Err(locked()), Ok(1)], Ok(1), 2),
             (vec![Err(protocol()), Ok(1)], Ok(1), 2),
             (vec![Err(locked()), Err(locked())], Err(locked()), 2),
@@ -846,10 +855,19 @@ mod tests {
             (vec![Ok(1)], Ok(1), 1),
             (vec![Err(other())], Err(other()), 1),
             (
-                vec![Err(IssueFailure::new(78, LOCKED))],
-                Err(IssueFailure::new(78, LOCKED)),
+                vec![Err(IssueFailure {
+                    status: 78,
+                    ..locked()
+                })],
+                Err(IssueFailure {
+                    status: 78,
+                    ..locked()
+                }),
                 1,
             ),
+            // The text of a lock, with no SQLite code, is not a lock.
+            (vec![Err(lock_text())], Err(lock_text()), 1),
+            (vec![Err(sqlite(1))], Err(sqlite(1)), 1),
         ];
         for (results, expected, count) in cases {
             let mut queue = results.into_iter();

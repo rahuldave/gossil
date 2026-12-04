@@ -820,8 +820,12 @@ it reads the row.
 
 A check-in with a long comment needs the most memory. The parse holds the manifest and the decoded
 comment, and the check holds the comment and the manifest that it builds. So the
-proof holds about two copies of the comment at a time. For a check-in with a
-comment of 600,000,000 bytes, `gos v verify` took 1.16 GB, and
+proof holds about two copies of the comment at a time. The proof keeps the comment
+of a check-in until it checks the row of that check-in, after it parses the parent. So
+two adjacent check-ins with long comments make it hold about three copies while it
+parses the parent.
+
+For a check-in with a comment of 600,000,000 bytes, `gos v verify` took 1.16 GB, and
 `fossil test-integrity --parse` took 578 MB. Up to 0.28.5 the proof took 1.73 GB,
 because the parse copied the manifest and the check copied the comment once more.
 

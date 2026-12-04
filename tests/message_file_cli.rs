@@ -2,7 +2,7 @@
 //!
 //! `gos v commit --message-file FILE` reads the comment from a file, and `-` reads
 //! standard input, as `fossil commit -M FILE` and `git commit -F FILE` do. So a comment
-//! can be larger than one argument, which Linux bounds at 131,072 bytes. The comment of
+//! can be larger than one argument, which Linux bounds at 131,071 bytes. The comment of
 //! a commit may have at most 999,994,880 bytes, so that the comment and the actor fit
 //! one row of `event`. An ignored test, the oracle, commits the same comment with stock Fossil and compares the `C` cards.
 //!

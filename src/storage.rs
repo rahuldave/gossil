@@ -781,9 +781,11 @@ impl WriteTransaction<'_> {
         let result = materialize(self.connection(), sql).await;
         self.record(result)
     }
-    /// Execute fixed termination SQL, bypassing only the rollback-only latch.
+    /// Execute fixed control SQL, bypassing only the rollback-only latch.
     /// # Arguments
-    /// * `sql` - COMMIT or ROLLBACK from a terminal method.
+    /// * `sql` - COMMIT or ROLLBACK from a terminal method, the reset of
+    ///   `query_only` after a read, or the reset of `ignore_check_constraints`
+    ///   after the index integrity check.
     /// # Returns
     /// The engine or narrow fixture-control result.
     /// # Errors

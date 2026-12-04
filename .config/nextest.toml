@@ -2,7 +2,9 @@
 # nextest runs the tests of every test binary at the same time. Each test that the filter below names runs alone.
 # threads-required = "num-test-threads" takes every test thread, so no other test runs beside it, and the group
 # serial keeps two of them from starting together. The tests of the binary conformance start programs with short
-# timeouts. plan_cli_and_evidence is one of them, named on its own too. The unit tests of the library, such as
+# timeouts. plan_cli_and_evidence is one of them, named on its own too.
+# a_retry_after_a_held_lock_keeps_the_comment_from_stdin holds a write lock for 22 s, and its commit must start its
+# first wait within 7 s of the start of the lock, so it runs alone too. The unit tests of the library, such as
 # live_rollback_journal_and_hardlink_are_protected, are not named here, because the integration step runs no --lib
 # and the test step runs them with cargo test, not nextest. nextest refuses a binary(...) that matches no binary,
 # and the integration step of jnprofile-rust fails on a test(...) that matches no test.
@@ -10,6 +12,6 @@
 serial = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'test(plan_cli_and_evidence) | binary(conformance)'
+filter = 'test(plan_cli_and_evidence) | binary(conformance) | test(a_retry_after_a_held_lock_keeps_the_comment_from_stdin)'
 test-group = 'serial'
 threads-required = 'num-test-threads'
