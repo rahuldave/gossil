@@ -1037,6 +1037,10 @@ symlinks and special files. It also rejects a named file whose last name is a na
 of the Fossil checkout database, such as <code>d/_FOSSIL_</code>. It rejects the legacy name
 <code>.fos</code> at the root too. But add walks a named directory with such a name, as
 Fossil does.</p>
+<p>Add also rejects a named directory <code>.gossil</code>, and a named path inside one, at
+any depth and in any letter case, such as <code>d/.gossil</code> or <code>d/.Gossil/checkout.json</code>.
+Such a directory holds the locator of a checkout. Add still tracks a file called
+<code>.gossil</code> below the root when the command names it.</p>
 <p>On macOS, paths must also be ASCII. This implementation rejects non-ASCII
 paths because their filesystem name comparisons have not been qualified.</p>
 <p>Add and commit guard the <code>.gossil</code> namespace, the selected database, its SQLite
@@ -1171,14 +1175,13 @@ finds are relative to the registered root, as other paths are.</p>
 with a final <code>/</code>, so the pattern <code>build/</code> leaves out the whole directory.</li>
 <li>A path that is already tracked. A path that <code>rm</code> marked stays <code>D</code>. Name the file
 itself to track it again, as with <code>fossil add FILE</code>.</li>
-<li>A <code>.gossil</code> directory at any depth below the walked one. Add still tracks a
-file named <code>.gossil</code> below the root, as Fossil does.</li>
 <li>A file with a name of a Fossil checkout database, such as <code>_FOSSIL_</code> and
 <code>.fslckout</code>. Case does not matter, and the walk also leaves out such a name
-with a suffix, such as <code>-wal</code>.</li>
+with a suffix, such as <code>-wal</code>. At the root, the walk also leaves out the legacy
+names <code>.fos</code>, <code>.fos-wal</code>, <code>.fos-shm</code> and <code>.fos-journal</code>.</li>
 <li>The selected repository, its SQLite sidecars and the locator, which the walk finds by device and inode.</li>
-<li>A directory below the walked one that holds a <code>.gossil</code> directory, or an entry
-<code>_FOSSIL_</code>, <code>.fslckout</code> or <code>.fos</code> of at least 1,024 bytes. That directory is
+<li>A directory below the walked one that holds an entry <code>_FOSSIL_</code>, <code>.fslckout</code>
+or <code>.fos</code> of at least 1,024 bytes. That directory is
 another checkout. As in Fossil, the size is the size that <code>stat</code> gives, and
 <code>stat</code> follows a symlink. The entry can be of any type, so a directory of that
 name counts when its size is 1,024 bytes or more. An entry that <code>stat</code> cannot
@@ -1235,9 +1238,12 @@ the walk found and that add cannot read. The refusal names the path, as in
 <p>An empty directory adds nothing, and the command passes.</p>
 <p>A walk opens each directory without following a symlink. It reads each entry with
 one <code>lstat</code>, and looks up four names in each directory below the walked one to find
-another checkout. Add then looks up and opens each new file twice from the root.
+another checkout.</p>
+<p>Add then looks up and opens each new file twice from the root.
 The first time, it reads the size, time and mode of the file. The second time,
-before the transaction commits, it checks them again. Add reads no byte of a file.</p>
+before the transaction commits, it checks them again. If add cannot open a file at
+that check, it refuses the add, and the refusal names the path, as in the walk.
+Add reads no byte of a file.</p>
 <p><code>gos v add</code> of a directory differs from <code>fossil add DIR</code> in these ways:</p>
 <ul>
 <li>Fossil follows a symlink. It adds a symlink to a file as a copy of its
@@ -1248,9 +1254,16 @@ case. Gossil refuses them, so that the checkout works on macOS and Windows too.<
 <li>Fossil adds a file of any size, and its commit then fails. Gossil refuses the
 add of a file over the file ceiling.</li>
 <li>Fossil adds a path of any length. Gossil skips a path over its path ceiling.</li>
+<li>Fossil does not know <code>.gossil</code>. Gossil leaves out a <code>.gossil</code> directory at any
+depth below the walked one, in any letter case, because it holds the locator of
+a checkout. Gossil also leaves out a directory below the walked one that holds a
+<code>.gossil</code> directory, because that directory is another Gossil checkout. Gossil
+still tracks a file named <code>.gossil</code> below the root.</li>
 <li>At the root, Fossil leaves out only the exact names of its checkout database,
 in their case. It adds <code>_fossil_</code> or <code>x_FOSSIL_-wal</code>, and its next commit then
 fails. Gossil leaves out these names at the root as it does below the root, in
+any case. On Linux, Fossil leaves out only the lower-case legacy names <code>.fos</code>,
+<code>.fos-wal</code>, <code>.fos-shm</code> and <code>.fos-journal</code> at the root. Gossil leaves them out in
 any case.</li>
 <li>Fossil also reads the versioned settings in <code>.fossil-settings</code> and the global
 settings. Gossil reads only the settings of the repository.</li>
@@ -1762,6 +1775,10 @@ the other, the last connection of another process closes the log. A read can
 also meet the error <code>locking protocol</code> of SQLite while another process changes
 the log. In each case the command reads once more from the start, as a write
 does. It never prints a part of a result.</p>
+<p>A command finds these refusals by the result code of SQLite, 5 for
+<code>database is locked</code> and 15 for <code>locking protocol</code>, and not by their text. So
+the command does not run again after another refusal whose message holds that
+text, for example in a path.</p>
 <p>A second refusal returns the usual failure status of the command. That status is
 1 for <code>info</code>, <code>status</code> and <code>timeline</code>, and 74 for <code>verify</code>, <code>task list</code> and
 <code>task show</code>.</p>
@@ -1941,7 +1958,8 @@ check-in has a large comment or manifest.</p>
 <p>The content cache of <a href="native-storage.html#delta-storage">delta storage</a> keeps a
 copy of each manifest that the page reads, up to 256,000,000 bytes in all. It
 keeps no artifact over 32,000,000 bytes. So a large <code>--offset</code> adds at most
-the memory of that cache to the memory of the page.</p>
+the memory of that cache, and the hashes of the skipped check-ins, to the memory
+of the page.</p>
 <p>Versions up to 0.25.0 kept each manifest that the page walked, and the parse of
 each. A page refused when its check-ins older than the newest one held more than
 1 GiB together, with <code>this page would hold more than 1 GiB of check-in records in memory; use a smaller --offset or --limit</code>. So a page refused when it reached an
