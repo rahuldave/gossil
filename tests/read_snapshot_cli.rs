@@ -548,8 +548,9 @@ fn run_fossil(home: &Path, args: &[&str], flag: Option<&str>) -> String {
 #[test]
 #[ignore = "needs the pinned Fossil reference; run just read-lock-oracle"]
 /// After the read commands, stock Fossil checks, lists and repacks the repository,
-/// and every read command of gos passes on the repacked file. After its first open,
-/// Fossil lists the repository beside a held write lock too.
+/// and every read command of gos passes on the repacked file. Fossil lists the
+/// repository beside a held write lock, at its first open too, because `gos v init`
+/// stores the `hash-policy` row that Fossil would otherwise write.
 /// # Panics
 /// Panics if Fossil refuses the repository, or gos refuses it after Fossil.
 fn stock_fossil_reads_and_repacks_after_the_read_commands() {
@@ -559,15 +560,15 @@ fn stock_fossil_reads_and_repacks_after_the_read_commands() {
     for (args, _) in reads(home, &ids) {
         ok(home, &args.iter().map(String::as_str).collect::<Vec<_>>());
     }
-    let integrity = run_fossil(home, &["test-integrity"], Some("-R"));
-    assert!(integrity.contains("0 errors"), "{integrity}");
-    // The first Fossil open stores its `hash-policy`, a write. Later reads write nothing.
-    assert!(run_fossil(home, &["timeline"], Some("-R")).contains("check-in 1"));
+    // The first Fossil open finds the `hash-policy` row and writes nothing, so it
+    // passes beside a held write lock.
     let holder = Holder::open(&repo(home));
     holder.execute("BEGIN IMMEDIATE");
     assert!(run_fossil(home, &["timeline"], Some("-R")).contains("check-in 1"));
     holder.execute("ROLLBACK");
     drop(holder);
+    let integrity = run_fossil(home, &["test-integrity"], Some("-R"));
+    assert!(integrity.contains("0 errors"), "{integrity}");
     run_fossil(home, &["repack"], None);
     let integrity = run_fossil(home, &["test-integrity"], Some("-R"));
     assert!(integrity.contains("0 errors"), "{integrity}");

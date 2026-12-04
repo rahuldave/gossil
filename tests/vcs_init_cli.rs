@@ -104,7 +104,8 @@ async fn every_alias_initializes_and_reopens_without_checkout() {
                 let (hash, _, checkouts, policy) = facts(&path).await;
                 assert_eq!(hash.len(), 64);
                 assert_eq!(checkouts, 0);
-                assert_eq!(policy, None);
+                // As `fossil init` does, init stores the sha3 hash policy.
+                assert_eq!(policy.as_deref(), Some("2"));
             }
         }
     }

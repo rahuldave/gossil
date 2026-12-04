@@ -122,7 +122,8 @@ registration. It selects no files.
 New repositories start at catalog 6, the newest catalog. Every command refuses a
 repository at catalog 2, 4 or 5 with exit 78 and a message to create a new
 repository; there is no migration. Initialization writes the `ticket-table`
-config row, so a stock `fossil rebuild` keeps the Gest ticket columns. That
+config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
+writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
 rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore the repository from a backup.
 
@@ -167,7 +168,8 @@ changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 `just delta-oracle` runs one history in `gos` and in the pinned Fossil, and
 checks that both store the same deltas.
 
-Broader crosslinks, shared recording, sync and Gest integration remain planned work.
+Broader crosslinks, shared recording, checkout of files, diff, branches, merge,
+sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
 current-first native ancestry, with the immutable shared root last. It preserves
@@ -244,7 +246,7 @@ The checker does not check that each name is a test. nextest refuses a
 `binary(NAME)` that names no test target. With `JNPROFILE_RUST_NEXTEST=1`, the
 `integration` step of jnprofile-rust fails on a `test(NAME)` that matches no
 test. The checker also refuses `..` or `%2e` after the hash of a pinned
-`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 63 tests
+`raw.githubusercontent.com` URL. `scripts/test_ci_config.py` holds the 64 tests
 of the checker.
 
 `rust-toolchain.toml` pins Rust 1.100.0 with clippy, rustfmt and
@@ -393,9 +395,9 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.28.8. The libSQL provider version 0.10.0 and the Gossil crate
-version are separate numbers. Each version of the crate from 0.10.0 to 0.28.7
-was released with its own tag, from `v0.10.0` to `v0.28.7`.
+version is 0.28.9. The libSQL provider version 0.10.0 and the Gossil crate
+version are separate numbers. Each version of the crate from 0.10.0 to 0.28.8
+was released with its own tag, from `v0.10.0` to `v0.28.8`.
 
 The checkpoint
 used a prospective checked-commit prerequisite, with actual parent `4250b873`;

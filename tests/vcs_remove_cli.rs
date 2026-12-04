@@ -365,6 +365,52 @@ fn missing_added_file_and_add_after_rm() {
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
 }
 
+#[test]
+/// While rm marks a path, add tracks a case alias or a path below it, as Fossil does.
+/// The marked path leaves at the commit, so no check-in holds both. A path that stays
+/// tracked still may not alias another, and rm's path may not come back beside its
+/// alias. Open, scope, commit and verify admit each state.
+/// # Panics
+/// Panics if a state, a refusal or a check-in differs.
+fn add_tracks_an_alias_of_a_removed_path() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.write("a", b"a1");
+    c.write("b", b"b1");
+    c.track(&["a", "b"]);
+    c.checkin(1);
+    // A live path still refuses its case alias.
+    c.write("B", b"B1");
+    assert!(refused(c.paths("add", &["B"])).contains("aliased tracked path \"B\""));
+    std::fs::remove_file(c.root.join("B")).unwrap();
+    // A case alias of a removed path.
+    ok(c.paths("rm", &["a"]));
+    std::fs::remove_file(c.root.join("a")).unwrap();
+    c.write("A", b"A1");
+    c.track(&["A"]);
+    assert_eq!(c.states(), pairs(&[("A", "A"), ("D", "a"), ("R", "b")]));
+    // The removed path may not come back beside its alias.
+    c.write("a", b"a2");
+    assert!(refused(c.paths("add", &["a"])).contains("aliased tracked path \"a\""));
+    std::fs::remove_file(c.root.join("a")).unwrap();
+    c.checkin(2);
+    assert_eq!(c.states(), pairs(&[("R", "A"), ("R", "b")]));
+    // A path below a removed file, which is now a directory.
+    ok(c.paths("rm", &["b"]));
+    std::fs::remove_file(c.root.join("b")).unwrap();
+    c.write("b/x", b"x1");
+    ok(c.paths("add", &["b/x"]));
+    // The directory form of scope selects the path below the removed file too.
+    assert_eq!(
+        ok(c.verb("scope", &["--scope", "private", "--path", "b"])),
+        "Selected scopes: 2\n"
+    );
+    assert_eq!(c.states(), pairs(&[("R", "A"), ("D", "b"), ("A", "b/x")]));
+    ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
+    c.checkin(3);
+    assert_eq!(c.states(), pairs(&[("R", "A"), ("R", "b/x")]));
+    ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
+}
+
 /// Run the pinned Fossil reference through jlog in a folder, and give the process.
 /// # Arguments
 /// * `fossil` - The reference executable.
@@ -447,7 +493,9 @@ fn gos_changes(c: &Checkout) -> Vec<(String, String)> {
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just remove-oracle"]
 /// The same steps in `gos` and in the pinned Fossil give the same file list in each
-/// check-in and the same removed, missing and added states. Stock Fossil then reads
+/// check-in and the same removed, missing and added states, a case alias of a removed
+/// path included. Both add a path below a removed file. There Fossil's commit refuses,
+/// and `gos` records the check-in. Stock Fossil then reads
 /// the repository of `gos`: `test-integrity` finds no error, `timeline` lists each
 /// check-in, and a rebuild of a copy makes the same `mlink` rows as `gos` wrote.
 /// # Panics
@@ -567,11 +615,57 @@ fn stock_fossil_matches_removals() {
     assert_eq!(gos_changes(&c), fossil_states(&fossil, &home, &work));
     checkins.push((c.checkin(4), fossil_commit(4)));
 
+    // Five: a is removed and a case alias A is added; both accept it.
+    ok(c.paths("rm", &["a"]));
+    fossil_ok(&fossil, &home, &work, &["rm", "a"]);
+    std::fs::remove_file(c.root.join("a")).unwrap();
+    std::fs::remove_file(work.join("a")).unwrap();
+    both_write("A", b"A");
+    c.track(&["A"]);
+    fossil_ok(&fossil, &home, &work, &["add", "A"]);
+    assert_eq!(gos_changes(&c), fossil_states(&fossil, &home, &work));
+    checkins.push((c.checkin(5), fossil_commit(5)));
+
     for (gos, theirs) in &checkins {
         assert_eq!(gos_ls(gos), fossil_ls(theirs), "{gos}");
     }
+
+    // Six: b is removed, becomes a directory, and b/x is added below it. Both add
+    // b/x and show the same states. Fossil's commit then refuses, because it looks
+    // at b as a file; gos records the check-in, and Fossil reads it below.
+    ok(c.paths("rm", &["b"]));
+    fossil_ok(&fossil, &home, &work, &["rm", "b"]);
+    std::fs::remove_file(c.root.join("b")).unwrap();
+    std::fs::remove_file(work.join("b")).unwrap();
+    both_write("b/x", b"x");
+    c.track(&["b/x"]);
+    fossil_ok(&fossil, &home, &work, &["add", "b/x"]);
+    assert_eq!(gos_changes(&c), fossil_states(&fossil, &home, &work));
+    let refusal = fossil_run(
+        &fossil,
+        &home,
+        &work,
+        &["commit", "-m", "change", "--no-warnings"],
+    );
+    assert!(
+        !refusal.status.success()
+            && String::from_utf8_lossy(&refusal.stderr).contains("not an ordinary file"),
+        "{refusal:?}"
+    );
+    checkins.push((c.checkin(6), String::new()));
+
     let listed: Vec<String> = checkins.iter().map(|(gos, _)| gos_ls(gos)).collect();
-    assert_eq!(listed, ["a\nb\nd/c\n", "a\nd/c\n", "a\n", "a\nb\n"]);
+    assert_eq!(
+        listed,
+        [
+            "a\nb\nd/c\n",
+            "a\nd/c\n",
+            "a\n",
+            "a\nb\n",
+            "A\nb\n",
+            "A\nb/x\n"
+        ]
+    );
 
     // Stock Fossil reads the repository of gos.
     let repo = c.repo.to_str().unwrap().to_owned();
@@ -586,7 +680,7 @@ fn stock_fossil_matches_removals() {
             && integrity.contains("blobs checked: 0 errors\n0 control artifacts failed to parse\n"),
         "{integrity}"
     );
-    assert!(integrity.contains("  5 manifests\n"), "{integrity}");
+    assert!(integrity.contains("  7 manifests\n"), "{integrity}");
     let timeline = fossil_ok(
         &fossil,
         &home,
@@ -626,8 +720,8 @@ fn stock_fossil_matches_removals() {
         ours.iter()
             .filter(|row| row.split('|').nth(1) == Some("-"))
             .count(),
-        2,
-        "two removal rows: {ours:?}"
+        4,
+        "four removal rows: {ours:?}"
     );
     ok(c.run(&["v", "verify", "--repository", &repo]));
 }

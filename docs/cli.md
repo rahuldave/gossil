@@ -1,11 +1,10 @@
 # CLI reference
 
 The `gossil` executable initializes empty repositories, opens native checkouts
-and has three delta file diagnostics. The prepared source also has a
-[glob diagnostic](#inspect-a-fossil-glob-list), with a
-[focused source checkpoint](glob.md#current-source-status). This source checkout also has
+and has three delta file diagnostics and a
+[glob diagnostic](#inspect-a-fossil-glob-list). It also has
 [explicit add and tracked status](#add-explicit-paths-and-inspect-pending-additions),
-[`rm` to stop tracking files](#stop-tracking-files), plus [scope selection and private recording](#select-scopes-and-record-private-files)
+[`rm` to stop tracking files](#stop-tracking-files), [scope selection and private recording](#select-scopes-and-record-private-files)
 and [recorded ancestry in pages](#read-recorded-ancestry).
 `gos` is an alias for `gossil`, and `v` is an alias for `vcs`.
 The [`issue` group](#issue-commands), or `i`, recognises each Gest command.
@@ -21,7 +20,7 @@ and runs the executable through Cargo. Cargo may print build messages on stderr.
 | `vcs test-delta-create` | `ORIGIN TARGET DELTA` | Writes `DELTA`; no stdout |
 | `vcs test-delta-apply` | `ORIGIN DELTA TARGET` | Writes `TARGET`; no stdout |
 | `vcs test-delta` | `FILE1 FILE2` | Prints `ok` and a newline |
-| `vcs test-glob` | `PATTERN STRING ...` | Prints SQL, patterns and match indices; prepared source |
+| `vcs test-glob` | `PATTERN STRING ...` | Prints SQL, patterns and match indices |
 
 ```sh
 just gossil vcs test-delta-create ORIGIN TARGET DELTA
@@ -538,7 +537,7 @@ The command refuses existing files, symlinks and SQLite recovery sidecars.
 |---|---|
 | `--admin-user USERNAME`, `-A USERNAME` | Set the initial administrator |
 | `--date-override DATETIME` | Set the root date; default `now` |
-| `--sha1` | Use SHA1 for the initial root and native hash policy |
+| `--sha1` | Use SHA1 for the initial root, and store the hash policy `0` (sha1) in place of `2` (sha3) |
 | `--help`, `-h` | Print initialization help and exit successfully |
 | `--` | Treat following arguments as literal destination names |
 
@@ -758,8 +757,9 @@ A lone `--help` or `-h` prints the usage of the command.
 Both executable names and both group aliases use this grammar.
 
 A path that add names must be an existing regular file or directory. Add rejects absolute paths, empty
-components, `..`, a `.` other than the whole path, backslashes, duplicate paths within a batch, case aliases,
-symlinks and special files. It also rejects a named file whose last name is a name
+components, `..`, a `.` other than the whole path, backslashes, symlinks and special files. It rejects
+duplicate paths within a batch, and a case or directory alias of another path that stays tracked.
+It also rejects a named file whose last name is a name
 of the Fossil checkout database, such as `d/_FOSSIL_`. It rejects the legacy name
 `.fos` at the root too. But add walks a named directory with such a name, as
 Fossil does.
@@ -944,9 +944,10 @@ The walk refuses the whole add, and tracks nothing, in these cases:
 
 - A file over the file ceiling. Add never tracks a file that commit refuses
   for its size.
-- Two new paths, or a new path and a tracked path, that differ only in ASCII
-  case, or one of which is a directory of the other. The refusal names the new
-  path, as in `aliased tracked path "e/x"`.
+- Two paths that differ only in ASCII case, or one of which is a directory of
+  the other. One path is new, and the other is new or a tracked path that `rm`
+  has not marked. The refusal names the new path, as in
+  `aliased tracked path "e/x"`.
 - A directory that is replaced or cannot be read during the walk, or a file that
   the walk found and that add cannot read. The refusal names the path, as in
   `checkout filesystem syscall failed at "d/secret"`.
@@ -1033,6 +1034,17 @@ the checkout is then as it was at registration.
 does. After the commit that removed a path, its scope is gone. An `add` then
 makes the path `unselected` again, and you choose its scope before the next commit.
 
+While a path is `D`, `add` also tracks a path that differs from it only in
+letter case, such as `A` for `a`. It also tracks a path below it, such as `a/x`
+after the file `a` becomes a directory. The next commit removes the old path and
+records the new one. `add` refuses to track the `D` path again beside such a new
+path, because the two would alias.
+
+Fossil's `add` accepts both forms. After `fossil status` or `fossil changes`,
+Fossil's commit refuses a path below a removed file, with `not an ordinary
+file`. `gos v commit` records it in each case, and Fossil reads that check-in.
+Before 0.28.9, `add` refused both forms until the commit of the removal.
+
 A commit whose only change is a removal records a check-in, and does not print
 `No changes`. A commit that removes every tracked file records a manifest with
 no file, as Fossil does. The check-in is a normal Fossil manifest that leaves
@@ -1079,7 +1091,9 @@ path. The one chosen scope applies to every path in this request.
 
 `PATH` names a tracked file, a directory or `.`:
 
-- A tracked file selects that file.
+- A tracked file selects that file. After `rm b` and `add b/x`, the path `b`
+  selects both `b` and `b/x`. A stored scope does not change, so give the path
+  `b/x` to choose a scope other than that of `b`.
 - A directory selects each tracked path below it, at any depth. The match is
   exact in case, and ends at a `/`, so `src` selects `src/a.rs` and not
   `srcfoo/b.rs`.
@@ -1143,6 +1157,11 @@ directory as a path that is not tracked.
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --comment 'Save notes' --date-override '2026-11-21T12:00:00'
 ```
 
+The date must be later than the date of the parent check-in, and so later than
+the root date. These examples assume a repository made with
+`--date-override '2026-11-18 12:34:56'`, as in
+[initialize a repository](#initialize-a-repository).
+
 | Required option | Meaning |
 |---|---|
 | `--scope private` | Explicit request for owner-local private recording |
@@ -1195,6 +1214,10 @@ more than 131,071 bytes, and `ARG_MAX` is 1,048,576 bytes on macOS. So give a
 large comment with `--message-file`. Commit holds the whole comment in
 memory, as Fossil does. Before 0.25.0, the comment had a ceiling of 1,048,576
 bytes, and `--comment` was the only way to give it.
+
+A commit with a comment of 600,000,000 bytes took 2.52 GB of memory, and
+`fossil commit -M` took 5.32 GB. See the
+[private recording library](native-storage.md#private-recording-library).
 
 Commit requires at least one tracked path, and a stored private scope for every
 path, including a path that `rm` marked. An unselected, shared or mixed set is
@@ -1321,8 +1344,8 @@ Those versions also refused an incompressible file of exactly 1 MiB, with
 
 ### Size and count limits
 
-Each ceiling bounds one file, one artifact or one row, except the ceiling of one
-timeline page. No other ceiling bounds a whole command. The facts of Fossil come
+Each ceiling bounds one file, one artifact or one row. No ceiling bounds a whole
+command or a timeline page. The facts of Fossil come
 from its source at `7e8ecf0ce4` and runs of Fossil 2.29. The facts of Git come
 from the documentation of Git 2.54.0. On Linux and macOS, `just capacity` runs
 the same steps in `gos`, in the pinned Fossil and in Git, and records the time,
@@ -1366,7 +1389,7 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open,
 add/rm/forget/status, scope/commit, info, timeline/log, verify, the three delta diagnostics and
-the prepared glob diagnostic.
+the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm and status use `gos v`, and the other command usage messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
@@ -1454,9 +1477,10 @@ moves the log into the repository file and deletes the log.
 
 Fossil also reads in a deferred transaction and writes after `BEGIN IMMEDIATE`.
 But `fossil timeline` runs each query in its own transaction, so it can mix two
-states. The first `fossil timeline` on a repository of Gossil also stores the
-setting `hash-policy`. The store is a write, so that first run waits for a held
-write lock.
+states. `gos v init` stores the setting `hash-policy`, as `fossil init` does,
+so a Fossil read of the repository writes nothing and does not wait for a held
+write lock. In a repository made by 0.28.8 or earlier, the first Fossil command
+writes that setting, so it waits for a held write lock.
 Git reads its objects and references with no lock.
 
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
@@ -1547,7 +1571,7 @@ accepts them, and each fails with status 2, as the [help section](#get-help)
 says. This build recognises the Gest commands other than `init`, `task create`, `task list` and
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
-three delta diagnostics, the prepared glob diagnostic, native open, add/rm/status,
+three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
 scope/commit, info, timeline/log and verify. Shared
 recording, changing scopes, rename, materialization, sync and Gest
 record associations remain unsupported.
@@ -1678,8 +1702,9 @@ retain the original cause. A repository at an older Gossil catalog exits 78. A s
 The read preserves logical database state and working files. This contract makes
 no claim that physical database bytes remain identical.
 
-See [qualification](development-plan.md#recorded-ancestry-cli-qualification)
-before treating this source command as released or installed. Fossil's other
+The command was first released in `v0.8.0`. The section
+[qualification](development-plan.md#recorded-ancestry-cli-qualification) gives the
+record of that release. Fossil's other
 timeline options, such as a starting check-in, and `cat` remain separate work.
 
 ## Verify a repository
@@ -1830,8 +1855,7 @@ The command reads no repository, settings or files and changes no tracking state
 The [glob guide](glob.md) defines quotes, first-NUL truncation and the SQL
 parser's extra advance after closing quotes. Historical controls used 0.9.30.
 The [2026-11-21 focused checkpoint](glob.md#current-source-status) exercised all
-four forms with the libSQL 0.10.0 engine. Complete frozen-tree and delivery qualification are
-separate. These source forms make no claim about installed previews.
+four forms with the libSQL 0.10.0 engine. Each release binary has the diagnostic.
 
 ## Recommendations
 

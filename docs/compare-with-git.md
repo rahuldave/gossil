@@ -7,9 +7,9 @@ between issues and code. Git remains the source-code authority.
 
 This page compares that intended design with Git's available behavior.
 The source CLI initializes empty repositories without a checkout, registers or
-reopens one native checkout and offers three delta diagnostics. It also supports
-[explicit add and status](cli.md#add-explicit-paths-and-inspect-pending-additions)
-without recording file content. Status marks pending additions, recorded paths,
+reopens one native checkout, and offers three delta diagnostics. It
+[adds files and directories](cli.md#add-explicit-paths-and-inspect-pending-additions),
+records private check-ins, and reads them with timeline and verify. Status marks pending additions, recorded paths,
 pending removals and missing files, and shows their actual scope.
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit and
 leaves it on disk, as `fossil rm` does by default.
@@ -144,11 +144,8 @@ The recorder reads those paths again, so it includes edits made without re-addin
 Each path needs an explicit immutable private scope choice before recording.
 
 This operation creates owner-local file history and leaves the shared empty root
-unchanged. Shared recording and synchronization remain unsupported. The
-[qualification record](development-plan.md#private-recording-qualification) separates
-the checked library checkpoint from the CLI checkpoint still awaiting final gates.
-The installed tracking release, version 0.5.0, includes neither scope selection
-nor private recording.
+unchanged. Shared recording and synchronization remain unsupported. Scope
+selection and private recording were first released in `v0.6.0`.
 
 The source library also reads [complete recorded ancestry](native-storage.md#read-recorded-checkout-ancestry)
 through `recorded_timeline`. Its rows preserve full native hashes and exact

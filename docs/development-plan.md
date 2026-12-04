@@ -1,12 +1,13 @@
 # Development and contributing
 
 Gossil implements byte primitives, structural artifact parsing and bounded local
-storage. The `gossil` executable initializes empty repositories, opens native
-checkouts, adds explicit paths, lists tracked states and implements three delta
-diagnostics. The CLI calls the library to select immutable path scopes and record the complete
-private tracked tree. The prepared [glob source](glob.md) adds bounded list
-matching and a repository-free diagnostic, with a focused source checkpoint
-described below.
+storage. The `gos` executable, also named `gossil`, initializes and opens
+repositories. It adds files and directories, removes them, selects their scopes
+and commits private check-ins. It prints the timeline, proves a repository with
+`verify`, and runs four Gest issue commands.
+
+The executable also has three delta diagnostics and a glob diagnostic. The
+[glob module](glob.md) gives bounded Fossil list matching.
 The generated [Rust API](api/index.qmd) describes the public library surface.
 
 The standalone [Gest task values converter](gest-task-values.md) validates eleven decoded fields.
@@ -21,7 +22,9 @@ The [Gest relationship values converter](gest-relationship-values.md) validates 
 The [Gest entity tag values converter](gest-entity-tag-values.md) validates four canonical entity tag fields.
 The [Gest iteration task values converter](gest-iteration-task-values.md) validates four canonical iteration task fields.
 
-All ten converters operate in memory and leave storage integration, raw field admission and the full Gest API to future work.
+All ten converters operate in memory. The task and project converters feed the
+[issue ticket writer](issue-ticket.md). The other eight have no storage yet, and
+raw field admission and the full Gest API remain future work.
 
 The [Gest model](gest-model.md) is a copy of the Gest record types and their primitive values.
 A record that a converter has validated converts into its model record through the `From` trait.
@@ -38,40 +41,47 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-| Available in source | Planned |
-|---|---|
-| Delta create, apply and two-way file checks | General version-control CLI |
-| Bounded glob API and `test-glob` diagnostic; focused checkpoint | Settings lookup, wildcard tracking and directory traversal |
-| Compression, hashes, token escaping, artifact checksums and [lexical filename simplification](file-path.md) | Repository traversal and changes to persisted scope choices |
-| [Shortest paths and common ancestors](history.md) over caller-supplied check-in rows | Persisted history graphs, bisect, annotation and file history |
-| Read-only [Git reader](git-reader.md) library for a worktree, its refs, commit parents and three configuration keys | Bind command, Git hooks and the source registry |
-| Eight structural artifact types with explicit limits | General crosslinks, migration, rebuild and filesystem recovery |
-| Native initialization/open, tracking, scope/commit CLI and library; catalog1 private content | Shared recording, sync and artifact publication |
-| Explicit inherited-test runner configurations | Gest task CLI, server and user interface |
-| Library [writer and reader](issue-ticket.md) of private task and project tickets; [`issue init`](cli.md#create-the-gest-project-of-a-checkout) | Shared tickets, ticket changes and the other `issue` commands |
+Done in 0.28.9:
 
-Initialization creates catalog6 without a checkout. The library can register
-one existing directory and authenticate its registration by ID or exact root.
-Opening a repository admits exactly zero or one registration and the supported tracking, scope
-and private recording family, with private issue tickets written before, between or after check-ins.
-Bound catalog1 creation retains its checkout and private content operations. Catalog6
-generic private content writes remain unsupported; its separate recorder writes
-complete private file trees.
-Registration changes the database only.
+- **Repositories.** `vcs init` writes a new repository, with the Fossil
+  settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
+  one checkout at the empty root and publishes its locator.
+- **Tracking.** `add` of files and directories reads `ignore-glob`,
+  `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
+  a path for removal. `status` prints each tracked path, its state and its scope.
+  `scope` selects the scope of a path or of each path below a directory.
+- **Private commits.** `commit` takes `--comment` or `--message-file` and records
+  every tracked file in a private check-in. It stores the old version of each
+  changed file and the parent manifest as deltas, as `fossil commit` does.
+- **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
+  history. `verify` replays every check-in and issue and compares each table,
+  after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
+  commands read one snapshot and write nothing, and each command that opens a
+  repository runs once more after a `database is locked` refusal.
+- **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
+  read private Gest tasks beside the check-ins, as Fossil tickets.
+- **Library only.** Line diff, check-in graph paths and common ancestors, and a
+  read-only Git reader have no command yet.
 
-The source CLI combines registration with bounded locator
-publication and recovery of the exact registration. Working-file materialization
-remains future work. See [native checkout open](cli.md#open-a-native-checkout).
+Remains:
 
-An empty root is a check-in with no files. Private content operations do not
-extend that public graph. Build this version from source. The implemented modules do not establish
-full-engine compatibility. Git remains the source-code authority for this project.
+- **Shared commits.** Commit takes only `--scope private`. The shared head stays
+  the empty root.
+- **Checkout and update.** No command writes working files from a check-in.
+- **diff and cat.** No command. Only the library line diff exists.
+- **Branches and tags.** Each private check-in goes on one fixed private branch.
+- **Merge.** No command.
+- **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
+  a Gossil repository to a stock clone works, and `just issue-demo` checks it.
+- **The other Gest commands.** Each other `gos i` command, such as `task update`,
+  `task complete`, `note`, `iteration` or `search`, exits 69.
+- **Issue-to-code binding.** The table `g_code_link` must stay empty, and Gossil
+  writes no `backlink` row.
 
-Historical results qualify only their recorded source, inputs and environment.
-The archived `delta1` suite tests delta operations with explicit bounds.
-It does not qualify storage or the full Fossil engine.
-Linux qualification and clean-clone CI for the current private recording
-checkpoint remain separate work.
+Git remains the source-code authority for this project. Historical results
+qualify only their recorded source, inputs and environment. The archived `delta1`
+suite tests delta operations with explicit bounds, not storage or the full
+Fossil engine.
 
 ## Contributor setup
 
@@ -124,8 +134,8 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 a link in a doc comment that rustdoc cannot resolve to an item.
 
 `just test` first runs nine focused Python installer controls. Next it runs
-`scripts/check-ci-config.py` and the 63 tests of that checker in
-`scripts/test_ci_config.py`, and the seven tests of the capacity summary in
+`scripts/check-ci-config.py` and the 64 tests of that checker in
+`scripts/test_ci_config.py`, and the 11 tests of the capacity summary in
 `scripts/test_capacity_summary.py`. Then it runs the Rust unit tests through the
 installed coverage workflow. `just integration` uses that Rust coverage
 workflow. Its reports do not measure Python installer coverage.
@@ -280,7 +290,7 @@ The date recipe runs the retained finite date tests through the bundled Rust pro
 without coverage instrumentation.
 
 The existing required PR job `check / ci` runs these compile and semantic checks
-on Ubuntu 24.04, then builds the site and Rust API with `just docs-build`.
+on Ubuntu 26.04, then builds the site and Rust API with `just docs-build`.
 A successful local macOS run does not establish a Linux pass or a Pages deployment.
 
 For regeneration, supply the pinned original registry source and native Fossil
@@ -421,8 +431,8 @@ The same run checked explicit grammar, scopes and locator refusals.
 The API/site check documented all 538 API items before the guide updates and
 version change. That result is not the final documentation gate. Full CLI checks,
 coverage and fresh independent gate records still remain. Draft PR 39 is on hold
-for this second coherent commit, final version and gates. No release, installation
-or publication is claimed for private recording.
+for this second coherent commit, final version and gates. This checkpoint was
+later released as `v0.6.0`.
 
 An earlier prepared library tree passed 203 library tests and 228 integration
 tests, but failed its coverage check. Those results remain historical and are
@@ -537,7 +547,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.28.8, and version 0.28.7 was released as `v0.28.7`. The `libsql-ffi`
+0.28.9, and version 0.28.8 was released as `v0.28.8`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

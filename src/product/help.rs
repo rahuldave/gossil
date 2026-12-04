@@ -82,7 +82,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["verify"],
         usage: "Usage: gossil vcs verify --repository REPO [--issue ID]",
-        summary: "Replay every artifact and compare every table, changing nothing",
+        summary: "Prove the history and the tickets of the repository, changing nothing",
         own_help: true,
     },
     VcsCommand {
@@ -703,7 +703,7 @@ pub(super) fn is_vcs_command(name: &OsStr) -> bool {
 /// * `name` - A command name or alias that [`is_vcs_command`] accepts.
 ///
 /// # Returns
-/// True for `init`, `new`, `info`, `timeline` and `log`, whose modules answer
+/// True for `init`, `new`, `info`, `timeline`, `log` and `verify`, whose modules answer
 /// `--help` and `-h` themselves; false for every other name.
 pub(super) fn owns_help(name: &OsStr) -> bool {
     find(name).is_some_and(|command| command.own_help)

@@ -199,15 +199,18 @@ impl LocalOwnerRepository {
     /// The updated view, the paths that the add tracked, and the entries that a walk
     /// skipped with a reason.
     /// # Errors
-    /// Refuses stale views, unsupported state, invalid paths, aliases and nonregular
-    /// named files. Refuses a named file whose last name is a name of the Fossil
-    /// checkout database, the named file `.fos` at the root, and a file over the file
-    /// ceiling. Refuses a named `.gossil` directory, and a named path in one, at any
-    /// depth and in any letter case.
-    /// The refusal names the path for an alias, and for a failed filesystem call in
-    /// the walk, in the read of the facts of a file or in their final recheck. Refuses changed descriptors,
-    /// exhausted bounds and SQL failures, and invalid patterns when a path names a
-    /// directory. Each refusal is atomic.
+    /// Refuses stale views, unsupported state, invalid paths and nonregular named
+    /// files. Refuses a path that aliases, by letter case or as a directory, another
+    /// new path or a path that stays tracked. A path that `rm` marked may be aliased,
+    /// as in Fossil, but may not be added again beside its alias.
+    ///
+    /// Refuses a named file whose last name is a name of the Fossil checkout database,
+    /// the named file `.fos` at the root, and a file over the file ceiling. Refuses a
+    /// named `.gossil` directory, and a named path in one, at any depth and in any
+    /// letter case. The refusal names the path for an alias, and for a failed
+    /// filesystem call in the walk, in the read of the facts of a file or in their
+    /// final recheck. Refuses changed descriptors, exhausted bounds and SQL failures,
+    /// and invalid patterns when a path names a directory. Each refusal is atomic.
     pub async fn add_paths(
         &mut self,
         checkout: &str,
@@ -270,7 +273,9 @@ impl LocalOwnerRepository {
             let existing = tx.read_tracking_rows(checkout,tracking).await?;
             let known: BTreeSet<&str> = existing.iter().map(|entry|entry.path.as_str()).collect();
             let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
-            let tracked_folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
+            // A path that `rm` marked leaves at the next commit, so a new path may alias
+            // it, as in Fossil. Only the paths that stay tracked count.
+            let tracked_folded: BTreeSet<String> = existing.iter().filter(|entry|!entry.removed).map(|entry|entry.path.to_ascii_lowercase()).collect();
             // The settings of the walk are read only when a path names a directory, so
             // an add of named files reads no setting.
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
@@ -329,11 +334,11 @@ impl LocalOwnerRepository {
             // that are not UTF-8 and so look the same.
             skipped.dedup_by(|left, right| left.1 == right.1);
             let skipped: Vec<SkippedPath> = skipped.into_iter().map(|(entry, _)| entry).collect();
-            // No new path, named or found by a walk, may alias a tracked path or another
-            // new path, by case or as a directory of it. The check comes before any file
-            // is observed.
+            // No new path, named or found by a walk, and no path that rm marked and this
+            // add tracks again, may alias a path that stays tracked or another such path,
+            // by case or as a directory of it. The check comes before any file is observed.
             let mut folded = tracked_folded;
-            for path in chosen.iter().filter(|path| !known.contains(path.as_str())) {
+            for path in chosen.iter().filter(|path| !known.contains(path.as_str()) || removed.contains(path.as_str())) {
                 let lower = path.to_ascii_lowercase();
                 if folded_alias(&folded, &lower) {
                     return Err(StorageError::state(format!("aliased tracked path {path:?}")));

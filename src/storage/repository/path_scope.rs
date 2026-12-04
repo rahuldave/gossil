@@ -253,9 +253,10 @@ impl LocalOwnerRepository {
 /// Resolve each requested path to the tracked paths that it selects.
 ///
 /// A tracked path selects itself. With `below`, [`CHECKOUT_ROOT`] selects every
-/// tracked path, and any other path selects each tracked path that begins with it and
-/// a `/`. A tracked path never has a tracked path below it, so the two cases never
-/// meet.
+/// tracked path, and any other path also selects each tracked path that begins with it
+/// and a `/`. A tracked path has a tracked path below it only when `rm` marked it and
+/// `add` then tracked a path below it, as `b/x` after `rm b`. Then the path selects
+/// both.
 /// # Arguments
 /// * `selections` - The requested paths and their scopes.
 /// * `below` - Whether a path that is not tracked selects the tracked paths below it.
@@ -275,19 +276,22 @@ fn resolve<'a>(
     let mut chosen = BTreeMap::new();
     for selection in selections {
         let path = selection.path.as_str();
-        let found: Vec<&'a str> = if let Some(file) = tracked.get(path) {
-            vec![*file]
-        } else if below && path == CHECKOUT_ROOT {
+        let exact = tracked.get(path).copied();
+        let found: Vec<&'a str> = if below && path == CHECKOUT_ROOT {
             tracked.iter().copied().collect()
         } else if below {
             let prefix = format!("{path}/");
-            tracked
-                .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
-                .take_while(|candidate| candidate.starts_with(&prefix))
-                .copied()
+            exact
+                .into_iter()
+                .chain(
+                    tracked
+                        .range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+                        .take_while(|candidate| candidate.starts_with(&prefix))
+                        .copied(),
+                )
                 .collect()
         } else {
-            Vec::new()
+            exact.into_iter().collect()
         };
         if found.is_empty() {
             return Err(StorageError::state(if below {
@@ -383,7 +387,7 @@ impl WriteTransaction<'_> {
         budget.charge_decoded(total)?;
         let rows = self
             .query_bound(
-                "SELECT CAST(pathname AS BLOB) FROM g_vfile ORDER BY pathname",
+                "SELECT CAST(pathname AS BLOB),deleted FROM g_vfile ORDER BY pathname",
                 vec![],
             )
             .await?;
@@ -472,7 +476,9 @@ fn scopes_from_rows(
         let path = std::str::from_utf8(bytes)
             .map_err(|e| StorageError::caused("scope pathname is not UTF-8", e))?;
         checked_scope_path(path, limits)?;
-        if !tracked.contains(path) || !names.insert(path.to_ascii_lowercase()) {
+        // The tracked paths are checked for aliases already. A path that rm marked
+        // and its case alias each keep a scope, so the scopes are unique by exact path.
+        if !tracked.contains(path) || !names.insert(path.to_owned()) {
             return Err(StorageError::state("scope inventory path differs"));
         }
         let scope = match token.as_str() {
@@ -522,12 +528,14 @@ fn scope_tracked_bytes(
 
 /// Decode all bounded tracked paths independently of their content RIDs.
 /// # Arguments
-/// * `rows` - Precharged raw pathname rows in query order.
+/// * `rows` - Precharged raw pathname rows, each with its removal mark, in query order.
 /// * `limits` - Canonical path and component ceilings.
 /// # Returns
-/// Exact validated path identities.
+/// Exact validated path identities, the paths that `rm` marked included.
 /// # Errors
-/// Refuses malformed rows/text, invalid paths and case or ancestor aliases.
+/// Refuses malformed rows/text, invalid paths, and case or ancestor aliases among
+/// the paths that stay tracked. A path that `rm` marked may alias another, as in
+/// Fossil, because it leaves at the next commit.
 fn scope_tracked_from_rows(
     rows: Vec<Vec<Value>>,
     limits: TrackingLimits,
@@ -538,17 +546,19 @@ fn scope_tracked_from_rows(
         .map_err(|e| StorageError::caused("scope tracked allocation", e))?;
     let mut names = BTreeSet::new();
     for row in rows {
-        let [Value::Blob(bytes)] = row.as_slice() else {
+        let [Value::Blob(bytes), Value::Integer(deleted)] = row.as_slice() else {
             return Err(StorageError::state("scope tracked inventory invalid"));
         };
         let path = std::str::from_utf8(bytes)
             .map_err(|e| StorageError::caused("scope tracked pathname is not UTF-8", e))?;
         checked_scope_path(path, limits)?;
-        let folded = path.to_ascii_lowercase();
-        if super::tracking::folded_alias(&names, &folded) {
-            return Err(StorageError::state("scope tracked aliases"));
+        if *deleted == 0 {
+            let folded = path.to_ascii_lowercase();
+            if super::tracking::folded_alias(&names, &folded) {
+                return Err(StorageError::state("scope tracked aliases"));
+            }
+            names.insert(folded);
         }
-        names.insert(folded);
         result.push(path.to_owned());
     }
     Ok(result)
@@ -584,15 +594,19 @@ mod budget_controls {
             .await
             .unwrap();
         let mut tx = store.begin_write().await.unwrap();
-        tx.execute("CREATE TABLE g_vfile(checkout_id TEXT,pathname TEXT)")
-            .await
-            .unwrap();
+        tx.execute(
+            "CREATE TABLE g_vfile(checkout_id TEXT,pathname TEXT,deleted INTEGER DEFAULT 0)",
+        )
+        .await
+        .unwrap();
         tx.execute("CREATE TABLE g_path_scope(checkout_id TEXT,path TEXT,scope TEXT)")
             .await
             .unwrap();
-        tx.execute("INSERT INTO g_vfile VALUES('work','alpha'),('work','beta')")
-            .await
-            .unwrap();
+        tx.execute(
+            "INSERT INTO g_vfile(checkout_id,pathname) VALUES('work','alpha'),('work','beta')",
+        )
+        .await
+        .unwrap();
         tx.execute("INSERT INTO g_path_scope VALUES('work','alpha','private')")
             .await
             .unwrap();
@@ -776,13 +790,28 @@ mod budget_controls {
             ["alpha", "alpha/child"],
             ["alpha/child", "alpha"],
         ] {
-            let rows = paths
-                .into_iter()
-                .map(|path| vec![Value::Blob(path.as_bytes().to_vec())])
-                .collect();
+            let rows = |marked: i64| {
+                paths
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, path)| {
+                        vec![
+                            Value::Blob(path.as_bytes().to_vec()),
+                            Value::Integer(if n == 0 { marked } else { 0 }),
+                        ]
+                    })
+                    .collect()
+            };
             assert_eq!(
-                scope_tracked_from_rows(rows, bounds).unwrap_err().operation,
+                scope_tracked_from_rows(rows(0), bounds)
+                    .unwrap_err()
+                    .operation,
                 "scope tracked aliases"
+            );
+            // A path that `rm` marked may alias a path that stays tracked.
+            assert_eq!(
+                scope_tracked_from_rows(rows(1), bounds).unwrap(),
+                paths.map(str::to_owned)
             );
         }
     }
@@ -916,10 +945,12 @@ mod budget_controls {
                 "scope limits must be nonzero"
             );
         }
-        tx.execute("CREATE TABLE g_vfile(checkout_id TEXT,pathname TEXT)")
-            .await
-            .unwrap();
-        tx.execute("INSERT INTO g_vfile VALUES('foreign','alpha')")
+        tx.execute(
+            "CREATE TABLE g_vfile(checkout_id TEXT,pathname TEXT,deleted INTEGER DEFAULT 0)",
+        )
+        .await
+        .unwrap();
+        tx.execute("INSERT INTO g_vfile(checkout_id,pathname) VALUES('foreign','alpha')")
             .await
             .unwrap();
         assert_eq!(

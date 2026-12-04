@@ -220,6 +220,29 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
 }
 
 #[tokio::test]
+/// Init stores the sha3 hash policy, as `fossil init` does, and the full proof admits
+/// it. A repository made by 0.28.8 or earlier has no such row, and still opens and proves.
+async fn initialize_stores_the_sha3_hash_policy_and_admits_a_repository_without_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    initialize(&path).await;
+    let c = connection(&path).await;
+    assert_eq!(
+        rows(&c, "SELECT value FROM config WHERE name='hash-policy'").await,
+        vec![vec![Value::Text("2".into())]]
+    );
+    for removed in [false, true] {
+        if removed {
+            c.execute("DELETE FROM config WHERE name='hash-policy'", ())
+                .await
+                .unwrap();
+        }
+        let mut owner = reopen(&path).await.unwrap();
+        owner.verify(admission()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 /// Explicit SHA1 changes both the real root hash and stored native policy.
 async fn initialize_sha1_selects_real_hash_and_native_policy() {
     let temp = tempfile::tempdir().unwrap();

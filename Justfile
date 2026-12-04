@@ -160,7 +160,7 @@ commit-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test commit_capacity stock_fossil_reads_a_thousand_file_checkin -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test message_file_cli stock_fossil_writes_the_same_comment_card -- --ignored --exact
 
-# Run rm, a missing file and a re-add in gos and in the pinned Fossil reference, compare the file list of each check-in and the states of status, and read the gos repository with stock Fossil; exit 5 means not-run.
+# Run rm, a missing file, a re-add and an add of an alias of a removed path in gos and in the pinned Fossil reference, compare the file list of each check-in and the states of status, and read the gos repository with stock Fossil; exit 5 means not-run.
 remove-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
