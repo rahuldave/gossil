@@ -155,13 +155,16 @@ Configuration, permissions and existing markers can refuse the operation.
 Read [native checkout open](cli.md#open-a-native-checkout) before retrying a
 failure, because database commit and locator publication have distinct outcomes.
 
-## Track explicit paths
+## Track files
 
 Use [add and status](cli.md#add-explicit-paths-and-inspect-pending-additions)
-to enroll exact file paths. Add stores tracking metadata without changing working
+to track files. Add tracks each named file, and each file under a named
+directory, as `fossil add DIR` does. Add stores tracking metadata without changing working
 files or storing file content. Status lists every tracked path with its state and
 actual scope. The state is a pending addition, a recorded path, a pending
-removal or a missing file. New paths have unselected scope. [`rm`](cli.md#stop-tracking-files)
+removal or a missing file.
+
+New paths have unselected scope. [`rm`](cli.md#stop-tracking-files)
 stops tracking a file at the next commit and leaves it on disk.
 
 The [scope and commit commands](cli.md#select-scopes-and-record-private-files)

@@ -759,8 +759,12 @@ Both executable names and both group aliases use this grammar.
 
 A path that add names must be an existing regular file or directory. Add rejects absolute paths, empty
 components, `..`, a `.` other than the whole path, backslashes, duplicate paths within a batch, case aliases,
-symlinks and special files. It also rejects a named path whose last name is a name
-of the Fossil checkout database, such as `d/_FOSSIL_`. On macOS, paths must also be ASCII. This implementation rejects non-ASCII
+symlinks and special files. It also rejects a named file whose last name is a name
+of the Fossil checkout database, such as `d/_FOSSIL_`. It rejects the legacy name
+`.fos` at the root too. But add walks a named directory with such a name, as
+Fossil does.
+
+On macOS, paths must also be ASCII. This implementation rejects non-ASCII
 paths because their filesystem name comparisons have not been qualified.
 
 Add and commit guard the `.gossil` namespace, the selected database, its SQLite
@@ -897,23 +901,34 @@ The walk leaves out these entries without a line on stderr, as Fossil does:
   with a final `/`, so the pattern `build/` leaves out the whole directory.
 - A path that is already tracked. A path that `rm` marked stays `D`. Name the file
   itself to track it again, as with `fossil add FILE`.
-- The `.gossil` directory at the root, and each name of a Fossil checkout database,
-  such as `_FOSSIL_` and `.fslckout`. Case does not matter, and a name with a
-  suffix such as `-wal` is left out too.
+- A `.gossil` directory at any depth below the walked one. Add still tracks a
+  file named `.gossil` below the root, as Fossil does.
+- A file with a name of a Fossil checkout database, such as `_FOSSIL_` and
+  `.fslckout`. Case does not matter, and the walk also leaves out such a name
+  with a suffix, such as `-wal`.
 - The selected repository, its SQLite sidecars and the locator, which the walk finds by device and inode.
-- A directory below the walked one that holds a `.gossil` directory, or a Fossil
-  checkout database of at least 1,024 bytes. That directory is another checkout.
+- A directory below the walked one that holds a `.gossil` directory, or an entry
+  `_FOSSIL_`, `.fslckout` or `.fos` of at least 1,024 bytes. That directory is
+  another checkout. As in Fossil, the size is the size that `stat` gives, and
+  `stat` follows a symlink. The entry can be of any type, so a directory of that
+  name counts when its size is 1,024 bytes or more. An entry that `stat` cannot
+  look up does not count.
 - A FIFO, a socket or a device.
 
 `gos v init` writes the setting `ignore-glob` as `.git,*/.git,.git/*,*/.git/*`.
 So a walk with `--dotfiles` leaves out Git metadata, both a `.git` directory and
 the `.git` file of a Git worktree. The patterns use the grammar of the
 [glob module](glob.md). A pattern list has at most 1 MiB and 65,536 patterns.
-Gossil reads the settings from the table `config` of the repository. To change
-one, run `fossil settings ignore-glob LIST -R REPO`.
 
-Add skips some entries and prints one line on stderr for each. For example, add
-prints `add skipped "src/link.c": it is a symlink`. The cases are these:
+Gossil reads the settings from the table `config` of the repository. Add reads
+the settings, and parses the patterns, only when the command walks a directory.
+It always refuses a list of `--ignore` or `--clean` that is not UTF-8 or that has
+more than 1 MiB. To change a setting, run `fossil settings ignore-glob LIST -R REPO`.
+
+Add skips some entries and prints one line on stderr for each, for example
+`add skipped "src/link.c": it is a symlink`. It prints the line once, even when
+two named directories overlap. Add prints no line for an entry that a pattern
+matches, even when its name is not UTF-8. The cases with a line are these:
 
 | Entry | Reason that add prints |
 |---|---|
@@ -926,11 +941,19 @@ The walk refuses the whole add, and tracks nothing, in these cases:
 - A file over the file ceiling. Add never tracks a file that commit refuses
   for its size.
 - Two new paths, or a new path and a tracked path, that differ only in ASCII
-  case, or one of which is a directory of the other.
-- A directory that is replaced or cannot be read during the walk.
+  case, or one of which is a directory of the other. The refusal names the new
+  path, as in `aliased tracked path "e/x"`.
+- A directory that is replaced or cannot be read during the walk, or a file that
+  the walk found and that add cannot read. The refusal names the path, as in
+  `checkout filesystem syscall failed at "d/secret"`.
 
-An empty directory adds nothing, and the command passes. A walk opens each
-directory without following a symlink, and costs one `lstat` for each entry.
+An empty directory adds nothing, and the command passes.
+
+A walk opens each directory without following a symlink. It reads each entry with
+one `lstat`, and looks up four names in each directory below the walked one to find
+another checkout. Add then looks up and opens each new file twice from the root.
+The first time, it reads the size, time and mode of the file. The second time,
+before the transaction commits, it checks them again. Add reads no byte of a file.
 
 `gos v add` of a directory differs from `fossil add DIR` in these ways:
 
@@ -952,9 +975,14 @@ directory without following a symlink, and costs one `lstat` for each entry.
   command has `--allow-reserved`. Gossil adds it.
 - Fossil warns about a named path that does not exist, and passes. Gossil
   refuses the whole command.
-- Fossil skips a named path whose name is one of its checkout database names,
+- Fossil skips a named file whose name is one of its checkout database names,
   such as `d/_FOSSIL_`, and passes. Gossil refuses the whole command, because a
-  manifest drops such a name.
+  manifest drops such a name. Fossil's add also skips `.fos` at the root, and
+  Gossil refuses it too. On Linux, Fossil skips only the lower-case `.fos`, and
+  adds `.FOS`. Gossil refuses the name in any letter case.
+- Fossil asks before it adds a named file that `ignore-glob` matches, unless the
+  command has `--force`. Gossil adds a named file with no question, as with
+  `--force`.
 - Fossil prints `ADDED` for each new path. Gossil prints the status table.
 
 `just add-oracle` adds the same tree with `fossil add DIR` and `gos v add --path DIR`.

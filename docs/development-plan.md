@@ -537,7 +537,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.28.6, and version 0.28.5 was released as `v0.28.5`. The `libsql-ffi`
+0.28.7, and version 0.28.6 was released as `v0.28.6`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

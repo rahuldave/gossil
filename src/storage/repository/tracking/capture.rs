@@ -445,9 +445,13 @@ impl Guard {
     ///
     /// Any other file has its checkout name as its only name, so it is not a protected
     /// file, and the pass skips the check. A check never finds a protected file on a
-    /// device other than the devices of the two held directories. A second mount
-    /// of a protected file, such as an overlay, FUSE or NFS mount, can show it on
-    /// another device, and that case is outside the guard.
+    /// device other than the devices of the two held directories, of the database and
+    /// of the locator. The rule counts the devices of the database and the locator
+    /// because of overlay mounts. An overlay mount shows its directories on the
+    /// overlay device, and each file on the device of the layer that holds it. A
+    /// second mount of a protected file, such as an overlay, FUSE or NFS mount of the
+    /// directory of the database, can show it on yet another device. That case is
+    /// outside the guard.
     /// # Arguments
     /// * `identity` - The device and inode of the file.
     /// * `links` - The number of names of the file.
@@ -459,6 +463,8 @@ impl Guard {
         let devices = [
             Some(self.directory_identity.0),
             self.gossil_identity.map(|(device, _)| device),
+            Some(self.database.0),
+            self.locator.map(|(device, _)| device),
         ];
         devices.contains(&Some(identity.0))
             && (known
@@ -807,8 +813,10 @@ impl WalkRules {
 pub(in crate::storage::repository) enum Found {
     /// A regular file that add may track.
     File(String),
-    /// An entry that the walk left out, with the reason that add tells the user.
-    Skipped(String, &'static str),
+    /// An entry that the walk left out, with the reason that add tells the user. The
+    /// path is for display, with each byte that is not UTF-8 replaced. The bytes are
+    /// the exact path, so they tell two such entries apart.
+    Skipped(String, &'static str, Vec<u8>),
 }
 
 /// Say whether a name is one that Fossil gives its checkout database and the
@@ -823,7 +831,7 @@ pub(in crate::storage::repository) enum Found {
 /// * `top` - Whether the entry is at the root of the checkout.
 /// # Returns
 /// Whether Fossil reserves the name.
-fn fossil_reserved(name: &[u8], top: bool) -> bool {
+pub(in crate::storage::repository) fn fossil_reserved(name: &[u8], top: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     let mut base: &[u8] = &lower;
     let mut suffixed = false;
@@ -864,17 +872,20 @@ impl Pass<'_> {
     /// followed, and reads each entry with `lstat`. It leaves out:
     ///
     /// - a name that begins with `.`, unless the rules ask for dot files;
-    /// - a path that an ignore or clean pattern matches, and a directory whose path
-    ///   with a final `/` a pattern matches;
-    /// - the `.gossil` directory at the root, the selected repository and its
-    ///   sidecars, and Fossil's checkout database names;
+    /// - a path that an ignore or clean pattern matches, and a directory when a
+    ///   pattern matches its path with a final `/`, even when the name is not UTF-8;
+    /// - a directory named `.gossil`, in any case and at any depth, the selected
+    ///   repository and its sidecars, and Fossil's checkout database names;
     /// - a directory below the start that is the root of another Gossil or Fossil
-    ///   checkout, as `vfile_top_of_checkout` does;
+    ///   checkout, as `vfile_top_of_checkout` does. An entry with a Fossil
+    ///   database name counts when its size, after any symlink, is at least 1,024
+    ///   bytes;
     /// - a FIFO, socket or device.
     ///
     /// It reports a symlink, a name that is not UTF-8 and a path that Gossil does not
-    /// track as skipped, with the reason. Fossil follows a symlink. Gossil opens the
-    /// checkout without following one, so a path cannot lead out of it.
+    /// track as skipped, with the reason, unless a pattern leaves it out first.
+    /// Fossil follows a symlink. Gossil opens the checkout without following one, so
+    /// a path cannot lead out of it.
     /// # Arguments
     /// * `start` - Exact relative path of the directory, or `""` for the root.
     /// * `rules` - The dot-file rule and the patterns.
@@ -885,7 +896,8 @@ impl Pass<'_> {
     /// Success after the whole walk.
     /// # Errors
     /// Refuses a directory that is replaced or unreadable during the walk, a pattern
-    /// failure and exhausted work.
+    /// failure and exhausted work. The refusal of a failed filesystem call names the
+    /// path, through [`at_path`].
     pub(in crate::storage::repository) fn walk(
         &self,
         start: &str,
@@ -898,7 +910,10 @@ impl Pass<'_> {
         if !start.is_empty() && rules.ignored(&format!("{start}/"))? {
             return Ok(());
         }
-        let directory = self.root.directory_within(start)?;
+        let directory = self
+            .root
+            .directory_within(start)
+            .map_err(|error| at_path(error, start))?;
         self.walk_directory(&directory, start, rules, limits, work, found)
     }
 
@@ -926,15 +941,12 @@ impl Pass<'_> {
         let top = path.is_empty();
         let held = Facts::read(directory)?;
         let identity = (held.device, held.inode);
-        for entry in unix::entries(directory)? {
+        let listed = unix::entries(directory, |name| {
             // A saturated sum is over every budget, so the charge refuses it.
-            work.charge_decoded(
-                entry
-                    .name
-                    .len()
-                    .saturating_add(path.len())
-                    .saturating_add(256),
-            )?;
+            work.charge_decoded(name.len().saturating_add(path.len()).saturating_add(256))
+        })
+        .map_err(|error| at_path(error, path))?;
+        for entry in listed {
             if entry.name.first() == Some(&b'.') && !rules.dotfiles {
                 continue;
             }
@@ -944,28 +956,49 @@ impl Pass<'_> {
             } else {
                 format!("{path}/{lossy}")
             };
-            let Ok(name) = std::str::from_utf8(&entry.name) else {
-                found.push(Found::Skipped(child, "its name is not UTF-8"));
-                continue;
+            // The exact path of the entry. Each directory of `path` was walked, so its
+            // name is UTF-8 and only the last name can differ from `child`.
+            let exact = || {
+                [
+                    path.as_bytes(),
+                    if top { &b""[..] } else { b"/" },
+                    &entry.name,
+                ]
+                .concat()
             };
-            if top && name.eq_ignore_ascii_case(".gossil") {
+            // A path over the ceiling of a path cannot be matched or tracked. A
+            // pattern leaves a name out silently, even a name that is not UTF-8, as
+            // in Fossil. A directory is matched with a final `/` too.
+            if child.len() <= limits.path_bytes
+                && (rules.ignored(&child)?
+                    || (entry.kind == unix::Kind::Directory
+                        && rules.ignored(&format!("{child}/"))?))
+            {
                 continue;
             }
-            // A path over the ceiling of a path cannot be matched or tracked.
-            if child.len() <= limits.path_bytes && rules.ignored(&child)? {
+            let Ok(name) = std::str::from_utf8(&entry.name) else {
+                found.push(Found::Skipped(child, "its name is not UTF-8", exact()));
+                continue;
+            };
+            // A walk never enters a `.gossil` directory below its start, at any depth:
+            // it holds the locator of a checkout. A file of that name is tracked, as in
+            // Fossil.
+            if entry.kind == unix::Kind::Directory && name.eq_ignore_ascii_case(".gossil") {
                 continue;
             }
             match entry.kind {
                 unix::Kind::Directory => {
                     if checked_path(&child, limits).is_err() {
-                        found.push(Found::Skipped(child, "Gossil does not track its path"));
+                        found.push(Found::Skipped(
+                            child,
+                            "Gossil does not track its path",
+                            exact(),
+                        ));
                         continue;
                     }
-                    if rules.ignored(&format!("{child}/"))? {
-                        continue;
-                    }
-                    let opened = unix::child_directory(directory, name.as_bytes())?;
-                    if unix::top_of_checkout(&opened)? {
+                    let opened = unix::child_directory(directory, name.as_bytes())
+                        .map_err(|error| at_path(error, &child))?;
+                    if unix::top_of_checkout(&opened).map_err(|error| at_path(error, &child))? {
                         continue;
                     }
                     self.walk_directory(&opened, &child, rules, limits, work, found)?;
@@ -977,12 +1010,18 @@ impl Pass<'_> {
                         continue;
                     }
                     if checked_path(&child, limits).is_err() {
-                        found.push(Found::Skipped(child, "Gossil does not track its path"));
+                        found.push(Found::Skipped(
+                            child,
+                            "Gossil does not track its path",
+                            exact(),
+                        ));
                         continue;
                     }
                     found.push(Found::File(child));
                 }
-                unix::Kind::Symlink => found.push(Found::Skipped(child, "it is a symlink")),
+                unix::Kind::Symlink => {
+                    found.push(Found::Skipped(child, "it is a symlink", exact()))
+                }
                 unix::Kind::Other => {}
             }
         }
@@ -996,6 +1035,24 @@ thread_local! {
     /// before it opens the file again.
     static CAPTURE_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// The refusal of a failed filesystem call, which [`at_path`] completes with a path.
+const SYSCALL_FAILED: &str = "checkout filesystem syscall failed";
+
+/// Name the path in the refusal of a failed filesystem call, such as an unreadable
+/// directory or file, and keep every other refusal as it is.
+/// # Arguments
+/// * `error` - The refusal.
+/// * `path` - The path relative to the root, or `""` for the root.
+/// # Returns
+/// The refusal, with the path when the call failed.
+pub(in crate::storage::repository) fn at_path(mut error: StorageError, path: &str) -> StorageError {
+    if error.operation == SYSCALL_FAILED {
+        let shown = if path.is_empty() { "." } else { path };
+        error.operation = format!("{SYSCALL_FAILED} at {shown:?}");
+    }
+    error
 }
 
 /// Share descriptor validation while optionally charging recording work.
@@ -1229,7 +1286,8 @@ mod tests {
         }
     }
 
-    /// Capture and final recheck consume one ledger across files and byte comparisons.
+    /// The captures of a pass, as commit runs them, consume one ledger across files
+    /// and byte comparisons, and the final recheck charges nothing.
     #[test]
     fn recording_capture_uses_one_budget_before_file_reads() {
         use crate::storage::{Limits, content::Budget};
@@ -1238,6 +1296,7 @@ mod tests {
         std::fs::write(root.join("one"), b"abc").unwrap();
         std::fs::write(root.join("two"), b"def").unwrap();
         let root = opened(&root);
+        let pass = Pass::begin(&root, &[]).unwrap();
         let budget = |decoded| {
             Budget::new(Limits {
                 max_stored_bytes: 128,
@@ -1250,12 +1309,12 @@ mod tests {
         // Descriptor/root traversal is charged in addition to file storage/copy work.
         let one = root.capture_work_bytes("one", 0).unwrap() as u64 + 10;
         let mut work = budget(1);
-        assert!(capture_budget(&root, "one", &[], limits(), 3, &mut work).is_err());
+        assert!(pass.capture("one", &[], limits(), 3, &mut work).is_err());
         let mut work = budget(one * 2 - 1);
-        let first = capture_budget(&root, "one", &[], limits(), 3, &mut work).unwrap();
+        let first = pass.capture("one", &[], limits(), 3, &mut work).unwrap();
         assert_eq!(first.bytes, b"abc");
         assert_eq!(
-            capture_budget(&root, "two", &[], limits(), 3, &mut work)
+            pass.capture("two", &[], limits(), 3, &mut work)
                 .err()
                 .unwrap()
                 .operation,
@@ -1263,16 +1322,14 @@ mod tests {
         );
         // The final recheck compares facts, so it reads no byte and charges nothing.
         let mut work = budget(one * 2);
-        let first = capture_budget(&root, "one", &[], limits(), 3, &mut work).unwrap();
+        let first = pass.capture("one", &[], limits(), 3, &mut work).unwrap();
         let charged = work.decoded();
-        Pass::begin(&root, &[])
-            .unwrap()
-            .recheck("one", &first.observed())
-            .unwrap();
+        pass.recheck("one", &first.observed()).unwrap();
         assert_eq!(work.decoded(), charged);
         let mut work = budget(one);
         work.charge_decoded(1).unwrap();
-        assert!(capture_budget(&root, "one", &[], limits(), 3, &mut work).is_err());
+        assert!(pass.capture("one", &[], limits(), 3, &mut work).is_err());
+        pass.finish().unwrap();
     }
 
     /// Retained parent edges, the registered root and its ancestors refuse replacement.
@@ -1923,7 +1980,8 @@ mod tests {
 
     /// A pass checks the guard before a file only when the file could be protected:
     /// a second name, a name in a held directory, or a known identity, on the device
-    /// of a held directory. Any other file has its checkout name as its only name.
+    /// of a held directory, of the database or of the locator. Any other file has its
+    /// checkout name as its only name.
     /// # Panics
     /// Panics if the rule skips the check of a file that could be protected, or checks
     /// an ordinary file.
@@ -1951,12 +2009,14 @@ mod tests {
                 "{links} {parent:?}"
             );
         }
-        // A file on another device than both held directories is never protected.
-        // The root and the database directory share the device of the fixture.
+        // A file on another device than the held directories, the database and the
+        // locator is never protected. The root, the database directory, the database
+        // and the locator share the device of the fixture.
         assert_eq!(gossil.0, device);
         let other = (device.wrapping_add(1), u64::MAX);
         assert!(!guard.suspect(other, 2, held, true));
-        // With no `.gossil`, only the device of the database directory counts.
+        // With no `.gossil`, only the devices of the database directory and of the
+        // database count.
         std::fs::remove_dir_all(base.join("root/.gossil")).unwrap();
         let bare = Guard::new(
             &base.join("dbdir/repo"),
@@ -1967,6 +2027,108 @@ mod tests {
         .unwrap();
         assert!(bare.suspect(file, 2, root, false));
         assert!(!bare.suspect(other, 2, held, true));
+        // An overlay mount shows a file on the device of its layer, so the devices of
+        // the database and of the locator count too.
+        let mut overlay = bare;
+        overlay.database.0 = other.0;
+        assert!(overlay.suspect(other, 2, held, true));
+        overlay.database.0 = device;
+        overlay.locator = Some((other.0, 1));
+        assert!(overlay.suspect(other, 2, held, true));
+    }
+
+    /// A protected file that first appears during a pass is refused at the first call
+    /// that meets it, whether that is an observation, a walk or a capture. The test
+    /// meets each sidecar first through one call, so only the number of names of the
+    /// file, or the directory that holds it, can make the pass check the guard.
+    /// # Panics
+    /// Panics if a call accepts a sidecar that appeared during the pass.
+    #[test]
+    fn a_sidecar_that_appears_during_a_pass_is_refused_at_each_call_site() {
+        let reserved = "selected repository path is reserved";
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 64 << 20,
+        })
+        .unwrap();
+        // A hard link in the checkout to a sidecar: only its two names make it suspect.
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let (opened, guard) = fixture_guard(&base);
+        let (root, dir) = (base.join("root"), base.join("dbdir"));
+        for (sidecar, call) in [("repo-shm", 0), ("repo-wal", 1), ("repo-journal", 2)] {
+            let pass = Pass::guarded(&opened, &[], &guard).unwrap();
+            std::fs::write(dir.join(sidecar), b"sidecar").unwrap();
+            std::fs::hard_link(dir.join(sidecar), root.join("alias")).unwrap();
+            match call {
+                0 => assert_eq!(
+                    pass.observe("alias", limits(), &mut work)
+                        .err()
+                        .unwrap()
+                        .operation,
+                    reserved
+                ),
+                1 => assert_eq!(
+                    walked(&pass, "", &rules(false, "", "")).0,
+                    Vec::<String>::new()
+                ),
+                _ => assert_eq!(
+                    pass.capture("alias", &[], limits(), 1024, &mut work)
+                        .err()
+                        .unwrap()
+                        .operation,
+                    reserved
+                ),
+            }
+            std::fs::remove_file(root.join("alias")).unwrap();
+            std::fs::remove_file(dir.join(sidecar)).unwrap();
+        }
+        // A checkout whose root is the directory of the database: a sidecar has one
+        // name, so only the directory that holds it makes it suspect.
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join(".gossil")).unwrap();
+        std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+        std::fs::write(root.join("repo"), b"database").unwrap();
+        let database = std::fs::metadata(root.join("repo")).unwrap();
+        let folder = std::fs::metadata(&root).unwrap();
+        let inner = super::tests::opened(&root);
+        let guard = Guard::new(
+            &root.join("repo"),
+            (database.dev(), database.ino()),
+            (folder.dev(), folder.ino()),
+            &inner,
+        )
+        .unwrap();
+        for (sidecar, call) in [("repo-shm", 0), ("repo-wal", 1), ("repo-journal", 2)] {
+            let pass = Pass::guarded(&inner, &[], &guard).unwrap();
+            std::fs::write(root.join(sidecar), b"sidecar").unwrap();
+            match call {
+                0 => assert_eq!(
+                    pass.observe(sidecar, limits(), &mut work)
+                        .err()
+                        .unwrap()
+                        .operation,
+                    reserved
+                ),
+                // The pattern leaves out the database, whose known identity would
+                // make the walk check the guard before it meets the sidecar.
+                1 => assert_eq!(
+                    walked(&pass, "", &rules(false, "repo", "")).0,
+                    Vec::<String>::new()
+                ),
+                _ => assert_eq!(
+                    pass.capture(sidecar, &[], limits(), 1024, &mut work)
+                        .err()
+                        .unwrap()
+                        .operation,
+                    reserved
+                ),
+            }
+            std::fs::remove_file(root.join(sidecar)).unwrap();
+        }
     }
 
     /// A guarded pass charges each file the lookups of a full check, whether or not it
@@ -2055,7 +2217,7 @@ mod tests {
         for entry in found {
             match entry {
                 Found::File(path) => files.push(path),
-                Found::Skipped(path, reason) => skipped.push(format!("{path}: {reason}")),
+                Found::Skipped(path, reason, _) => skipped.push(format!("{path}: {reason}")),
             }
         }
         files.sort();
@@ -2082,6 +2244,14 @@ mod tests {
             "d/skip",
             "d/nested/.gossil",
             "d/fossil",
+            "d/fossil2",
+            "d/fos",
+            "d/linked",
+            "d/dangling",
+            "d/loop",
+            "d/notdir",
+            "d/dirdb/_FOSSIL_",
+            "d/gfile",
             ".gossil",
             ".git",
             "outside",
@@ -2105,6 +2275,15 @@ mod tests {
             "d/sub/a_FOSSIL_-journal",
             "d/nested/n",
             "d/fossil/f",
+            "d/fossil2/f",
+            "d/fos/f",
+            "d/linked/f",
+            "d/dangling/f",
+            "d/loop/f",
+            "d/notdir/f",
+            "d/dirdb/f",
+            "d/gfile/.gossil",
+            "d/nested/.gossil/locator",
             ".gossil/locator",
             ".git/config",
             ".fos",
@@ -2116,6 +2295,28 @@ mod tests {
         }
         // A Fossil checkout database of at least 1,024 bytes marks a nested checkout.
         std::fs::write(root.join("d/fossil/.fslckout"), vec![0u8; 1024]).unwrap();
+        std::fs::write(root.join("d/fossil2/_FOSSIL_"), vec![0u8; 1024]).unwrap();
+        std::fs::write(root.join("d/fos/.fos"), vec![0u8; 1024]).unwrap();
+        // As in Fossil, a symlink to such a database marks a checkout too, and a
+        // symlink that leads nowhere does not.
+        std::fs::write(base.join("db"), vec![0u8; 1024]).unwrap();
+        symlink("../../../db", root.join("d/linked/_FOSSIL_")).unwrap();
+        symlink("../../../absent", root.join("d/dangling/_FOSSIL_")).unwrap();
+        // A symlink loop, or a target below a file, fails its lookup and so does not
+        // count either.
+        symlink("_FOSSIL_", root.join("d/loop/_FOSSIL_")).unwrap();
+        symlink("../a/x", root.join("d/notdir/_FOSSIL_")).unwrap();
+        // A directory `_FOSSIL_` of at least 1,024 bytes counts, as in Fossil.
+        for index in 0..80 {
+            let name = format!("{index:0>60}");
+            std::fs::write(root.join("d/dirdb/_FOSSIL_").join(name), b"x").unwrap();
+        }
+        assert!(
+            std::fs::metadata(root.join("d/dirdb/_FOSSIL_"))
+                .unwrap()
+                .len()
+                >= 1024
+        );
         // A smaller file of that name does not, as in Fossil.
         std::fs::write(root.join("d/sub/deep/_FOSSIL_"), b"small").unwrap();
         symlink("../outside", root.join("d/linkdir")).unwrap();
@@ -2125,23 +2326,50 @@ mod tests {
         // SAFETY: the live CString supplies a NUL-terminated path; mkfifo creates only this fixture FIFO.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"d/bad-\xff")), b"x").unwrap();
+        // A pattern leaves out a name that is not UTF-8 with no report.
+        std::fs::write(
+            root.join(std::ffi::OsStr::from_bytes(b"d/bad-\xff.o")),
+            b"x",
+        )
+        .unwrap();
+        // A pattern with a final `/` leaves out a directory with no report, even one
+        // whose name is not UTF-8 or that Gossil does not track.
+        for dir in [&b"d/\xff-ign"[..], b"d/b\\s-ign"] {
+            let dir = root.join(std::ffi::OsStr::from_bytes(dir));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("inner"), b"x").unwrap();
+        }
         let opened = opened(&root);
         let repo = root.join("repo");
         let pass = Pass::begin(&opened, &[&repo]).unwrap();
-        let (files, skipped) = walked(&pass, "d", &rules(false, "*.o,*/skip", "*.tmp"));
-        assert_eq!(files, ["d/B", "d/a", "d/sub/b", "d/sub/deep/c"]);
+        let (files, skipped) = walked(&pass, "d", &rules(false, "*.o,*/skip,*-ign/", "*.tmp"));
+        assert_eq!(
+            files,
+            [
+                "d/B",
+                "d/a",
+                "d/dangling/f",
+                "d/loop/f",
+                "d/notdir/f",
+                "d/sub/b",
+                "d/sub/deep/c"
+            ]
+        );
         assert_eq!(
             skipped,
             [
                 "d/back\\dir: Gossil does not track its path",
                 "d/back\\slash: Gossil does not track its path",
                 "d/bad-\u{fffd}: its name is not UTF-8",
+                "d/dangling/_FOSSIL_: it is a symlink",
                 "d/linkdir: it is a symlink",
                 "d/linkfile: it is a symlink",
+                "d/loop/_FOSSIL_: it is a symlink",
+                "d/notdir/_FOSSIL_: it is a symlink",
             ]
         );
-        // With dot files, `.hid` and `.dot` come in; `.gossil`, `.git` by its pattern
-        // and the legacy `.fos` at the root stay out.
+        // With dot files, `.hid` and `.dot` come in; `.gossil` at any depth, `.git` by
+        // its pattern and the legacy `.fos` at the root stay out.
         let (files, _) = walked(&pass, "", &rules(true, ".git/*,*.o,*.tmp,d/skip/", ""));
         assert_eq!(
             files,
@@ -2150,6 +2378,10 @@ mod tests {
                 "d/.hid/x",
                 "d/B",
                 "d/a",
+                "d/dangling/f",
+                "d/gfile/.gossil",
+                "d/loop/f",
+                "d/notdir/f",
                 "d/sub/b",
                 "d/sub/deep/c",
                 "outside/o",
@@ -2161,11 +2393,14 @@ mod tests {
             walked(&pass, "d", &rules(false, "d/", "")).0,
             Vec::<String>::new()
         );
-        // A start directory is walked even when it is a nested checkout, as in Fossil.
-        assert_eq!(
-            walked(&pass, "d/nested", &rules(false, "", "")).0,
-            ["d/nested/n"]
-        );
+        // A start directory is walked even when it is a nested checkout, as in Fossil,
+        // and its `.gossil` directory stays out, even with dot files.
+        for dotfiles in [false, true] {
+            assert_eq!(
+                walked(&pass, "d/nested", &rules(dotfiles, "", "")).0,
+                ["d/nested/n"]
+            );
+        }
         pass.finish().unwrap();
     }
 
@@ -2212,7 +2447,7 @@ mod tests {
         std::fs::write(&file_path, b"f").unwrap();
         let file = std::fs::File::open(&file_path).unwrap();
         let directory = std::fs::File::open(temp.path()).unwrap();
-        assert!(unix::entries(&file).is_err());
+        assert!(unix::entries(&file, |_| Ok(())).is_err());
         let absent = unix::name(b"absent").unwrap();
         assert!(
             unix::entry_stat_if_present(&directory, &absent)
@@ -2222,6 +2457,83 @@ mod tests {
         assert!(unix::entry_stat_if_present(&file, &absent).is_err());
         assert!(unix::read_end(std::io::Error::from_raw_os_error(0)).is_ok());
         assert!(unix::read_end(std::io::Error::from_raw_os_error(libc::EIO)).is_err());
+    }
+
+    /// A walk refuses a directory that it cannot open or read, and names the path in
+    /// the refusal. A Fossil database symlink whose target it cannot look up is no
+    /// refusal, as in Fossil.
+    /// # Panics
+    /// Panics if the walk passes, or the refusal names another path.
+    #[test]
+    fn a_walk_names_the_directory_that_it_cannot_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let root = base.join("root");
+        for file in ["shut/none/f", "rd/ronly/f", "ln/x/f", "locked/db"] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), b"f").unwrap();
+        }
+        symlink("../../locked/db", root.join("ln/x/_FOSSIL_")).unwrap();
+        let mode = |path: &str, mode| {
+            std::fs::set_permissions(root.join(path), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        };
+        // Search only, so the open fails; read only, so each lookup fails.
+        mode("shut/none", 0o000);
+        mode("rd/ronly", 0o400);
+        mode("locked", 0o000);
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        let mut refusal = |start: &str| {
+            pass.walk(
+                start,
+                &rules(false, "", ""),
+                limits(),
+                &mut work,
+                &mut Vec::new(),
+            )
+            .unwrap_err()
+            .operation
+        };
+        let failed = |path: &str| format!("checkout filesystem syscall failed at {path:?}");
+        let cases = [
+            ("shut", failed("shut/none")),
+            ("shut/none", failed("shut/none")),
+            ("rd", failed("rd/ronly")),
+            ("rd/ronly", failed("rd/ronly")),
+        ];
+        let seen: Vec<_> = cases.iter().map(|(start, _)| refusal(start)).collect();
+        // A Fossil database symlink whose target cannot be looked up does not mark a
+        // checkout, as in Fossil, so the walk goes on.
+        let mut found = Vec::new();
+        let passed = pass.walk("ln", &rules(false, "", ""), limits(), &mut work, &mut found);
+        mode("shut/none", 0o700);
+        mode("rd/ronly", 0o700);
+        mode("locked", 0o700);
+        for ((start, wanted), got) in cases.iter().zip(seen) {
+            assert_eq!(&got, wanted, "{start}");
+        }
+        passed.unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|entry| matches!(entry, Found::File(path) if path == "ln/x/f"))
+        );
+        // Another refusal keeps its text.
+        let other = StorageError::state("other");
+        assert_eq!(at_path(other, "d").operation, "other");
+        assert_eq!(
+            at_path(StorageError::state(SYSCALL_FAILED), "").operation,
+            failed(".")
+        );
     }
 
     /// A pattern list whose candidate ceiling is too small refuses the walk.

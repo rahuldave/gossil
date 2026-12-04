@@ -74,7 +74,8 @@ pub struct AddOutcome {
     /// The paths that the add began to track, or tracked again after `rm`, in path
     /// order.
     pub added: Vec<String>,
-    /// The entries that a walk left out with a reason to tell, in path order.
+    /// The entries that a walk left out with a reason to tell, in path order, each
+    /// once, even when two named directories overlap.
     pub skipped: Vec<SkippedPath>,
 }
 
@@ -149,12 +150,17 @@ impl LocalOwnerRepository {
     /// changing working bytes or creating a check-in.
     ///
     /// A path that names a regular file is tracked as named, even when it begins with
-    /// `.` or an ignore pattern matches it, as `fossil add --force` does. A named
-    /// path with a name of Fossil's checkout database, such as `d/_FOSSIL_` or
-    /// `x.fslckout-wal`, is refused, because Fossil's manifest drops it. A path that
-    /// names a directory, or `.` for the root, is walked as `fossil add DIR` walks
-    /// it. The CLI guide gives the rules of the walk. The walk skips a path that is
-    /// already tracked, including one that `rm` marked, as Fossil does.
+    /// `.` or an ignore pattern matches it, as `fossil add --force` does. Add refuses
+    /// a named file whose name is a name of Fossil's checkout database, such as
+    /// `d/_FOSSIL_`, `x.fslckout-wal` or `.fos` at the root. Fossil's manifest
+    /// drops such a name, and Fossil's add also skips `.fos` at the root.
+    ///
+    /// A path that names a directory, or `.` for the root, is walked as
+    /// `fossil add DIR` walks it, even when the name of the directory is a name of
+    /// Fossil's checkout database. Add reads the settings of the walk only when a
+    /// path names a directory. The CLI guide
+    /// gives the rules of the walk. The walk skips a path that is already tracked,
+    /// including one that `rm` marked, as Fossil does.
     ///
     /// Repeated calls retain earlier paths. A batch of only tracked paths is a
     /// checked no-op. It keeps the native rows and the pending version, even after
@@ -195,9 +201,12 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Refuses stale views, unsupported state, invalid paths, aliases and nonregular
     /// named files. Refuses a named file whose last name is a name of the Fossil
-    /// checkout database, and a file over the file ceiling. Refuses invalid
-    /// patterns, changed descriptors, exhausted bounds and SQL failures. Each
-    /// refusal is atomic.
+    /// checkout database, the named file `.fos` at the root, and a file over the file
+    /// ceiling.
+    /// The refusal names the path for an alias, and for a failed filesystem call in
+    /// the walk or in the read of the facts of a file. Refuses changed descriptors,
+    /// exhausted bounds and SQL failures, and invalid patterns when a path names a
+    /// directory. Each refusal is atomic.
     pub async fn add_paths(
         &mut self,
         checkout: &str,
@@ -261,20 +270,27 @@ impl LocalOwnerRepository {
             let known: BTreeSet<&str> = existing.iter().map(|entry|entry.path.as_str()).collect();
             let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
             let tracked_folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
-            let rules = tx.walk_rules(options, tracking).await?;
+            // The settings of the walk are read only when a path names a directory, so
+            // an add of named files reads no setting.
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+            let walks = paths.iter().any(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true)));
+            let rules = if walks { Some(tx.walk_rules(options, tracking).await?) } else { None };
             // Fossil add.c add_cmd: each named file goes into sfile, and vfile_scan adds
             // each file below a named directory that vfile does not hold yet.
             let mut named = BTreeSet::new();
             let mut found = Vec::new();
             for path in paths {
-                if *path == CHECKOUT_ROOT {
-                    pass.walk("", &rules, tracking, &mut budget, &mut found)?;
+                if let (true, Some(rules)) = (*path == CHECKOUT_ROOT, &rules) {
+                    pass.walk("", rules, tracking, &mut budget, &mut found)?;
                 // A path that is not a directory, or whose lookup fails, is a named file,
                 // and its observation below gives the refusal.
-                } else if matches!(pass.is_directory(path), Ok(true)) {
-                    pass.walk(path, &rules, tracking, &mut budget, &mut found)?;
-                } else if crate::artifact::reserved(path.as_bytes()) {
+                } else if let (Ok(true), Some(rules)) = (pass.is_directory(path), &rules) {
+                    pass.walk(path, rules, tracking, &mut budget, &mut found)?;
+                } else if crate::artifact::reserved(path.as_bytes())
+                    // At the root, Fossil also reserves the legacy name `.fos` and its
+                    // journals, which its add never adds.
+                    || (!path.contains('/') && capture::fossil_reserved(path.as_bytes(), true))
+                {
                     // A manifest drops the F card of such a name, as Fossil's parser does,
                     // so a commit of it would record a noncanonical manifest. Fossil's add
                     // never adds it, even with --force.
@@ -294,11 +310,16 @@ impl LocalOwnerRepository {
                             chosen.insert(path);
                         }
                     }
-                    capture::Found::Skipped(path, reason) => skipped.push(SkippedPath { path, reason }),
+                    capture::Found::Skipped(path, reason, exact) => skipped.push((SkippedPath { path, reason }, exact)),
                 }
             }
             // The order of a directory depends on the filesystem, so give the path order.
-            skipped.sort_by(|left: &SkippedPath, right: &SkippedPath| left.path.cmp(&right.path));
+            skipped.sort_by(|left, right| (&left.0.path, &left.1).cmp(&(&right.0.path, &right.1)));
+            // Two named directories can overlap, as `.` and `d` do, so one entry can be
+            // found twice; it is reported once. The exact path tells apart two names
+            // that are not UTF-8 and so look the same.
+            skipped.dedup_by(|left, right| left.1 == right.1);
+            let skipped: Vec<SkippedPath> = skipped.into_iter().map(|(entry, _)| entry).collect();
             // No new path, named or found by a walk, may alias a tracked path or another
             // new path, by case or as a directory of it. The check comes before any file
             // is observed.
@@ -306,7 +327,7 @@ impl LocalOwnerRepository {
             for path in chosen.iter().filter(|path| !known.contains(path.as_str())) {
                 let lower = path.to_ascii_lowercase();
                 if folded_alias(&folded, &lower) {
-                    return Err(StorageError::state("aliased tracked path"));
+                    return Err(StorageError::state(format!("aliased tracked path {path:?}")));
                 }
                 folded.insert(lower);
             }
@@ -320,7 +341,7 @@ impl LocalOwnerRepository {
             // add_files_in_sfile inserts them ORDER BY pathname, and commit later
             // visits the rows by id.
             for path in chosen {
-                let stat = pass.observe(&path, tracking, &mut budget)?;
+                let stat = pass.observe(&path, tracking, &mut budget).map_err(|error| capture::at_path(error, &path))?;
                 if stat.size > largest {
                     return Err(StorageError::state(format!(
                         "the file {path:?} has {} bytes, more than the {largest} bytes that one file may have",

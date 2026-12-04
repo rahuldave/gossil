@@ -83,8 +83,10 @@ See [development](development-plan.md) for current limits and contribution steps
 
 ## Tracking and private recording
 
-The source [add and status commands](cli.md#add-explicit-paths-and-inspect-pending-additions)
-enroll exact paths and list each tracked path with its state and stored scope.
+The source [add command](cli.md#add-explicit-paths-and-inspect-pending-additions)
+enrolls named files, and each file under a named directory, as `fossil add DIR`
+does. The [status command](cli.md#add-explicit-paths-and-inspect-pending-additions)
+lists each tracked path with its state and stored scope.
 The state is a pending addition, a recorded path, a pending removal or a missing
 file. [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.
@@ -103,7 +105,8 @@ The [glob module](glob.md) and [`vcs test-glob` diagnostic](cli.md#inspect-a-fos
 operate without storage. The [2026-11-21 focused checkpoint](glob.md#current-source-status)
 passed with the selected libSQL 0.10.0 engine. It does not establish complete
 frozen-tree gates or release qualification. Historical 0.9.30 results remain
-separate. File tracking continues to use exact paths.
+separate. The walk of `add` uses the glob module for its ignore and clean
+patterns.
 
 ## Recommendations
 
