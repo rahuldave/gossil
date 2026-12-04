@@ -316,7 +316,13 @@ thread_local! {
 ///
 /// The `ticket` row holds the same values as the `ticketchng` row, less its user and
 /// receipt, so the `ticketchng` row stands for both. A longer value would be stored
-/// as NULL with no error, so the writer runs this check before its first write.
+/// as NULL with no error, as [`crate::storage::EVENT_ROW_BYTES`] explains,
+/// so the writer runs this check before its first write.
+///
+/// For a task or a project, the check of the typed row never refuses before the check
+/// of the `ticketchng` row. Each value of the typed row is the decoded JSON of a J
+/// value, which the `ticketchng` row counts in full. The
+/// check of the typed row stays, for a later kind whose typed row may hold more.
 /// # Arguments
 /// * `creation` - The admitted creation.
 /// * `ceiling` - The most bytes of one row.

@@ -323,6 +323,45 @@ async fn invalid_batches_preserve_complete_database() {
     }
 }
 #[tokio::test]
+/// The refusal of a changed scope names the path, and of two such paths it names the
+/// first in path order, not the first that the batch gives.
+/// # Panics
+/// Panics if the refusal names another path or the refused batch changes a row.
+async fn immutable_refusal_names_the_first_conflict_in_path_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    let (mut owner, before) = fixture(&path, &root).await;
+    let p = PathScope::Private;
+    let current = owner
+        .select_path_scopes(
+            "work",
+            &before,
+            &[selection("alpha", p), selection("beta", p)],
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    let expected = snapshot(&path).await;
+    let s = PathScope::Shared;
+    let refusal = owner
+        .select_path_scopes(
+            "work",
+            &current,
+            &[selection("beta", s), selection("alpha", s)],
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refusal.operation,
+        "scope selection is immutable: \"alpha\" already has the private scope"
+    );
+    assert_eq!(snapshot(&path).await, expected);
+}
+#[tokio::test]
 /// Reject corrupt scope scalars and identities in the scope command and the full proof,
 /// without repair. Open admits them, since it reads no scope row.
 /// # Panics

@@ -502,7 +502,7 @@ impl LocalOwnerRepository {
     /// transaction, and keeps that transaction until the owner is dropped. So every
     /// later method of the owner reads the same snapshot, also while another process
     /// commits. In WAL mode the snapshot waits for no writer, and no writer waits for
-    /// it. The open changes no journal mode and writes nothing. Each method that would
+    /// it. The open changes no journal mode and writes no row. Each method that would
     /// write refuses with `a read command cannot write to the repository`.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.

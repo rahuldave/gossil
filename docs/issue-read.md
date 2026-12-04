@@ -101,9 +101,13 @@ SQLite calls deferred, and keeps it until the command ends. So the open, the che
 one snapshot of the repository, also while another process commits.
 
 Every repository of Gossil uses WAL, the write-ahead log of SQLite. In WAL mode a read waits for no
-writer, and many reads run at the same time. A read meets `database is locked` only when it waits 15 seconds for SQLite to recover or close the
-log of another process. Then the command opens the repository again and tries once more. After a second
-refusal, it exits with 74. The [CLI guide](cli.md#read-commands-beside-a-writer) gives the details.
+writer, and many reads run at the same time. In WAL mode, a read meets `database is locked` only when
+it waits 15 seconds for SQLite to recover or close the log of another process. It can also meet the
+error `locking protocol` of SQLite while another process changes the log. Then the command opens the repository again and tries once more. After a second
+refusal, it exits with 74.
+
+In a repository that another tool set to the rollback journal, a read and a
+write wait for each other, as the [CLI guide](cli.md#read-commands-beside-a-writer) says.
 
 ## Text output
 

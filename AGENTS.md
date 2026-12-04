@@ -85,10 +85,11 @@ an issue command through the published locator, and `IssueFailure` maps errors
 to the CLI-05 statuses 78 and 74. `retry_locked` in `src/vcs_open.rs` runs
 each command that opens an existing repository, except `vcs open`, a second
 time after a `database is locked` refusal, which comes after the busy timeout
-of 15,000 ms. The read commands `info`, `status`, `timeline`, `log`, `verify`,
+of 15,000 ms, or after a `locking protocol` refusal of the WAL. The read commands `info`, `status`, `timeline`, `log`, `verify`,
 `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
-read takes no write lock and writes nothing. `just read-lock-oracle` reads such
+read takes no write lock and writes no row. Only a read that closes the last
+connection moves the WAL into the file, as SQLite does. `just read-lock-oracle` reads such
 a repository with stock Fossil.
 
 `issue task create` writes one private task in the bound project. It refuses
@@ -386,9 +387,9 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.28.3. The libSQL provider version 0.10.0 and the Gossil crate
-version are separate numbers. Each version of the crate from 0.10.0 to 0.28.2
-was released with its own tag, from `v0.10.0` to `v0.28.2`.
+version is 0.28.4. The libSQL provider version 0.10.0 and the Gossil crate
+version are separate numbers. Each version of the crate from 0.10.0 to 0.28.3
+was released with its own tag, from `v0.10.0` to `v0.28.3`.
 
 The checkpoint
 used a prospective checked-commit prerequisite, with actual parent `4250b873`;

@@ -70,7 +70,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["commit"],
         usage: "Usage: gossil vcs commit --repository REPO --checkout ID --scope private --all-tracked --user ACTOR --comment TEXT|--message-file FILE --date-override DATE [--hash]",
-        summary: "Record every tracked file in private history",
+        summary: "Record the tracked files in private history, less each file that rm marked",
         own_help: false,
     },
     VcsCommand {

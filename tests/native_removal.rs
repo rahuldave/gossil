@@ -661,6 +661,60 @@ async fn verify_refuses_forged_removals() {
 }
 
 #[tokio::test]
+/// The full proof refuses a check-in that removed a file when its removal `mlink` row
+/// is gone or changed, and a pending removal whose checkout version is below the
+/// least that the removal gives.
+/// # Panics
+/// Panics if the full proof admits either change.
+async fn verify_refuses_changed_removal_rows_and_counters() {
+    for (committed, sql, message) in [
+        (
+            true,
+            "DELETE FROM mlink WHERE fid=0",
+            "recording native projection differs",
+        ),
+        (
+            true,
+            "UPDATE mlink SET pid=0 WHERE fid=0",
+            "recording native projection differs",
+        ),
+        (
+            false,
+            "UPDATE g_checkout SET pending_version=pending_version-1",
+            "recording pending counter unreachable",
+        ),
+    ] {
+        let mut f = Fixture::new().await;
+        f.commit(1).await;
+        f.remove(&["a"]).await.unwrap();
+        if committed {
+            f.commit(2).await;
+            assert_eq!(
+                rows(&f.repo, "SELECT count(*) FROM mlink WHERE fid=0").await,
+                [[Value::Integer(1)]]
+            );
+        } else {
+            // The pending removal alone lifts the least version by one, so one less
+            // would pass without it.
+            assert_eq!(
+                rows(&f.repo, "SELECT pending_version-generation FROM g_checkout").await,
+                [[Value::Integer(3)]]
+            );
+        }
+        let repo = f.repo.clone();
+        drop(f.owner);
+        let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+        db.connect().unwrap().execute(sql, ()).await.unwrap();
+        drop(db);
+        let error = match LocalOwnerRepository::open(&repo, limits()).await {
+            Ok(mut owner) => owner.verify(limits()).await.err().unwrap().to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(error, message, "{sql}");
+    }
+}
+
+#[tokio::test]
 /// A directory that cannot be read or searched stops the missing-file probe with an
 /// error, and does not report its files as missing.
 /// # Panics
@@ -673,6 +727,12 @@ async fn unreadable_directory_is_an_error_not_missing() {
     // 0o000 refuses the open of d; 0o400 opens d but refuses the lookup of d/c.
     for mode in [0o000, 0o400] {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        // Root reads and searches a directory whatever its mode, so the case cannot
+        // arise there.
+        if std::fs::metadata(dir.join("c")).is_ok() {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            continue;
+        }
         let result = f.owner.missing_paths("work", limits(), tracking()).await;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(

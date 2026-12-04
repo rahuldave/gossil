@@ -255,6 +255,7 @@ impl Holder {
 fn spawn(home: &Path, args: &[String]) -> Child {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     command(home, &args)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -574,4 +575,33 @@ fn stock_fossil_reads_and_repacks_after_the_read_commands() {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         assert!(ok(home, &words).contains(&expected), "{words:?}");
     }
+}
+
+#[test]
+/// In a repository that another tool set to the rollback journal, a read holds a
+/// shared lock until it ends, and a write of Gossil waits for it. A `task create`
+/// that starts while another connection holds a read transaction is still running
+/// three seconds later, and passes once the read ends.
+/// # Panics
+/// Panics if the write ends before the read, or fails.
+fn a_write_waits_for_a_read_in_a_rollback_journal_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fixture(home);
+    let reader = Holder::open(&repo(home));
+    reader.execute("PRAGMA journal_mode=DELETE");
+    reader.execute("BEGIN");
+    let before = reader.integer("SELECT count(*) FROM event");
+    let args: Vec<String> = ["i", "task", "create", "Behind", "-d", "beside a read"]
+        .map(String::from)
+        .to_vec();
+    let mut child = spawn(home, &args);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "the write did not wait"
+    );
+    reader.execute("COMMIT");
+    checked(child.wait_with_output().unwrap(), &["i", "task", "create"]);
+    assert_eq!(reader.integer("SELECT count(*) FROM event"), before + 1);
 }

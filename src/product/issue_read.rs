@@ -16,7 +16,8 @@
 //! through [`open_issue_repository_read`], require its bound project, run the handler
 //! into a buffer, write the buffer to stdout and print each failure on stderr. The open
 //! and the read share one read snapshot and take no write lock. They run inside
-//! [`retry_locked`], so they try once more after `database is locked`.
+//! [`retry_locked`], so they try once more after `database is locked` or the
+//! `locking protocol` error of the WAL.
 //!
 //! The JSON output follows the envelopes of the pinned Gest source. The text output
 //! is provisional. It is plain and stable, but it is not Gest's styled table.

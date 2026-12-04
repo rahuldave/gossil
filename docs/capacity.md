@@ -180,7 +180,7 @@ The expected failures of this run are these. The end of this section says which 
 - **large-issue.** `gos i task create -d -` stores the description "-", and does not read stdin. The
   case then writes the task through the library, and `task show`, `task list`, `verify` and Fossil read
   it. The missing feature is a description read from stdin. An argument cannot carry it, because Linux
-  refuses one argument of more than 131,072 bytes.
+  refuses one argument of more than 131,071 bytes.
 
 Fossil is blocked in both issue cases, so the record compares no ticket time. In many-issues,
 `fossil ticket add` stops with a segmentation fault in Fossil 2.29 at `7e8ecf0ce4`. In `ticket_cmd` of
@@ -205,6 +205,10 @@ long cases. A record gives that memory as `spawner_rss_bytes`, beside the peak.
 At `91b03af`, `task list` still took the write lock. So the busy-writer record of this run holds the old
 condition `task-list-waits-and-succeeds`. In that record, `task list` waited 20.1 s, then succeeded. Since `3eea605`, read
 commands take no write lock, and the case checks `task-list-reads-without-waiting` instead.
+
+On 4 December 2026, a later run of the full busy-writer case alone passed that condition. It ran in a
+release build of the source on top of `3246d66`. `task list` answered in 0.006 s while the lock was held,
+and `commit` waited, then succeeded in 20.1 s. Its record is in `evidence/capacity/2026-12-04T141454Z-linux-3246d66/`.
 
 At `91b03af`, `gos` wrote no delta at commit. So the deltas and long-history records of this run give
 `old-version-is-a-small-delta` and `repository-within-1.5x-fossil` as expected failures. Since version

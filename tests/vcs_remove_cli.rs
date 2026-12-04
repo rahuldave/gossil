@@ -335,6 +335,36 @@ fn rm_refusals_and_added_paths() {
     assert_eq!(ok(c.run(&["v", "help", "forget"])), help);
 }
 
+#[test]
+/// An added file that is missing shows `!`, and a commit refuses with its name. rm
+/// drops its row at once. A removed file that add tracks again is `R` with its scope,
+/// and the commit records no change.
+/// # Panics
+/// Panics if a state, a refusal or a commit differs.
+fn missing_added_file_and_add_after_rm() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.write("a", b"a1");
+    c.write("b", b"b1");
+    c.track(&["a", "b"]);
+    c.checkin(1);
+    c.write("n", b"n1");
+    c.track(&["n"]);
+    std::fs::remove_file(c.root.join("n")).unwrap();
+    assert_eq!(c.states(), pairs(&[("R", "a"), ("R", "b"), ("!", "n")]));
+    assert_eq!(
+        refused(c.commit(2)),
+        "the tracked file \"n\" is missing from the checkout; restore it, or run gos v rm to stop tracking it\n"
+    );
+    ok(c.paths("rm", &["n"]));
+    assert_eq!(c.states(), pairs(&[("R", "a"), ("R", "b")]));
+    ok(c.paths("rm", &["b"]));
+    assert_eq!(c.states(), pairs(&[("R", "a"), ("D", "b")]));
+    let listed = ok(c.paths("add", &["b"]));
+    assert!(listed.ends_with("R\tprivate\t\"b\"\n"), "{listed}");
+    assert_eq!(ok(c.commit(2)), "No changes\n");
+    ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
+}
+
 /// Run the pinned Fossil reference through jlog in a folder, and give the process.
 /// # Arguments
 /// * `fossil` - The reference executable.

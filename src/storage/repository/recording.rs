@@ -572,6 +572,9 @@ async fn receipt_second(
 /// 1,000,000,000 bytes, the default `SQLITE_MAX_LENGTH` that Fossil also keeps, and
 /// 1,024 bytes are kept for the other values of the row. Without this check, the
 /// provider stores a longer comment as NULL, and the history no longer verifies.
+/// The cause is in `libsql-sys` 0.10.0: its `bind_text` and `bind_blob` drop the
+/// status of `sqlite3_bind_text` and `sqlite3_bind_blob`. SQLite refuses the value
+/// with `SQLITE_TOOBIG` and leaves the parameter NULL, and the statement then runs.
 pub(crate) const EVENT_ROW_BYTES: usize = 1_000_000_000 - 1024;
 
 /// Refuse an actor and a comment that one `event` row cannot hold.
@@ -1558,8 +1561,9 @@ mod rollback_controls {
 
     #[tokio::test]
     /// A commit refuses a root path that becomes a symlink to another tree between the
-    /// reads of two of its files. The commit refuses at the end of its pass, and stores
-    /// nothing. The same commit passes once the root is back.
+    /// reads of two of its files. The commit stores nothing, and the same commit passes
+    /// once the root is back. The test does not show which check refuses. The walk of a
+    /// later read from `/` and the root check at the end of the pass give the same error.
     /// # Panics
     /// Panics if the commit accepts the swap or changes the repository.
     async fn a_root_swapped_between_two_reads_of_a_commit_is_refused() {
@@ -2235,6 +2239,177 @@ mod rollback_controls {
             .await
             .unwrap();
         assert!(changed(third, &["a"]));
+        drop(owner);
+        LocalOwnerRepository::open(&repo, b).await.unwrap();
+    }
+
+    #[tokio::test]
+    /// The test checks the skip rule row by row. A commit that skips "a" and "b" and reads
+    /// "c" keeps their checkout rows, and writes the new version and time of "c". When a
+    /// file is read and leaves no change because its bytes are the same, the final
+    /// recheck still refuses an edit of a skipped file. A path that `rm` marked and `add`
+    /// tracked again keeps its row, so the next commit skips it too.
+    /// # Panics
+    /// Panics if a row or a read differs from the rule.
+    async fn the_skip_rule_keeps_rows_and_rechecks_a_skipped_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        let seconds = |time: std::time::SystemTime| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64
+        };
+        for name in ["a", "b", "c"] {
+            std::fs::write(root.join(name), name.repeat(4)).unwrap();
+            set_mtime(&root.join(name), old);
+        }
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a", "b", "c"], &view, b, tracking())
+            .await
+            .unwrap();
+        let selections: Vec<_> = ["a", "b", "c"]
+            .iter()
+            .map(|path| super::super::path_scope::PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        let view = owner
+            .select_path_scopes("work", &view, &selections, b, tracking())
+            .await
+            .unwrap();
+        let request = |view, date| PrivateRecordingRequest {
+            hash_every_file: false,
+            expected: view,
+            paths: &["a", "b", "c"],
+            scope: PathScope::Private,
+            actor: b"Owner",
+            comment: b"skip",
+            date,
+        };
+        owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:01"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        let view = owner.checkout_view("work", b).await.unwrap();
+        /// Read the version, content and time of each checkout row, in path order.
+        async fn rows(owner: &mut LocalOwnerRepository) -> Vec<Vec<Value>> {
+            let mut tx = owner.store.begin_write().await.unwrap();
+            let rows = tx
+                .query("SELECT pathname,vid,rid,mrid,mtime FROM g_vfile ORDER BY pathname")
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            rows
+        }
+        let first = rows(&mut owner).await;
+        // "c" changes size; "a" and "b" keep their size and time.
+        let later = old + std::time::Duration::from_secs(10);
+        std::fs::write(root.join("c"), b"cccc and more").unwrap();
+        set_mtime(&root.join("c"), later);
+        RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
+        let outcome = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:02"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(&outcome, PrivateRecordingOutcome::Recorded { changed, .. } if changed == &["c"])
+        );
+        let view = owner.checkout_view("work", b).await.unwrap();
+        assert_eq!(RECORDING_CAPTURED.with(|slot| slot.take()), ["c"]);
+        let second = rows(&mut owner).await;
+        let head = second[0][1].clone();
+        assert!(matches!(head, Value::Integer(_)));
+        assert_ne!(head, first[0][1]);
+        for (index, path) in ["a", "b"].iter().enumerate() {
+            // Only the version of the checkout moves; rid, mrid and time stay.
+            let mut expected = first[index].clone();
+            expected[1] = head.clone();
+            assert_eq!(second[index], expected, "{path}");
+        }
+        let new_rid = second[2][2].clone();
+        assert_ne!(new_rid, first[2][2]);
+        assert_eq!(second[2][3], new_rid);
+        assert_eq!(second[2][4], Value::Integer(seconds(later)));
+        // "b" is read for its new time and leaves no change. The edit of the skipped
+        // "a" after "a" was looked at still refuses the commit.
+        set_mtime(&root.join("b"), later);
+        let skipped = root.join("a");
+        RECORDING_READ.with(|slot| {
+            slot.set(Some(Box::new(move || {
+                std::fs::write(&skipped, b"AAAA").unwrap();
+                set_mtime(&skipped, old);
+            })))
+        });
+        let before = snapshot(&mut owner).await;
+        let error = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:03"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap_err();
+        RECORDING_READ.with(|slot| slot.set(None));
+        assert_eq!(error.operation, "tracking file changed before commit");
+        assert_eq!(snapshot(&mut owner).await, before);
+        // A path that rm marked and add tracked again keeps its row and its rule.
+        std::fs::write(root.join("a"), b"aaaa").unwrap();
+        set_mtime(&root.join("a"), old);
+        set_mtime(&root.join("b"), old);
+        let view = owner
+            .remove_files("work", &["a"], &view, b, tracking())
+            .await
+            .unwrap();
+        let view = owner
+            .add_files("work", &["a"], &view, b, tracking())
+            .await
+            .unwrap();
+        assert_eq!(rows(&mut owner).await, second);
+        RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
+        let outcome = owner
+            .commit_private_tracked_files(
+                "work",
+                request(&view, b"2026-11-20T00:00:04"),
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(outcome, PrivateRecordingOutcome::NoChange { .. }));
+        assert!(RECORDING_CAPTURED.with(|slot| slot.take()).is_empty());
         drop(owner);
         LocalOwnerRepository::open(&repo, b).await.unwrap();
     }
