@@ -208,8 +208,64 @@ the same tick as the capture keeps every fact, and the recheck does not find it.
 The recheck checks the registered root path once before its first file and once
 after its last file. Each file opens relative to the held root descriptor, whose
 device and inode matched the registration. So the recheck reaches the files of
-the registered directory. The recheck also reads the identity of each protected
-database path once, and compares each file with those identities.
+the registered directory. The recheck also compares each file with the identities
+of the protected files, as the next paragraphs say.
+
+The protected files are the database, its SQLite sidecars and the locator. A
+sidecar is a file that SQLite keeps beside the database. The sidecars are the
+journal, the write-ahead log (WAL) and the shared-memory file. The
+locator is `.gossil/checkout.json` in the checkout.
+
+Add and commit guard the protected files. The guard stops a command from taking
+the repository's own files into a check-in by accident. Such an accident comes from a
+hard link, a rename or a checkout inside the directory of the database. So add and
+commit identify each protected file by its device and inode, and not by its path.
+A hard link to the database is a second path to the same inode. So add and commit
+refuse a hard link in the checkout to a protected file, and the walk of a directory
+leaves it out.
+
+Two cases are outside the guard:
+
+- A second mount of the directory of the database, such as an overlay, FUSE or NFS
+  mount, shows the database on another device. Its files then have identities that
+  the guard does not know.
+- Suppose that SQLite holds the WAL open, and someone renames it out of the
+  directory of the database before the command starts. That person then links it
+  into the checkout. The guard looks the sidecars up by name, so it does not find that WAL.
+
+In both cases, the person who sets the case up can already read the database. A
+private check-in of the database bytes damages nothing in the repository.
+
+A command of add or commit holds two directories open, the directory of the
+database and the `.gossil` directory of the checkout. It knows each one by its
+device and inode. It knows the database and the locator by their device and inode
+in those directories. Before it reads each working file, the command takes every
+one of these identities again. The command stops with a refusal in each of these
+cases:
+
+- The path of the directory of the database names another directory.
+- The held directory no longer holds the database at its name.
+- The root holds another `.gossil` entry.
+- The held `.gossil` directory holds another locator, or none.
+
+The refusal says `the repository database, its directory or the checkout locator
+changed during the command; nothing was stored; run the command again`. The
+command stores nothing, and the working files keep each change. Once the paths are
+back in place, the command can run again.
+
+The command opens the directory of the database for lookups only. So the directory
+needs search permission, and not read permission. Version 0.28.0 did not need
+read permission either.
+
+The device and inode of the database and of its directory come from the store,
+which kept them when it opened the database. SQLite keeps its sidecars in the
+directory that it opened. So the command also refuses a new directory of the same
+name, even when that directory holds a hard link to the database.
+
+SQLite can create a sidecar while a command runs. So before each read, the command
+also looks the sidecars up by name in the held directory. A pass keeps each
+identity that it finds until its last file, so a journal that goes away stays
+protected.
 
 Commit reads each changed file in the same kind of pass. The pass checks the root
 path once before the first file and once after the last. The check walks the root
@@ -218,9 +274,16 @@ file that commit read had two such walks.
 
 Commit still makes each other check of a read for each file. The read follows no
 symlink. The leaf must be a regular file, and its identity must differ from the
-identity of each protected path. The read takes those identities again for each
-file. After the read, each directory of the path opens again from its parent, and
-the leaf opens again with the same facts.
+identity of each protected file. Commit compares the identities before it reads a
+byte of the file.
+
+Suppose that the directory of the database moves during the commit, and a tracked
+file becomes a hard link to the database. Commit refuses that file before the read.
+Up to 0.28.0, commit read the bytes of the database. The check after the last file
+then refused the commit, and commit stored nothing.
+
+After the read, each directory of the path opens again from its parent, and the
+leaf opens again with the same facts.
 
 Suppose that the root path names another directory between two files, for
 example a symlink to another tree. The next file still opens through the held
@@ -233,8 +296,8 @@ the whole command. Captured bytes exist only for transaction validation.
 
 Paths and descriptor identities
 must satisfy the [CLI path contract](cli.md#add-explicit-paths-and-inspect-pending-additions).
-The protected database identities come from the store's retained private
-`FileIdentity`; callers cannot supply replacement authority.
+The identity of the database comes from the private `FileIdentity` of the store.
+A caller cannot give another identity.
 
 New additions have unselected scope. An absent scope row means neither shared
 nor private. Add alone authorizes no recording or sync.

@@ -245,13 +245,15 @@ impl LocalOwnerRepository {
             // This private hook must use the store's retained native provider identity.
             let protected = tx.tracking_protected_paths()?;
             let protected: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
+            // The guard identifies the database and its sidecars by device and inode.
+            let guard = tx.tracking_guard(&root)?;
             tx.charge_tracking_inventory(checkout, &mut budget).await?;
             let existing = tx.read_tracking_rows(checkout,tracking).await?;
             let known: BTreeSet<&str> = existing.iter().map(|entry|entry.path.as_str()).collect();
             let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
             let tracked_folded: BTreeSet<String> = existing.iter().map(|entry|entry.path.to_ascii_lowercase()).collect();
             let rules = tx.walk_rules(options, tracking).await?;
-            let pass = capture::Pass::begin(&root, &protected)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             // Fossil add.c add_cmd: each named file goes into sfile, and vfile_scan adds
             // each file below a named directory that vfile does not hold yet.
             let mut named = BTreeSet::new();
@@ -347,7 +349,7 @@ impl LocalOwnerRepository {
             let pending = before.pending_version.checked_add(1).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
-            let pass = capture::Pass::begin(&root,&protected)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for (path,stat) in &observed { pass.recheck(path,&stat.observed)?; }
             pass.finish()?;
             // Observe the retained provider again after all descriptor rechecks.
@@ -825,11 +827,39 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses an absent disk identity or a changed or unreadable provider namespace.
     pub(super) fn tracking_protected_paths(&self) -> Result<Vec<PathBuf>, StorageError> {
+        self.tracking_identity()?.protected_paths()
+    }
+
+    /// Give the retained identity of the database of the store.
+    /// # Returns
+    /// The identity that the store kept when it opened the database.
+    /// # Errors
+    /// Refuses a store with no database file.
+    fn tracking_identity(&self) -> Result<&crate::storage::FileIdentity, StorageError> {
         self.store
             .identity
             .as_ref()
-            .ok_or_else(|| StorageError::state("tracking requires disk provider"))?
-            .protected_paths()
+            .ok_or_else(|| StorageError::state("tracking requires disk provider"))
+    }
+
+    /// Build the guard that identifies the repository's own files by device and inode.
+    ///
+    /// The database identity is the one that the store kept when it opened the
+    /// database. The guard also holds the directory of the database and the `.gossil`
+    /// directory of the checkout, and refuses the command when any of them changes.
+    /// # Arguments
+    /// * `root` - Retained registered root of the checkout.
+    /// # Returns
+    /// The guard for the passes of one command.
+    /// # Errors
+    /// Refuses an absent disk identity, a changed provider namespace, a changed
+    /// protected directory or file, and filesystem failures.
+    pub(super) fn tracking_guard(
+        &self,
+        root: &capture::OpenedRoot,
+    ) -> Result<capture::Guard, StorageError> {
+        let (database, identity, directory) = self.tracking_identity()?.provider()?;
+        capture::Guard::new(database, identity, directory, root)
     }
 
     /// Open the registered root of a checkout through its stored device and inode.
@@ -1369,6 +1399,11 @@ mod boundary_controls {
         use crate::storage::{Limits, LocalStore};
         let mut store = LocalStore::open_inner(":memory:", false).await.unwrap();
         let mut tx = store.begin_write().await.unwrap();
+        // A store in memory has no database file to protect, so tracking refuses it.
+        assert_eq!(
+            tx.tracking_protected_paths().unwrap_err().operation,
+            "tracking requires disk provider"
+        );
         tx.execute("CREATE TABLE g_checkout_owner(checkout_id TEXT,root_device,root_inode)")
             .await
             .unwrap();
