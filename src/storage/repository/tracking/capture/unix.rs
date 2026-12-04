@@ -32,6 +32,8 @@ pub(super) struct Facts {
     pub ctime: i64,
     /// Change subsecond component used to reject read races.
     pub ctime_ns: i64,
+    /// The number of names of the object. A new name also changes the change time.
+    pub links: u64,
 }
 impl Facts {
     /// Read metadata from an already open descriptor.
@@ -52,6 +54,7 @@ impl Facts {
             mtime_ns: m.mtime_nsec(),
             ctime: m.ctime(),
             ctime_ns: m.ctime_nsec(),
+            links: m.nlink(),
         })
     }
     /// Compare the stable object identity, independent of mutable directory timestamps.
@@ -137,6 +140,35 @@ pub(super) fn search_directory(path: &std::path::Path) -> std::io::Result<File> 
         .open(path)
 }
 
+/// Open one entry of an open directory as a directory for lookups only, with no
+/// symlink followed.
+///
+/// As for [`search_directory`], the open needs search permission on the entry and not
+/// read permission.
+/// # Arguments
+/// * `parent` - Open descriptor of the directory that holds the entry.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The descriptor.
+/// # Errors
+/// Returns the original `openat` error: `ENOENT` for an absent entry, and `ENOTDIR` or
+/// `ELOOP` for a file or a symlink.
+pub(super) fn search_directory_at(parent: &File, child: &CStr) -> std::io::Result<File> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = libc::O_SEARCH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: the borrowed parent and child stay live through openat, which creates
+    // nothing and follows no final symlink.
+    let fd = unsafe { libc::openat(parent.as_raw_fd(), child.as_ptr(), flags) };
+    if fd < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        // SAFETY: openat returned a new descriptor that nothing else owns.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+}
+
 /// Open one directory edge without following its final symlink, and keep the raw error.
 /// # Arguments
 /// * `parent` - Open descriptor of the directory containing the child.
@@ -212,6 +244,8 @@ pub(super) struct Entry {
     pub(super) device: u64,
     /// The inode of the entry.
     pub(super) inode: u64,
+    /// The number of names of the entry.
+    pub(super) links: u64,
 }
 /// Read the status of one directory entry, without following a symlink.
 /// # Arguments
@@ -341,12 +375,14 @@ pub(super) fn entries(directory: &File) -> Result<Vec<Entry>, StorageError> {
             // The casts match `MetadataExt::dev` and `ino`, which [`Facts`] uses;
             // `dev_t` is signed on macOS.
             #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
-            let (device, inode) = (stat.st_dev as u64, stat.st_ino as u64);
+            let (device, inode, links) =
+                (stat.st_dev as u64, stat.st_ino as u64, stat.st_nlink as u64);
             Entry {
                 name: name.to_bytes().to_vec(),
                 kind: Kind::of(stat.st_mode),
                 device,
                 inode,
+                links,
             }
         }));
     }
@@ -479,6 +515,15 @@ impl OpenedRoot {
             chain,
         })
     }
+    /// Give the device and inode of the held root.
+    /// # Returns
+    /// The identity that the root had when it opened.
+    pub(super) fn identity(&self) -> (u64, u64) {
+        // `absolute` gives at least the facts of `/`, and the last are those of the root.
+        self.chain
+            .last()
+            .map_or((0, 0), |facts| (facts.device, facts.inode))
+    }
     /// Reopen the absolute ancestry and compare every retained object identity.
     /// # Errors
     /// Refuses replaced ancestors, a replaced root and filesystem failures.
@@ -536,15 +581,17 @@ impl OpenedRoot {
             Err(error) => Err(io(error)),
         }
     }
-    /// Open the `.gossil` directory of the checkout from the held root, with no symlink
-    /// followed.
+    /// Open the `.gossil` directory of the checkout from the held root for lookups
+    /// only, with no symlink followed.
+    ///
+    /// The open needs search permission on `.gossil`, and not read permission.
     /// # Returns
     /// The open directory, or `None` when nothing is there, or when the entry is a
     /// symlink or not a directory. In each of these cases the checkout has no locator.
     /// # Errors
     /// Refuses every other filesystem failure.
     pub(super) fn locator_directory(&self) -> Result<Option<File>, StorageError> {
-        match open_directory(&self.directory, &name(b".gossil")?) {
+        match search_directory_at(&self.directory, &name(b".gossil")?) {
             Ok(directory) => Ok(Some(directory)),
             Err(error)
                 if matches!(
@@ -647,6 +694,17 @@ impl OpenedRoot {
     }
 }
 impl Parent {
+    /// Give the device and inode of the directory that holds the leaf.
+    /// # Arguments
+    /// * `root` - The root that the path starts from.
+    /// # Returns
+    /// The identity of the last directory edge, or of the root for a leaf at the root.
+    pub(super) fn identity(&self, root: &OpenedRoot) -> (u64, u64) {
+        self.edges
+            .last()
+            .map(|(_, _, facts)| (facts.device, facts.inode))
+            .unwrap_or_else(|| root.identity())
+    }
     /// Give the identity of each directory below the root on the path, in order.
     /// # Returns
     /// The facts of each directory edge, with no descriptor.

@@ -99,6 +99,14 @@ pub(super) struct TrackedRow {
     pub(super) removed: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A step that a source control runs after add observes its files and before its
+    /// final pass.
+    pub(super) static ADD_OBSERVED: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl LocalOwnerRepository {
     /// Persist an explicit batch without changing working bytes or creating a check-in.
     ///
@@ -245,7 +253,8 @@ impl LocalOwnerRepository {
             // This private hook must use the store's retained native provider identity.
             let protected = tx.tracking_protected_paths()?;
             let protected: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
-            // The guard identifies the database and its sidecars by device and inode.
+            // The guard identifies the database, its sidecars and the locator of the
+            // checkout by device and inode.
             let guard = tx.tracking_guard(&root)?;
             tx.charge_tracking_inventory(checkout, &mut budget).await?;
             let existing = tx.read_tracking_rows(checkout,tracking).await?;
@@ -321,6 +330,10 @@ impl LocalOwnerRepository {
                 observed.push((path, stat));
             }
             pass.finish()?;
+            #[cfg(test)]
+            if let Some(step) = ADD_OBSERVED.with(|slot| slot.take()) {
+                step();
+            }
             let rid = tx.query_bound("SELECT rid FROM blob WHERE uuid=?1",vec![Value::Text(before.combined_head.as_ref().unwrap_or(&before.shared_head).clone())]).await?;
             let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
             let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};

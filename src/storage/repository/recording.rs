@@ -224,7 +224,8 @@ impl LocalOwnerRepository {
             if !missing.is_empty() { return Err(StorageError::state(missing_files(&missing))); }
             let protected = tx.tracking_protected_paths()?;
             let protected:Vec<&Path> = protected.iter().map(|p|p.as_path()).collect();
-            // The guard identifies the database and its sidecars by device and inode.
+            // The guard identifies the database, its sidecars and the locator of the
+            // checkout by device and inode.
             let guard = tx.tracking_guard(&root)?;
             work.charge_decoded(paths.len().checked_mul(tracking.path_bytes.saturating_add(512)).ok_or_else(||StorageError::state("recording capture capacity overflow"))?)?;
             // Read, hash and store one file at a time, so memory follows the largest file.
@@ -1645,126 +1646,190 @@ mod rollback_controls {
         ));
     }
 
+    /// The folders of a repository whose database is in `dbdir`, with a checkout
+    /// that tracks the private files "a" and "b".
+    struct Layout {
+        /// Keeps the folders until the test ends.
+        _temp: tempfile::TempDir,
+        /// The canonical folder of the fixture.
+        base: std::path::PathBuf,
+        /// The directory of the database.
+        directory: std::path::PathBuf,
+        /// The database.
+        repo: std::path::PathBuf,
+        /// The root of the checkout.
+        root: std::path::PathBuf,
+        /// The repository, open.
+        owner: LocalOwnerRepository,
+        /// The view of the checkout after the scope of "a" and "b".
+        view: CheckoutView,
+    }
+
+    /// Make a repository in `dbdir` and a checkout with a locator that tracks "a" and
+    /// "b" in the private scope.
+    /// # Arguments
+    /// * `nested` - Whether the checkout is inside the directory of the database.
+    /// # Returns
+    /// The layout.
+    async fn guarded_layout(nested: bool) -> Layout {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let directory = base.join("dbdir");
+        let repo = directory.join("repo");
+        let root = if nested {
+            directory.join("root")
+        } else {
+            base.join("root")
+        };
+        std::fs::create_dir_all(root.join(".gossil")).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+        for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+            std::fs::write(root.join(name), bytes).unwrap();
+        }
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a", "b"], &view, b, tracking())
+            .await
+            .unwrap();
+        let selections: Vec<_> = ["a", "b"]
+            .iter()
+            .map(|path| super::super::path_scope::PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        let view = owner
+            .select_path_scopes("work", &view, &selections, b, tracking())
+            .await
+            .unwrap();
+        Layout {
+            _temp: temp,
+            base,
+            directory,
+            repo,
+            root,
+            owner,
+            view,
+        }
+    }
+
+    /// Commit "a" and "b" of a layout.
+    /// # Arguments
+    /// * `layout` - The layout.
+    /// # Returns
+    /// The outcome of the commit.
+    async fn commit_layout(layout: &mut Layout) -> Result<PrivateRecordingOutcome, StorageError> {
+        layout
+            .owner
+            .commit_private_tracked_files(
+                "work",
+                PrivateRecordingRequest {
+                    hash_every_file: false,
+                    expected: &layout.view,
+                    paths: &["a", "b"],
+                    scope: PathScope::Private,
+                    actor: b"Owner",
+                    comment: b"alias",
+                    date: b"2026-11-20T00:00:01",
+                },
+                bounds(),
+                tracking(),
+            )
+            .await
+    }
+
     #[tokio::test]
     /// A commit refuses a tracked file that becomes an alias of a protected file, before
     /// it reads a byte of it. After the commit reads "a", a step runs, and the commit
     /// must refuse "b" and store nothing. The steps are:
     ///
-    /// - "b" becomes a hard link to the database, so the guard finds its identity.
-    /// - The same, and then the directory of the database moves away and an empty
-    ///   directory takes its name. No path names the database, and the guard refuses
-    ///   the changed directory.
-    /// - The `.gossil` directory moves away, a new one with a new locator takes its
-    ///   name, and "b" becomes a hard link to the new locator. The guard refuses the
-    ///   changed `.gossil`.
+    /// - "link": "b" becomes a hard link to the database.
+    /// - "wal": "b" becomes a hard link to the live WAL.
+    /// - "locator": "b" becomes a hard link to the locator of the checkout.
+    /// - "move": "b" becomes a hard link to the database, and then the directory of
+    ///   the database moves away and an empty directory takes its name. No path at the
+    ///   old name holds the database, and the guard refuses the changed directory.
+    /// - "gossil": the `.gossil` directory moves away, a new one with a new locator
+    ///   takes its name, and "b" becomes a hard link to the new locator. The guard
+    ///   refuses the changed `.gossil`.
     ///
-    /// Each step runs in two layouts. In one, the directory of the database holds the
-    /// checkout, and in the other it does not.
+    /// The check by path of the database and its sidecars also refuses "link" and
+    /// "wal". The other steps need the guard. Each step runs in two layouts. In one,
+    /// the directory of the database holds the checkout, and in the other it does not.
+    /// After each refusal, the test puts every path back and makes "b" an ordinary
+    /// file again, and the same commit then records both files.
     /// # Panics
-    /// Panics if the commit reads "b", accepts it or changes the repository.
+    /// Panics if the commit reads "b", accepts it or changes the repository, or if the
+    /// commit after the repair fails.
     async fn a_hard_link_to_the_database_is_refused_before_its_bytes_are_read() {
         use std::os::unix::fs::MetadataExt;
         let reserved = "selected repository path is reserved";
         let changed = "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again";
-        for (step, expected) in [("link", reserved), ("move", changed), ("gossil", changed)] {
+        for (step, expected) in [
+            ("link", reserved),
+            ("wal", reserved),
+            ("locator", reserved),
+            ("move", changed),
+            ("gossil", changed),
+        ] {
             for nested in [true, false] {
-                let temp = tempfile::tempdir().unwrap();
-                let base = std::fs::canonicalize(temp.path()).unwrap();
-                let directory = base.join("dbdir");
-                let repo = directory.join("repo");
-                let root = if nested {
-                    directory.join("root")
-                } else {
-                    base.join("root")
-                };
-                std::fs::create_dir_all(root.join(".gossil")).unwrap();
-                std::fs::create_dir_all(&directory).unwrap();
-                std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
-                for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
-                    std::fs::write(root.join(name), bytes).unwrap();
-                }
-                let b = bounds();
-                let mut owner = LocalOwnerRepository::initialize(
-                    &repo,
-                    InitializeOptions {
-                        repository_id: "0123456789abcdef0123456789abcdef01234567",
-                        owner_id: "owner",
-                        date: "2026-11-20T00:00:00",
-                        user: b"Owner",
-                        password: "secret",
-                        sha1: false,
-                        content_limits: b.content,
-                        parse_limits: b.parser,
-                    },
-                )
-                .await
-                .unwrap();
-                let view = owner.register_checkout("work", &root, b).await.unwrap();
-                let view = owner
-                    .add_files("work", &["a", "b"], &view, b, tracking())
-                    .await
-                    .unwrap();
-                let selections: Vec<_> = ["a", "b"]
-                    .iter()
-                    .map(|path| super::super::path_scope::PathScopeSelection {
-                        path: (*path).into(),
-                        scope: PathScope::Private,
-                    })
-                    .collect();
-                let view = owner
-                    .select_path_scopes("work", &view, &selections, b, tracking())
-                    .await
-                    .unwrap();
-                let before = snapshot(&mut owner).await;
-                let moved = base.join("moved");
-                let (database, alias, from, to, checkout) = (
-                    repo.clone(),
-                    root.join("b"),
-                    directory.clone(),
+                let mut layout = guarded_layout(nested).await;
+                let before = snapshot(&mut layout.owner).await;
+                let moved = layout.base.join("moved");
+                let (directory, alias, from, to, checkout) = (
+                    layout.directory.clone(),
+                    layout.root.join("b"),
+                    layout.directory.clone(),
                     moved.clone(),
-                    root.clone(),
+                    layout.root.clone(),
                 );
                 RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
                 RECORDING_READ.with(|slot| {
                     slot.set(Some(Box::new(move || {
                         std::fs::remove_file(&alias).unwrap();
-                        if step == "gossil" {
-                            let gossil = checkout.join(".gossil");
-                            std::fs::rename(&gossil, checkout.join("old")).unwrap();
-                            std::fs::create_dir(&gossil).unwrap();
-                            std::fs::write(gossil.join("checkout.json"), b"{}").unwrap();
-                            std::fs::hard_link(gossil.join("checkout.json"), &alias).unwrap();
-                            return;
-                        }
-                        std::fs::hard_link(&database, &alias).unwrap();
+                        let source = match step {
+                            "wal" => directory.join("repo-wal"),
+                            "locator" => checkout.join(".gossil/checkout.json"),
+                            "gossil" => {
+                                let gossil = checkout.join(".gossil");
+                                std::fs::rename(&gossil, checkout.join("old")).unwrap();
+                                std::fs::create_dir(&gossil).unwrap();
+                                std::fs::write(gossil.join("checkout.json"), b"{}").unwrap();
+                                gossil.join("checkout.json")
+                            }
+                            _ => directory.join("repo"),
+                        };
+                        std::fs::hard_link(source, &alias).unwrap();
                         if step == "move" {
                             std::fs::rename(&from, &to).unwrap();
                             std::fs::create_dir(&from).unwrap();
                         }
                     })))
                 });
-                let error = owner
-                    .commit_private_tracked_files(
-                        "work",
-                        PrivateRecordingRequest {
-                            hash_every_file: false,
-                            expected: &view,
-                            paths: &["a", "b"],
-                            scope: PathScope::Private,
-                            actor: b"Owner",
-                            comment: b"alias",
-                            date: b"2026-11-20T00:00:01",
-                        },
-                        b,
-                        tracking(),
-                    )
-                    .await
-                    .unwrap_err();
+                let error = commit_layout(&mut layout).await.unwrap_err();
                 RECORDING_READ.with(|slot| slot.set(None));
                 let case = format!("{step} nested={nested}");
                 let captured = RECORDING_CAPTURED.with(|slot| slot.take());
                 assert_eq!(captured, ["a"], "{case}");
                 assert_eq!(error.operation, expected, "{case}");
+                let root = &layout.root;
                 if step == "move" {
                     let held = if nested {
                         moved.join("root/b")
@@ -1777,116 +1842,132 @@ mod rollback_controls {
                     );
                     // The hard link still names the database.
                     assert_eq!((x.dev(), x.ino()), (y.dev(), y.ino()), "{case}");
-                    std::fs::remove_dir(&directory).unwrap();
-                    std::fs::rename(&moved, &directory).unwrap();
+                    std::fs::remove_dir(&layout.directory).unwrap();
+                    std::fs::rename(&moved, &layout.directory).unwrap();
                 }
-                assert_eq!(snapshot(&mut owner).await, before, "{case}");
+                if step == "gossil" {
+                    std::fs::remove_dir_all(root.join(".gossil")).unwrap();
+                    std::fs::rename(root.join("old"), root.join(".gossil")).unwrap();
+                }
+                assert_eq!(snapshot(&mut layout.owner).await, before, "{case}");
+                std::fs::remove_file(root.join("b")).unwrap();
+                std::fs::write(root.join("b"), b"other").unwrap();
+                let outcome = commit_layout(&mut layout).await.unwrap();
+                assert!(
+                    matches!(
+                        outcome,
+                        PrivateRecordingOutcome::Recorded { ref changed, .. } if changed == &["a", "b"]
+                    ),
+                    "{case}"
+                );
             }
         }
     }
 
     #[tokio::test]
     /// A commit refuses a database directory that a new directory of the same name
-    /// replaced, even when the new one holds a hard link to the database. SQLite keeps
-    /// its WAL and shared-memory files open in the old directory, so a lookup in the
-    /// new one would miss them. Here, after the commit reads "a", "b" becomes a hard
-    /// link to the live WAL, then to the live shared-memory file. The commit refuses
-    /// before it reads any file, and stores nothing.
+    /// replaced before the command, even when the new one holds a hard link to the
+    /// database. SQLite keeps its WAL and shared-memory files open in the old
+    /// directory, so a lookup in the new one would miss them. The guard refuses when
+    /// it opens, before the commit reads any file, and the commit stores nothing.
     /// # Panics
     /// Panics if the commit reads a file, accepts the directory or changes the
     /// repository.
     async fn a_replaced_database_directory_is_refused_before_any_read() {
+        let mut layout = guarded_layout(false).await;
+        let before = snapshot(&mut layout.owner).await;
+        let moved = layout.base.join("moved");
+        assert!(layout.directory.join("repo-wal").exists());
+        std::fs::rename(&layout.directory, &moved).unwrap();
+        std::fs::create_dir(&layout.directory).unwrap();
+        std::fs::hard_link(moved.join("repo"), &layout.repo).unwrap();
+        RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
+        let error = commit_layout(&mut layout).await.unwrap_err();
+        let captured = RECORDING_CAPTURED.with(|slot| slot.take());
+        assert!(captured.is_empty(), "{captured:?}");
+        assert_eq!(
+            error.operation,
+            "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again",
+        );
+        assert_eq!(snapshot(&mut layout.owner).await, before);
+    }
+
+    #[tokio::test]
+    /// A commit refuses a hard link to the live WAL or shared-memory file, when the
+    /// directory of the database moves away during the commit. After the commit reads
+    /// "a", the directory moves away, a new directory with a hard link to the database
+    /// takes its name, and "b" becomes a hard link to the sidecar in the moved
+    /// directory. No path names the sidecar, so only the guard knows it. The commit
+    /// refuses the changed directory before it reads "b", and stores nothing.
+    /// # Panics
+    /// Panics if the commit reads "b", accepts it or changes the repository.
+    async fn a_hard_link_to_a_sidecar_of_a_moved_directory_is_refused() {
         for sidecar in ["repo-wal", "repo-shm"] {
-            let temp = tempfile::tempdir().unwrap();
-            let base = std::fs::canonicalize(temp.path()).unwrap();
-            let directory = base.join("dbdir");
-            let repo = directory.join("repo");
-            let root = base.join("root");
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::create_dir_all(&directory).unwrap();
-            for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
-                std::fs::write(root.join(name), bytes).unwrap();
-            }
-            let b = bounds();
-            let mut owner = LocalOwnerRepository::initialize(
-                &repo,
-                InitializeOptions {
-                    repository_id: "0123456789abcdef0123456789abcdef01234567",
-                    owner_id: "owner",
-                    date: "2026-11-20T00:00:00",
-                    user: b"Owner",
-                    password: "secret",
-                    sha1: false,
-                    content_limits: b.content,
-                    parse_limits: b.parser,
-                },
-            )
-            .await
-            .unwrap();
-            let view = owner.register_checkout("work", &root, b).await.unwrap();
-            let view = owner
-                .add_files("work", &["a", "b"], &view, b, tracking())
-                .await
-                .unwrap();
-            let selections: Vec<_> = ["a", "b"]
-                .iter()
-                .map(|path| super::super::path_scope::PathScopeSelection {
-                    path: (*path).into(),
-                    scope: PathScope::Private,
-                })
-                .collect();
-            let view = owner
-                .select_path_scopes("work", &view, &selections, b, tracking())
-                .await
-                .unwrap();
-            let before = snapshot(&mut owner).await;
-            let moved = base.join("moved");
-            assert!(moved.join(sidecar).exists() || directory.join(sidecar).exists());
-            std::fs::rename(&directory, &moved).unwrap();
-            std::fs::create_dir(&directory).unwrap();
-            std::fs::hard_link(moved.join("repo"), &repo).unwrap();
-            let (live, alias) = (moved.join(sidecar), root.join("b"));
+            let mut layout = guarded_layout(false).await;
+            let before = snapshot(&mut layout.owner).await;
+            let moved = layout.base.join("moved");
+            let (directory, repo, alias) = (
+                layout.directory.clone(),
+                layout.repo.clone(),
+                layout.root.join("b"),
+            );
+            let target = moved.clone();
             RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
             RECORDING_READ.with(|slot| {
                 slot.set(Some(Box::new(move || {
+                    std::fs::rename(&directory, &target).unwrap();
+                    std::fs::create_dir(&directory).unwrap();
+                    std::fs::hard_link(target.join("repo"), &repo).unwrap();
                     std::fs::remove_file(&alias).unwrap();
-                    std::fs::hard_link(&live, &alias).unwrap();
+                    std::fs::hard_link(target.join(sidecar), &alias).unwrap();
                 })))
             });
-            let error = owner
-                .commit_private_tracked_files(
-                    "work",
-                    PrivateRecordingRequest {
-                        hash_every_file: false,
-                        expected: &view,
-                        paths: &["a", "b"],
-                        scope: PathScope::Private,
-                        actor: b"Owner",
-                        comment: b"relinked",
-                        date: b"2026-11-20T00:00:01",
-                    },
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap_err();
+            let error = commit_layout(&mut layout).await.unwrap_err();
             RECORDING_READ.with(|slot| slot.set(None));
             let captured = RECORDING_CAPTURED.with(|slot| slot.take());
-            assert!(captured.is_empty(), "{sidecar}: {captured:?}");
+            assert_eq!(captured, ["a"], "{sidecar}");
             assert_eq!(
                 error.operation,
                 "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again",
                 "{sidecar}"
             );
-            assert_eq!(snapshot(&mut owner).await, before, "{sidecar}");
+            std::fs::remove_dir_all(&layout.directory).unwrap();
+            std::fs::rename(&moved, &layout.directory).unwrap();
+            assert_eq!(snapshot(&mut layout.owner).await, before, "{sidecar}");
         }
     }
 
     #[tokio::test]
-    /// Add refuses a named hard link to the database or to the locator of the checkout,
-    /// and the walk of a directory leaves both out, while it adds an ordinary file. Add
-    /// also works when the directory of the database has search permission and no read
-    /// permission.
+    /// The final pass of a commit uses the guard. After the commit stores its files,
+    /// "a" becomes a hard link to the locator, which no protected path names. The
+    /// final pass refuses it as a protected file, and the commit stores nothing.
+    /// # Panics
+    /// Panics if the final pass gives another refusal or the commit changes the
+    /// repository.
+    async fn the_final_pass_of_a_commit_uses_the_guard() {
+        let mut layout = guarded_layout(false).await;
+        let before = snapshot(&mut layout.owner).await;
+        let (locator, alias) = (
+            layout.root.join(".gossil/checkout.json"),
+            layout.root.join("a"),
+        );
+        RECORDING_EDIT.with(|slot| {
+            slot.set(Some(Box::new(move || {
+                std::fs::remove_file(&alias).unwrap();
+                std::fs::hard_link(&locator, &alias).unwrap();
+            })))
+        });
+        let error = commit_layout(&mut layout).await.unwrap_err();
+        RECORDING_EDIT.with(|slot| slot.set(None));
+        assert_eq!(error.operation, "selected repository path is reserved");
+        assert_eq!(snapshot(&mut layout.owner).await, before);
+    }
+
+    #[tokio::test]
+    /// Add refuses a named hard link to the database, to its WAL or to the locator of
+    /// the checkout, and the walk of a directory leaves each out, while it adds an
+    /// ordinary file. Add also works when the directory of the database has search
+    /// permission and no read permission.
     /// # Panics
     /// Panics if add tracks an alias of a protected file.
     async fn add_refuses_aliases_of_the_database_and_the_locator() {
@@ -1917,8 +1998,9 @@ mod rollback_controls {
         .unwrap();
         let view = owner.register_checkout("work", &root, b).await.unwrap();
         std::fs::hard_link(&repo, root.join("d/database")).unwrap();
+        std::fs::hard_link(base.join("db/repo-wal"), root.join("d/wal")).unwrap();
         std::fs::hard_link(root.join(".gossil/checkout.json"), root.join("d/locator")).unwrap();
-        for alias in ["d/database", "d/locator"] {
+        for alias in ["d/database", "d/wal", "d/locator"] {
             let error = owner
                 .add_files("work", &[alias], &view, b, tracking())
                 .await
@@ -1941,8 +2023,8 @@ mod rollback_controls {
             .unwrap();
         assert_eq!(outcome.added, ["d/ordinary"]);
         assert!(outcome.skipped.is_empty());
-        // The directory of the database needs search permission only. Version 0.28.0
-        // did not need read permission either.
+        // The directory of the database needs search permission and no read
+        // permission, as in 0.28.0.
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(root.join("d/new"), b"new").unwrap();
         std::fs::set_permissions(base.join("db"), std::fs::Permissions::from_mode(0o300)).unwrap();
@@ -1951,6 +2033,100 @@ mod rollback_controls {
             .await;
         std::fs::set_permissions(base.join("db"), std::fs::Permissions::from_mode(0o700)).unwrap();
         added.unwrap();
+    }
+
+    #[tokio::test]
+    /// Add refuses a protected directory or locator that changed during the command,
+    /// and its final pass uses the guard. Each case runs one add and then checks that
+    /// nothing is tracked:
+    ///
+    /// - "moved": after add observes its files, the directory of the database moves
+    ///   away and an empty one takes its name.
+    /// - "gossil": after add observes its files, a new `.gossil` with a new locator
+    ///   takes the place of the old one.
+    /// - "walk": before an add of a directory, the directory of the database moves
+    ///   away, and a new one with a hard link to the database takes its name. The
+    ///   guard refuses when it opens.
+    /// - "final": after add observes its files, "c" becomes a hard link to the
+    ///   locator, which no protected path names. The final pass refuses it as a
+    ///   protected file.
+    ///
+    /// # Panics
+    /// Panics if add gives another result or tracks a file.
+    async fn add_refuses_a_changed_guard_and_its_final_pass_uses_it() {
+        let changed = "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again";
+        for (case, expected) in [
+            ("moved", changed),
+            ("gossil", changed),
+            ("walk", changed),
+            ("final", "selected repository path is reserved"),
+        ] {
+            let mut layout = guarded_layout(false).await;
+            std::fs::create_dir(layout.root.join("d")).unwrap();
+            std::fs::write(layout.root.join("d/c"), b"third").unwrap();
+            let before = snapshot(&mut layout.owner).await;
+            let (directory, root, moved) = (
+                layout.directory.clone(),
+                layout.root.clone(),
+                layout.base.join("moved"),
+            );
+            if case == "walk" {
+                std::fs::rename(&directory, &moved).unwrap();
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::hard_link(moved.join("repo"), &layout.repo).unwrap();
+            } else {
+                let target = moved.clone();
+                super::super::tracking::ADD_OBSERVED.with(|slot| {
+                    slot.set(Some(Box::new(move || match case {
+                        "moved" => {
+                            std::fs::rename(&directory, &target).unwrap();
+                            std::fs::create_dir(&directory).unwrap();
+                        }
+                        "gossil" => {
+                            std::fs::rename(root.join(".gossil"), &target).unwrap();
+                            std::fs::create_dir(root.join(".gossil")).unwrap();
+                            std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+                        }
+                        _ => {
+                            std::fs::remove_file(root.join("d/c")).unwrap();
+                            std::fs::hard_link(
+                                root.join(".gossil/checkout.json"),
+                                root.join("d/c"),
+                            )
+                            .unwrap();
+                        }
+                    })))
+                });
+            }
+            let view = layout.view.clone();
+            let result = if case == "walk" {
+                layout
+                    .owner
+                    .add_paths(
+                        "work",
+                        &["d"],
+                        &super::super::tracking::AddOptions::default(),
+                        &view,
+                        bounds(),
+                        tracking(),
+                    )
+                    .await
+                    .map(|_| ())
+            } else {
+                layout
+                    .owner
+                    .add_files("work", &["d/c"], &view, bounds(), tracking())
+                    .await
+                    .map(|_| ())
+            };
+            super::super::tracking::ADD_OBSERVED.with(|slot| slot.set(None));
+            assert_eq!(result.unwrap_err().operation, expected, "{case}");
+            if matches!(case, "moved" | "walk") {
+                std::fs::remove_dir_all(&layout.directory).unwrap();
+                std::fs::rename(&moved, &layout.directory).unwrap();
+            }
+            assert_eq!(snapshot(&mut layout.owner).await, before, "{case}");
+        }
     }
 
     #[tokio::test]

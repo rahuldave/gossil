@@ -23,9 +23,10 @@ pub(super) struct FileIdentity {
     follow: bool,
     /// Exclusive-created or initially observed device and inode.
     identity: (u64, u64),
-    /// The device and inode of the directory of the resolved database, from the open
-    /// of the store. A command uses them to tell that directory from a new one of the
-    /// same name.
+    /// The device and inode of the directory of the resolved database, from a lookup
+    /// of its path when the store opens, immediately before SQLite opens the database
+    /// by path. A command uses them to tell that directory from a new one of the same
+    /// name.
     directory: (u64, u64),
 }
 impl FileIdentity {
@@ -49,9 +50,12 @@ impl FileIdentity {
     /// Give the resolved path of the database, with the device and inode of the
     /// database and of its directory.
     ///
-    /// The store kept the devices and inodes when it opened the database. They come
-    /// from the open, and not from a new lookup, so a later rename or hard link cannot
-    /// change them.
+    /// The store kept the devices and inodes when it opened the database, so a later
+    /// rename or hard link cannot change them. The identity of the database comes
+    /// from the open. The identity of the directory comes from a lookup of its path
+    /// at the open, before SQLite opens the database by path. If the directory is
+    /// renamed between the two and put back before a command builds its guard, the
+    /// rename is outside the guard.
     /// # Returns
     /// The resolved database path, its retained device and inode, and those of its
     /// directory.
