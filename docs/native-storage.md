@@ -224,24 +224,30 @@ A hard link to the database is a second path to the same inode. So add and commi
 refuse a hard link in the checkout to a protected file, and the walk of a directory
 leaves it out.
 
-Two cases are outside the guard:
+Three cases are outside the guard:
 
 - A second mount of the directory of the database, such as an overlay, FUSE or NFS
   mount, shows the database on another device. Its files then have identities that
   the guard does not know.
 - Suppose that SQLite holds the WAL open, and someone renames it out of the
   directory of the database before the command starts. That person then links it
-  into the checkout. The guard looks the sidecars up by name, so it does not find that WAL.
+  into the checkout. The guard looks the sidecars up by name, so it does not find
+  that WAL.
+- Someone links the WAL into the checkout while another program holds the database
+  open. SQLite deletes the WAL when its last connection closes, and the link keeps
+  the old file under a name in the checkout. That file is no longer a sidecar.
 
-In both cases, the person who sets the case up can already read the database. A
-private check-in of the database bytes damages nothing in the repository.
+In each case, the person who sets the case up can already read the database. A
+private check-in of these bytes damages nothing in the repository. A check of the
+content of each file would need to open the database file. But when a process closes
+any descriptor of that file, it drops every lock that SQLite holds on the file. So
+commit does not open it.
 
 A command of add or commit holds two directories open, the directory of the
 database and the `.gossil` directory of the checkout. It knows each one by its
 device and inode. It knows the database and the locator by their device and inode
-in those directories. Before it reads each working file, the command takes every
-one of these identities again. The command stops with a refusal in each of these
-cases:
+in those directories. A check takes every one of these identities again. The
+command stops with a refusal in each of these cases:
 
 - The path of the directory of the database names another directory.
 - The held directory no longer holds the database at its name.
@@ -253,19 +259,42 @@ changed during the command; nothing was stored; run the command again`. The
 command stores nothing, and the working files keep each change. Once the paths are
 back in place, the command can run again.
 
-The command opens the directory of the database for lookups only. So the directory
-needs search permission, and not read permission. Version 0.28.0 did not need
-read permission either.
+Each pass of add or commit over the files runs the check when it begins and when it
+ends. It also runs the check before it opens a file that could be a protected file.
+Such a file is on the device of a held directory, and it meets one of these
+conditions:
 
-The device and inode of the database and of its directory come from the store,
-which kept them when it opened the database. SQLite keeps its sidecars in the
-directory that it opened. So the command also refuses a new directory of the same
-name, even when that directory holds a hard link to the database.
+- It has more than one name, as a hard link has.
+- Its name in the checkout is in a held directory, as in a checkout inside the
+  directory of the database.
+- Its device and inode are those of a protected file that the pass already knows.
+  The pass knows the database and the locator from its first check, and each
+  sidecar that a check found.
 
-SQLite can create a sidecar while a command runs. So before each read, the command
-also looks the sidecars up by name in the held directory. A pass keeps each
-identity that it finds until its last file, so a journal that goes away stays
-protected.
+Any other file has its name in the checkout as its only name, so it is not a
+protected file. The command opens it with no check first. Versions 0.28.1 and
+0.28.2 ran the check before each file, and add of 20,000 files took 1.16 s, against
+0.85 s in 0.28.0. With the rule, it takes 0.86 s.
+
+The command opens the directory of the database and the `.gossil` directory for
+lookups only. So each one needs search permission and no read permission, as in
+0.28.0. If the `.gossil` directory has no search permission, the command stops with
+`the .gossil directory of the checkout cannot be searched`.
+
+The device and inode of the database come from the store, which kept them when it
+opened the database. The store looks up the path of the directory of the database at
+the same time, immediately before SQLite opens the database by its path. SQLite keeps its
+sidecars in the directory that it opened. So the command also refuses a new
+directory of the same name, even when that directory holds a hard link to the
+database.
+
+A second program could rename the directory between that lookup and the open by
+SQLite, and put it back before the command builds its guard. The sidecars would then
+be in another directory. That case is outside the guard.
+
+SQLite can create a sidecar while a command runs. So each check also looks the
+sidecars up by name in the held directory. A pass keeps each identity that it finds
+until its last file, so a journal that goes away stays protected.
 
 Commit reads each changed file in the same kind of pass. The pass checks the root
 path once before the first file and once after the last. The check walks the root
@@ -278,9 +307,10 @@ identity of each protected file. Commit compares the identities before it reads 
 byte of the file.
 
 Suppose that the directory of the database moves during the commit, and a tracked
-file becomes a hard link to the database. Commit refuses that file before the read.
-Up to 0.28.0, commit read the bytes of the database. The check after the last file
-then refused the commit, and commit stored nothing.
+file becomes a hard link to the database. The file has two names, so commit runs the
+check before the read. The check refuses the changed directory. Up to 0.28.0, commit read
+the bytes of the database. The check after the last file then refused the commit,
+and commit stored nothing.
 
 After the read, each directory of the path opens again from its parent, and the
 leaf opens again with the same facts.

@@ -753,11 +753,12 @@ rename or a checkout inside the directory of the database. Add and commit identi
 the sidecars and the locator by device and inode. So they refuse a hard link in the
 checkout to one of them. Commit refuses such a link before it reads a byte of it.
 
-Two cases are outside the guard. One is a second mount of the directory of the
-database, such as an overlay, FUSE or NFS mount. The other is a write-ahead log (WAL) of SQLite that
-someone renamed out of that directory before the command started. The person who sets
-either one up can already read the database, and a private check-in of it damages
-nothing. The section "Track native pending additions" of `docs/native-storage.md`
+Three cases are outside the guard. One is a second mount of the directory of the
+database, such as an overlay, FUSE or NFS mount. Another is a write-ahead log (WAL)
+of SQLite that someone renamed out of that directory before the command started. The
+third is a WAL that someone linked into the checkout, and that SQLite then deleted
+when its last connection closed. The person who sets up any of these cases can
+already read the database, and a private check-in of it damages nothing. The section "Track native pending additions" of `docs/native-storage.md`
 gives the details.
 
 Parent directories and leaves are opened
