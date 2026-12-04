@@ -767,16 +767,22 @@ Add and commit guard the `.gossil` namespace, the selected database, its SQLite
 sidecars and the locator `.gossil/checkout.json`. The guard stops them from taking
 these files into a check-in by accident. Such an accident comes from a hard link, a
 rename or a checkout inside the directory of the database. Add and commit identify the database,
-the sidecars and the locator by device and inode. So they refuse a hard link in the
-checkout to one of them. Commit refuses such a link before it reads a byte of it.
+the sidecars and the locator by device and inode, so they refuse a hard link in the
+checkout to one of them. They refuse such a link before they open it, because the
+close of a descriptor of the database would drop the locks that SQLite holds on it.
 
-Three cases are outside the guard. One is a second mount of the directory of the
+Four cases are outside the guard. One is a second mount of the directory of the
 database, such as an overlay, FUSE or NFS mount. Another is a write-ahead log (WAL)
 of SQLite that someone renamed out of that directory before the command started. The
 third is a WAL that someone linked into the checkout, and that SQLite then deleted
-when its last connection closed. The person who sets up any of these cases can
-already read the database, and a private check-in of it damages nothing. The section "Track native pending additions" of `docs/native-storage.md`
-gives the details.
+when its last connection closed. The fourth is a rename of the directory of the
+database, or a swap of the database, while the command opens the database.
+
+The person who sets up any of these cases can already read the database, and a
+private check-in of it damages nothing. In the fourth case, a hard link to the
+database or a sidecar can also make the command drop the locks of SQLite on that
+file. But that person can already write to the database. The section
+"Track native pending additions" of `docs/native-storage.md` gives the details.
 
 Parent directories and leaves are opened
 without following symlinks, and their identities are rechecked before commit.

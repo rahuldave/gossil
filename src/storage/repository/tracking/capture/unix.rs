@@ -57,6 +57,41 @@ impl Facts {
             links: m.nlink(),
         })
     }
+    /// Read the facts of a `stat` record, as [`Facts::read`] reads them from a
+    /// descriptor.
+    /// # Arguments
+    /// * `stat` - The record of `fstat` or `fstatat`.
+    /// # Returns
+    /// The same facts that [`Facts::read`] gives for a descriptor of the object.
+    // The casts match `MetadataExt`, which `Facts::read` uses; the types differ by
+    // platform, and `dev_t` is signed on macOS.
+    #[allow(
+        clippy::unnecessary_cast,
+        clippy::cast_sign_loss,
+        clippy::useless_conversion,
+        reason = "the types differ by platform"
+    )]
+    fn from_stat(stat: &libc::stat) -> Self {
+        Self {
+            device: stat.st_dev as u64,
+            inode: stat.st_ino as u64,
+            mode: u32::from(stat.st_mode),
+            size: stat.st_size as u64,
+            mtime: stat.st_mtime as i64,
+            mtime_ns: stat.st_mtime_nsec as i64,
+            ctime: stat.st_ctime as i64,
+            ctime_ns: stat.st_ctime_nsec as i64,
+            links: stat.st_nlink as u64,
+        }
+    }
+    /// Compare the device and inode, and nothing else.
+    /// # Arguments
+    /// * `other` - The facts to compare with.
+    /// # Returns
+    /// Whether both facts name the same object.
+    fn same_identity(&self, other: &Self) -> bool {
+        (self.device, self.inode) == (other.device, other.inode)
+    }
     /// Compare the stable object identity, independent of mutable directory timestamps.
     /// # Arguments
     /// * `other` - Metadata facts whose device, inode and filesystem type are compared.
@@ -119,9 +154,10 @@ fn directory_at(parent: &File, child: &CStr) -> Result<File, StorageError> {
 /// Open a directory for lookups only, so that the open needs search permission and
 /// not read permission.
 ///
-/// Linux opens it with `O_PATH`, and other systems with `O_SEARCH`. The descriptor can
-/// give its own metadata and serve as the directory of `fstatat`, but it cannot list
-/// the entries of the directory.
+/// Linux opens it with `O_PATH`, and other systems with `O_SEARCH`, each with
+/// `O_DIRECTORY`, which refuses a path that names a file. The descriptor can give its
+/// own metadata and serve as the directory of `fstatat`, but it cannot list the
+/// entries of the directory.
 /// # Arguments
 /// * `path` - Path of the directory.
 /// # Returns
@@ -132,8 +168,10 @@ pub(super) fn search_directory(path: &std::path::Path) -> std::io::Result<File> 
     use std::os::unix::fs::OpenOptionsExt;
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let flags = libc::O_PATH | libc::O_DIRECTORY;
+    // O_DIRECTORY refuses a file, so that the open never takes a descriptor of the
+    // database.
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let flags = libc::O_SEARCH;
+    let flags = libc::O_SEARCH | libc::O_DIRECTORY;
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(flags)
@@ -758,14 +796,40 @@ impl Parent {
         }
         Ok(())
     }
-    /// Open an exactly spelled regular leaf without following a symlink.
+    /// Open an exactly spelled regular leaf without following a symlink, after the
+    /// caller admits its facts.
+    ///
+    /// It reads the facts of the leaf with `fstatat` and `AT_SYMLINK_NOFOLLOW`, and
+    /// refuses a leaf that is not a regular file. It then gives the facts to `admit`,
+    /// which refuses a protected leaf. The call opens the leaf only when `admit`
+    /// succeeds, so the command never opens the database or a sidecar. When a process
+    /// closes any descriptor of a file, the system drops every POSIX lock that the
+    /// process holds on that file, the locks of SQLite included (section 2.2 of
+    /// <https://sqlite.org/howtocorrupt.html>).
+    ///
+    /// The leaf can change between the `fstatat` and the open. So the open descriptor
+    /// must have the device and inode that `admit` saw. If it has others, the call
+    /// refuses the leaf. The descriptor may be the database, so it stays open until
+    /// the process exits.
     /// # Errors
-    /// Refuses syscall failures, spelling mismatches and nonregular leaves.
+    /// Refuses syscall failures, spelling mismatches, nonregular leaves, each refusal
+    /// of `admit` and a leaf replaced before the open.
     /// # Arguments
     /// * `basename` - Exact NUL-terminated leaf name relative to this parent.
+    /// * `admit` - Takes the facts of the leaf before the open, and refuses a leaf that
+    ///   must not be opened.
     /// # Returns
     /// Owned descriptor for the exactly spelled regular file.
-    pub(super) fn regular(&self, basename: &CStr) -> Result<File, StorageError> {
+    pub(super) fn regular(
+        &self,
+        basename: &CStr,
+        admit: impl FnOnce(&Facts) -> Result<(), StorageError>,
+    ) -> Result<File, StorageError> {
+        let seen = Facts::from_stat(&entry_stat(&self.directory, basename).map_err(io)?);
+        if u64::from(seen.mode) & u64::from(libc::S_IFMT) != u64::from(libc::S_IFREG) {
+            return Err(StorageError::state("expected regular checkout leaf"));
+        }
+        admit(&seen)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
         // SAFETY: borrowed descriptor and name remain live; openat requests only a
         // read-only existing leaf, never creation, and refuses final symbolic links.
@@ -783,11 +847,15 @@ impl Parent {
         // SAFETY: This nonnegative openat result has no prior Rust owner; File takes ownership
         // once and closes it on every subsequent error path.
         let file = unsafe { File::from_raw_fd(fd) };
-        exact_spelling(&file, basename)?;
-        if u64::from(Facts::read(&file)?.mode) & u64::from(libc::S_IFMT) != u64::from(libc::S_IFREG)
-        {
-            return Err(StorageError::state("expected regular checkout leaf"));
+        // An open file of another identity, or one whose facts cannot be read, may be
+        // the database, and a close could drop the locks of SQLite. So it stays open.
+        if !Facts::read(&file).is_ok_and(|opened| opened.same_identity(&seen)) {
+            std::mem::forget(file);
+            return Err(StorageError::state("tracking leaf replaced"));
         }
+        // The identity is that of the regular file that `fstatat` saw, so the open
+        // file is regular too.
+        exact_spelling(&file, basename)?;
         Ok(file)
     }
 }
