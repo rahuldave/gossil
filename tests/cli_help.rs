@@ -108,6 +108,14 @@ fn vcs_group_help_for_every_alias() {
             assert!(help.contains(command), "{command}");
         }
         assert!(!help.contains("issue"));
+        // The summaries of scope and commit name the directory form and the files
+        // that rm marked.
+        for line in [
+            "  scope               Choose the shared or private scope of tracked files, or of every tracked file under a directory\n",
+            "  commit              Record the tracked files in private history, less each file that rm marked\n",
+        ] {
+            assert!(help.contains(line), "{line}");
+        }
     }
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
 }

@@ -476,3 +476,37 @@ fn stock_fossil_writes_the_same_comment_card() {
     let integrity = run(home, &["test-integrity", "-R", ours.to_str().unwrap()], b"");
     assert!(integrity.contains(" 0 errors"), "{integrity}");
 }
+
+/// A commit that meets a write lock held past the busy timeout of 15 seconds runs a
+/// second time, and the second run takes the comment that the first read from
+/// standard input. The parser reads standard input once, before the first run.
+#[test]
+fn a_retry_after_a_held_lock_keeps_the_comment_from_stdin() {
+    let temp = checkout();
+    let home = temp.path();
+    let repo = home.join("repo.gossil");
+    let (ready, held) = std::sync::mpsc::channel();
+    // Hold the lock longer than the busy timeout of the first run, and shorter than
+    // that of the second.
+    let holder = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let database = libsql::Builder::new_local(&repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            connection.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(22));
+            connection.execute("ROLLBACK", ()).await.unwrap();
+        });
+    });
+    held.recv().unwrap();
+    let start = std::time::Instant::now();
+    let text = comment(4096);
+    let hash = recorded(home, OsStr::new("-"), FIRST, Some(text.as_bytes()));
+    assert!(start.elapsed() >= std::time::Duration::from_secs(15));
+    holder.join().unwrap();
+    assert_eq!(comments(home)[0], (hash, text));
+}

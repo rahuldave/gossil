@@ -1,7 +1,10 @@
-//! Sole-connection local storage. File opens verify WAL, foreign keys, FULL and a
-//! busy timeout of 15,000 ms. A write begins with `BEGIN IMMEDIATE`, and a read with
+//! Local storage uses one connection for each repository file. An open for writing
+//! sets and verifies WAL, and an open for reading admits WAL or the rollback journal
+//! as it finds it. Every open verifies foreign keys, FULL and a busy
+//! timeout of 15,000 ms. A write begins with `BEGIN IMMEDIATE`, and a read with
 //! `BEGIN DEFERRED` under `PRAGMA query_only`, so in WAL mode a read waits for no
 //! writer. A store opened for reading holds one snapshot for its whole life.
+//!
 //! Unexpected owner destruction poisons the store and closes its connection.
 //! Local SQL blocks its current poll; cancellation after COMMIT cannot undo it.
 //!

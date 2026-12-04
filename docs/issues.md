@@ -33,7 +33,9 @@ Opened checkout work at ~/demo/work (repository e11a10948be0b79e1159f51d7b89693b
 Add a file, give it the private scope and record it. Private history stays in
 this repository and is not shared. `--path .` gives the scope to every tracked
 file. A directory, such as `--path notes`, gives it to each tracked file below
-that directory. A file that has a scope keeps it.
+that directory. A file that already has that scope keeps it. A scope never
+changes, so if one selected file has the other scope, `gos v scope` refuses the
+whole command and changes nothing.
 
 The date of a check-in must come after the date of the empty check-in that
 `gos v init` made. Otherwise `gos v commit` exits with status 1 and prints

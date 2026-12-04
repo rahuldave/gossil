@@ -130,13 +130,16 @@ pub(crate) const LOCKED: &str = crate::vcs_open::LOCKED;
 /// # Arguments
 /// * `failure` - The failure of one attempt.
 /// # Returns
-/// True for status 74 with a message that holds [`LOCKED`]. That refusal comes before
-/// the commit, so the attempt wrote nothing.
+/// True for status 74 with a message that holds [`LOCKED`] or the `locking protocol`
+/// error of the WAL. Both refusals come when SQLite takes a lock, before the commit, so
+/// the attempt wrote nothing.
 fn retryable(failure: &IssueFailure) -> bool {
-    failure.status == 74 && failure.message.contains(LOCKED)
+    failure.status == 74
+        && (failure.message.contains(LOCKED) || failure.message.contains(crate::vcs_open::PROTOCOL))
 }
 
-/// Run one attempt of an issue command, and run it once more after a lock timeout.
+/// Run one attempt of an issue command, and run it once more after a lock timeout or
+/// a failure of the WAL locking protocol.
 ///
 /// The handlers of `init`, `task create`, `task list` and `task show` each run
 /// inside this function. It passes the test of an issue failure to
@@ -145,9 +148,9 @@ fn retryable(failure: &IssueFailure) -> bool {
 /// # Arguments
 /// * `attempt` - Opens the repository and runs the command, each time it is called.
 /// # Returns
-/// The result of the first attempt, or of the second one after a lock timeout.
+/// The result of the first attempt, or of the second one after a lock failure.
 /// # Errors
-/// Gives the failure of the first attempt when it is not a lock timeout, and the
+/// Gives the failure of the first attempt when it is not a lock failure, and the
 /// failure of the second attempt otherwise.
 pub(crate) async fn retry_locked<T, F, A>(attempt: A) -> Result<T, IssueFailure>
 where
@@ -823,8 +826,8 @@ mod tests {
         assert_eq!(found.project_id(), Ok("k".repeat(32).as_str()));
     }
 
-    /// A lock timeout runs the attempt once more. Success, any other failure and a
-    /// second lock timeout are the result.
+    /// A lock timeout or a `locking protocol` failure runs the attempt once more.
+    /// Success, any other failure and a second lock timeout are the result.
     #[tokio::test]
     async fn a_lock_timeout_is_retried_once() {
         let other = || IssueFailure::new(74, "other");
@@ -834,8 +837,10 @@ mod tests {
             Result<u8, IssueFailure>,
             usize,
         );
-        let cases: [Case; 6] = [
+        let protocol = || IssueFailure::new(74, "SQLite failure: `locking protocol`");
+        let cases: [Case; 7] = [
             (vec![Err(locked()), Ok(1)], Ok(1), 2),
+            (vec![Err(protocol()), Ok(1)], Ok(1), 2),
             (vec![Err(locked()), Err(locked())], Err(locked()), 2),
             (vec![Err(locked()), Err(other())], Err(other()), 2),
             (vec![Ok(1)], Ok(1), 1),

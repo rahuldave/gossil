@@ -980,6 +980,19 @@ fn scope_of_a_directory_selects_the_tracked_paths_below_it() {
         &["--scope", "shared", "--path", "src"],
         "scope selection is immutable: \"src/sub/y.rs\" already has the private scope",
     );
+    // Across requests too, the refusal names the first path in path order, and not
+    // the first path that the command names.
+    refused(
+        &[
+            "--scope",
+            "shared",
+            "--path",
+            "src/x.rs",
+            "--path",
+            "src/sub/y.rs",
+        ],
+        "scope selection is immutable: \"src/sub/y.rs\" already has the private scope",
+    );
     let shared = run("scope", &["--scope", "shared", "--path", "srcfoo"]);
     assert!(shared.status.success());
     refused(
@@ -1040,4 +1053,152 @@ fn scope_of_a_directory_selects_the_tracked_paths_below_it() {
     );
     assert!(other.status.success());
     assert_eq!(other.stdout, b"Selected scopes: 3\n");
+}
+
+/// Read every scope row of the checkout `work`, in path order.
+/// # Arguments
+/// * `path` - Existing fixture repository.
+/// # Returns
+/// Each stored path and its scope token.
+/// # Panics
+/// Panics on fixture SQL failure.
+fn scope_rows(path: &Path) -> Vec<(String, String)> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(path).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT path,scope FROM g_path_scope WHERE checkout_id='work' ORDER BY path",
+                    (),
+                )
+                .await
+                .unwrap();
+            let mut found = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                found.push((row.get::<String>(0).unwrap(), row.get::<String>(1).unwrap()));
+            }
+            found
+        })
+}
+
+#[test]
+/// Scope of a directory reads the rows of the checkout and not the disk. A file that
+/// add never tracked gets no scope row, and a file that an ignore pattern matches but
+/// that add named gets one.
+/// # Panics
+/// Panics if an untracked file gets a scope or a named ignored file gets none.
+fn scope_of_a_directory_follows_the_rows_and_not_the_disk() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let repo = home.join("repo");
+    let init = command(binary, home)
+        .args(["v", "init"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let run = |verb: &str, flags: &[&str]| invoke(binary, home, &root, &repo, verb, flags);
+    assert!(
+        run("open", &["--root", root.to_str().unwrap()])
+            .status
+            .success()
+    );
+    for file in ["src/a.rs", "src/debug.log", "src/trace.log"] {
+        std::fs::write(root.join(file), file).unwrap();
+    }
+    // The directory add skips both log files, and the named add tracks one of them.
+    for flags in [
+        ["--path", "src", "--ignore", "*.log"].as_slice(),
+        ["--path", "src/debug.log"].as_slice(),
+    ] {
+        let add = run("add", flags);
+        assert!(
+            add.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+    }
+    // A file written after the add is not tracked either.
+    std::fs::write(root.join("src/late.rs"), b"late").unwrap();
+    let scope = run("scope", &["--scope", "private", "--path", "src"]);
+    assert!(
+        scope.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scope.stderr)
+    );
+    assert_eq!(scope.stdout, b"Selected scopes: 2\n");
+    assert_eq!(
+        scope_rows(&repo),
+        [
+            ("src/a.rs".to_owned(), "private".to_owned()),
+            ("src/debug.log".to_owned(), "private".to_owned()),
+        ]
+    );
+}
+
+#[test]
+/// A commit checks the manifest grammar before it looks for missing files. A date
+/// that does not follow the parent refuses the commit with its own message while a
+/// tracked file is missing, and the missing file refuses it once the date is good.
+/// A removed file stands for the unreadable one, so the test holds as root too.
+/// # Panics
+/// Panics if the missing file refuses first, or a refusal changes the repository.
+fn commit_refuses_a_bad_manifest_before_a_missing_file() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let repo = home.join("repo");
+    let init = command(binary, home)
+        .args(["v", "init"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let run = |verb: &str, flags: &[&str]| invoke(binary, home, &root, &repo, verb, flags);
+    assert!(
+        run("open", &["--root", root.to_str().unwrap()])
+            .status
+            .success()
+    );
+    for name in ["kept", "gone"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    assert!(
+        run("add", &["--path", "kept", "--path", "gone"])
+            .status
+            .success()
+    );
+    assert!(
+        run("scope", &["--scope", "private", "--path", "."])
+            .status
+            .success()
+    );
+    std::fs::remove_file(root.join("gone")).unwrap();
+    let before = state(&repo);
+    for (date, message) in [
+        (
+            "2000-01-01T00:00:00",
+            "private manifest date must follow all parents",
+        ),
+        (
+            "2099-01-01T00:00:01",
+            "the tracked file \"gone\" is missing from the checkout",
+        ),
+    ] {
+        let mut flags = commit_flags();
+        flags[8] = date;
+        let output = run("commit", &flags);
+        assert!(!output.status.success(), "{date} passed");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(stderr.contains(message), "{date}: {stderr}");
+        assert_eq!(state(&repo), before, "{date} changed the repository");
+    }
 }

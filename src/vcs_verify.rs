@@ -189,9 +189,12 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
 /// # Arguments
 /// * `failure` - The failure of one attempt.
 /// # Returns
-/// True for a storage failure, status 74, whose message holds `database is locked`.
+/// True for a storage failure, status 74, whose message holds `database is locked`
+/// or the `locking protocol` error of the WAL.
 fn retryable(failure: &Failure) -> bool {
-    failure.status == 74 && failure.message.contains(crate::vcs_open::LOCKED)
+    failure.status == 74
+        && (failure.message.contains(crate::vcs_open::LOCKED)
+            || failure.message.contains(crate::vcs_open::PROTOCOL))
 }
 
 #[cfg(test)]
@@ -200,11 +203,13 @@ mod tests {
     use super::*;
 
     #[test]
-    /// Only a storage failure that names the lock timeout is tried again.
+    /// Only a storage failure that names the lock timeout or the `locking protocol`
+    /// error of the WAL is tried again.
     /// # Panics
-    /// Panics if another failure is retried, or the lock timeout is not.
+    /// Panics if another failure is retried, or a lock failure is not.
     fn only_a_lock_timeout_is_retried() {
         assert!(retryable(&fail(74, "storage: database is locked".into())));
+        assert!(retryable(&fail(74, "storage: locking protocol".into())));
         assert!(!retryable(&fail(74, "storage: corrupt".into())));
         assert!(!retryable(&fail(78, "database is locked".into())));
     }

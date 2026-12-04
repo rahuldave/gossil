@@ -748,6 +748,20 @@ async fn the_writer_refuses_an_older_catalog() {
     assert_eq!(snapshot(&mut owner).await, before);
 }
 
+/// A TEXT or BLOB value counts its own bytes in a row, and any other value counts 9.
+#[test]
+fn value_bytes_counts_each_kind_of_value() {
+    for (value, bytes) in [
+        (Value::Text("abc".into()), 3),
+        (Value::Blob(vec![0; 5]), 5),
+        (Value::Integer(i64::MAX), 9),
+        (Value::Real(2.5), 9),
+        (Value::Null, 9),
+    ] {
+        assert_eq!(value_bytes(&value), bytes, "{value:?}");
+    }
+}
+
 /// Fossil `htmlize` escapes exactly five characters.
 #[test]
 fn htmlize_escapes_the_five_fossil_characters() {

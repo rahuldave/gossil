@@ -444,13 +444,17 @@ is always read. A file whose size differs from `blob.size` is read.
 A file whose size and whole-second `st_mtime` equal `blob.size` and
 `g_vfile.mtime` is not read, unless it is racy by the guard below. Its hash, RID and size come from
 the parent check-in, and its mode comes from the status of the file. Any other
-file is read and hashed.
+file is read and hashed. When the recorder does not read a file, it does not
+check the file against the ceiling of one file again. The size of the file
+equals that of its recorded version, which met the ceiling when it was stored.
 
 The recorder adds Git's guard for a racy file. Let `S` be the whole Unix second
 of `rcvfrom.mtime` of the receipt of the parent check-in. The recorder reads
-`julianday('now')` before it looks at the first file, and the receipt keeps that
-time, not the time at which the receipt row is written. So `S` is no later than
-any read of the check-in that wrote the rows.
+`julianday('now')` after the check for missing files, and before it reads the
+size and time of the first file. The receipt keeps that time, not the time at
+which the receipt row is written. So `S` is no later than any read of the
+check-in that wrote the rows. The check for missing files comes earlier, but it
+keeps no fact of a file.
 
 A file is trusted only when
 `g_vfile.mtime + 2 <= S`. A file system clock may run up to one second behind the
@@ -459,7 +463,9 @@ gets a time no earlier than `S - 1`, and a racy file is read again at each
 commit.
 
 Fossil writes the time of the insert into `rcvfrom.mtime`. In Gossil the time
-can be earlier by the length of the commit.
+can be earlier by the length of the commit. Gossil before 0.21.0 also wrote the
+time of the insert, and read every file. So for the first commit after a
+check-in of such a build, give `--hash`, which reads every file.
 
 Before the first private check-in, every row has `rid=0`, and every file is
 read.
@@ -694,7 +700,8 @@ that one snapshot, and each write method refuses with
 mode. In WAL mode the snapshot waits for no writer and no writer waits for it.
 The read commands of the CLI use such an owner.
 
-The CLI retries a command once, and only after `database is locked`. It does not
+The CLI retries a command once, and only after `database is locked` or the
+`locking protocol` error of the WAL. It does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
 before it waits.
 

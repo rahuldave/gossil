@@ -296,7 +296,9 @@ fn resolve<'a>(
                 format!("scope path is not tracked: {path:?}")
             }));
         }
-        // A saturated charge is over every ceiling, so the ledger refuses it.
+        // `found` holds at most `tracking.paths` entries, because the tracked reader
+        // refuses more. So the product stays far below `usize::MAX`, and the saturation
+        // only guards the arithmetic.
         budget.charge_decoded(
             found
                 .len()
@@ -869,14 +871,16 @@ mod budget_controls {
             path: CHECKOUT_ROOT.into(),
             scope: private,
         }];
-        assert!(
+        assert_eq!(
             resolve(
                 &selections,
                 true,
                 &tracked,
                 &mut Budget::new(budget_limits(16)).unwrap()
             )
-            .is_err()
+            .unwrap_err()
+            .operation,
+            "total decoded content limit"
         );
     }
 

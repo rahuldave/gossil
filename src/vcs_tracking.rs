@@ -131,6 +131,94 @@ pub(crate) fn too_many_paths(command: &str, ceiling: usize) -> String {
     format!("{command} names more than the {ceiling} paths that one command may name")
 }
 
+/// Run the write of add or rm in its own transaction. Status writes nothing.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The admitted checkout view.
+/// * `verb` - The command.
+/// * `options` - The parsed paths and walk options.
+/// # Returns
+/// The warnings that add prints, such as each skipped file and each large file.
+/// # Errors
+/// Propagates the refusal of the write.
+async fn write(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    verb: Verb,
+    options: &Options,
+) -> Result<Vec<String>, Error> {
+    let mut warnings = Vec::new();
+    let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
+    if verb == Verb::Remove {
+        owner
+            .remove_files(
+                &view.checkout_id,
+                &paths,
+                view,
+                crate::vcs_open::limits(),
+                limits(),
+            )
+            .await?;
+    }
+    if verb == Verb::Add {
+        let outcome = owner
+            .add_paths(
+                &view.checkout_id,
+                &paths,
+                &options.walk,
+                view,
+                crate::vcs_open::limits(),
+                limits(),
+            )
+            .await?;
+        // Fossil prints SKIP for a file that it leaves out; Gossil says why.
+        for skipped in &outcome.skipped {
+            warnings.push(format!(
+                "add skipped {:?}: {}",
+                skipped.path, skipped.reason
+            ));
+        }
+        // A named file warns even when it is already tracked, and a walk warns
+        // for each file that it added.
+        let read: std::collections::BTreeSet<&str> = paths
+            .iter()
+            .copied()
+            .chain(outcome.added.iter().map(String::as_str))
+            .collect();
+        let read: Vec<&str> = read.into_iter().collect();
+        warnings.extend(crate::vcs_open::large_file_warnings(
+            &view.registered_root,
+            &read,
+        ));
+    }
+    Ok(warnings)
+}
+
+/// Give the result of a write that already committed, or run the write once and keep
+/// its result.
+///
+/// A retry of the attempt then skips the write, so that add or rm never runs twice.
+/// A failed write keeps nothing, so a retry runs it again.
+/// # Arguments
+/// * `done` - The result of the write, once it committed.
+/// * `write` - The write, run only when `done` is empty.
+/// # Returns
+/// The result of the write.
+/// # Errors
+/// Propagates the failure of the write.
+async fn once<T: Clone>(
+    done: &std::cell::RefCell<Option<T>>,
+    write: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    let prior = done.borrow().clone();
+    if let Some(value) = prior {
+        return Ok(value);
+    }
+    let value = write.await?;
+    *done.borrow_mut() = Some(value.clone());
+    Ok(value)
+}
+
 /// Authenticate the locator/native binding, then enroll or remove paths, and list tracked status.
 /// # Arguments
 /// * `args` - Exact command suffix after add, rm or status.
@@ -144,59 +232,29 @@ pub(crate) fn too_many_paths(command: &str, ceiling: usize) -> String {
 /// Panics if invoked within an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
     let options = options(args, verb, limits())?;
+    // The warnings of a write that committed. A lock timeout in a later read runs the
+    // attempt again, and the second attempt then skips the write. So rm does not remove
+    // again a path whose row it already dropped, and report that path as not tracked.
+    let written: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
+    let written = &written;
     let attempt = || {
         let options = options.clone();
         async move {
             // `status` only reads, so it reads one snapshot and takes no write lock.
             let (mut owner, view) = if verb == Verb::Status {
-                crate::vcs_open::admit_existing_read(options.repository, options.checkout).await?
+                crate::vcs_open::admit_existing_read(
+                    options.repository.clone(),
+                    options.checkout.clone(),
+                )
+                .await?
             } else {
-                crate::vcs_open::admit_existing(options.repository, options.checkout).await?
+                crate::vcs_open::admit_existing(
+                    options.repository.clone(),
+                    options.checkout.clone(),
+                )
+                .await?
             };
-            let mut warnings = Vec::new();
-            let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
-            if verb == Verb::Remove {
-                owner
-                    .remove_files(
-                        &view.checkout_id,
-                        &paths,
-                        &view,
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?;
-            }
-            if verb == Verb::Add {
-                let outcome = owner
-                    .add_paths(
-                        &view.checkout_id,
-                        &paths,
-                        &options.walk,
-                        &view,
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?;
-                // Fossil prints SKIP for a file that it leaves out; Gossil says why.
-                for skipped in &outcome.skipped {
-                    warnings.push(format!(
-                        "add skipped {:?}: {}",
-                        skipped.path, skipped.reason
-                    ));
-                }
-                // A named file warns even when it is already tracked, and a walk warns
-                // for each file that it added.
-                let read: std::collections::BTreeSet<&str> = paths
-                    .iter()
-                    .copied()
-                    .chain(outcome.added.iter().map(String::as_str))
-                    .collect();
-                let read: Vec<&str> = read.into_iter().collect();
-                warnings.extend(crate::vcs_open::large_file_warnings(
-                    &view.registered_root,
-                    &read,
-                ));
-            }
+            let warnings = once(written, write(&mut owner, &view, verb, &options)).await?;
             let entries = owner
                 .pending_adds(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
@@ -262,6 +320,37 @@ pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
+    /// A write runs once. Its kept result answers a retry without a second run, and a
+    /// failed write keeps nothing, so the next attempt runs it.
+    /// # Panics
+    /// Panics if a write runs twice after it passed, or a failure is kept.
+    #[tokio::test]
+    async fn a_committed_write_is_not_run_again() {
+        let done = std::cell::RefCell::new(None);
+        let runs = std::cell::Cell::new(0);
+        let write = |pass: bool| {
+            runs.set(runs.get() + 1);
+            async move {
+                if pass {
+                    Ok(vec!["warned".to_owned()])
+                } else {
+                    Err::<Vec<String>, Error>("database is locked".into())
+                }
+            }
+        };
+        assert!(once(&done, write(false)).await.is_err());
+        assert!(done.borrow().is_none());
+        assert_eq!(once(&done, write(true)).await.unwrap(), ["warned"]);
+        let calls = runs.get();
+        // The retry gets the kept warnings, and never awaits the failing write.
+        assert_eq!(
+            once(&done, std::future::ready(Err("ran twice".into())))
+                .await
+                .unwrap(),
+            ["warned"]
+        );
+        assert_eq!(runs.get(), calls);
+    }
     /// Exact bounded grammar rejects unknown flags, duplicate selectors and status paths.
     #[test]
     fn grammar_is_explicit_and_bounded() {

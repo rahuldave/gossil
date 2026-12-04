@@ -37,7 +37,9 @@ struct Options {
     actor: Option<String>,
     /// Explicit comment for recording, from `--comment` or `--message-file`, absent for
     /// scope selection. It is shared, so a retry after a held lock does not copy it.
-    comment: Option<Arc<str>>,
+    /// It is an `Arc<String>` and not an `Arc<str>`, so the bytes that the message
+    /// file gave are kept and never copied.
+    comment: Option<Arc<String>>,
     /// Required date override for recording, absent for scope selection.
     date: Option<String>,
     /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
@@ -148,7 +150,7 @@ fn options(
             if text.is_empty() || text.len() > comment_bytes {
                 return Err("recording comment limit".into());
             }
-            comment = Some(Arc::from(text));
+            comment = Some(Arc::new(text.to_owned()));
             comment_flag = Some(arg.as_os_str());
         } else if arg == "--date-override" && commit && date.is_none() {
             if text.is_empty() || text.len() > 64 {
@@ -194,7 +196,7 @@ const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR --com
 /// # Errors
 /// Refuses a file that cannot be read, a file of more than `ceiling` bytes, and a
 /// comment that is empty, holds a NUL or is not UTF-8.
-fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Arc<str>, Error> {
+fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Arc<String>, Error> {
     let shown = Path::new(path).display();
     let unreadable = |e: std::io::Error| format!("cannot read the message file {shown}: {e}");
     let too_large = || {
@@ -227,18 +229,22 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
     if bytes.len() > ceiling {
         return Err(too_large().into());
     }
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    if text.is_empty() {
+    // Drop the UTF-8 byte order mark in place, so that the comment keeps the one buffer
+    // that it was read into, and a comment at the ceiling is never held twice.
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        bytes.drain(..3);
+    }
+    if bytes.is_empty() {
         return Err(
             format!("the message file {shown} is empty, and a commit needs a comment").into(),
         );
     }
-    if text.contains(&0) {
+    if bytes.contains(&0) {
         return Err(format!("the message file {shown} contains NUL").into());
     }
     let text =
-        std::str::from_utf8(text).map_err(|_| format!("the message file {shown} is not UTF-8"))?;
-    Ok(Arc::from(text))
+        String::from_utf8(bytes).map_err(|_| format!("the message file {shown} is not UTF-8"))?;
+    Ok(Arc::new(text))
 }
 /// Admit the existing locator binding and execute one explicit scope or commit operation.
 /// # Arguments
@@ -421,7 +427,7 @@ mod tests {
         let mut args = base.clone();
         args[10] = " ".repeat(5000).into();
         assert_eq!(
-            &*options(&args, true).unwrap().comment.unwrap(),
+            *options(&args, true).unwrap().comment.unwrap(),
             " ".repeat(5000)
         );
     }
@@ -648,7 +654,8 @@ mod tests {
             parse(&with_message_file(OsStr::new("-")), true)
                 .unwrap()
                 .comment
-                .as_deref(),
+                .as_deref()
+                .map(String::as_str),
             Some("from stdin")
         );
     }

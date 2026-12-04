@@ -163,15 +163,22 @@ pub(crate) fn large_file_warnings(root: &Path, paths: &[&str]) -> Vec<String> {
 /// busy timeout.
 pub(crate) const LOCKED: &str = "database is locked";
 
-/// Say whether an error, or any error that caused it, is a lock timeout.
+/// The text of `SQLITE_PROTOCOL`, which SQLite gives when it cannot take a lock of the
+/// WAL while another process changes the log. A second attempt can then pass.
+pub(crate) const PROTOCOL: &str = "locking protocol";
+
+/// Say whether an error, or any error that caused it, is a lock timeout or a failure
+/// of the WAL locking protocol.
 /// # Arguments
 /// * `error` - The failure of one attempt.
 /// # Returns
-/// True when the message of the error or of one of its sources holds [`LOCKED`].
+/// True when the message of the error or of one of its sources holds [`LOCKED`] or
+/// [`PROTOCOL`].
 pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut next = Some(error);
     while let Some(error) = next {
-        if error.to_string().contains(LOCKED) {
+        let text = error.to_string();
+        if text.contains(LOCKED) || text.contains(PROTOCOL) {
             return true;
         }
         next = error.source();
@@ -179,7 +186,8 @@ pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
-/// Run one attempt of a command, and run it once more after a lock timeout.
+/// Run one attempt of a command, and run it once more after a lock timeout or a
+/// failure of the WAL locking protocol.
 ///
 /// A command that writes takes the write lock, so it can wait for that lock past its
 /// busy timeout and fail with [`LOCKED`]. That failure rolls back its own transaction,
@@ -187,10 +195,10 @@ pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
 /// no write lock. In WAL mode it can still meet [`LOCKED`] while SQLite recovers or
 /// closes the log of another process, and it then reads once more from the start.
 ///
-/// `vcs add` adds the files in one transaction and reads the list that it prints in
-/// five more transactions. So a failure in one of those five comes after the files
-/// are added. The second attempt is still safe, because add skips each path that is
-/// already tracked.
+/// `vcs add` and `vcs rm` write in one transaction and read the list that they print
+/// in five more transactions. So a failure in one of those five comes after the write
+/// committed. The second attempt then skips the write and only reads, so rm does not
+/// report a path whose row it dropped as not tracked.
 ///
 /// Every command that opens an existing repository runs inside this
 /// function, except `vcs open`. A first registration of `vcs open` that waits past the
@@ -618,6 +626,10 @@ mod tests {
             libsql::Error::SqliteFailure(5, LOCKED.into()),
         ));
         assert!(is_locked(&wrapped));
+        let protocol = std::io::Error::other(crate::storage::StorageError::from(
+            libsql::Error::SqliteFailure(15, PROTOCOL.into()),
+        ));
+        assert!(is_locked(&protocol));
         assert!(!is_locked(&std::io::Error::other("other")));
     }
 

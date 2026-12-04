@@ -380,7 +380,19 @@ In a script, stdin may be a pipe that no program writes to and that never ends.
 Then `task create` without `-d` waits on it, as Gest does. When the task has no
 description, give `-d ""`, or run the command with `< /dev/null`.
 
-This build differs from Gest 0.6.0 in three cases:
+A loop that reads titles from a file gives the rest of that file to the first
+task, as in Gest. In this loop, `task create` reads the stdin of the loop. So the
+first task takes every line after its own title as its description, and the loop
+then ends:
+
+```sh
+while read t; do gos i task create "$t"; done < list
+```
+
+Give each task its own stdin, such as `gos i task create "$t" < /dev/null`, or
+give `-d`.
+
+This build differs from Gest 0.6.0 in four cases:
 
 - Gest opens `$EDITOR` for a missing description when stdin is a terminal.
   This build never opens an editor, so that description is empty.
@@ -388,6 +400,9 @@ This build differs from Gest 0.6.0 in three cases:
   refuses that stdin with status 64 and stores nothing, so no text is lost.
 - Gest stores a NUL byte of stdin, but `gest task show` prints the description
   only up to its first NUL byte. This build stores and prints the whole text.
+- When the read of stdin fails, for example because stdin is a directory, Gest
+  stores an empty description and exits 0. This build refuses with status 74
+  and stores nothing.
 
 `init` and `task create` check what they read and write in their own
 transaction. So each of them sees each commit that another command made after
@@ -479,9 +494,11 @@ It accepts `-j` or `--json`, `--no-color` and `--no-pager`. It refuses `-q` or
 [issue read guide](issue-read.md#find-a-task-by-prefix) gives the search and the
 output.
 
-A read does not wait for a writer. It meets `database is locked` only while
-SQLite recovers or closes the log of another process, as the
-[read commands](#read-commands-beside-a-writer) section says. Then `task list`
+A read does not wait for a writer, as the
+[read commands](#read-commands-beside-a-writer) section says. It meets
+`database is locked` only while SQLite recovers or closes the log of another
+process. It meets the error `locking protocol` only while another process
+changes the log. Then `task list`
 and `task show` open the repository again and read once more. They print the
 output only after the read succeeds, so a second try does not print it twice. A
 second refusal gives 74.
@@ -1045,6 +1062,9 @@ The command changes nothing when one of these holds:
 - Two paths of the command select the same tracked path, such as `notes` and
   `notes/plan.md`.
 - A path is written in a form that add refuses, such as `notes/` with a final `/`.
+- Two paths of the command differ only in the case of ASCII letters, such as
+  `notes` and `Notes`. The error message starts with
+  `duplicate or aliased scope path`.
 
 Each refusal comes before the first write, so no part of the command is stored.
 The command refuses a conflict as a whole, and does not skip the conflicting
@@ -1158,9 +1178,10 @@ decide which files it reads:
   differs, so a `touch` alone records nothing.
 
 Commit adds Git's guard for a racy file to that rule. Each check-in stores in
-its receipt the time of the system clock at which it began, before it looked at
-any file. A file is racy when its recorded time is not at least two seconds
-before the second of that receipt. A racy file is read and hashed at every
+its receipt the time of the system clock at which it began. It takes that time
+after it checks for missing files, and before it reads the size and time of any
+file. A file is racy when its recorded time is not at least two seconds before
+the second of that receipt. A racy file is read and hashed at every
 commit until a later check-in records it again. So commit finds an edit of the
 same size that came while an earlier commit ran, even after the earlier commit
 read the file, or in the second after that commit ended.
@@ -1168,8 +1189,10 @@ read the file, or in the second after that commit ended.
 The guard assumes that the clock of the checkout's file system runs within one
 second of the system clock. It does not cover a network file system whose clock
 runs further behind. A tool that sets the time of a file back after an edit of
-the same size defeats the rule, as it does in Fossil and Git. In those cases, run
-commit with `--hash`, which reads and hashes every file.
+the same size defeats the rule, as it does in Fossil and Git. A check-in that
+Gossil made before 0.21.0 stored the time at which it ended. So the guard is too
+weak for the next commit after such a check-in. In those cases, run commit with
+`--hash`, which reads and hashes every file.
 
 Two differences from Fossil remain:
 
@@ -1330,10 +1353,12 @@ once more, except `vcs open`. A first registration of `vcs open` makes the
 incomplete marker. `vcs init` makes a new file, which no other process holds. A
 second refusal returns the usual failure status of the command.
 
-`vcs add` adds the files in one transaction. Then it reads the list that it
-prints in five more transactions. When one of those five waits the full 15
-seconds, the files are already added. The second attempt is still safe, because
-add skips each path that is already tracked.
+`vcs add` and `vcs rm` change the tracked files in one transaction. Then each
+reads the list that it prints in five more transactions. When one of those five
+waits the full 15 seconds, the change is already stored. The second attempt then
+skips the change and only reads the list. For example, the first attempt of `rm`
+drops the row of a path that was added and never committed. The second attempt
+then does not refuse that path as not tracked.
 
 ### Read commands beside a writer
 
@@ -1345,17 +1370,25 @@ or a page never mixes two states. Every repository of Gossil uses WAL, the
 write-ahead log of SQLite. In WAL mode a read waits for no writer, no writer
 waits for a read, and many reads run at the same time.
 
-A read command changes no byte of the repository. It sets no journal mode, and
-SQLite refuses each write of the command, because the command sets
-`PRAGMA query_only`. When another tool has set the rollback journal on the
-repository, a read command reads it in that mode. There, a write and a read can
-each wait a short time for the other, within the timeout. The next command that
-writes sets WAL again.
+A read command writes no row. It sets no journal mode. SQLite refuses each write
+of the command, because the command sets `PRAGMA query_only`. A read can still
+change the file in one way. When its connection is the last one to close,
+SQLite moves the log into the repository file, as it does for any connection.
 
-A read meets `database is locked` in two cases only, each after a wait of 15
-seconds. In one, SQLite recovers the log of a process that crashed. In the other,
-the last connection of another process closes the log. The command then reads
-once more from the start, as a write does. It never prints a part of a result.
+When another tool has set the rollback journal on the repository, a read command
+reads it in that mode, and the locks of that mode apply. The read holds a shared
+lock until it ends, and a write of another process waits for that lock. A write
+of Gossil waits 15 seconds, then tries once more, and refuses with
+`database is locked` after about 30 seconds in all. A read that starts while
+another process writes its changes into the file waits the same way, and refuses
+after about 30 seconds too. The next command of Gossil that writes sets WAL again.
+
+In WAL mode, a read meets `database is locked` in two cases only, each after a
+wait of 15 seconds. In one, SQLite recovers the log of a process that crashed. In
+the other, the last connection of another process closes the log. A read can
+also meet the error `locking protocol` of SQLite while another process changes
+the log. In each case the command reads once more from the start, as a write
+does. It never prints a part of a result.
 
 A second refusal returns the usual failure status of the command. That status is
 1 for `info`, `status` and `timeline`, and 74 for `verify`, `task list` and
