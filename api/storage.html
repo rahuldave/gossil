@@ -1104,7 +1104,7 @@ returns only the new view.</p>
 </section>
 <section id="LocalOwnerRepository.add_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.add_paths">LocalOwnerRepository::add_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L211" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L214" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">add_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1152,15 +1152,17 @@ Add creates no frozen staging snapshot and selects no shared or private scope.</
 </section>
 <section id="errors-9" class="level5">
 <h5 class="anchored" data-anchor-id="errors-9">Errors</h5>
-<p>Refuses stale views, unsupported state, invalid paths, aliases and nonregular
-named files. Refuses a named file whose last name is a name of the Fossil
-checkout database, the named file <code>.fos</code> at the root, and a file over the file
-ceiling. Refuses a named <code>.gossil</code> directory, and a named path in one, at any
-depth and in any letter case.
-The refusal names the path for an alias, and for a failed filesystem call in
-the walk, in the read of the facts of a file or in their final recheck. Refuses changed descriptors,
-exhausted bounds and SQL failures, and invalid patterns when a path names a
-directory. Each refusal is atomic.</p>
+<p>Refuses stale views, unsupported state, invalid paths and nonregular named
+files. Refuses a path that aliases, by letter case or as a directory, another
+new path or a path that stays tracked. A path that <code>rm</code> marked may be aliased,
+as in Fossil, but may not be added again beside its alias.</p>
+<p>Refuses a named file whose last name is a name of the Fossil checkout database,
+the named file <code>.fos</code> at the root, and a file over the file ceiling. Refuses a
+named <code>.gossil</code> directory, and a named path in one, at any depth and in any
+letter case. The refusal names the path for an alias, and for a failed
+filesystem call in the walk, in the read of the facts of a file or in their
+final recheck. Refuses changed descriptors, exhausted bounds and SQL failures,
+and invalid patterns when a path names a directory. Each refusal is atomic.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -1213,7 +1215,7 @@ directory. Each refusal is atomic.</p>
 </section>
 <section id="LocalOwnerRepository.remove_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.remove_files">LocalOwnerRepository::remove_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L441" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L446" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">remove_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1291,7 +1293,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.removed_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.removed_paths">LocalOwnerRepository::removed_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L548" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L553" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">removed_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1346,7 +1348,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.missing_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.missing_paths">LocalOwnerRepository::missing_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L601" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L606" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">missing_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1406,7 +1408,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.path_scopes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.path_scopes">LocalOwnerRepository::path_scopes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L655" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L660" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">path_scopes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1462,7 +1464,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.tracked_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tracked_paths">LocalOwnerRepository::tracked_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L701" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L706" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tracked_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1520,7 +1522,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.pending_adds" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.pending_adds">LocalOwnerRepository::pending_adds</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L744" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L749" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">pending_adds</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1576,7 +1578,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.initialization_identity" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.initialization_identity">LocalOwnerRepository::initialization_identity</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/initialization.rs#L410" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/initialization.rs#L413" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">initialization_identity</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(<span class="bu">String</span>, <span class="bu">String</span>), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Read the actual native initialization identities after checking admission.</p>
 <section id="examples-16" class="level5">

@@ -13,9 +13,9 @@ to shared or owner-local private history. Shared recording remains planned.</p>
 Use <a href="working-with-repositories.html">working with repositories</a> to plan agent
 files alongside Git. It explains checkouts, stored history and the intended
 private and shared workflows.</p>
-<p>For an already installed development preview, try
-the <a href="working-with-repositories.html#try-the-installed-development-preview">disposable file-history walkthrough</a>.
-The preview is unmerged.</p>
+<p>An old development preview, older than <code>v0.6.0</code>, has its own
+<a href="working-with-repositories.html#try-the-installed-development-preview">walkthrough</a>.
+For the current commands, use the <a href="cli.html">CLI reference</a>.</p>
 <p>Read <a href="compare-with-git.html">compare Gossil with Git</a> for the planned coordination
 of file history, exact issue state and versioned links to code.
 The <a href="examples.html">examples</a> show library calls for deltas, compressed bytes,
@@ -165,8 +165,8 @@ through <code>recorded_timeline</code>, with native metadata bytes and the share
 </table>
 </div>
 <p>The <a href="concepts.html">concepts guide</a> explains how these modules fit together.
-Gossil is under development. General version-control commands, Gest task
-management, a server and a user interface remain planned.
+Gossil is under development. Shared recording, sync, checkout of files, diff, branches, merge, the other Gest
+commands, a server and a user interface remain planned.
 See <a href="development-plan.html">development</a> for current limits and contribution steps.</p>
 </section>
 <section id="tracking-and-private-recording" class="level2">
@@ -183,8 +183,8 @@ requires explicit private scope for every tracked path and captures all current
 bytes and executable modes. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 require explicit repository, checkout, scope and recording metadata. Try the
 <a href="getting-started.html#record-private-files-from-source">private recording walkthrough</a>.
-<a href="development-plan.html#private-recording-qualification">Development status</a> separates
-this source contract from released and installed versions.</p>
+Scope and commit were first released in <code>v0.6.0</code>.
+<a href="development-plan.html#current-scope">Development</a> lists what remains.</p>
 </section>
 <section id="glob-source-checkpoint" class="level2">
 <h2 class="anchored" data-anchor-id="glob-source-checkpoint">Glob source checkpoint</h2>
