@@ -274,8 +274,8 @@ back in place, the command can run again.
 
 Each pass of add or commit over the files runs the check when it begins and when it
 ends. It also runs the check before it opens a file that could be a protected file.
-Such a file is on the device of a held directory, and it meets one of these
-conditions:
+Such a file is on the device of a held directory, of the database or of the
+locator, and it meets one of these conditions:
 
 - It has more than one name, as a hard link has.
 - Its name in the checkout is in a held directory, as in a checkout inside the
@@ -285,9 +285,14 @@ conditions:
   sidecar that a check found.
 
 Any other file has its name in the checkout as its only name, so it is not a
-protected file. The command opens it with no check first. Versions 0.28.1 and
-0.28.2 ran the check before each file, and add of 20,000 files took 1.16 s, against
-0.85 s in 0.28.0. With the rule, it takes 0.86 s.
+protected file. The command opens it with no check first.
+
+The rule includes the devices of the database and the locator because of overlay
+mounts. An overlay mount shows its directories on the overlay device, and each file
+on the device of the layer that holds it.
+
+Versions 0.28.1 and 0.28.2 ran the check before each file, and add of 20,000 files
+took 1.16 s, against 0.85 s in 0.28.0. With the rule, it takes 0.86 s.
 
 The command opens the directory of the database and the `.gossil` directory for
 lookups only. So each one needs search permission and no read permission, as in

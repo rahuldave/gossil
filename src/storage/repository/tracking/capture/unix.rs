@@ -345,6 +345,24 @@ pub(super) fn entry_stat_if_present(
         Err(error) => Err(io(error)),
     }
 }
+/// Give the size of the file that one entry of an open directory names, after
+/// a final symlink, as Fossil's `file_size` gives it.
+///
+/// Like `file_size`, it gives `None` for each failure, such as an absent entry, a
+/// symlink that leads nowhere, a symlink loop or a target that it cannot look up.
+/// # Arguments
+/// * `parent` - The open directory.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The size in bytes, or `None` when the lookup fails.
+fn followed_size(parent: &File, child: &CStr) -> Option<libc::off_t> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the descriptor and the name stay live through the call, and fstatat
+    // writes one whole stat record into the buffer when it returns 0.
+    let result = unsafe { libc::fstatat(parent.as_raw_fd(), child.as_ptr(), stat.as_mut_ptr(), 0) };
+    // SAFETY: fstatat returned 0, so it wrote the whole record.
+    (result == 0).then(|| unsafe { stat.assume_init() }.st_size)
+}
 /// Tell the end of a directory from a failed read, after `readdir` gave no record.
 /// # Arguments
 /// * `error` - The error that `errno` held after the call.
@@ -362,15 +380,24 @@ pub(super) fn read_end(error: std::io::Error) -> Result<(), StorageError> {
 ///
 /// The names `.` and `..` are left out. An entry that goes away between the read of
 /// the directory and its `lstat` is left out too, as if the read came after.
+///
+/// It calls `charge` with the name of each entry before it keeps the entry, so a
+/// work allowance refuses a huge directory while the read runs, before its list grows
+/// past the allowance.
 /// # Arguments
 /// * `directory` - An open directory. The read uses a new descriptor of the same
 ///   open directory, and starts from its first entry.
+/// * `charge` - Takes the name of each entry, and refuses the read when the work
+///   allowance runs out.
 /// # Returns
 /// The entries, in the order of the directory.
 /// # Errors
 /// Refuses a failure of `dup`, `fdopendir`, `readdir` or `fstatat`, other than an
-/// entry that went away.
-pub(super) fn entries(directory: &File) -> Result<Vec<Entry>, StorageError> {
+/// entry that went away, and each refusal of `charge`.
+pub(super) fn entries(
+    directory: &File,
+    mut charge: impl FnMut(&[u8]) -> Result<(), StorageError>,
+) -> Result<Vec<Entry>, StorageError> {
     use std::os::fd::IntoRawFd;
     let fd = directory.try_clone().map_err(io)?.into_raw_fd();
     // SAFETY: fd is a new descriptor that nothing else owns; on success the stream
@@ -408,6 +435,7 @@ pub(super) fn entries(directory: &File) -> Result<Vec<Entry>, StorageError> {
         if matches!(name.to_bytes(), b"." | b"..") {
             continue;
         }
+        charge(name.to_bytes())?;
         // An entry removed since readdir gave it is left out.
         result.extend(entry_stat_if_present(directory, name)?.map(|stat| {
             // The casts match `MetadataExt::dev` and `ino`, which [`Facts`] uses;
@@ -428,26 +456,27 @@ pub(super) fn entries(directory: &File) -> Result<Vec<Entry>, StorageError> {
 }
 /// Say whether a directory is the root of another checkout, which a walk leaves out.
 ///
-/// A directory is such a root when it holds a `.gossil` directory, or a regular
-/// file `_FOSSIL_`, `.fslckout` or `.fos` of at least 1,024 bytes, as
-/// `vfile_top_of_checkout` of Fossil's `vfile.c` asks.
+/// A directory is such a root when it holds a `.gossil` directory, or an entry
+/// `_FOSSIL_`, `.fslckout` or `.fos` of at least 1,024 bytes, as in
+/// `vfile_top_of_checkout` of Fossil's `vfile.c`. As in Fossil, the size is
+/// the size that `stat` gives, after any symlink. So an entry of any type counts, a
+/// directory too, and an entry whose lookup fails does not. A `.gossil` symlink
+/// does not count.
 /// # Arguments
 /// * `directory` - The open directory.
 /// # Returns
 /// Whether the directory holds the database of a checkout.
 /// # Errors
-/// Refuses filesystem failures other than an absent name.
+/// Refuses a failure of the lookup of `.gossil` other than an absent name.
 pub(super) fn top_of_checkout(directory: &File) -> Result<bool, StorageError> {
-    for (child, wanted) in [
-        (&b".gossil"[..], Kind::Directory),
-        (b"_FOSSIL_", Kind::File),
-        (b".fslckout", Kind::File),
-        (b".fos", Kind::File),
-    ] {
-        let stat = entry_stat_if_present(directory, &name(child)?)?;
-        if stat.is_some_and(|stat| {
-            Kind::of(stat.st_mode) == wanted && (wanted == Kind::Directory || stat.st_size >= 1024)
-        }) {
+    if entry_stat_if_present(directory, &name(b".gossil")?)?
+        .is_some_and(|stat| Kind::of(stat.st_mode) == Kind::Directory)
+    {
+        return Ok(true);
+    }
+    for child in [&b"_FOSSIL_"[..], b".fslckout", b".fos"] {
+        // The lookup reads no byte.
+        if followed_size(directory, &name(child)?).is_some_and(|size| size >= 1024) {
             return Ok(true);
         }
     }

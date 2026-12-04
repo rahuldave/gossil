@@ -373,8 +373,9 @@ fn named_entries_override_the_walk_rules_and_a_walked_large_file_warns() {
     );
 }
 
-/// A named path with a name of Fossil's checkout database is refused, and the
-/// history that the other files make still passes verify.
+/// A named file with a name of Fossil's checkout database, or `.fos` at the root, is
+/// refused, a named directory of such a name is walked, and the history that the
+/// other files make still passes verify.
 /// # Panics
 /// Panics if add tracks a reserved name or verify fails.
 #[test]
@@ -388,6 +389,9 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
             "x_FOSSIL_-wal",
             "d/.fslckout-journal",
             "_fossil_",
+            ".fos",
+            ".FOS-wal",
+            "x/_FOSSIL_/f",
         ],
     );
     for name in [
@@ -395,6 +399,8 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
         "x_FOSSIL_-wal",
         "d/.fslckout-journal",
         "_fossil_",
+        ".fos",
+        ".FOS-wal",
     ] {
         let output = c.verb("add", &["--path", name, "--path", "d/a"]);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
@@ -405,9 +411,27 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
         );
         assert!(c.states().is_empty(), "{name}");
     }
+    // Below the root, `.fos` is no reserved name, so a named one is tracked.
+    write_tree(&c.root, &["d/.fos", "d/.FOS-wal"]);
+    ok(c.verb("add", &["--path", "d/.fos", "--path", "d/.FOS-wal"]));
+    assert_eq!(c.states(), pairs(&[("A", "d/.FOS-wal"), ("A", "d/.fos")]));
+    // A named directory of such a name is walked, as Fossil walks it.
+    ok(c.verb("add", &["--path", "x/_FOSSIL_"]));
+    assert_eq!(
+        c.states(),
+        pairs(&[("A", "d/.FOS-wal"), ("A", "d/.fos"), ("A", "x/_FOSSIL_/f")])
+    );
     // A walk leaves the same names out.
     ok(c.verb("add", &["--path", "."]));
-    assert_eq!(c.states(), pairs(&[("A", "d/a")]));
+    assert_eq!(
+        c.states(),
+        pairs(&[
+            ("A", "d/.FOS-wal"),
+            ("A", "d/.fos"),
+            ("A", "d/a"),
+            ("A", "x/_FOSSIL_/f"),
+        ])
+    );
     c.scope_all();
     c.checkin(1);
     ok(c.run(&[c.group, "verify", "--repository", c.repo.to_str().unwrap()]));

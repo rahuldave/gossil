@@ -481,6 +481,19 @@ mod tests {
                 .to_string(),
             "an ignore pattern list has more than 1048576 bytes"
         );
+        // A list that is not UTF-8 is refused, for each option.
+        for option in ["--ignore", "--clean"] {
+            use std::os::unix::ffi::OsStrExt;
+            let mut values = with(&[option]);
+            values.push(std::ffi::OsStr::from_bytes(b"\xff").to_owned());
+            assert_eq!(
+                options(&values, Verb::Add, limits())
+                    .err()
+                    .unwrap()
+                    .to_string(),
+                "an ignore pattern list must be UTF-8"
+            );
+        }
         assert_eq!(
             options(
                 &args(&["--repository", "r", "--bad", "x"]),

@@ -798,8 +798,12 @@ async fn batch_limits_and_existing_aliases_preserve_pending_state() {
             },
             "add names 2 paths, more than the 1 paths that one command may name",
         ),
-        (&["FIRST"][..], tracking(), "aliased tracked path"),
-        (&["first/child"][..], tracking(), "aliased tracked path"),
+        (&["FIRST"][..], tracking(), "aliased tracked path \"FIRST\""),
+        (
+            &["first/child"][..],
+            tracking(),
+            "aliased tracked path \"first/child\"",
+        ),
     ] {
         let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
         assert_eq!(

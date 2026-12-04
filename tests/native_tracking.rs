@@ -144,7 +144,7 @@ async fn invalid_batch_and_aggregate_budget_preserve_exact_pending_state() {
     let root = checkout_root(temp.path());
     std::fs::write(root.join("one"), b"1234").unwrap();
     std::fs::write(root.join("two"), b"5678").unwrap();
-    // A walk of this directory finds a file over the read ceiling of 16,384 bytes.
+    // A walk of this directory finds a file over the file ceiling of 4,096 bytes.
     std::fs::create_dir(root.join("directory")).unwrap();
     std::fs::write(root.join("directory/big"), vec![b'x'; 16385]).unwrap();
     symlink("one", root.join("link")).unwrap();
@@ -161,12 +161,18 @@ async fn invalid_batch_and_aggregate_budget_preserve_exact_pending_state() {
         "/one",
         ".gossil/locator",
     ] {
-        assert!(
-            owner
-                .add_files("work", &["one", invalid], &before, limits(), tracking())
-                .await
-                .is_err()
-        );
+        let refusal = owner
+            .add_files("work", &["one", invalid], &before, limits(), tracking())
+            .await
+            .unwrap_err()
+            .operation;
+        // The walk of the directory refuses the file over the file ceiling.
+        if invalid == "directory" {
+            assert_eq!(
+                refusal,
+                "the file \"directory/big\" has 16385 bytes, more than the 4096 bytes that one file may have"
+            );
+        }
         drop(owner);
         owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
         assert_eq!(owner.checkout_view("work", limits()).await.unwrap(), before);
@@ -567,7 +573,7 @@ async fn add_refuses_folded_aliases_of_tracked_paths() {
                 .await
                 .unwrap_err()
                 .operation,
-            "aliased tracked path",
+            format!("aliased tracked path {alias:?}"),
             "{alias}"
         );
     }
@@ -727,6 +733,11 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         .await
         .unwrap();
     assert_eq!(last.added, ["d/x.o", "d/x.tmp"]);
+    // Two names that are not UTF-8 look the same, and each gets its own entry.
+    for name in [&b"d/bad-\xff"[..], b"d/bad-\xfe"] {
+        use std::os::unix::ffi::OsStrExt;
+        std::fs::write(root.join(std::ffi::OsStr::from_bytes(name)), b"x").unwrap();
+    }
     // A walk that finds nothing new is a checked no-op.
     let none = owner
         .add_paths(
@@ -740,6 +751,40 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         .await
         .unwrap();
     assert_eq!((none.view, none.added.len()), (last.view.clone(), 0));
+    // Both walks meet each entry, and the add reports each once.
+    let utf8 = SkippedPath {
+        path: "d/bad-\u{fffd}".into(),
+        reason: "its name is not UTF-8",
+    };
+    assert_eq!(
+        none.skipped,
+        [
+            utf8.clone(),
+            utf8,
+            SkippedPath {
+                path: "d/link".into(),
+                reason: "it is a symlink"
+            }
+        ]
+    );
+    // A file that the walk finds and cannot read refuses the add, by its path.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(root.join("d/secret"), b"secret").unwrap();
+    std::fs::set_permissions(
+        root.join("d/secret"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let refusal = owner
+        .add_paths("work", &["d"], &options, &last.view, limits(), tracking())
+        .await
+        .unwrap_err()
+        .operation;
+    std::fs::remove_file(root.join("d/secret")).unwrap();
+    assert_eq!(
+        refusal,
+        "checkout filesystem syscall failed at \"d/secret\""
+    );
     drop(owner);
     assert_eq!(
         rows_by_id(&path).await,
@@ -771,7 +816,7 @@ async fn a_walk_refuses_an_oversized_file_and_a_case_alias_atomically() {
             "big",
             "the file \"big/b\" has 16385 bytes, more than the 4096 bytes that one file may have",
         ),
-        ("case", "aliased tracked path"),
+        ("case", "aliased tracked path \"case/Readme\""),
     ] {
         assert_eq!(
             owner
@@ -803,19 +848,54 @@ async fn a_walk_refuses_an_oversized_file_and_a_case_alias_atomically() {
             .await
             .unwrap_err()
             .operation,
-        "aliased tracked path"
+        "aliased tracked path \"case/README\""
     );
     drop(owner);
     assert!(rows_by_id(&path).await.is_empty());
-    // A pattern list over 1 MiB refuses the add.
+    // A pattern list over 1 MiB, or of more than 65,536 patterns, refuses an add that
+    // walks a directory.
     let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
-    let options = AddOptions {
-        ignore: Some("x".repeat((1 << 20) + 1)),
-        ..AddOptions::default()
-    };
+    for list in ["x".repeat((1 << 20) + 1), "x,".repeat(65_537)] {
+        let options = AddOptions {
+            ignore: Some(list),
+            ..AddOptions::default()
+        };
+        assert_eq!(
+            owner
+                .add_paths("work", &["case"], &options, &before, limits(), tracking())
+                .await
+                .unwrap_err()
+                .operation,
+            "add ignore pattern"
+        );
+    }
+    drop(owner);
+    assert!(rows_by_id(&path).await.is_empty());
+    // An add of named files reads no setting, so a bad setting does not stop it.
+    set_setting(&path, "ignore-glob", Some(&"x".repeat((1 << 20) + 1))).await;
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    let named = owner
+        .add_paths(
+            "work",
+            &["named"],
+            &AddOptions::default(),
+            &before,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(named.added, ["named"]);
     assert_eq!(
         owner
-            .add_paths("work", &["named"], &options, &before, limits(), tracking())
+            .add_paths(
+                "work",
+                &["case"],
+                &AddOptions::default(),
+                &named.view,
+                limits(),
+                tracking()
+            )
             .await
             .unwrap_err()
             .operation,

@@ -309,10 +309,12 @@ output path. Compare the restored bytes before replacing a file.
 
 ## Current source recording
 
-The [add and status commands](cli.md#add-explicit-paths-and-inspect-pending-additions)
-track exact paths and show pending additions, recorded paths, pending removals
-and missing files with their actual scope. [`rm`](cli.md#stop-tracking-files)
-stops tracking a file at the next commit. Add stores no file bytes. New paths
+The [add command](cli.md#add-explicit-paths-and-inspect-pending-additions)
+tracks named files and the files under named directories. The
+[status command](cli.md#add-explicit-paths-and-inspect-pending-additions) shows
+pending additions, recorded paths, pending removals and missing files with their
+actual scope. [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next
+commit. Add stores no file bytes. New paths
 remain unselected until `vcs scope` or a library caller makes an explicit scope choice.
 
 The [private recording API](native-storage.md#private-recording-library) requires
