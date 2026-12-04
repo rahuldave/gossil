@@ -100,7 +100,7 @@ async fn commit(owner: &mut LocalOwnerRepository, home: &Path) {
 /// its parse, about three comments for each check-in. The proof compares each
 /// check-in as it walks, and keeps the cards of none, so besides the cache it holds
 /// the manifest, the parse and the `event` row of one check-in, about four comments.
-/// Up to 0.28.0 it kept the comment of each check-in and read the whole `event`
+/// Up to 0.28.1 it kept the comment of each check-in and read the whole `event`
 /// table, about three comments for each check-in with the cache.
 /// # Panics
 /// Panics if a page or the proof holds more than these bounds.

@@ -227,14 +227,15 @@ pub(super) fn capture_budget(
 
 /// Choose where a capture checks the registered root path.
 #[derive(Clone, Copy)]
-enum RootCheck {
+enum RootCheck<'p, 'a> {
     /// The capture checks the root path before the walk of the file and again after
     /// its read.
     #[cfg(test)]
     EachFile,
     /// The capture never checks the root path. The [`Pass`] that runs the capture
-    /// checks it once before its first file and once after its last.
-    Pass,
+    /// checks it once before its first file and once after its last, and the capture
+    /// compares the file with the protected identities of the pass.
+    Pass(&'p Pass<'a>),
 }
 
 /// `Stat` holds the facts of a tracked file that a command read without its bytes.
@@ -249,6 +250,174 @@ pub(in crate::storage::repository) struct Stat {
     pub(in crate::storage::repository) observed: Observed,
 }
 
+/// The suffixes of the files that SQLite keeps beside a database.
+const SIDECARS: [&str; 3] = ["-journal", "-wal", "-shm"];
+
+/// The name of the locator file in the `.gossil` directory of a checkout.
+const LOCATOR: &[u8] = b"checkout.json";
+
+/// The refusal of a command whose protected files or directories changed.
+const CHANGED: &str = "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again";
+
+/// Give the device and inode of one entry of an open directory, with no symlink
+/// followed.
+/// # Arguments
+/// * `directory` - The open directory.
+/// * `name` - The name of the entry.
+/// # Returns
+/// The device and inode, or `None` when no entry has the name.
+/// # Errors
+/// Refuses a lookup that fails for a reason other than an absent entry.
+fn identity_at(
+    directory: &File,
+    name: &std::ffi::CStr,
+) -> Result<Option<(u64, u64)>, StorageError> {
+    // The casts match `MetadataExt::dev` and `ino`. `dev_t` is signed on macOS.
+    #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+    Ok(unix::entry_stat_if_present(directory, name)?
+        .map(|stat| (stat.st_dev as u64, stat.st_ino as u64)))
+}
+
+/// `Guard` identifies the repository's own files and directories by device and inode,
+/// and not by path.
+///
+/// A hard link gives a file a second path, and a rename of a
+/// directory changes the path of every file below it. The device and inode stay the
+/// same. So the guard knows each protected directory by the identity of a
+/// descriptor that it holds open, and each protected file by its identity in such a
+/// directory. Before each read of a working file, [`Guard::check`] takes every
+/// identity again and refuses the command when one has changed. The protected
+/// objects are:
+///
+/// - The directory of the database, held open. Its identity must also be the one
+///   that the store saw when it opened the database, and its path must still name it.
+/// - The database, whose identity the store kept when it opened it.
+/// - The journal, WAL and shared-memory files of SQLite in that directory. SQLite
+///   can create them during a command, so the guard looks them up each time.
+/// - The `.gossil` directory of the checkout, held open, which the root must still
+///   hold.
+/// - The locator `checkout.json` in it.
+///
+/// The guard stops a command from taking the repository's own files into a check-in
+/// by accident, through a hard link, a rename or a checkout inside the directory of
+/// the database. A second mount of that directory,
+/// such as an overlay, shows its files on another device, and a WAL renamed out of
+/// it before the command starts has no name there. Both are outside the guard.
+pub(in crate::storage::repository) struct Guard {
+    /// The device and inode of the database, from the open of the store.
+    database: (u64, u64),
+    /// The name of the database in its directory.
+    name: std::ffi::CString,
+    /// The path of the directory of the database.
+    path: std::path::PathBuf,
+    /// The directory of the database, held open.
+    directory: File,
+    /// The device and inode of the held directory of the database.
+    folder: (u64, u64),
+    /// The name of each sidecar of the database.
+    sidecars: Vec<std::ffi::CString>,
+    /// The identity of the entry `.gossil` of the root, when there is one.
+    marker: Option<(u64, u64)>,
+    /// The `.gossil` directory of the checkout, held open, when there is one.
+    locator: Option<File>,
+    /// The identity of the locator in it, when there is one.
+    locator_file: Option<(u64, u64)>,
+}
+
+impl Guard {
+    /// Open the directory of the database and the `.gossil` directory of the
+    /// checkout, take the identity of each protected object, and check them.
+    /// # Arguments
+    /// * `database` - The resolved path of the database.
+    /// * `identity` - The device and inode of the database, from the open of the store.
+    /// * `directory` - The device and inode of its directory, from the open of the store.
+    /// * `root` - Retained registered root, whose `.gossil` directory the guard opens.
+    /// # Returns
+    /// The guard.
+    /// # Errors
+    /// Refuses a path with no directory or name, a directory other than the one that
+    /// the store opened, a directory that does not hold the database, and filesystem
+    /// failures.
+    pub(in crate::storage::repository) fn new(
+        database: &Path,
+        identity: (u64, u64),
+        directory: (u64, u64),
+        root: &OpenedRoot,
+    ) -> Result<Self, StorageError> {
+        use std::os::unix::ffi::OsStrExt;
+        let (Some(parent), Some(base)) = (database.parent(), database.file_name()) else {
+            return Err(StorageError::state("repository database has no directory"));
+        };
+        let held = unix::search_directory(parent)
+            .map_err(|e| StorageError::caused("repository directory cannot be opened", e))?;
+        let opened = Facts::read(&held)?;
+        if (opened.device, opened.inode) != directory {
+            return Err(StorageError::state(CHANGED));
+        }
+        let mut sidecars = Vec::new();
+        for suffix in SIDECARS {
+            let mut name = base.as_bytes().to_vec();
+            name.extend_from_slice(suffix.as_bytes());
+            sidecars.push(unix::name(&name)?);
+        }
+        let locator = root.locator_directory()?;
+        let locator_file = match &locator {
+            Some(folder) => identity_at(folder, &unix::name(LOCATOR)?)?,
+            None => None,
+        };
+        let guard = Self {
+            database: identity,
+            name: unix::name(base.as_bytes())?,
+            path: parent.to_owned(),
+            directory: held,
+            folder: directory,
+            sidecars,
+            marker: root.entry_identity(b".gossil")?,
+            locator,
+            locator_file,
+        };
+        guard.check(root)?;
+        Ok(guard)
+    }
+
+    /// Check every protected identity, and give the identity of each protected file.
+    ///
+    /// It is the only check of the guard. The path of the directory of the database must
+    /// still name the held directory, and the held directory must still hold the
+    /// database. The root must still hold the same `.gossil` entry, and the held
+    /// `.gossil` directory the same locator. Sidecars may appear, so the check looks
+    /// them up and gives each one that it finds.
+    /// # Arguments
+    /// * `root` - Retained registered root.
+    /// # Returns
+    /// The device and inode of the database, of each sidecar that exists and of the
+    /// locator.
+    /// # Errors
+    /// Refuses a protected identity that changed, and filesystem failures.
+    fn check(&self, root: &OpenedRoot) -> Result<Vec<(u64, u64)>, StorageError> {
+        let named = std::fs::metadata(&self.path)
+            .ok()
+            .map(|value| (value.dev(), value.ino()));
+        let locator_file = match &self.locator {
+            Some(folder) => identity_at(folder, &unix::name(LOCATOR)?)?,
+            None => None,
+        };
+        if named != Some(self.folder)
+            || identity_at(&self.directory, &self.name)? != Some(self.database)
+            || root.entry_identity(b".gossil")? != self.marker
+            || locator_file != self.locator_file
+        {
+            return Err(StorageError::state(CHANGED));
+        }
+        let mut found = vec![self.database];
+        found.extend(locator_file);
+        for name in &self.sidecars {
+            found.extend(identity_at(&self.directory, name)?);
+        }
+        Ok(found)
+    }
+}
+
 /// `Pass` is one pass of a command over many tracked files, and holds what it checks
 /// once for all of them.
 ///
@@ -257,15 +426,21 @@ pub(in crate::storage::repository) struct Stat {
 /// held root descriptor, whose identity matched the registration when it opened. So
 /// a pass reaches the files of the registered directory whatever the path names
 /// meanwhile. If the path names another directory at the end, [`Pass::finish`]
-/// refuses the command, which then stores nothing. The pass also reads the identity
-/// of each protected path once, and compares each observed or rechecked file with
-/// them. Instead, [`Pass::capture`] reads the protected paths again for each file,
-/// since a command can create a database sidecar during its pass.
+/// refuses the command, which then stores nothing.
+///
+/// The pass refuses a file whose device and inode are those of a protected file. It
+/// reads the identity of each protected path when it begins. Before each file, it
+/// runs [`Guard::check`] of its guard, which refuses the command when a protected
+/// identity changed. It keeps each identity that it finds for the rest of the pass,
+/// so a sidecar that goes away stays protected. [`Pass::capture`] also reads the
+/// protected paths again for each file.
 pub(in crate::storage::repository) struct Pass<'a> {
     /// The held registered root.
     root: &'a OpenedRoot,
-    /// The device and inode of each protected path that exists.
-    protected: Vec<(u64, u64)>,
+    /// The device and inode of each protected file that the pass has found.
+    protected: std::cell::RefCell<Vec<(u64, u64)>>,
+    /// The guard of the command, when it has one.
+    guard: Option<&'a Guard>,
 }
 
 impl<'a> Pass<'a> {
@@ -274,13 +449,50 @@ impl<'a> Pass<'a> {
     /// * `root` - Retained registered root descriptor.
     /// * `protected` - Database and sidecar names from the retained provider identity.
     /// # Returns
-    /// The pass.
+    /// The pass, with no guard.
     /// # Errors
     /// Refuses a replaced root or ancestor, and a protected path whose metadata fails
     /// for a reason other than its absence.
+    #[cfg(test)]
     pub(in crate::storage::repository) fn begin(
         root: &'a OpenedRoot,
         protected: &[&Path],
+    ) -> Result<Self, StorageError> {
+        Self::start(root, protected, None)
+    }
+
+    /// Check the root path, and take the identities of the protected paths and of the
+    /// guard.
+    /// # Arguments
+    /// * `root` - Retained registered root descriptor.
+    /// * `protected` - Database and sidecar names from the retained provider identity.
+    /// * `guard` - The identities of the repository's own files.
+    /// # Returns
+    /// The pass.
+    /// # Errors
+    /// Refuses a replaced root or ancestor, a protected path whose metadata fails for a
+    /// reason other than its absence, and a failed lookup of a sidecar or of the locator.
+    pub(in crate::storage::repository) fn guarded(
+        root: &'a OpenedRoot,
+        protected: &[&Path],
+        guard: &'a Guard,
+    ) -> Result<Self, StorageError> {
+        Self::start(root, protected, Some(guard))
+    }
+
+    /// Check the root path, and take the identities of the protected files.
+    /// # Arguments
+    /// * `root` - Retained registered root descriptor.
+    /// * `protected` - Database and sidecar names from the retained provider identity.
+    /// * `guard` - The identities of the repository's own files, when there is a guard.
+    /// # Returns
+    /// The pass.
+    /// # Errors
+    /// As for [`Pass::guarded`].
+    fn start(
+        root: &'a OpenedRoot,
+        protected: &[&Path],
+        guard: Option<&'a Guard>,
     ) -> Result<Self, StorageError> {
         root.recheck()?;
         let mut identities = Vec::new();
@@ -291,10 +503,38 @@ impl<'a> Pass<'a> {
                 Err(e) => return Err(StorageError::caused("tracking protected metadata", e)),
             }
         }
+        if let Some(guard) = guard {
+            identities.extend(guard.check(root)?);
+        }
         Ok(Self {
             root,
-            protected: identities,
+            protected: std::cell::RefCell::new(identities),
+            guard,
         })
+    }
+
+    /// Say whether a device and inode are those of a protected file.
+    ///
+    /// With a guard, it first runs [`Guard::check`], and keeps each identity that the
+    /// check gives.
+    /// # Arguments
+    /// * `identity` - The device and inode of a working file.
+    /// # Returns
+    /// Whether the file is protected.
+    /// # Errors
+    /// Refuses a protected identity that changed, and a failed lookup.
+    fn reserved(&self, identity: (u64, u64)) -> Result<bool, StorageError> {
+        let Some(guard) = self.guard else {
+            return Ok(self.protected.borrow().contains(&identity));
+        };
+        let found = guard.check(self.root)?;
+        let mut protected = self.protected.borrow_mut();
+        for value in found {
+            if !protected.contains(&value) {
+                protected.push(value);
+            }
+        }
+        Ok(protected.contains(&identity))
     }
 
     /// Check the root path again after the last file of the pass.
@@ -318,7 +558,7 @@ impl<'a> Pass<'a> {
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
         let file = parent.regular(&name)?;
         let facts = Facts::read(&file)?;
-        if self.protected.contains(&(facts.device, facts.inode)) {
+        if self.reserved((facts.device, facts.inode))? {
             return Err(StorageError::state("selected repository path is reserved"));
         }
         Ok((parent, facts))
@@ -353,7 +593,8 @@ impl<'a> Pass<'a> {
         work: &mut crate::storage::content::Budget,
     ) -> Result<Captured, StorageError> {
         checked_path(path, limits)?;
-        work.charge_decoded(self.root.capture_work_bytes(path, protected.len())?)?;
+        let lookups = protected.len().saturating_add(self.lookups());
+        work.charge_decoded(self.root.capture_work_bytes(path, lookups)?)?;
         capture_inner(
             self.root,
             path,
@@ -361,8 +602,16 @@ impl<'a> Pass<'a> {
             limits,
             remaining,
             Some(work),
-            RootCheck::Pass,
+            RootCheck::Pass(self),
         )
+    }
+
+    /// Count the lookups that one check of a file makes: each sidecar, the database,
+    /// its directory, the `.gossil` entry and the locator.
+    /// # Returns
+    /// The number of lookups, or 0 with no guard.
+    fn lookups(&self) -> usize {
+        self.guard.map_or(0, |guard| guard.sidecars.len() + 4)
     }
 
     /// Read the facts of a tracked file, and not its bytes.
@@ -386,7 +635,8 @@ impl<'a> Pass<'a> {
         work: &mut crate::storage::content::Budget,
     ) -> Result<Stat, StorageError> {
         checked_path(path, limits)?;
-        work.charge_decoded(self.root.capture_work_bytes(path, self.protected.len())?)?;
+        let lookups = self.protected.borrow().len().saturating_add(self.lookups());
+        work.charge_decoded(self.root.capture_work_bytes(path, lookups)?)?;
         let (parent, facts) = self.open(path)?;
         Ok(Stat {
             size: facts.size,
@@ -633,7 +883,7 @@ impl Pass<'_> {
                 }
                 unix::Kind::File => {
                     if fossil_reserved(name.as_bytes(), top)
-                        || self.protected.contains(&(entry.device, entry.inode))
+                        || self.reserved((entry.device, entry.inode))?
                     {
                         continue;
                     }
@@ -671,17 +921,28 @@ fn capture_inner(
     limits: TrackingLimits,
     remaining: u64,
     work: Option<&mut crate::storage::content::Budget>,
-    check: RootCheck,
+    check: RootCheck<'_, '_>,
 ) -> Result<Captured, StorageError> {
     checked_path(path, limits)?;
     let parent = match check {
         #[cfg(test)]
         RootCheck::EachFile => root.parent(path)?,
-        RootCheck::Pass => root.parent_within(path)?,
+        RootCheck::Pass(_) => root.parent_within(path)?,
     };
     let name = unix::name(path.rsplit('/').next().unwrap().as_bytes())?;
     let mut file = parent.regular(&name)?;
     reject_protected(&file, protected)?;
+    let pass = match check {
+        #[cfg(test)]
+        RootCheck::EachFile => None,
+        RootCheck::Pass(pass) => Some(pass),
+    };
+    if let Some(pass) = pass {
+        let facts = Facts::read(&file)?;
+        if pass.reserved((facts.device, facts.inode))? {
+            return Err(StorageError::state("selected repository path is reserved"));
+        }
+    }
     let (bytes, facts) = match work {
         Some(work) => unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?,
         None => unix::read(&mut file, path, remaining, limits.io_buffer_bytes)?,
@@ -689,7 +950,7 @@ fn capture_inner(
     match check {
         #[cfg(test)]
         RootCheck::EachFile => parent.recheck(root)?,
-        RootCheck::Pass => parent.recheck_edges()?,
+        RootCheck::Pass(_) => parent.recheck_edges()?,
     }
     let live = parent.regular(&name)?;
     require_same_leaf(&facts, &live)?;
@@ -1163,6 +1424,269 @@ mod tests {
             std::fs::read(base.join("moved/dir/file")).unwrap(),
             b"twelve bytes"
         );
+    }
+
+    /// A guarded pass identifies the database, its sidecars and the locator by device and
+    /// inode, with no protected paths given. A capture, an observation, a recheck and a
+    /// walk each refuse a hard link to one of these files:
+    ///
+    /// - the database or its WAL
+    /// - a shared-memory file that appears during the pass
+    /// - a journal that appears and goes away
+    /// - the locator
+    ///
+    /// An ordinary file passes. When the directory of the database then
+    /// moves away, every read of the pass refuses the command.
+    /// # Panics
+    /// Panics if a pass accepts an alias of a protected file or a moved directory, or
+    /// refuses an ordinary file.
+    #[test]
+    fn a_guarded_pass_refuses_aliases_whatever_the_paths_say() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let directory = base.join("dbdir");
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join(".gossil")).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("repo"), b"database bytes").unwrap();
+        std::fs::write(directory.join("repo-wal"), b"wal bytes").unwrap();
+        std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+        std::fs::write(root.join("ordinary"), b"ordinary").unwrap();
+        let database = std::fs::metadata(directory.join("repo")).unwrap();
+        let folder = std::fs::metadata(&directory).unwrap();
+        let opened = opened(&root);
+        let guard = Guard::new(
+            &directory.join("repo"),
+            (database.dev(), database.ino()),
+            (folder.dev(), folder.ino()),
+            &opened,
+        )
+        .unwrap();
+        let protected: Vec<&Path> = Vec::new();
+        let moved = directory.clone();
+        for (source, alias) in [
+            (moved.join("repo"), "db-alias"),
+            (moved.join("repo-wal"), "wal-alias"),
+            (root.join(".gossil/checkout.json"), "locator-alias"),
+        ] {
+            std::fs::hard_link(source, root.join(alias)).unwrap();
+        }
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        let pass = Pass::guarded(&opened, &protected, &guard).unwrap();
+        // Sidecars that appear during the pass.
+        std::fs::write(moved.join("repo-shm"), b"shm bytes").unwrap();
+        std::fs::hard_link(moved.join("repo-shm"), root.join("shm-alias")).unwrap();
+        std::fs::write(moved.join("repo-journal"), b"journal bytes").unwrap();
+        std::fs::hard_link(moved.join("repo-journal"), root.join("journal-alias")).unwrap();
+        let reserved = "selected repository path is reserved";
+        // The check comes before the read. With a ceiling below the size of the
+        // database, a read first would refuse the size instead.
+        assert_eq!(
+            pass.capture("db-alias", &protected, limits(), 0, &mut work)
+                .err()
+                .unwrap()
+                .operation,
+            reserved
+        );
+        let aliases = [
+            "db-alias",
+            "wal-alias",
+            "shm-alias",
+            "journal-alias",
+            "locator-alias",
+        ];
+        for alias in aliases {
+            let error = pass
+                .capture(alias, &protected, limits(), 1024, &mut work)
+                .err()
+                .unwrap();
+            assert_eq!(error.operation, reserved, "{alias}");
+        }
+        // A journal that goes away stays protected for the rest of the pass.
+        std::fs::remove_file(moved.join("repo-journal")).unwrap();
+        for alias in aliases {
+            let error = pass.observe(alias, limits(), &mut work).err().unwrap();
+            assert_eq!(error.operation, reserved, "{alias}");
+        }
+        let (files, _) = walked(&pass, "", &rules(false, "", ""));
+        assert_eq!(files, ["ordinary"]);
+        let seen = pass.observe("ordinary", limits(), &mut work).unwrap();
+        pass.recheck("ordinary", &seen.observed).unwrap();
+        let captured = pass
+            .capture("ordinary", &protected, limits(), 1024, &mut work)
+            .unwrap();
+        assert_eq!(captured.bytes, b"ordinary");
+        // A file that becomes an alias after its observation is refused at the recheck.
+        let seen = Pass::begin(&opened, &[])
+            .unwrap()
+            .observe("db-alias", limits(), &mut work)
+            .unwrap();
+        assert_eq!(
+            pass.recheck("db-alias", &seen.observed)
+                .unwrap_err()
+                .operation,
+            reserved
+        );
+        pass.finish().unwrap();
+        // A fresh pass with the same guard still identifies the database, but no longer
+        // the journal that went away before it began.
+        let fresh = Pass::guarded(&opened, &protected, &guard).unwrap();
+        assert_eq!(
+            fresh
+                .observe("db-alias", limits(), &mut work)
+                .err()
+                .unwrap()
+                .operation,
+            reserved
+        );
+        assert!(fresh.observe("journal-alias", limits(), &mut work).is_ok());
+        // The directory moves away, and an empty one takes its name.
+        std::fs::rename(&directory, base.join("moved")).unwrap();
+        std::fs::create_dir(&directory).unwrap();
+        assert_eq!(
+            fresh
+                .observe("ordinary", limits(), &mut work)
+                .err()
+                .unwrap()
+                .operation,
+            CHANGED
+        );
+        assert_eq!(
+            std::fs::read(base.join("moved/repo")).unwrap(),
+            b"database bytes"
+        );
+    }
+
+    /// A guard refuses a directory other than the one that the store opened, even when
+    /// that directory holds a hard link to the database. It also refuses a directory
+    /// that does not hold the database at its name, and a path with no name. Then,
+    /// after the guard opens, its check refuses each protected object that changes: the
+    /// path of the directory of the database, the database, the `.gossil` directory and
+    /// the locator. A checkout with no `.gossil` directory, or with a symlink in its
+    /// place, has no locator to protect, and a `.gossil` that cannot be opened refuses
+    /// the guard.
+    /// # Panics
+    /// Panics if a guard accepts a wrong or changed object, or refuses a checkout with
+    /// no locator.
+    #[test]
+    fn a_guard_requires_the_directory_of_the_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let root = base.join("root");
+        let dir = base.join("dbdir");
+        std::fs::create_dir_all(root.join(".gossil")).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+        std::fs::write(dir.join("repo"), b"database").unwrap();
+        std::fs::write(dir.join("other"), b"other").unwrap();
+        let other = std::fs::metadata(dir.join("other")).unwrap();
+        let folder = std::fs::metadata(&dir).unwrap();
+        let folder = (folder.dev(), folder.ino());
+        let opened = opened(&root);
+        let wrong = (other.dev(), other.ino());
+        for path in [dir.join("repo"), dir.join("absent")] {
+            assert_eq!(
+                Guard::new(&path, wrong, folder, &opened)
+                    .err()
+                    .unwrap()
+                    .operation,
+                CHANGED
+            );
+        }
+        assert_eq!(
+            Guard::new(Path::new("/"), wrong, folder, &opened)
+                .err()
+                .unwrap()
+                .operation,
+            "repository database has no directory"
+        );
+        assert_eq!(
+            Guard::new(&base.join("missing/repo"), wrong, folder, &opened)
+                .err()
+                .unwrap()
+                .operation,
+            "repository directory cannot be opened"
+        );
+        let database = std::fs::metadata(dir.join("repo")).unwrap();
+        let identity = (database.dev(), database.ino());
+        // A new directory of the same name with a hard link to the database is not
+        // the directory that the store opened.
+        let moved = base.join("moved");
+        std::fs::create_dir(&moved).unwrap();
+        std::fs::hard_link(dir.join("repo"), moved.join("repo")).unwrap();
+        assert_eq!(
+            Guard::new(&moved.join("repo"), identity, folder, &opened)
+                .err()
+                .unwrap()
+                .operation,
+            CHANGED
+        );
+        std::fs::remove_file(moved.join("repo")).unwrap();
+        std::fs::remove_dir(&moved).unwrap();
+        let guard = Guard::new(&dir.join("repo"), identity, folder, &opened).unwrap();
+        let locator = std::fs::metadata(root.join(".gossil/checkout.json")).unwrap();
+        assert_eq!(
+            guard.check(&opened).unwrap(),
+            [identity, (locator.dev(), locator.ino())]
+        );
+        // Each change of a protected object refuses the check, and the check passes
+        // again once the object is back.
+        let swaps: [(PathBuf, PathBuf); 4] = [
+            (dir.clone(), moved.clone()),
+            (dir.join("repo"), dir.join("saved")),
+            (root.join(".gossil"), base.join("old-gossil")),
+            (
+                root.join(".gossil/checkout.json"),
+                root.join(".gossil/saved"),
+            ),
+        ];
+        for (from, to) in &swaps {
+            std::fs::rename(from, to).unwrap();
+            if from.ends_with(".gossil") {
+                std::fs::create_dir(from).unwrap();
+                std::fs::write(from.join("checkout.json"), b"{}").unwrap();
+            } else if from.extension().is_none() && from.ends_with("dbdir") {
+                std::fs::create_dir(from).unwrap();
+            } else {
+                std::fs::write(from, b"replacement").unwrap();
+            }
+            assert_eq!(
+                guard.check(&opened).unwrap_err().operation,
+                CHANGED,
+                "{from:?}"
+            );
+            if from.is_dir() {
+                std::fs::remove_dir_all(from).unwrap();
+            } else {
+                std::fs::remove_file(from).unwrap();
+            }
+            std::fs::rename(to, from).unwrap();
+            guard.check(&opened).unwrap();
+        }
+        std::fs::remove_dir_all(root.join(".gossil")).unwrap();
+        let guard = Guard::new(&dir.join("repo"), identity, folder, &opened).unwrap();
+        assert!(guard.locator.is_none());
+        std::fs::create_dir(root.join(".gossil")).unwrap();
+        std::fs::set_permissions(root.join(".gossil"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let refused = Guard::new(&dir.join("repo"), identity, folder, &opened);
+        std::fs::set_permissions(root.join(".gossil"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        assert_eq!(
+            refused.err().unwrap().operation,
+            "checkout filesystem syscall failed"
+        );
+        std::fs::remove_dir(root.join(".gossil")).unwrap();
+        symlink(&base, root.join(".gossil")).unwrap();
+        let guard = Guard::new(&dir.join("repo"), identity, folder, &opened).unwrap();
+        assert!(guard.locator.is_none());
+        assert_eq!(guard.check(&opened).unwrap(), [identity]);
     }
 
     /// Build the rules of a walk from pattern lists.

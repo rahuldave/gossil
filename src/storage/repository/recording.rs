@@ -224,6 +224,8 @@ impl LocalOwnerRepository {
             if !missing.is_empty() { return Err(StorageError::state(missing_files(&missing))); }
             let protected = tx.tracking_protected_paths()?;
             let protected:Vec<&Path> = protected.iter().map(|p|p.as_path()).collect();
+            // The guard identifies the database and its sidecars by device and inode.
+            let guard = tx.tracking_guard(&root)?;
             work.charge_decoded(paths.len().checked_mul(tracking.path_bytes.saturating_add(512)).ok_or_else(||StorageError::state("recording capture capacity overflow"))?)?;
             // Read, hash and store one file at a time, so memory follows the largest file.
             // A file whose hash is that of the same path in the parent keeps its row and
@@ -242,7 +244,7 @@ impl LocalOwnerRepository {
             // The receipt keeps the time before the first file is observed, so that a
             // later commit counts the guard of a racy file from before every read.
             let began = recording_clock(&mut tx, &mut work).await?;
-            let pass = capture::Pass::begin(&root, &protected)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for path in &paths {
                 // Fossil's vfile_check_signature: a file whose size and time equal its
                 // record is not read. Its version and hash are those of the parent.
@@ -256,6 +258,8 @@ impl LocalOwnerRepository {
                     }
                 }
                 let mut captured = pass.capture(path,&protected,tracking,largest,&mut work)?;
+                #[cfg(test)]
+                RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
                 #[cfg(test)]
                 if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
                     step();
@@ -288,7 +292,7 @@ impl LocalOwnerRepository {
             if !julian.is_finite() || julian<=history.shared.julian || history.commits.last().is_some_and(|parent|julian<=parent.julian) {return Err(StorageError::state("recording SQL date must follow every parent"));}
             let changed = files.len()!=history.current_files().len() || files.iter().zip(history.current_files()).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
             if !changed {
-                let pass = capture::Pass::begin(&root, &protected)?;
+                let pass = capture::Pass::guarded(&root, &protected, &guard)?;
                 for (path,(_,seen)) in paths.iter().zip(&observed) {
                     pass.recheck(path,seen)?;
                 }
@@ -343,7 +347,7 @@ impl LocalOwnerRepository {
                 if tx.recording_execute("UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",vec![value,Value::Text(checkout.into()),Value::Text(key.into())],&mut work).await?!=1 { return Err(StorageError::state("recording native vvar missing")); }
             }
             recording_boundary(RecordingPhase::Fingerprint)?;
-            let pass = capture::Pass::begin(&root, &protected)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for (path,(_,seen)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
             pass.finish()?;
             tx.tracking_protected_paths()?;
@@ -733,6 +737,8 @@ thread_local! {
     static RECORDING_EDIT:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
     /// A step that a source control runs after the commit reads its next file.
     static RECORDING_READ:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
+    /// The path of each file whose bytes the commit read, in order.
+    static RECORDING_CAPTURED:std::cell::RefCell<Vec<String>>=const{std::cell::RefCell::new(Vec::new())};
 }
 
 #[cfg(test)]
@@ -1637,6 +1643,314 @@ mod rollback_controls {
             outcome,
             PrivateRecordingOutcome::Recorded { changed, .. } if changed == ["a", "b"]
         ));
+    }
+
+    #[tokio::test]
+    /// A commit refuses a tracked file that becomes an alias of a protected file, before
+    /// it reads a byte of it. After the commit reads "a", a step runs, and the commit
+    /// must refuse "b" and store nothing. The steps are:
+    ///
+    /// - "b" becomes a hard link to the database, so the guard finds its identity.
+    /// - The same, and then the directory of the database moves away and an empty
+    ///   directory takes its name. No path names the database, and the guard refuses
+    ///   the changed directory.
+    /// - The `.gossil` directory moves away, a new one with a new locator takes its
+    ///   name, and "b" becomes a hard link to the new locator. The guard refuses the
+    ///   changed `.gossil`.
+    ///
+    /// Each step runs in two layouts. In one, the directory of the database holds the
+    /// checkout, and in the other it does not.
+    /// # Panics
+    /// Panics if the commit reads "b", accepts it or changes the repository.
+    async fn a_hard_link_to_the_database_is_refused_before_its_bytes_are_read() {
+        use std::os::unix::fs::MetadataExt;
+        let reserved = "selected repository path is reserved";
+        let changed = "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again";
+        for (step, expected) in [("link", reserved), ("move", changed), ("gossil", changed)] {
+            for nested in [true, false] {
+                let temp = tempfile::tempdir().unwrap();
+                let base = std::fs::canonicalize(temp.path()).unwrap();
+                let directory = base.join("dbdir");
+                let repo = directory.join("repo");
+                let root = if nested {
+                    directory.join("root")
+                } else {
+                    base.join("root")
+                };
+                std::fs::create_dir_all(root.join(".gossil")).unwrap();
+                std::fs::create_dir_all(&directory).unwrap();
+                std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+                for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+                    std::fs::write(root.join(name), bytes).unwrap();
+                }
+                let b = bounds();
+                let mut owner = LocalOwnerRepository::initialize(
+                    &repo,
+                    InitializeOptions {
+                        repository_id: "0123456789abcdef0123456789abcdef01234567",
+                        owner_id: "owner",
+                        date: "2026-11-20T00:00:00",
+                        user: b"Owner",
+                        password: "secret",
+                        sha1: false,
+                        content_limits: b.content,
+                        parse_limits: b.parser,
+                    },
+                )
+                .await
+                .unwrap();
+                let view = owner.register_checkout("work", &root, b).await.unwrap();
+                let view = owner
+                    .add_files("work", &["a", "b"], &view, b, tracking())
+                    .await
+                    .unwrap();
+                let selections: Vec<_> = ["a", "b"]
+                    .iter()
+                    .map(|path| super::super::path_scope::PathScopeSelection {
+                        path: (*path).into(),
+                        scope: PathScope::Private,
+                    })
+                    .collect();
+                let view = owner
+                    .select_path_scopes("work", &view, &selections, b, tracking())
+                    .await
+                    .unwrap();
+                let before = snapshot(&mut owner).await;
+                let moved = base.join("moved");
+                let (database, alias, from, to, checkout) = (
+                    repo.clone(),
+                    root.join("b"),
+                    directory.clone(),
+                    moved.clone(),
+                    root.clone(),
+                );
+                RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
+                RECORDING_READ.with(|slot| {
+                    slot.set(Some(Box::new(move || {
+                        std::fs::remove_file(&alias).unwrap();
+                        if step == "gossil" {
+                            let gossil = checkout.join(".gossil");
+                            std::fs::rename(&gossil, checkout.join("old")).unwrap();
+                            std::fs::create_dir(&gossil).unwrap();
+                            std::fs::write(gossil.join("checkout.json"), b"{}").unwrap();
+                            std::fs::hard_link(gossil.join("checkout.json"), &alias).unwrap();
+                            return;
+                        }
+                        std::fs::hard_link(&database, &alias).unwrap();
+                        if step == "move" {
+                            std::fs::rename(&from, &to).unwrap();
+                            std::fs::create_dir(&from).unwrap();
+                        }
+                    })))
+                });
+                let error = owner
+                    .commit_private_tracked_files(
+                        "work",
+                        PrivateRecordingRequest {
+                            hash_every_file: false,
+                            expected: &view,
+                            paths: &["a", "b"],
+                            scope: PathScope::Private,
+                            actor: b"Owner",
+                            comment: b"alias",
+                            date: b"2026-11-20T00:00:01",
+                        },
+                        b,
+                        tracking(),
+                    )
+                    .await
+                    .unwrap_err();
+                RECORDING_READ.with(|slot| slot.set(None));
+                let case = format!("{step} nested={nested}");
+                let captured = RECORDING_CAPTURED.with(|slot| slot.take());
+                assert_eq!(captured, ["a"], "{case}");
+                assert_eq!(error.operation, expected, "{case}");
+                if step == "move" {
+                    let held = if nested {
+                        moved.join("root/b")
+                    } else {
+                        root.join("b")
+                    };
+                    let (x, y) = (
+                        std::fs::metadata(held).unwrap(),
+                        std::fs::metadata(moved.join("repo")).unwrap(),
+                    );
+                    // The hard link still names the database.
+                    assert_eq!((x.dev(), x.ino()), (y.dev(), y.ino()), "{case}");
+                    std::fs::remove_dir(&directory).unwrap();
+                    std::fs::rename(&moved, &directory).unwrap();
+                }
+                assert_eq!(snapshot(&mut owner).await, before, "{case}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    /// A commit refuses a database directory that a new directory of the same name
+    /// replaced, even when the new one holds a hard link to the database. SQLite keeps
+    /// its WAL and shared-memory files open in the old directory, so a lookup in the
+    /// new one would miss them. Here, after the commit reads "a", "b" becomes a hard
+    /// link to the live WAL, then to the live shared-memory file. The commit refuses
+    /// before it reads any file, and stores nothing.
+    /// # Panics
+    /// Panics if the commit reads a file, accepts the directory or changes the
+    /// repository.
+    async fn a_replaced_database_directory_is_refused_before_any_read() {
+        for sidecar in ["repo-wal", "repo-shm"] {
+            let temp = tempfile::tempdir().unwrap();
+            let base = std::fs::canonicalize(temp.path()).unwrap();
+            let directory = base.join("dbdir");
+            let repo = directory.join("repo");
+            let root = base.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::create_dir_all(&directory).unwrap();
+            for (name, bytes) in [("a", &b"first"[..]), ("b", &b"other"[..])] {
+                std::fs::write(root.join(name), bytes).unwrap();
+            }
+            let b = bounds();
+            let mut owner = LocalOwnerRepository::initialize(
+                &repo,
+                InitializeOptions {
+                    repository_id: "0123456789abcdef0123456789abcdef01234567",
+                    owner_id: "owner",
+                    date: "2026-11-20T00:00:00",
+                    user: b"Owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: b.content,
+                    parse_limits: b.parser,
+                },
+            )
+            .await
+            .unwrap();
+            let view = owner.register_checkout("work", &root, b).await.unwrap();
+            let view = owner
+                .add_files("work", &["a", "b"], &view, b, tracking())
+                .await
+                .unwrap();
+            let selections: Vec<_> = ["a", "b"]
+                .iter()
+                .map(|path| super::super::path_scope::PathScopeSelection {
+                    path: (*path).into(),
+                    scope: PathScope::Private,
+                })
+                .collect();
+            let view = owner
+                .select_path_scopes("work", &view, &selections, b, tracking())
+                .await
+                .unwrap();
+            let before = snapshot(&mut owner).await;
+            let moved = base.join("moved");
+            assert!(moved.join(sidecar).exists() || directory.join(sidecar).exists());
+            std::fs::rename(&directory, &moved).unwrap();
+            std::fs::create_dir(&directory).unwrap();
+            std::fs::hard_link(moved.join("repo"), &repo).unwrap();
+            let (live, alias) = (moved.join(sidecar), root.join("b"));
+            RECORDING_CAPTURED.with(|slot| slot.borrow_mut().clear());
+            RECORDING_READ.with(|slot| {
+                slot.set(Some(Box::new(move || {
+                    std::fs::remove_file(&alias).unwrap();
+                    std::fs::hard_link(&live, &alias).unwrap();
+                })))
+            });
+            let error = owner
+                .commit_private_tracked_files(
+                    "work",
+                    PrivateRecordingRequest {
+                        hash_every_file: false,
+                        expected: &view,
+                        paths: &["a", "b"],
+                        scope: PathScope::Private,
+                        actor: b"Owner",
+                        comment: b"relinked",
+                        date: b"2026-11-20T00:00:01",
+                    },
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap_err();
+            RECORDING_READ.with(|slot| slot.set(None));
+            let captured = RECORDING_CAPTURED.with(|slot| slot.take());
+            assert!(captured.is_empty(), "{sidecar}: {captured:?}");
+            assert_eq!(
+                error.operation,
+                "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again",
+                "{sidecar}"
+            );
+            assert_eq!(snapshot(&mut owner).await, before, "{sidecar}");
+        }
+    }
+
+    #[tokio::test]
+    /// Add refuses a named hard link to the database or to the locator of the checkout,
+    /// and the walk of a directory leaves both out, while it adds an ordinary file. Add
+    /// also works when the directory of the database has search permission and no read
+    /// permission.
+    /// # Panics
+    /// Panics if add tracks an alias of a protected file.
+    async fn add_refuses_aliases_of_the_database_and_the_locator() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let repo = base.join("db/repo");
+        let root = base.join("root");
+        std::fs::create_dir(base.join("db")).unwrap();
+        std::fs::create_dir_all(root.join(".gossil")).unwrap();
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        std::fs::write(root.join(".gossil/checkout.json"), b"{}").unwrap();
+        std::fs::write(root.join("d/ordinary"), b"ordinary").unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        std::fs::hard_link(&repo, root.join("d/database")).unwrap();
+        std::fs::hard_link(root.join(".gossil/checkout.json"), root.join("d/locator")).unwrap();
+        for alias in ["d/database", "d/locator"] {
+            let error = owner
+                .add_files("work", &[alias], &view, b, tracking())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.operation, "selected repository path is reserved",
+                "{alias}"
+            );
+        }
+        let outcome = owner
+            .add_paths(
+                "work",
+                &["d"],
+                &super::super::tracking::AddOptions::default(),
+                &view,
+                b,
+                tracking(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.added, ["d/ordinary"]);
+        assert!(outcome.skipped.is_empty());
+        // The directory of the database needs search permission only. Version 0.28.0
+        // did not need read permission either.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(root.join("d/new"), b"new").unwrap();
+        std::fs::set_permissions(base.join("db"), std::fs::Permissions::from_mode(0o300)).unwrap();
+        let added = owner
+            .add_files("work", &["d/new"], &outcome.view, b, tracking())
+            .await;
+        std::fs::set_permissions(base.join("db"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        added.unwrap();
     }
 
     #[tokio::test]

@@ -191,12 +191,13 @@ Linux refuses the comment of 1 MiB as one argument, before Fossil starts.
 and 1.6 s for 20,000 files. `gos v timeline -n 0` took 230 MB and 2.4 s for 5,000 check-ins. In the tree
 of 20,000 files, a commit of one changed line takes 1.7 times as long as in Fossil, close to the limit of 2.
 
-Since version 0.28.1, `verify` compares each check-in as it reads it, and keeps only the newest one. A
-run of the two long cases on the tree of version 0.28.1, recorded in
-`evidence/capacity/2026-12-04T015104Z-linux-36c9630/`, gave these figures. `verify` of 5,000 check-ins
-took 50 MB and 5.2 s, where `fossil test-integrity` and `git fsck` took at most 19 MB. `verify` of 10,001
-tasks took 31 MB and 6.6 s. Both cases passed every condition, and Fossil was still blocked in
-many-issues.
+Since version 0.28.2, `verify` compares each check-in as it reads it, and keeps only the newest one. The
+folder `evidence/capacity/2026-12-04T015104Z-linux-36c9630/` holds the records of a run of the two long
+cases on the tree of commit `ff51091`, before the release. The run came before the commit of that tree,
+so its records name the parent commit `36c9630` and the version `gossil 0.28.1`. In that run, `verify` of
+5,000 check-ins took 50 MB and 5.2 s, where `fossil test-integrity` and `git fsck` took at most 19 MB.
+`verify` of 10,001 tasks took 31 MB and 6.6 s. Both cases passed every condition, and Fossil was still
+blocked in many-issues.
 
 Each peak of a command is at least the memory of the test process that starts it, about 22 MB in the
 long cases. A record gives that memory as `spawner_rss_bytes`, beside the peak.

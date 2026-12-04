@@ -2,7 +2,7 @@
 //!
 //! The proof walks the history and compares the rows of each check-in as it walks.
 //! It keeps the files of the newest check-in and of the one check-in that waits for
-//! its parent, and a few facts of each other check-in. Up to 0.28.0 it kept the files
+//! its parent, and a few facts of each other check-in. Up to 0.28.1 it kept the files
 //! of every check-in, and the expected rows of every table, so its memory grew with
 //! the files of the history. This test counts the live bytes of every Rust allocation
 //! and fails if the proof holds the files of each check-in. The binary holds one test,
@@ -103,7 +103,7 @@ async fn commit(owner: &mut LocalOwnerRepository, home: &Path) {
 /// keep a copy of each manifest that the walk reads, one manifest for each check-in.
 /// Besides the cache, the proof holds the manifest and the parse that it reads, and
 /// the files of two check-ins. In a debug build that was 0.68 MB over the cache of
-/// 3.2 MB, about nine manifests. Up to 0.28.0 it kept the files of each check-in and
+/// 3.2 MB, about nine manifests. Up to 0.28.1 it kept the files of each check-in and
 /// the expected `mlink` and `filename` rows, and held 5.2 MB over the cache, about 65
 /// manifests.
 /// # Panics

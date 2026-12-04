@@ -2,7 +2,7 @@
 //! loads the envelope.
 //!
 //! The proof reads the length of each envelope first, and charges it to the stored
-//! ceiling of one artifact. Up to 0.28.0 it loaded the envelope and then charged it, so
+//! ceiling of one artifact. Up to 0.28.1 it loaded the envelope and then charged it, so
 //! a foreign row of any size was copied into memory before the refusal. This test
 //! counts the live bytes of every Rust allocation. The binary holds one test, so that
 //! no other test allocates while it measures.
