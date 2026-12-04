@@ -592,7 +592,14 @@ reads at most 999,998,976 bytes of stdin, the most that one row of a task holds.
 <p>In a script, stdin may be a pipe that no program writes to and that never ends.
 Then <code>task create</code> without <code>-d</code> waits on it, as Gest does. When the task has no
 description, give <code>-d &quot;&quot;</code>, or run the command with <code>&lt; /dev/null</code>.</p>
-<p>This build differs from Gest 0.6.0 in three cases:</p>
+<p>A loop that reads titles from a file gives the rest of that file to the first
+task, as in Gest. In this loop, <code>task create</code> reads the stdin of the loop. So the
+first task takes every line after its own title as its description, and the loop
+then ends:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh"><span class="cf">while</span> <span class="bu">read</span> t; <span class="cf">do</span> gos i task create <span class="st">&quot;</span><span class="va">$t</span><span class="st">&quot;</span>; <span class="cf">done</span> &lt; list</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Give each task its own stdin, such as <code>gos i task create &quot;$t&quot; &lt; /dev/null</code>, or
+give <code>-d</code>.</p>
+<p>This build differs from Gest 0.6.0 in four cases:</p>
 <ul>
 <li>Gest opens <code>$EDITOR</code> for a missing description when stdin is a terminal.
 This build never opens an editor, so that description is empty.</li>
@@ -600,6 +607,9 @@ This build never opens an editor, so that description is empty.</li>
 refuses that stdin with status 64 and stores nothing, so no text is lost.</li>
 <li>Gest stores a NUL byte of stdin, but <code>gest task show</code> prints the description
 only up to its first NUL byte. This build stores and prints the whole text.</li>
+<li>When the read of stdin fails, for example because stdin is a directory, Gest
+stores an empty description and exits 0. This build refuses with status 74
+and stores nothing.</li>
 </ul>
 <p><code>init</code> and <code>task create</code> check what they read and write in their own
 transaction. So each of them sees each commit that another command made after
@@ -655,7 +665,7 @@ long, the message is the storage error alone, without that prefix.</li>
 bound to the open checkout. It finds the repository as <code>init</code> does, and it writes
 nothing. The newest task comes first, and the list leaves out each task that is
 <code>done</code> or <code>cancelled</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task list
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task list
 lqrooooo  in-progress  P1    Task o
 lmommmmm  open         P1    Task m</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The text output is provisional, as the <a href="issue-read.html#text-output">issue read guide</a>
@@ -671,7 +681,7 @@ both forms of output. <code>task list</code> accepts these options:</p>
 <p>The Gest pin is the Gest commit that this build follows. Its other options are
 <code>--assigned-to</code>, <code>--limit</code>, <code>-t</code> or <code>--tag</code>, <code>-q</code> or <code>--quiet</code>, <code>-r</code> or <code>--raw</code>, and
 <code>-v</code> or <code>--verbose</code>. The command exits with status 69 on each of them:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil: issue task list option --limit is not available in this build</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil: issue task list option --limit is not available in this build</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="show-one-task" class="level3">
 <h3 class="anchored" data-anchor-id="show-one-task">Show one task</h3>
@@ -682,9 +692,11 @@ It accepts <code>-j</code> or <code>--json</code>, <code>--no-color</code> and <
 <code>--quiet</code>, <code>-r</code> or <code>--raw</code>, and <code>-v</code> or <code>--verbose</code> with status 69. The
 <a href="issue-read.html#find-a-task-by-prefix">issue read guide</a> gives the search and the
 output.</p>
-<p>A read does not wait for a writer. It meets <code>database is locked</code> only while
-SQLite recovers or closes the log of another process, as the
-<a href="#read-commands-beside-a-writer">read commands</a> section says. Then <code>task list</code>
+<p>A read does not wait for a writer, as the
+<a href="#read-commands-beside-a-writer">read commands</a> section says. It meets
+<code>database is locked</code> only while SQLite recovers or closes the log of another
+process. It meets the error <code>locking protocol</code> only while another process
+changes the log. Then <code>task list</code>
 and <code>task show</code> open the repository again and read once more. They print the
 output only after the read succeeds, so a second try does not print it twice. A
 second refusal gives 74.</p>
@@ -760,7 +772,7 @@ unsupported option exits with 2 or 69 even outside a checkout.</p>
 </section>
 <section id="initialize-a-repository" class="level2">
 <h2 class="anchored" data-anchor-id="initialize-a-repository">Initialize a repository</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs init --admin-user alice --date-override <span class="st">&#x27;2026-11-18 12:34:56&#x27;</span> NEW_REPOSITORY
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs init --admin-user alice --date-override <span class="st">&#x27;2026-11-18 12:34:56&#x27;</span> NEW_REPOSITORY
 just gossil vcs new --sha1 ANOTHER_NEW_REPOSITORY</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Initialization accepts exactly one destination. Both executable names and both
 group names support <code>init</code> and its <code>new</code> alias. The destination must be new.
@@ -826,7 +838,7 @@ Reopen also admits the supported private history written by the library. The loc
 an owner-local lookup file at <code>ROOT/.gossil/checkout.json</code>. Neither operation
 selects files, creates file history or restores working files. The source supports open and locator recovery. Installation and publication
 require separate delivery evidence.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs open --repository PATH --checkout ID --root ROOT</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs open --repository PATH --checkout ID --root ROOT</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -876,7 +888,7 @@ for identity, root and resource limits.</p>
 <h3 class="anchored" data-anchor-id="reopen-and-recover">Reopen and recover</h3>
 <p>For an existing registration, omit <code>--root</code> and invoke open from its root or a
 nested directory:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh"><span class="bu">cd</span> ROOT
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh"><span class="bu">cd</span> ROOT
 /path/to/gos v open --repository PATH --checkout ID</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Use an absolute database path when changing directories. Open searches from the
 canonical current directory toward the filesystem root and stops at the nearest
@@ -1006,7 +1018,7 @@ addition, a recorded path, a pending removal or a missing file.
 Use the separate scope and commit commands below to select scopes and record files.</p>
 <p>First, use <code>vcs open</code> to publish or recover the locator.
 Then run these commands from the registered checkout root or one of its descendants:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes/plan.md --path notes/review.md
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes/plan.md --path notes/review.md
 /path/to/gos v add --repository /absolute/history.gossil --checkout work --path src
 /path/to/gos v status --repository /absolute/history.gossil --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both <code>--repository</code> and <code>--checkout</code> are required exactly once. Repeat <code>--path PATH</code> for each file
@@ -1081,7 +1093,7 @@ rows or counters. A failed batch rolls back its metadata changes.</p>
 <p>Add writes no working file. It creates no stored content snapshot, no check-in
 and no recording receipt.</p>
 <p>Both commands print the complete tracked inventory in pathname order:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
 A	unselected	&quot;notes/plan.md&quot;
 A	unselected	&quot;notes/review.md&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Each row starts with one state letter:</p>
@@ -1235,7 +1247,7 @@ check-in, with and without <code>--dotfiles</code>.</p>
 <h2 class="anchored" data-anchor-id="stop-tracking-files">Stop tracking files</h2>
 <p><code>vcs rm</code>, or its alias <code>vcs forget</code>, stops tracking files at the next commit, as
 <code>fossil rm</code> does. It leaves each file on disk.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v rm --repository /absolute/history.gossil --checkout work --path notes/review.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v rm --repository /absolute/history.gossil --checkout work --path notes/review.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>rm</code> takes the grammar of <code>add</code>, with <code>--repository</code> and <code>--checkout</code> exactly once
 and <code>--path PATH</code> once for each file. It prints the status table, as <code>add</code> does.
 Both executable names and both group aliases accept <code>rm</code> and <code>forget</code>.</p>
@@ -1312,7 +1324,7 @@ infers a repository, checkout or scope. The configuration, marker and identity
 checks described for open also apply.</p>
 <section id="select-immutable-path-scopes" class="level3">
 <h3 class="anchored" data-anchor-id="select-immutable-path-scopes">Select immutable path scopes</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes/plan.md --path notes/review.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes/plan.md --path notes/review.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>--scope shared|private</code> is required exactly once. Give at least one
 <code>--path PATH</code>, relative to the registered root, and repeat that option for each
 path. The one chosen scope applies to every path in this request.</p>
@@ -1329,7 +1341,7 @@ disk. So the command reads no directory, and the dot-file rule and the ignore
 patterns of a directory add do not apply. A file that add never tracked gets no
 scope. A path that <code>rm</code> marked is still a row until the next commit, so a
 directory selects it too.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v add --repository /absolute/history.gossil --checkout work --path notes
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The choice is immutable. Repeating the same choice is a checked no-op, but changing
 it is refused. New choices advance the pending version once.</p>
@@ -1345,6 +1357,9 @@ checkout that tracks nothing refuses <code>.</code> the same way.</li>
 <li>Two paths of the command select the same tracked path, such as <code>notes</code> and
 <code>notes/plan.md</code>.</li>
 <li>A path is written in a form that add refuses, such as <code>notes/</code> with a final <code>/</code>.</li>
+<li>Two paths of the command differ only in the case of ASCII letters, such as
+<code>notes</code> and <code>Notes</code>. The error message starts with
+<code>duplicate or aliased scope path</code>.</li>
 </ul>
 <p>Each refusal comes before the first write, so no part of the command is stored.
 The command refuses a conflict as a whole, and does not skip the conflicting
@@ -1367,7 +1382,7 @@ directory as a path that is not tracked.</p>
 </section>
 <section id="record-the-complete-private-tree" class="level3">
 <h3 class="anchored" data-anchor-id="record-the-complete-private-tree">Record the complete private tree</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -1420,7 +1435,7 @@ directory as a path that is not tracked.</p>
 and <code>git commit -F FILE</code> do. A relative name starts from the current
 directory of the command. With the name <code>-</code>, commit reads the comment from
 standard input:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh"><span class="bu">printf</span> <span class="st">&#x27;Save notes\n\nThe long reason.\n&#x27;</span> | gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --message-file - --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh"><span class="bu">printf</span> <span class="st">&#x27;Save notes\n\nThe long reason.\n&#x27;</span> | gos v commit --repository /absolute/history.gossil --checkout work --scope private --all-tracked --user alice --message-file - --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command stores the comment as written, with its last newline, as Fossil
 does. It drops a UTF-8 byte order mark at the start of the file, as Fossil does.
 It refuses an empty file, a file with a NUL byte and a file that is not UTF-8.
@@ -1433,7 +1448,7 @@ actor in one row of the <code>event</code> table. SQLite holds a row of at most
 bytes for the other values of the row. Fossil stores the same row, so its
 <code>commit</code> fails at the same size. Git has no ceiling.</p>
 <p>Commit refuses a larger comment before it opens the repository:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">the message file FILE has more than the 999994880 bytes that one comment may have</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">the message file FILE has more than the 999994880 bytes that one comment may have</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The manifest stores each space and each newline of the comment as two bytes.
 So its C card, the line that holds the comment, can be twice as long as the
 comment. A C card of that size still fits the manifest ceiling of
@@ -1452,7 +1467,7 @@ checks all seven view fields and reauthenticates owner, root, provider and scope
 No caller-supplied replacement authority is accepted.</p>
 <p>A tracked file that is missing from disk stops the commit before it reads any
 file, as in Fossil. The refusal names each missing path and the remedy:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">the tracked file &quot;notes/review.md&quot; is missing from the checkout; restore it, or run gos v rm to stop tracking it</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">the tracked file &quot;notes/review.md&quot; is missing from the checkout; restore it, or run gos v rm to stop tracking it</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Before 0.20.0, the same commit failed with <code>checkout filesystem syscall failed</code>.</p>
 <p>Every commit checks the current bytes and executable mode of each tracked file.
 An edit needs no second add. Saving a file alone creates no history. A change of
@@ -1469,17 +1484,20 @@ record is not read. Commit takes its hash from the parent check-in.</li>
 differs, so a <code>touch</code> alone records nothing.</li>
 </ul>
 <p>Commit adds Git’s guard for a racy file to that rule. Each check-in stores in
-its receipt the time of the system clock at which it began, before it looked at
-any file. A file is racy when its recorded time is not at least two seconds
-before the second of that receipt. A racy file is read and hashed at every
+its receipt the time of the system clock at which it began. It takes that time
+after it checks for missing files, and before it reads the size and time of any
+file. A file is racy when its recorded time is not at least two seconds before
+the second of that receipt. A racy file is read and hashed at every
 commit until a later check-in records it again. So commit finds an edit of the
 same size that came while an earlier commit ran, even after the earlier commit
 read the file, or in the second after that commit ended.</p>
 <p>The guard assumes that the clock of the checkout’s file system runs within one
 second of the system clock. It does not cover a network file system whose clock
 runs further behind. A tool that sets the time of a file back after an edit of
-the same size defeats the rule, as it does in Fossil and Git. In those cases, run
-commit with <code>--hash</code>, which reads and hashes every file.</p>
+the same size defeats the rule, as it does in Fossil and Git. A check-in that
+Gossil made before 0.21.0 stored the time at which it ended. So the guard is too
+weak for the next commit after such a check-in. In those cases, run commit with
+<code>--hash</code>, which reads and hashes every file.</p>
 <p>Two differences from Fossil remain:</p>
 <ul>
 <li>Fossil has no racy guard.</li>
@@ -1497,7 +1515,7 @@ and date text must be UTF-8 without NUL. A comment may hold <code>[</code>, and 
 command stores it as written, as Fossil does. Gossil builds no backlinks yet,
 so the command writes no <code>backlink</code> row for a link in the comment.</p>
 <p>The command prints one of these lines, followed by a newline:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded private check-in: HASH
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded private check-in: HASH
 No changes</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>HASH</code> is the new native check-in hash. An unchanged tree returns <code>No changes</code>
 without a new receipt or any changed head, counter, content or classification.
@@ -1647,7 +1665,7 @@ later than the stored parents. After a durable commit, that retry prints
 <h2 class="anchored" data-anchor-id="short-names">Short names</h2>
 <p>The <code>gos</code> executable runs the same implementation as <code>gossil</code>. Both accept <code>v</code>
 as a short name for <code>vcs</code>. For example, this runs the same round-trip check:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">cargo run --locked --bin gos -- v test-delta FILE1 FILE2</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">cargo run --locked --bin gos -- v test-delta FILE1 FILE2</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Use either executable with either group name for initialization, native open,
 add/rm/forget/status, scope/commit, info, timeline/log, verify, the three delta diagnostics and
 the prepared glob diagnostic.
@@ -1682,10 +1700,12 @@ once more, except <code>vcs open</code>. A first registration of <code>vcs open<
 <code>.gossil</code> directory before it waits, so a second attempt would find an
 incomplete marker. <code>vcs init</code> makes a new file, which no other process holds. A
 second refusal returns the usual failure status of the command.</p>
-<p><code>vcs add</code> adds the files in one transaction. Then it reads the list that it
-prints in five more transactions. When one of those five waits the full 15
-seconds, the files are already added. The second attempt is still safe, because
-add skips each path that is already tracked.</p>
+<p><code>vcs add</code> and <code>vcs rm</code> change the tracked files in one transaction. Then each
+reads the list that it prints in five more transactions. When one of those five
+waits the full 15 seconds, the change is already stored. The second attempt then
+skips the change and only reads the list. For example, the first attempt of <code>rm</code>
+drops the row of a path that was added and never committed. The second attempt
+then does not refuse that path as not tracked.</p>
 <section id="read-commands-beside-a-writer" class="level3">
 <h3 class="anchored" data-anchor-id="read-commands-beside-a-writer">Read commands beside a writer</h3>
 <p><code>info</code>, <code>status</code>, <code>timeline</code>, <code>log</code>, <code>verify</code>, <code>task list</code> and <code>task show</code> write
@@ -1695,16 +1715,23 @@ repository. A commit of another process after the open stays unseen, so a proof
 or a page never mixes two states. Every repository of Gossil uses WAL, the
 write-ahead log of SQLite. In WAL mode a read waits for no writer, no writer
 waits for a read, and many reads run at the same time.</p>
-<p>A read command changes no byte of the repository. It sets no journal mode, and
-SQLite refuses each write of the command, because the command sets
-<code>PRAGMA query_only</code>. When another tool has set the rollback journal on the
-repository, a read command reads it in that mode. There, a write and a read can
-each wait a short time for the other, within the timeout. The next command that
-writes sets WAL again.</p>
-<p>A read meets <code>database is locked</code> in two cases only, each after a wait of 15
-seconds. In one, SQLite recovers the log of a process that crashed. In the other,
-the last connection of another process closes the log. The command then reads
-once more from the start, as a write does. It never prints a part of a result.</p>
+<p>A read command writes no row. It sets no journal mode. SQLite refuses each write
+of the command, because the command sets <code>PRAGMA query_only</code>. A read can still
+change the file in one way. When its connection is the last one to close,
+SQLite moves the log into the repository file, as it does for any connection.</p>
+<p>When another tool has set the rollback journal on the repository, a read command
+reads it in that mode, and the locks of that mode apply. The read holds a shared
+lock until it ends, and a write of another process waits for that lock. A write
+of Gossil waits 15 seconds, then tries once more, and refuses with
+<code>database is locked</code> after about 30 seconds in all. A read that starts while
+another process writes its changes into the file waits the same way, and refuses
+after about 30 seconds too. The next command of Gossil that writes sets WAL again.</p>
+<p>In WAL mode, a read meets <code>database is locked</code> in two cases only, each after a
+wait of 15 seconds. In one, SQLite recovers the log of a process that crashed. In
+the other, the last connection of another process closes the log. A read can
+also meet the error <code>locking protocol</code> of SQLite while another process changes
+the log. In each case the command reads once more from the start, as a write
+does. It never prints a part of a result.</p>
 <p>A second refusal returns the usual failure status of the command. That status is
 1 for <code>info</code>, <code>status</code> and <code>timeline</code>, and 74 for <code>verify</code>, <code>task list</code> and
 <code>task show</code>.</p>
@@ -1720,7 +1747,7 @@ Git reads its objects and references with no lock.</p>
 <p>A stock <code>fossil rebuild</code> drops every table that Fossil does not know, so it
 drops each <code>g_</code> table. A repository that holds Fossil tables but no Gossil
 tables returns status 78 before any effect, with this message:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Missing input reports <code>no such file: PATH</code>.
 An output-open failure reports <code>unable to open file &quot;PATH&quot; for writing</code>.
 Invalid delta application reports <code>Delta application failed.</code>.
@@ -1744,13 +1771,13 @@ acceptance rules are in the <a href="conformance.html">runner guide</a>.</p>
 <section id="inspect-current-recorded-checkout-identity" class="level2">
 <h2 class="anchored" data-anchor-id="inspect-current-recorded-checkout-identity">Inspect current recorded checkout identity</h2>
 <p>Run <code>info</code> from the registered root or a descendant with a complete checkout locator:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gossil vcs info --repository /absolute/history.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gossil vcs info --repository /absolute/history.gossil --checkout work
 /path/to/gos v info --repository /absolute/history.gossil --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both executable names accept both <code>vcs</code> and <code>v</code>. Repository and checkout selections
 are required exactly once. The command accepts no revision argument, hash prefix,
 tag, <code>--root</code> or <code>--json</code>. Standalone <code>--help</code> or <code>-h</code> succeeds without reading a checkout.</p>
 <p>Success prints exactly five lines in this order:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">repository: &quot;/absolute/history.gossil&quot;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">repository: &quot;/absolute/history.gossil&quot;
 local-root: &quot;/absolute/work&quot;
 checkout: FULL_CURRENT_NATIVE_ID
 shared-head: FULL_SHARED_NATIVE_ID
@@ -1796,7 +1823,7 @@ record associations remain unsupported.</p>
 <h2 class="anchored" data-anchor-id="read-recorded-ancestry">Read recorded ancestry</h2>
 <p>Run from the registered checkout root or a descendant after <code>vcs open</code> has
 published a complete matching locator:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs timeline --repository REPO --checkout ID
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs timeline --repository REPO --checkout ID
 just gossil v log --checkout ID --repository REPO -n <span class="dv">50</span> --offset <span class="dv">20</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Replace <code>REPO</code> and <code>ID</code> with the existing database and exact checkout identity.
 Both selectors are required, each once, with separate values in any order.
@@ -1911,7 +1938,7 @@ timeline options, such as a starting check-in, and <code>cat</code> remain separ
 <section id="verify-a-repository" class="level2">
 <h2 class="anchored" data-anchor-id="verify-a-repository">Verify a repository</h2>
 <p>Run the full proof of a repository, or the proof of one issue:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v verify --repository REPO
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v verify --repository REPO
 gos v verify --repository REPO --issue ID</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command takes <code>--repository</code> once and <code>--issue</code> at most once, in either order.
 Each value must be UTF-8 text of 1 to 4096 bytes, without NUL. Any other value gives the exit status 1.
@@ -1942,7 +1969,7 @@ facts of each check-in and issue, such as its hash.
 <a href="native-storage.html#the-memory-of-the-proof">The memory of the proof</a> gives the
 details, and the order in which the proof reports a defect.</p>
 <p>On success the command prints one line and exits 0:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The first count gives the private check-ins and the second the task and project
 creations. The third count gives the table comparisons that passed. Each
 comparison covers a whole table, so the third count does not grow with each new issue
@@ -1982,7 +2009,7 @@ and then the command exits with 78, as every command does.</p>
 <section id="inspect-a-fossil-glob-list" class="level2">
 <h2 class="anchored" data-anchor-id="inspect-a-fossil-glob-list">Inspect a Fossil glob list</h2>
 <p>The source accepts all four forms:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil vcs test-glob PATTERN STRING ...
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil vcs test-glob PATTERN STRING ...
 gossil v test-glob PATTERN STRING ...
 gos vcs test-glob PATTERN STRING ...
 gos v test-glob PATTERN STRING ...</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1996,7 +2023,7 @@ Missing arguments fail with <code>Usage: gossil vcs test-glob PATTERN STRING ...
 for every alias.</p>
 <p>For <code>PATTERN</code> equal to <code>*.rs,src/*</code> and candidates <code>src/lib.rs</code> and <code>notes.md</code>,
 the source-defined output is:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">SQL expression: (x GLOB &#x27;*.rs&#x27; OR x GLOB &#x27;src/*&#x27;)
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">SQL expression: (x GLOB &#x27;*.rs&#x27; OR x GLOB &#x27;src/*&#x27;)
 pattern[0] = [*.rs]
 pattern[1] = [src/*]
 1 1 src/lib.rs

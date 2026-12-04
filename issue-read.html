@@ -85,9 +85,12 @@ when the command cannot write the output.</p>
 SQLite calls deferred, and keeps it until the command ends. So the open, the checks and the read all see
 one snapshot of the repository, also while another process commits.</p>
 <p>Every repository of Gossil uses WAL, the write-ahead log of SQLite. In WAL mode a read waits for no
-writer, and many reads run at the same time. A read meets <code>database is locked</code> only when it waits 15 seconds for SQLite to recover or close the
-log of another process. Then the command opens the repository again and tries once more. After a second
-refusal, it exits with 74. The <a href="cli.html#read-commands-beside-a-writer">CLI guide</a> gives the details.</p>
+writer, and many reads run at the same time. In WAL mode, a read meets <code>database is locked</code> only when
+it waits 15 seconds for SQLite to recover or close the log of another process. It can also meet the
+error <code>locking protocol</code> of SQLite while another process changes the log. Then the command opens the repository again and tries once more. After a second
+refusal, it exits with 74.</p>
+<p>In a repository that another tool set to the rollback journal, a read and a
+write wait for each other, as the <a href="cli.html#read-commands-beside-a-writer">CLI guide</a> says.</p>
 </section>
 <section id="text-output" class="level2">
 <h2 class="anchored" data-anchor-id="text-output">Text output</h2>
