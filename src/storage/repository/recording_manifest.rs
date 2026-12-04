@@ -114,7 +114,11 @@ fn token_size(bytes: &[u8], max: usize) -> Result<usize, StorageError> {
         .map_err(|e| StorageError::caused("private manifest token size", e))
 }
 
-/// Emit one measured token; its temporary allocation was charged in preflight.
+/// Emit one measured token straight into the manifest buffer.
+///
+/// The encoding makes no temporary copy, so the manifest holds a long comment once.
+/// Preflight still charges a temporary copy of each token, so that a manifest keeps
+/// the charge that earlier versions gave it.
 /// # Arguments
 /// * `out` - Manifest buffer to receive the encoded token.
 /// * `bytes` - Decoded token bytes whose encoding size was already checked.
@@ -123,9 +127,8 @@ fn token_size(bytes: &[u8], max: usize) -> Result<usize, StorageError> {
 /// # Errors
 /// Preserves token-encoding failures, including allocation and size failures.
 fn token(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), StorageError> {
-    let encoded = crate::token_codec::fossilize(bytes)
+    crate::token_codec::fossilize_into(bytes, out)
         .map_err(|e| StorageError::caused("private manifest token encoding", e))?;
-    out.extend_from_slice(&encoded);
     Ok(())
 }
 
@@ -133,7 +136,9 @@ fn token(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), StorageError> {
 struct Plan<'a> {
     /// The exact length of the manifest, with its Z card.
     total: usize,
-    /// The bytes of the encoded tokens that the build holds for a moment.
+    /// The bytes of the encoded tokens. The build holds no copy of them apart from the
+    /// manifest, but preflight still charges them, so that a manifest keeps the charge
+    /// that earlier versions gave it.
     temporary: usize,
     /// The first parent of the P card.
     primary: ManifestParent<'a>,
@@ -148,7 +153,7 @@ struct Plan<'a> {
 /// * `files` - The F cards, in order.
 /// * `max` - The manifest ceiling, which is also the ceiling of one token.
 /// # Returns
-/// The exact size of the manifest and of its temporary tokens, and the parents.
+/// The exact size of the manifest and of its encoded tokens, and the parents.
 /// # Errors
 /// Rejects malformed tokens, names, order, duplicates, modes and dates, and
 /// arithmetic overflow. It does not refuse a manifest over `max`; the caller does.
@@ -296,7 +301,8 @@ pub(super) fn check_private_manifest_floor<'p>(
 /// # Errors
 /// Rejects malformed tokens, names, order, duplicates, modes, dates and capacity.
 /// Invalid input does not charge work; valid input charges all planned output,
-/// temporary token retention and checksum work before allocation. Later allocation
+/// the encoded tokens and checksum work before allocation. The tokens are encoded
+/// straight into the output, but their charge is kept as it was. Later allocation
 /// failure may consume budget; callers must abandon the failed whole operation.
 /// No parent or branch authority is manufactured by successful syntax validation.
 pub(super) fn build_private_manifest(
@@ -314,8 +320,9 @@ pub(super) fn build_private_manifest(
             spec.files.len()
         )));
     }
-    // Account output, every temporary encoded token, checksum scan and its hex
-    // allocation together before any allocation. Input retention belongs to capture.
+    // Account output, every encoded token (charged as before, though no longer held
+    // apart), checksum scan and its hex allocation together before any allocation.
+    // Input retention belongs to capture.
     let mut charge = total;
     add(&mut charge, temporary)?;
     add(&mut charge, total - 35)?; // Z card is absent from its own MD5 input.
@@ -769,7 +776,7 @@ mod tests {
     fn two_encodes_share_cumulative_work_and_charge_prior_capture() {
         let files = files();
         let spec = spec(&files);
-        // Exact 320 output + 132 token temporaries + 285 checksum scan + 32 hex.
+        // Exact 320 output + 132 charged as token copies + 285 checksum scan + 32 hex.
         /// Set the exact retained work charged by this manifest fixture.
         const CHARGE: u64 = 769;
         let mut exact = budget(CHARGE * 2);

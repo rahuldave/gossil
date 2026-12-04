@@ -237,6 +237,15 @@ impl ParsedArtifact {
     pub fn raw(&self) -> &[u8] {
         &self.raw
     }
+    /// Give up the artifact and keep only its user and comment cards.
+    ///
+    /// A caller that needs only the two cards of a large manifest takes them without a
+    /// copy, and the rest of the artifact is freed.
+    /// # Returns
+    /// The decoded U card and C card, as [`Self::user`] and [`Self::comment`] give them.
+    pub fn into_user_and_comment(self) -> (Option<DecodedToken>, Option<DecodedToken>) {
+        (self.user, self.comment)
+    }
     /// Read the parsed comment without permitting mutation.
     /// # Returns
     /// The parsed comment.
@@ -869,6 +878,80 @@ pub async fn parse_artifact_with_usage(
     limits: ParseLimits,
     dates: &impl DateProvider,
 ) -> Result<(ParsedArtifact, ParseUsage), ArtifactError> {
+    parse_with_usage(input, true, limits, dates).await
+}
+
+/// Parse an artifact that the caller gives up, and keep its bytes without a copy.
+///
+/// It is [`parse_artifact_with_usage`], with the same grammar, checks and charges, but
+/// the artifact keeps `input` as its original bytes in place of a copy. So a caller
+/// that drops its bytes after the parse holds one copy of a large artifact during the
+/// parse, and not two.
+/// # Arguments
+/// * `input` - Complete raw bytes, including any supported signature envelope.
+/// * `limits` - Remaining input, card, owned-byte and entry bounds for the operation.
+/// * `dates` - Selected date provider, possibly borrowing the caller's transaction.
+/// # Returns
+/// The validated artifact and the charges that [`parse_artifact_with_usage`] gives.
+/// # Examples
+/// ```
+/// use gossil::artifact::{
+///     DateProvider, DateProviderError, ParseLimits, parse_artifact_with_usage,
+///     parse_owned_artifact_with_usage,
+/// };
+/// struct NoDates;
+/// impl DateProvider for NoDates {
+///     async fn julianday(&self, _: Option<&[u8]>) -> Result<Option<f64>, DateProviderError> {
+///         Ok(None)
+///     }
+/// }
+/// # #[tokio::main]
+/// # async fn main() {
+/// let mut input = b"M aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n".to_vec();
+/// let checksum = gossil::artifact_checksum::md5(&input);
+/// input.extend_from_slice(b"Z ");
+/// for byte in checksum {
+///     input.extend_from_slice(format!("{byte:02x}").as_bytes());
+/// }
+/// input.push(b'\n');
+/// let limits = ParseLimits { input_bytes: 4096, cards: 100, owned_bytes: 8192, entries: 100 };
+/// let (parsed, usage) = parse_owned_artifact_with_usage(input.clone(), limits, &NoDates)
+///     .await
+///     .unwrap();
+/// assert_eq!(parsed.raw(), input.as_slice());
+/// let (_, copied) = parse_artifact_with_usage(&input, limits, &NoDates).await.unwrap();
+/// assert_eq!(usage, copied);
+/// # }
+/// ```
+/// # Errors
+/// Returns syntax, checksum, resource-limit or provider failure separately.
+pub async fn parse_owned_artifact_with_usage(
+    input: Vec<u8>,
+    limits: ParseLimits,
+    dates: &impl DateProvider,
+) -> Result<(ParsedArtifact, ParseUsage), ArtifactError> {
+    let (mut parsed, usage) = parse_with_usage(&input, false, limits, dates).await?;
+    parsed.raw = input;
+    Ok((parsed, usage))
+}
+
+/// Parse an artifact, and copy its bytes into it or leave that to the caller.
+/// # Arguments
+/// * `input` - Complete raw bytes, including any supported signature envelope.
+/// * `copy` - True to copy `input` into the artifact. False leaves its bytes empty,
+///   with the same charge, for a caller that moves `input` in.
+/// * `limits` - Remaining input, card, owned-byte and entry bounds for the operation.
+/// * `dates` - Selected date provider, possibly borrowing the caller's transaction.
+/// # Returns
+/// The validated artifact and its charges.
+/// # Errors
+/// Returns syntax, checksum, resource-limit or provider failure separately.
+async fn parse_with_usage(
+    input: &[u8],
+    copy: bool,
+    limits: ParseLimits,
+    dates: &impl DateProvider,
+) -> Result<(ParsedArtifact, ParseUsage), ArtifactError> {
     if input.len() > limits.input_bytes || input.len() > isize::MAX as usize {
         return Err(ArtifactError::ResourceLimit);
     }
@@ -903,7 +986,12 @@ pub async fn parse_artifact_with_usage(
     };
     let mut p = ParsedArtifact {
         artifact_type: ArtifactType::Control,
-        raw: budget.copy(input)?,
+        raw: if copy {
+            budget.copy(input)?
+        } else {
+            budget.charge(input.len())?;
+            Vec::new()
+        },
         comment: None,
         user: None,
         date: None,

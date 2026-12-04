@@ -26,7 +26,8 @@
 //! The peak memory comes from `wait4`, on Linux and on macOS. Fossil runs with `HOME` set to
 //! a scratch folder, and Git with no global or system configuration. When the pinned Fossil
 //! or `git` is absent, its part of each case and each condition that needs it is `not-run`.
-//! The full tier refuses a scratch folder on a memory disk; set `GOSSIL_CAPACITY_SCRATCH`.
+//! The full tier refuses a scratch folder on a memory disk. Its scratch folder is
+//! `GOSSIL_CAPACITY_SCRATCH`, by default `gossil-capacity` in the cache folder, as in `just capacity`.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use gossil::storage::{
@@ -95,6 +96,8 @@ struct Run {
     stdout: Vec<u8>,
     /// Standard error.
     stderr: Vec<u8>,
+    /// The time just before the command started.
+    start: Instant,
     /// The wall time.
     time: Duration,
     /// The peak resident memory of the process, in bytes.
@@ -164,6 +167,7 @@ fn measure(command: &mut Command, input: Option<&Path>) -> Run {
                 spawn_error: Some(error.to_string()),
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                start,
                 time: start.elapsed(),
                 peak: 0,
                 spawner,
@@ -197,6 +201,7 @@ fn measure(command: &mut Command, input: Option<&Path>) -> Run {
         spawn_error: None,
         stdout: out.join().unwrap(),
         stderr: err.join().unwrap(),
+        start,
         time,
         peak: u64::try_from(usage.ru_maxrss).unwrap_or(0) * unit,
         spawner,
@@ -414,10 +419,47 @@ struct Case {
     expected: &'static [(&'static str, &'static str)],
     /// Whether [`Case::finish`] has written the record.
     finished: bool,
+    /// The folder of the record, and whether an existing record there must be kept, as
+    /// [`records`] gives them.
+    records: (PathBuf, bool),
     /// The paths to replace in commands.
     names: Names,
     /// The scratch folder, removed when the case ends.
     scratch: tempfile::TempDir,
+}
+
+/// Choose the folder in which a case makes its scratch folder.
+/// # Arguments
+/// * `tier` - The tier.
+/// * `scratch` - `GOSSIL_CAPACITY_SCRATCH`.
+/// * `cache` - `XDG_CACHE_HOME`.
+/// * `home` - `HOME`.
+/// # Returns
+/// `GOSSIL_CAPACITY_SCRATCH` when it is set. Otherwise the small tier uses the temporary
+/// folder, and the full tier uses `gossil-capacity` in the cache folder, as `just capacity`
+/// does, because the temporary folder is often a memory disk, which the full tier refuses.
+fn scratch_base(
+    tier: Tier,
+    scratch: Option<std::ffi::OsString>,
+    cache: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> PathBuf {
+    let empty = |value: &std::ffi::OsString| value.is_empty();
+    if let Some(scratch) = scratch.filter(|v| !empty(v)) {
+        return PathBuf::from(scratch);
+    }
+    if tier == Tier::Small {
+        return std::env::temp_dir();
+    }
+    let cache = cache
+        .filter(|v| !empty(v))
+        .map(PathBuf::from)
+        .or_else(|| {
+            home.filter(|v| !empty(v))
+                .map(|h| PathBuf::from(h).join(".cache"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    cache.join("gossil-capacity")
 }
 
 impl Case {
@@ -432,8 +474,13 @@ impl Case {
     /// # Panics
     /// Panics if the full tier would run on a memory disk.
     fn new(id: &'static str, tier: Tier, title: &str, size: Json) -> Self {
-        let base = std::env::var_os("GOSSIL_CAPACITY_SCRATCH")
-            .map_or_else(std::env::temp_dir, PathBuf::from);
+        let var = |name: &str| std::env::var_os(name);
+        let base = scratch_base(
+            tier,
+            var("GOSSIL_CAPACITY_SCRATCH"),
+            var("XDG_CACHE_HOME"),
+            var("HOME"),
+        );
         std::fs::create_dir_all(&base).unwrap();
         let fs = filesystem(&base);
         assert!(
@@ -492,6 +539,7 @@ impl Case {
             conditions: Vec::new(),
             notes: Vec::new(),
             finished: false,
+            records: records(tier),
             input: None,
             expected: EXPECTED_FAILURES,
             names,
@@ -571,27 +619,6 @@ impl Case {
     /// # Returns
     /// The measured command.
     fn step(&mut self, tool: &str, name: &str, command: &mut Command, expect: Expect) -> Run {
-        self.step_judged(tool, name, command, expect, None)
-    }
-
-    /// Run and record one step. When `judge` names a condition, that condition judges the
-    /// step, and a failure of the step does not fail the tool.
-    /// # Arguments
-    /// * `tool` - The tool.
-    /// * `name` - The name of the step.
-    /// * `command` - The command.
-    /// * `expect` - The status that the step must give.
-    /// * `judge` - The condition that judges the step.
-    /// # Returns
-    /// The measured command.
-    fn step_judged(
-        &mut self,
-        tool: &str,
-        name: &str,
-        command: &mut Command,
-        expect: Expect,
-        judge: Option<&str>,
-    ) -> Run {
         let words = self.words(command);
         let input = self.input.take();
         let run = measure(command, input.as_deref());
@@ -613,11 +640,8 @@ impl Case {
             let head: String = text.chars().take(300).collect();
             record["stderr_head"] = json!(head);
         }
-        if let Some(judge) = judge {
-            record["judged_by"] = json!(judge);
-        }
         let part = self.tools.get_mut(tool).unwrap();
-        if !met && judge.is_none() {
+        if !met {
             part.failed.push(name.to_owned());
         }
         part.steps.push(record);
@@ -782,8 +806,9 @@ impl Case {
     /// Give the result of the case from its conditions.
     /// # Returns
     /// `fail` for a case that stopped early or a failed or unexpectedly passed condition,
-    /// else `fail-expected` for an expected failure, else `incomplete` for a condition that
-    /// did not run, else `pass`.
+    /// else `incomplete` for a condition that did not run, else `fail-expected` for an
+    /// expected failure, else `pass`. A condition that did not run ranks above an expected
+    /// failure, because it may hide a failure that nobody expects.
     fn result(&self) -> &'static str {
         let statuses: Vec<&str> = self
             .conditions
@@ -796,10 +821,10 @@ impl Case {
                 .any(|s| ["fail", "unexpected-pass"].contains(s))
         {
             "fail"
-        } else if statuses.contains(&"fail-expected") {
-            "fail-expected"
         } else if statuses.contains(&"not-run") {
             "incomplete"
+        } else if statuses.contains(&"fail-expected") {
+            "fail-expected"
         } else {
             "pass"
         }
@@ -882,7 +907,7 @@ impl Case {
         self.reference_conditions();
         self.finished = true;
         let record = self.record();
-        write_record(self.id, self.tier, &record);
+        write_record(&self.records, self.id, &record);
         print_table(&record);
         assert_ne!(
             self.result(),
@@ -901,22 +926,18 @@ impl Drop for Case {
             self.notes
                 .push("the case stopped before its end, so its record is a failure".to_owned());
             let record = self.record();
-            write_record(self.id, self.tier, &record);
+            write_record(&self.records, self.id, &record);
         }
     }
 }
 
-/// Write a record to the evidence folder of the run, or to `target/capacity/TIER/`.
-///
-/// In an evidence folder, an existing record is never replaced; the new one is printed instead.
+/// Give the folder of the records: the evidence folder of the run, or `target/capacity/TIER/`.
 /// # Arguments
-/// * `id` - The name of the case.
 /// * `tier` - The tier.
-/// * `record` - The record.
-fn write_record(id: &str, tier: Tier, record: &Json) {
-    use std::io::Write;
-    let text = format!("{}\n", serde_json::to_string_pretty(record).unwrap());
-    let (dir, keep) = match std::env::var_os("GOSSIL_CAPACITY_EVIDENCE") {
+/// # Returns
+/// The folder, and true for an evidence folder, whose records are never replaced.
+fn records(tier: Tier) -> (PathBuf, bool) {
+    match std::env::var_os("GOSSIL_CAPACITY_EVIDENCE") {
         Some(dir) => (PathBuf::from(dir), true),
         None => (
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -924,12 +945,25 @@ fn write_record(id: &str, tier: Tier, record: &Json) {
                 .join(tier.name()),
             false,
         ),
-    };
+    }
+}
+
+/// Write a record as `ID.json` in its folder.
+///
+/// In an evidence folder, an existing record is never replaced; the new one is printed instead.
+/// # Arguments
+/// * `place` - The folder, and whether an existing record there must be kept.
+/// * `id` - The name of the case.
+/// * `record` - The record.
+fn write_record(place: &(PathBuf, bool), id: &str, record: &Json) {
+    use std::io::Write;
+    let text = format!("{}\n", serde_json::to_string_pretty(record).unwrap());
+    let (dir, keep) = place;
     let path = dir.join(format!("{id}.json"));
-    let written = std::fs::create_dir_all(&dir).and_then(|()| {
+    let written = std::fs::create_dir_all(dir).and_then(|()| {
         let mut options = std::fs::OpenOptions::new();
         options.write(true);
-        if keep {
+        if *keep {
             options.create_new(true);
         } else {
             options.create(true).truncate(true);
@@ -1004,12 +1038,15 @@ fn print_table(record: &Json) {
     }
 }
 
-/// Read the result of `fossil test-integrity`.
+/// Read the result of `fossil test-integrity --parse`.
 /// # Arguments
 /// * `run` - The command.
 /// # Returns
 /// True when it exited with 0 and reported no blob error and an integrity check of `ok`,
-/// and its output without the progress lines, for the record.
+/// and its output without the progress lines, for the record. The count of control
+/// artifacts that failed to parse is not checked: Fossil counts there each ordinary file
+/// that only looks like an artifact, such as the malformed fixtures of the Gossil tree, and
+/// it counts a real artifact that fails to parse among the blob errors.
 fn integrity(run: &Run) -> (bool, String) {
     let text = format!("{}{}", run.out(), String::from_utf8_lossy(&run.stderr));
     let lines: Vec<&str> = text
@@ -1027,6 +1064,20 @@ fn integrity(run: &Run) -> (bool, String) {
     // not an artifact before them.
     let tail = lines[lines.len().saturating_sub(12)..].join("\n");
     (clean, tail)
+}
+
+/// Run `fossil test-integrity --parse` on the `gos` repository of a place, as one Fossil step.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of `gos`.
+/// # Returns
+/// What [`integrity`] gives.
+fn fossil_checks_gos(case: &mut Case, place: &Place) -> (bool, String) {
+    let repo = place.repo.to_str().unwrap().to_owned();
+    let mut command = fossil(place, &["test-integrity", "--parse", "-R", &repo]);
+    let name = "test-integrity of the gos repository";
+    let run = case.step("fossil", name, &mut command, Expect::Success);
+    integrity(&run)
 }
 
 /// Give the first line of the standard output of a command that succeeds.
@@ -1201,6 +1252,20 @@ fn repository_bytes(path: &Path) -> (u64, u64) {
         total = (total.0 + more.0, total.1 + more.1);
     }
     total
+}
+
+/// Read the bytes of a SQLite file, its write-ahead log and its journal.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The bytes of each, or `None` for each that is absent. The shared-memory index is left
+/// out, because a read may change it.
+fn repository_contents(path: &Path) -> [Option<Vec<u8>>; 3] {
+    ["", "-wal", "-journal"].map(|suffix| {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        std::fs::read(Path::new(&file)).ok()
+    })
 }
 
 /// Give the pinned Fossil reference, if it exists.
@@ -1747,8 +1812,31 @@ fn tree_case(
             json!({"stdout": run.out()}),
         );
         let mut command = gos_v(&g, &["status"]);
-        case.step("gos", "status", &mut command, Expect::Success);
-        case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
+        let run = case.step("gos", "status", &mut command, Expect::Success);
+        // After the heading, status gives one line for each tracked file.
+        let out = run.out();
+        let recorded = out
+            .lines()
+            .skip(1)
+            .filter(|line| line.starts_with("R\tprivate\t"))
+            .count();
+        let lines = out.lines().count().saturating_sub(1);
+        case.check(
+            "status-lists-every-file-as-recorded",
+            "status lists every tracked file as recorded and private, and nothing else",
+            run.ok() && recorded == names.len() && lines == names.len(),
+            json!({"recorded": recorded, "lines": lines, "tracked": names.len()}),
+        );
+        let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
+        // The first commit and the commits after one changed line; the commit with no change
+        // records nothing.
+        let expected = format!("verified: {} check-ins, ", 1 + EDITS);
+        case.check(
+            "verify-counts-every-check-in",
+            "verify proves every check-in",
+            run.out().starts_with(&expected),
+            json!({"stdout": run.out(), "expected_start": expected}),
+        );
         case.size("gos", "repository", &g.repo);
     }
     let mut fossil_second = None;
@@ -1882,10 +1970,7 @@ fn own_source(tier: Tier) {
         case.unchecked(id, text, "not-run", "gos did not make both check-ins");
     } else {
         let repo = g.repo.to_str().unwrap().to_owned();
-        let mut command = fossil(&g, &["test-integrity", "-R", &repo]);
-        let name = "test-integrity of the gos repository";
-        let run = case.step("fossil", name, &mut command, Expect::Success);
-        let (integrity, output) = integrity(&run);
+        let (integrity, output) = fossil_checks_gos(&mut case, &g);
         let mut lists = Vec::new();
         for (n, hash) in hashes.iter().flatten().enumerate() {
             let mut command = fossil(&g, &["ls", "-r", hash, "-R", &repo]);
@@ -1967,67 +2052,24 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
     }
-    // The full tier compares the whole peak, as the plan says. A file of 10 MB is too small
-    // for that: a debug gos holds about 11 MB before it reads a byte, and on Linux the peak
-    // of a command is never lower than the memory of the test process that starts it, which
-    // grows when other tests run in the same process. So the small tier subtracts from the
-    // peak of each step the larger of the two: the peak of `open`, a command that reads no
-    // file, and the memory of the test process when it started that step.
-    let open = case.tools["gos"]
-        .steps
-        .iter()
-        .find(|s| s["name"] == "open")
-        .and_then(|s| s["peak_rss_bytes"].as_u64())
-        .unwrap_or(0);
-    let measured: Vec<(String, u64, u64)> = case.tools["gos"]
-        .steps
-        .iter()
-        .map(|s| {
-            let name = s["name"].as_str().unwrap_or("").to_owned();
-            let peak = s["peak_rss_bytes"].as_u64().unwrap_or(0);
-            let spawner = s["spawner_rss_bytes"].as_u64().unwrap_or(0);
-            let baseline = match tier {
-                Tier::Full => 0,
-                Tier::Small => open.max(spawner),
-            };
-            (name, peak, baseline)
-        })
-        .filter(|(name, _, _)| {
-            ["add", "scope", "commit", "verify"]
-                .iter()
-                .any(|verb| name.starts_with(verb))
-        })
-        .collect();
-    let peak = measured.iter().map(|(_, p, _)| *p).max().unwrap_or(0);
-    let above = measured
-        .iter()
-        .map(|(_, p, b)| p.saturating_sub(*b))
-        .max()
-        .unwrap_or(0);
     let (id, text) = match tier {
         Tier::Full => (
             "peak-under-4x-largest-file",
             "the peak resident memory of each gos add, scope, commit and verify is under 4 times the largest file",
         ),
         Tier::Small => (
-            "peak-above-baseline-under-4x-largest-file",
-            "the peak resident memory of each gos add, scope, commit and verify, less the larger of the peak of gos open and the memory of the test process, is under 4 times the largest file",
+            "peak-above-open-under-4x-largest-file",
+            "the peak resident memory of each gos add, scope, commit and verify, less the peak of gos open, is under 4 times the largest file",
         ),
     };
-    case.check(
-        id,
-        text,
-        !measured.is_empty() && above < 4 * largest,
-        json!({
-            "peak_rss_bytes": peak,
-            "open_rss_bytes": open,
-            "above_baseline_bytes": above,
-            "largest_file_bytes": largest,
-            "ratio": above as f64 / largest as f64,
-            "limit": 4.0,
-            "steps": measured,
-        }),
-    );
+    match file_memory(tier, &case.tools["gos"].steps, largest) {
+        (Some(holds), values) => case.check(id, text, holds, values),
+        (None, values) => {
+            let reason =
+                format!("the memory of the test process hides the peak of a gos step: {values}");
+            case.unchecked(id, text, "not-run", &reason);
+        }
+    }
     std::fs::remove_dir_all(&g.home).unwrap();
     if tier == Tier::Small {
         case.set("fossil", "not-run", SMALL_TIER);
@@ -2061,6 +2103,83 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
         std::fs::remove_dir_all(&p.home).unwrap();
     }
     case.finish();
+}
+
+/// The most that the peak of a command may exceed the memory of the test process that
+/// started it, and still be taken for that memory rather than the command's own peak.
+const MASK_BYTES: u64 = 1 << 20;
+
+/// Judge the memory of the `gos` steps of large-file.
+///
+/// The full tier compares the whole peak of each add, scope, commit and verify, as the plan
+/// says. A file of 10 MB is too small for that, because a debug `gos` holds about 11 MB
+/// before it reads a byte. So the small tier subtracts the peak of `open`, a command that
+/// reads no file. On Linux the peak of a command is never lower than the memory of the test
+/// process that starts it. A peak within [`MASK_BYTES`] of that memory may be the memory of
+/// the test process and not the peak of the command. The peak of `open` must be its own,
+/// or the subtraction would hide memory. A peak of a step that is not its own can only make
+/// the step look larger. So such a step can pass the condition rightly, but its failure
+/// may be wrong.
+/// # Arguments
+/// * `tier` - The tier.
+/// * `steps` - The records of the `gos` steps.
+/// * `largest` - The size of the largest file.
+/// # Returns
+/// Whether the condition holds, or `None` when the memory of the test process hides the
+/// peak of `open`, or hides the peak of a step and the condition would fail. Also the
+/// values of the record.
+fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json) {
+    let field = |step: &Json, key: &str| step[key].as_u64().unwrap_or(0);
+    let hidden = |step: &Json| {
+        field(step, "peak_rss_bytes") <= field(step, "spawner_rss_bytes") + MASK_BYTES
+    };
+    let open = steps.iter().find(|s| s["name"] == "open");
+    let measured: Vec<&Json> = steps
+        .iter()
+        .filter(|s| {
+            let name = s["name"].as_str().unwrap_or("");
+            ["add", "scope", "commit", "verify"]
+                .iter()
+                .any(|verb| name.starts_with(verb))
+        })
+        .collect();
+    let baseline = match tier {
+        Tier::Full => 0,
+        Tier::Small => open.map_or(0, |s| field(s, "peak_rss_bytes")),
+    };
+    let peak = measured
+        .iter()
+        .map(|s| field(s, "peak_rss_bytes"))
+        .max()
+        .unwrap_or(0);
+    let above = peak.saturating_sub(baseline);
+    let holds = !measured.is_empty() && above < 4 * largest;
+    // A step over the limit whose peak is its own fails the condition, whatever other steps show.
+    let over_and_own = measured
+        .iter()
+        .any(|s| field(s, "peak_rss_bytes").saturating_sub(baseline) >= 4 * largest && !hidden(s));
+    let hidden_steps: Vec<&str> = measured
+        .iter()
+        .filter(|s| hidden(s))
+        .map(|s| s["name"].as_str().unwrap_or(""))
+        .collect();
+    let open_hidden = tier == Tier::Small && open.is_none_or(hidden);
+    let values = json!({
+        "peak_rss_bytes": peak,
+        "open_rss_bytes": baseline,
+        "above_open_bytes": above,
+        "largest_file_bytes": largest,
+        "ratio": above as f64 / largest as f64,
+        "limit": 4.0,
+        "open_hidden": open_hidden,
+        "hidden_steps": hidden_steps,
+        "steps": measured
+            .iter()
+            .map(|s| json!([s["name"], s["peak_rss_bytes"], s["spawner_rss_bytes"]]))
+            .collect::<Vec<_>>(),
+    });
+    let hidden = tier == Tier::Small && (open_hidden || (!holds && !over_and_own));
+    (if hidden { None } else { Some(holds) }, values)
 }
 
 /// A history of one-file check-ins on a tree of 100 files.
@@ -2425,10 +2544,7 @@ fn deltas(tier: Tier) {
     let text = "stock Fossil checks the gos repository with no error, and gives back both versions";
     if case.runs("fossil") && gos_ok {
         let repo = g.repo.to_str().unwrap().to_owned();
-        let mut command = fossil(&g, &["test-integrity", "-R", &repo]);
-        let name = "test-integrity of the gos repository";
-        let run = case.step("fossil", name, &mut command, Expect::Success);
-        let (mut every, output) = integrity(&run);
+        let (mut every, output) = fossil_checks_gos(&mut case, &g);
         for (n, version) in [&first, &second].into_iter().enumerate() {
             let hash = stored(&g.repo, version).map(|s| s.0).unwrap_or_default();
             let mut command = fossil(&g, &["artifact", &hash, "-R", &repo]);
@@ -2574,11 +2690,7 @@ fn fossil_reads_tasks(case: &mut Case, place: &Place, ready: bool) {
     let id = "stock-fossil-reads-gos";
     let text = "stock Fossil checks the gos repository with its tasks with no error";
     if case.runs("fossil") && ready {
-        let repo = place.repo.to_str().unwrap().to_owned();
-        let mut command = fossil(place, &["test-integrity", "-R", &repo]);
-        let name = "test-integrity of the gos repository";
-        let run = case.step("fossil", name, &mut command, Expect::Success);
-        let (clean, output) = integrity(&run);
+        let (clean, output) = fossil_checks_gos(case, place);
         case.check(
             id,
             text,
@@ -2781,18 +2893,27 @@ fn large_issue(tier: Tier) {
     case.finish();
 }
 
+/// How the thread of [`hold_lock`] ended.
+struct Held {
+    /// True when the signal released the lock, and false when the cap did.
+    signalled: bool,
+    /// A time at which the lock was still held: the time just before the release.
+    until: Instant,
+}
+
 /// Hold the write lock of a SQLite repository from another connection, until the caller
 /// signals or the cap ends.
 /// # Arguments
 /// * `repo` - The repository file.
 /// * `cap` - The longest time to hold it.
 /// # Returns
-/// The sender of the signal, and the thread that holds the lock, once it holds it. The
-/// thread gives true when the signal released the lock, and false when the cap did.
+/// The sender of the signal, and the thread that holds the lock, once it holds it.
+/// # Panics
+/// Panics with the message of the thread if the thread fails before it holds the lock.
 fn hold_lock(
     repo: &Path,
     cap: Duration,
-) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Held>) {
     let repo = repo.to_owned();
     let (ready, wait) = std::sync::mpsc::channel();
     let (release, signal) = std::sync::mpsc::channel::<()>();
@@ -2800,18 +2921,27 @@ fn hold_lock(
         let runtime = runtime();
         let database = runtime
             .block_on(libsql::Builder::new_local(&repo).build())
-            .unwrap();
-        let holder = database.connect().unwrap();
+            .unwrap_or_else(|e| panic!("lock holder: cannot open {}: {e}", repo.display()));
+        let holder = database
+            .connect()
+            .unwrap_or_else(|e| panic!("lock holder: cannot connect: {e}"));
         runtime
             .block_on(holder.execute("BEGIN IMMEDIATE", ()))
-            .unwrap();
+            .unwrap_or_else(|e| panic!("lock holder: cannot take the lock: {e}"));
         ready.send(()).unwrap();
         // The caller keeps the sender until it joins, so only a signal or the cap ends the wait.
         let signalled = signal.recv_timeout(cap).is_ok();
+        let until = Instant::now();
         runtime.block_on(holder.execute("ROLLBACK", ())).unwrap();
-        signalled
+        Held { signalled, until }
     });
-    wait.recv().unwrap();
+    if wait.recv().is_err() {
+        // The thread ended without the lock. Its own panic says why.
+        match holder.join() {
+            Err(panic) => std::panic::resume_unwind(panic),
+            Ok(_) => panic!("lock holder: ended without the lock"),
+        }
+    }
     (release, holder)
 }
 
@@ -2834,8 +2964,6 @@ fn busy_writer(tier: Tier) {
     );
     let base = case.dir().join("run");
     let g = place(&base, "gos", None);
-    // A command that waited for the lock ends at least this long after it started.
-    let waited = hold.as_secs_f64() - 0.5;
     if gos_issue_repository(&mut case, &g) {
         for commit in [true, false] {
             let mut command = if commit {
@@ -2856,13 +2984,27 @@ fn busy_writer(tier: Tier) {
             let run = case.step("gos", step, &mut command, Expect::Success);
             // The holder may have ended at its cap already, so a failed send is no error.
             let _ = release.send(());
-            let signalled = holder.join().unwrap();
+            let held = holder.join().unwrap();
             if commit {
-                let values = json!({"wall_s": secs(run.time), "lock_s": hold.as_secs(), "least_wait_s": waited});
-                let text = "the command waits for the lock to go, then succeeds";
-                let held = run.ok() && run.time.as_secs_f64() >= waited;
-                case.check("commit-waits-and-succeeds", text, held, values);
+                // The commit started while the lock was held, and ended after the last time at
+                // which it was still held, so it waited. The times come from the start of the
+                // commit and the release, so a slow test thread cannot make the wait look short.
+                let end = run.start + run.time;
+                let spans = run.start <= held.until && end >= held.until;
+                let hash = checkin(&run);
+                let values = json!({
+                    "wall_s": secs(run.time),
+                    "lock_s": hold.as_secs(),
+                    "started_before_release": run.start <= held.until,
+                    "ended_after_release": end >= held.until,
+                    "checkin": hash,
+                });
+                let text =
+                    "the command waits for the lock to go, then succeeds and records a check-in";
+                let waited = run.ok() && spans && hash.is_some();
+                case.check("commit-waits-and-succeeds", text, waited, values);
             } else {
+                let signalled = held.signalled;
                 let values = json!({"wall_s": secs(run.time), "lock_cap_s": LIST_LOCK_CAP.as_secs(), "lock_held_to_end": signalled});
                 let text =
                     "the command takes no write lock, so it succeeds while the lock is still held";
@@ -2943,16 +3085,17 @@ fn file_over_the_ceiling() {
         .set_len(CEILING + 1)
         .unwrap();
     if gos_init(&mut case, &g) {
-        let before = std::fs::read(&g.repo).unwrap();
+        let before = repository_contents(&g.repo);
         let mut command = gos_v(&g, &["add", "--path", "big.bin"]);
         let run = case.step("gos", "add of the file", &mut command, Expect::Exit(1));
         let message = "the file \"big.bin\" has 2147418110 bytes, more than the 2147418109 bytes that one file may have";
         let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+        let same = repository_contents(&g.repo) == before;
         case.check(
             "add-refuses-and-changes-no-byte",
-            "add refuses the file with its size and the ceiling, and changes no byte of the repository",
-            stderr.trim_end() == message && std::fs::read(&g.repo).unwrap() == before,
-            json!({"stderr": stderr}),
+            "add refuses the file with its size and the ceiling, and changes no byte of the repository, its write-ahead log or its journal",
+            stderr.trim_end() == message && same,
+            json!({"stderr": stderr, "unchanged": same}),
         );
     }
     case.finish();
@@ -2988,11 +3131,7 @@ fn file_at_the_ceiling() {
     let id = "stock-fossil-reads-gos";
     let text = "stock Fossil checks the gos repository with the file at the ceiling with no error";
     if case.runs("fossil") && kept {
-        let repo = g.repo.to_str().unwrap().to_owned();
-        let mut command = fossil(&g, &["test-integrity", "-R", &repo]);
-        let name = "test-integrity of the gos repository";
-        let run = case.step("fossil", name, &mut command, Expect::Success);
-        let (clean, output) = integrity(&run);
+        let (clean, output) = fossil_checks_gos(&mut case, &g);
         case.check(
             id,
             text,
@@ -3128,7 +3267,7 @@ fn by_hand_random_file_of_999_mb() {
 /// starts from that list.
 fn expected_failures_flip_to_unexpected_pass() {
     let status = |case: &Case| case.conditions.last().unwrap()["status"].clone();
-    let mut case = Case::new("large-issue", Tier::Small, "classification", json!({}));
+    let (mut case, _records) = harness_case("large-issue");
     assert!(std::ptr::eq(case.expected, EXPECTED_FAILURES));
     case.expected = &[("large-issue/listed", "a feature of this test")];
     case.finished = true;
@@ -3143,7 +3282,7 @@ fn expected_failures_flip_to_unexpected_pass() {
     assert_eq!(status(&case), "unexpected-pass");
     assert_eq!(case.result(), "fail");
     // The list names a condition of one case only.
-    let mut case = Case::new("deltas", Tier::Small, "classification", json!({}));
+    let (mut case, _records) = harness_case("deltas");
     case.expected = &[("large-issue/listed", "a feature of this test")];
     case.finished = true;
     case.check("listed", "same name, other case", false, json!({}));
@@ -3171,7 +3310,7 @@ fn an_absent_reference_tool_makes_the_case_incomplete() {
         ("not-run", SMALL_TIER, "pass"),
         ("not-applicable", "Fossil has no such limit", "pass"),
     ] {
-        let mut case = Case::new("busy-writer", Tier::Small, "classification", json!({}));
+        let (mut case, _records) = harness_case("busy-writer");
         case.finished = true;
         case.set("fossil", status, reason);
         case.set("git", "not-applicable", "not used");
@@ -3184,7 +3323,7 @@ fn an_absent_reference_tool_makes_the_case_incomplete() {
 /// A record keeps a command of at most 40 words whole, and keeps the first 30 words of a
 /// longer one, with a last word that counts the rest.
 fn a_long_command_keeps_its_first_30_words() {
-    let mut case = Case::new("busy-writer", Tier::Small, "classification", json!({}));
+    let (mut case, _records) = harness_case("busy-writer");
     case.finished = true;
     let words = |count: usize| {
         let mut command = Command::new("prog");
@@ -3201,4 +3340,237 @@ fn a_long_command_keeps_its_first_30_words() {
     assert_eq!(cut[0], "prog");
     assert_eq!(cut[29], "w29");
     assert_eq!(cut[30], "... (15 more arguments)");
+}
+
+/// Start a case of the harness tests, whose record goes to a folder of its own.
+/// # Arguments
+/// * `id` - The name of the case.
+/// # Returns
+/// The case and the folder of its record.
+fn harness_case(id: &'static str) -> (Case, tempfile::TempDir) {
+    let records = tempfile::tempdir().unwrap();
+    let mut case = Case::new(id, Tier::Small, "harness", json!({}));
+    case.records = (records.path().to_path_buf(), true);
+    (case, records)
+}
+
+/// Read the record that a harness case wrote.
+/// # Arguments
+/// * `records` - The folder of the record.
+/// * `id` - The name of the case.
+/// # Returns
+/// The record.
+fn read_record(records: &tempfile::TempDir, id: &str) -> Json {
+    let text = std::fs::read_to_string(records.path().join(format!("{id}.json"))).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Give the status of one condition of a record.
+/// # Arguments
+/// * `record` - The record.
+/// * `id` - The name of the condition.
+/// # Returns
+/// The status.
+fn condition_status(record: &Json, id: &str) -> String {
+    record["conditions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .and_then(|c| c["status"].as_str())
+        .unwrap_or("absent")
+        .to_owned()
+}
+
+#[test]
+/// A condition that did not run makes the case `incomplete`, even beside an expected failure,
+/// because it may hide a failure that nobody expects.
+fn incomplete_ranks_above_an_expected_failure() {
+    let (mut case, _records) = harness_case("harness-order");
+    case.expected = &[("harness-order/listed", "a feature of this test")];
+    case.finished = true;
+    case.check("listed", "listed", false, json!({}));
+    assert_eq!(case.result(), "fail-expected");
+    case.unchecked("other", "other", "not-run", "no Fossil reference");
+    assert_eq!(case.result(), "incomplete");
+    case.check("failed", "failed", false, json!({}));
+    assert_eq!(case.result(), "fail");
+}
+
+#[test]
+/// A `gos` step, or a run of a `gos` series, that misses its expected status fails
+/// `gos-commands-succeed` and the tool, and [`Case::finish`] writes the failed record and
+/// panics.
+fn finish_fails_a_gos_step_or_series_that_misses_its_status() {
+    for series in [false, true] {
+        let id = if series {
+            "harness-series"
+        } else {
+            "harness-step"
+        };
+        let (mut case, records) = harness_case(id);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gos"));
+        command.arg("no-such-command");
+        if series {
+            let mut runs = Series::new("unknown command");
+            case.series_step(&mut runs, &mut command, Expect::Success);
+            case.series("gos", runs);
+            // A step that succeeds, so that the gos part ran a step.
+            let mut help = Command::new(env!("CARGO_BIN_EXE_gos"));
+            case.step("gos", "help", help.arg("--help"), Expect::Success);
+        } else {
+            case.step("gos", "unknown command", &mut command, Expect::Success);
+        }
+        let finish = std::panic::AssertUnwindSafe(move || case.finish());
+        let panic = std::panic::catch_unwind(finish).unwrap_err();
+        let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(message.contains("gos-commands-succeed"), "{message}");
+        let record = read_record(&records, id);
+        assert_eq!(record["result"], "fail");
+        assert_eq!(record["finished"], true);
+        assert_eq!(record["tools"]["gos"]["status"], "fail");
+        assert_eq!(condition_status(&record, "gos-commands-succeed"), "fail");
+        let reason = record["tools"]["gos"]["reason"].as_str().unwrap();
+        let named = if series {
+            "unknown command (1 runs)"
+        } else {
+            "unknown command"
+        };
+        assert_eq!(reason, format!("failed: {named}"));
+    }
+}
+
+#[test]
+#[should_panic(expected = "harness-panic")]
+/// [`Case::finish`] panics, with the name of the case, when a condition fails.
+fn finish_panics_on_a_failed_condition() {
+    let (mut case, _records) = harness_case("harness-panic");
+    let mut help = Command::new(env!("CARGO_BIN_EXE_gos"));
+    case.step("gos", "help", help.arg("--help"), Expect::Success);
+    case.check("failed", "a condition that fails", false, json!({}));
+    case.finish();
+}
+
+#[test]
+/// A case that ends without [`Case::finish`], such as one that panics, still writes its
+/// record, as a failure.
+fn a_case_that_stops_early_writes_a_failed_record() {
+    let (case, records) = harness_case("harness-drop");
+    drop(case);
+    let record = read_record(&records, "harness-drop");
+    assert_eq!(record["result"], "fail");
+    assert_eq!(record["finished"], false);
+    assert_eq!(
+        record["notes"][0],
+        "the case stopped before its end, so its record is a failure"
+    );
+}
+
+#[test]
+/// A record in an evidence folder is never replaced, and a record under `target/` is.
+fn an_evidence_record_is_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("case.json");
+    let evidence = (dir.path().to_path_buf(), true);
+    write_record(&evidence, "case", &json!({"n": 1}));
+    write_record(&evidence, "case", &json!({"n": 2}));
+    let read = || serde_json::from_str::<Json>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(read()["n"], 1);
+    write_record(&(dir.path().to_path_buf(), false), "case", &json!({"n": 3}));
+    assert_eq!(read()["n"], 3);
+}
+
+#[test]
+/// A Fossil step that misses its expected status fails `fossil-steps-succeed`, and the case.
+fn a_failed_reference_step_fails_the_case() {
+    let (mut case, _records) = harness_case("harness-reference");
+    case.finished = true;
+    let fossil = case.tools.get_mut("fossil").unwrap();
+    fossil.status = None;
+    fossil.steps.push(json!({"name": "commit", "met": false}));
+    fossil.failed.push("commit".to_owned());
+    case.set("git", "not-applicable", "not used");
+    case.reference_conditions();
+    let condition = case.conditions.last().unwrap();
+    assert_eq!(condition["id"], "fossil-steps-succeed");
+    assert_eq!(condition["status"], "fail");
+    assert_eq!(condition["values"]["failed"], "failed: commit");
+    assert_eq!(case.result(), "fail");
+}
+
+#[test]
+/// With no `GOSSIL_CAPACITY_SCRATCH`, the full tier makes its scratch folders where
+/// `just capacity` does, and the small tier in the temporary folder.
+fn the_full_tier_scratch_defaults_to_the_cache() {
+    let os = |s: &str| Some(std::ffi::OsString::from(s));
+    assert_eq!(
+        scratch_base(Tier::Full, os("/s"), os("/c"), os("/h")),
+        Path::new("/s")
+    );
+    assert_eq!(
+        scratch_base(Tier::Small, os("/s"), None, None),
+        Path::new("/s")
+    );
+    assert_eq!(
+        scratch_base(Tier::Full, None, os("/c"), os("/h")),
+        Path::new("/c/gossil-capacity")
+    );
+    assert_eq!(
+        scratch_base(Tier::Full, os(""), os(""), os("/h")),
+        Path::new("/h/.cache/gossil-capacity")
+    );
+    assert_eq!(
+        scratch_base(Tier::Small, None, os("/c"), os("/h")),
+        std::env::temp_dir()
+    );
+}
+
+#[test]
+#[should_panic(expected = "lock holder: cannot")]
+/// A lock holder that fails before it holds the lock gives its own message, not an error of
+/// the channel.
+fn a_lock_holder_that_fails_gives_its_own_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let _ = hold_lock(
+        &dir.path().join("absent/folder/repo"),
+        Duration::from_secs(1),
+    );
+}
+
+#[test]
+/// The small tier subtracts the peak of `open`. It refuses to judge when the memory of the
+/// test process hides that peak, and does not fail a step whose peak that memory may hide.
+fn file_memory_needs_the_own_peak_of_open() {
+    let mb = 1_000_000;
+    let step = |name: &str, peak: u64, spawner: u64| json!({"name": name, "peak_rss_bytes": peak * mb, "spawner_rss_bytes": spawner * mb});
+    let largest = 10 * mb;
+    // The peaks are their own: commit takes 32 MB over open, under 40 MB.
+    let steps = [step("open", 11, 7), step("commit", 43, 7)];
+    assert_eq!(file_memory(Tier::Small, &steps, largest).0, Some(true));
+    let steps = [step("open", 11, 7), step("commit", 52, 7)];
+    assert_eq!(file_memory(Tier::Small, &steps, largest).0, Some(false));
+    // The test process holds 100 MB, so open shows 100 MB, and a commit of 130 MB would
+    // seem to take only 30 MB more. The condition is not judged.
+    let steps = [step("open", 100, 100), step("commit", 130, 100)];
+    let (holds, values) = file_memory(Tier::Small, &steps, largest);
+    assert_eq!(holds, None);
+    assert_eq!(values["open_hidden"], true);
+    // A step whose peak may be the test process's cannot fail the condition.
+    let steps = [step("open", 11, 7), step("verify", 60, 60)];
+    assert_eq!(file_memory(Tier::Small, &steps, largest).0, None);
+    // But a hidden step does not hide another step over the limit.
+    let steps = [
+        step("open", 11, 7),
+        step("commit", 60, 7),
+        step("verify", 8, 8),
+    ];
+    assert_eq!(file_memory(Tier::Small, &steps, largest).0, Some(false));
+    // It can pass it, because its own peak is no larger.
+    let steps = [step("open", 11, 7), step("verify", 30, 30)];
+    assert_eq!(file_memory(Tier::Small, &steps, largest).0, Some(true));
+    // The full tier compares the whole peak.
+    let steps = [step("open", 100, 100), step("commit", 39, 7)];
+    assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(true));
+    let steps = [step("open", 11, 7), step("commit", 40, 7)];
+    assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(false));
 }

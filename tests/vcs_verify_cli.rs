@@ -331,6 +331,116 @@ fn verify_refuses_a_changed_row() {
 }
 
 #[test]
+/// A defect of an issue comes before a failure of the replay of a check-in and before
+/// a table that differs, as the phases of the proof in `docs/native-storage.md` say.
+/// Each later defect alone gives its own message, so the order is what the test sees.
+fn verify_reports_an_issue_defect_before_a_check_in_defect() {
+    let issue = "stored issue rows differ from the ticket artifact";
+    for (later, alone) in [
+        (
+            "UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM g_vfile WHERE pathname='file')",
+            "recording first-use receipt mismatch",
+        ),
+        (
+            "INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,999,0,2461363.5)",
+            "recording native projection differs",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        fixture(home, 1, true);
+        let repo = home.join("repo");
+        let repo_text = repo.to_str().unwrap();
+        let id = task_ids(&repo).remove(0);
+        let verify = || {
+            let out = run(
+                env!("CARGO_BIN_EXE_gos"),
+                home,
+                &["v", "verify", "--repository", repo_text],
+            );
+            assert_eq!(out.status.code(), Some(74), "{later}");
+            assert!(out.stdout.is_empty());
+            String::from_utf8(out.stderr).unwrap()
+        };
+        sql(&repo, later, true);
+        let stderr = verify();
+        assert!(stderr.contains(alone), "{later}: {stderr}");
+        sql(
+            &repo,
+            &format!("UPDATE g_gest_tasks SET title='changed' WHERE id='{id}'"),
+            true,
+        );
+        let stderr = verify();
+        assert!(stderr.contains(issue), "{later}: {stderr}");
+    }
+}
+
+/// Raise the schema version, so that the next connection reads the changed schema.
+/// # Arguments
+/// * `repo` - The repository file.
+fn bump_schema(repo: &Path) {
+    let version = match sql(repo, "PRAGMA schema_version", false)[0][0] {
+        Value::Integer(version) => version,
+        ref other => panic!("{other:?}"),
+    };
+    sql(
+        repo,
+        &format!("PRAGMA schema_version={}", version + 1),
+        true,
+    );
+}
+
+#[test]
+/// An index that no longer matches its table makes `verify` exit 74 with the line
+/// `repository index integrity failure`, an empty stdout and no byte changed. The
+/// `mlink` index on `fid` keeps the entry of a row that is gone.
+fn verify_refuses_a_stale_index() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fixture(home, 0, true);
+    let repo = home.join("repo");
+    let repo_text = repo.to_str().unwrap();
+    sql(
+        &repo,
+        "INSERT INTO mlink(rowid,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux)
+           SELECT 1000,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux FROM mlink
+           WHERE rowid=(SELECT max(rowid) FROM mlink);
+         CREATE TABLE saved AS SELECT * FROM sqlite_schema WHERE name='mlink_i3';
+         PRAGMA writable_schema=ON;
+         DELETE FROM sqlite_schema WHERE name='mlink_i3';
+         PRAGMA writable_schema=OFF;",
+        true,
+    );
+    bump_schema(&repo);
+    sql(
+        &repo,
+        "DELETE FROM mlink WHERE rowid=1000;
+         PRAGMA writable_schema=ON;
+         INSERT INTO sqlite_schema SELECT * FROM saved;
+         PRAGMA writable_schema=OFF;",
+        true,
+    );
+    bump_schema(&repo);
+    sql(&repo, "DROP TABLE saved", true);
+    let before = std::fs::read(&repo).unwrap();
+    let out = run(
+        env!("CARGO_BIN_EXE_gos"),
+        home,
+        &["v", "verify", "--repository", repo_text],
+    );
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(74), "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.ends_with("repository index integrity failure")),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty());
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+}
+
+#[test]
 /// Without a commit, the summary counts no check-in. A repository at an older catalog
 /// exits 78 with the three lines of the catalog refusal, and a failed write of the
 /// output exits 1. None of them changes a byte.

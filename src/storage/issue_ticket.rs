@@ -766,7 +766,10 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a key with more rows than its ceiling, a row over `row_bytes`, exhausted
     /// work and SQL failures.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the comparison of one issue needs both column lists, the creation, its keys, the row ceiling and the ledger"
+    )]
     async fn issue_tables(
         &mut self,
         ticket_columns: &[String],

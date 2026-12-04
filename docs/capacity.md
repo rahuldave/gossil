@@ -25,13 +25,14 @@ The recipe works on Linux and on macOS. It uses these variables:
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `GOSSIL_CAPACITY_SCRATCH` | The folder where the cases build their trees and repositories | `~/.cache/gossil-capacity` |
+| `GOSSIL_CAPACITY_SCRATCH` | The folder where the cases build their trees and repositories | `gossil-capacity` in `XDG_CACHE_HOME`, else `~/.cache/gossil-capacity` |
 | `GOSSIL_CAPACITY_EVIDENCE` | The folder of the records; the recipe always sets it to a new folder, and a direct `cargo test` reads it | A new folder `evidence/capacity/DATE-OS-COMMIT` |
 | `GOSSIL_FOSSIL_REFERENCE` | The Fossil binary | `.jlog/bin/fossil` |
 
 Do not put the scratch folder on a memory disk, such as `/tmp` on many Linux systems. The full cases
-refuse one, because the sizes and times on it differ from those on a disk. If the pinned Fossil is absent, the recipe
-says so, and each record gives Fossil as `not-run`.
+refuse one, because the sizes and times on it differ from those on a disk. A direct `cargo test` of a
+full case uses the same default as the recipe. The small tier uses the temporary folder. If the pinned
+Fossil is absent, the recipe says so, and each record gives Fossil as `not-run`.
 
 The suite calls the Fossil binary itself, and not through `jlog run`, so that each measurement covers
 Fossil alone. The recipe runs `jlog run fossil version` once, to record the binary in the run log.
@@ -42,20 +43,20 @@ Each case is one test in `tests/capacity.rs`:
 
 | Case | Work | Pass condition |
 |---|---|---|
-| own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
-| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil |
+| own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil. `status` lists each file as recorded, and `verify` counts 6 check-ins |
+| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each | As in own-source |
 | large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes | The peak memory of each `gos` step is under 4 times the largest file |
 | long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
 | deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
 | many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
 | large-issue | One task of 1 MiB | `task create` without `-d` reads the description from stdin, as Gest does, and `task show` gives it back whole |
-| busy-writer | Another connection holds the write lock for 20 s during `commit`, and until `task list` ends | `commit` waits, then succeeds, and `task list` succeeds while the lock is still held |
-| file-over-ceiling | A file one byte over 2,147,418,109 bytes | `add` refuses the file and changes nothing |
+| busy-writer | Another connection holds the write lock for 20 s during `commit`, and until `task list` ends | `commit` waits, then succeeds and records a check-in, and `task list` succeeds while the lock is still held |
+| file-over-ceiling | A file one byte over 2,147,418,109 bytes | `add` refuses the file, and changes no byte of the repository, its write-ahead log or its journal |
 | file-at-ceiling | A file of exactly 2,147,418,109 bytes | `gos` stores the file, and Fossil checks the repository |
 
 Each case also checks that every `gos` command succeeds, and that every Fossil and Git command gives its
-expected status. Most cases give the `gos` repository to Fossil with `fossil test-integrity`, which must
-report no error.
+expected status. Five cases give the `gos` repository to Fossil with `fossil test-integrity --parse`,
+which must report no error. They are own-source, deltas, many-issues, large-issue and file-at-ceiling.
 
 A by-hand test, `by_hand_random_file_of_999_mb`, stores a random file of 999,000,000 bytes. It needs
 several gigabytes of memory, so `just capacity` skips it. Run it with
@@ -98,16 +99,21 @@ A condition has one of these statuses:
 - **`not-run`** means that the condition was not checked, for example because Fossil is absent.
 - **`not-in-tier`** means that the small tier does not check the condition.
 
-The result of a case is `fail` when a condition or a `gos` command failed, or an expected failure
-passed. It is `fail-expected` when only expected failures failed. It is `incomplete` when a condition did
-not run, for example because Fossil is absent or blocked. Otherwise it is `pass`.
+The result of a case is the first of these that applies:
+
+1. **`fail`** when a condition or a `gos` command failed, an expected failure passed, or the case
+   stopped before its end.
+2. **`incomplete`** when a condition did not run, for example because Fossil is absent or blocked.
+   It ranks above `fail-expected`, because a condition that did not run may hide a failure.
+3. **`fail-expected`** when an expected failure failed.
+4. **`pass`** otherwise.
 
 At the end, `scripts/capacity-summary.py` prints one table of the run. The recipe exits with a status other than 0 in each of
 these cases:
 
 - A case failed.
 - A record cannot be read.
-- A case has no record.
+- A case has no record. A run of named tests needs the record of each test that the names select.
 - The run wrote no record.
 
 An expected failure and an incomplete case do not change the exit status.
@@ -141,13 +147,32 @@ CLI. It runs the last one of each series through the CLI.
 
 The small tier sets no upper limit of time that a loaded machine can reach, because load makes every
 time longer. The lock during `task list` ends after 60 s at most, and that cap is there only to stop a
-hang. The one other condition of time is a lower limit. A commit behind the lock of 3 s must take at
-least 2.5 s, and load only makes the commit slower.
+hang. A commit behind the lock must start while the lock is held and end after it goes. The test takes
+both times from the commit and from the thread that holds the lock. So load fails the condition only
+when it stalls the test for longer than the lock.
 
-The memory condition of the small tier subtracts a baseline from the peak of each step. The baseline is
-the larger of two values. One is the peak of `gos v open`, about 11 MB in the debug build. The other is
-the memory of the test process when it started the step. On Linux the peak of a command is never lower than that memory, which
-grows when other tests run in the same process. The full tier compares the raw peak.
+The memory condition of large-file in the small tier subtracts the peak of `gos v open` from the peak of
+each step. That peak is about 11 MB in the debug build. The full tier compares the whole peak.
+
+On Linux the peak of a command is never lower than the memory of the test process that starts it. That
+memory grows when other tests run in the same process. A peak within 1 MiB of it may belong to the test
+process. If the peak of `open` may belong to it, the condition is `not-run`, because the subtraction
+would hide memory of the step. A step whose peak may belong to the test process can pass the condition,
+but not fail it.
+
+Plain `cargo test` runs the tests in one process, so there the condition is often `not-run`. Other
+tests can also raise the peak of that process before a step starts. So trust the condition only when
+each test runs in a process of its own. With `JNPROFILE_RUST_NEXTEST=1`, `just check` runs each test so.
+
+In the debug build, the commit of the file of 10,000,000 bytes takes about 33 MB more than `open`, 3.3
+times the file. In the release build of the full tier, the commit took 3.1 times the largest file. So
+`gos` itself, and not the test, brings the commit close to the limit of 4.
+
+In the small tier, the two memory conditions of long-history do not tell the walk of `verify` before
+version 0.28.2 from the walk after it. At 200 check-ins in the debug build, the first page of the
+timeline took 13 MB. `verify` took 17 MB with the old walk and 14 MB with the new one. Both are far
+under the limit, 64 MB more than the first page. In the small tier these conditions only catch a large
+growth of memory. Only the full tier tests the walk.
 
 ## Results of 2 December 2026
 
@@ -199,8 +224,15 @@ so its records name the parent commit `36c9630` and the version `gossil 0.28.1`.
 `verify` of 10,001 tasks took 31 MB and 6.6 s. Both cases passed every condition, and Fossil was still
 blocked in many-issues.
 
-Each peak of a command is at least the memory of the test process that starts it, about 22 MB in the
-long cases. A record gives that memory as `spawner_rss_bytes`, beside the peak.
+The peak of each command is at least about the memory of the test process that starts it. The reason
+is that `wait4` counts the pages that the new process shares with the test process before it starts the
+command. A record gives that memory as `spawner_rss_bytes`, beside the peak. The test reads it a moment
+before the command starts, so a peak can be a little below it.
+
+That memory depends on the run. When `verify` started, it was 22 MB in long-history and 44 MB in
+many-issues in the run at `91b03af`. In the run of 4 December, it was 6 MB and 32 MB. So in that run,
+the 31 MB of `verify` of 10,001 tasks is the memory of the test process, which read 32 MB a moment
+before. `verify` itself took no more.
 
 At `91b03af`, `task list` still took the write lock. So the busy-writer record of this run holds the old
 condition `task-list-waits-and-succeeds`. In that record, `task list` waited 20.1 s, then succeeded. Since `3eea605`, read

@@ -1,7 +1,10 @@
 """Tests of scripts/capacity-summary.py: which records make a run fail, and what the table shows."""
 
+import contextlib
 import importlib.util
+import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,6 +79,39 @@ class Summary(unittest.TestCase):
 
     def test_no_folder_is_a_usage_error(self):
         self.assertEqual(SUMMARY.main(["capacity-summary.py"]), 2)
+
+    def test_a_named_test_needs_the_record_of_its_case(self):
+        lines, failed = self.run_folder([record("deltas", "pass")], ["full_deltas"])
+        self.assertFalse(failed)
+        lines, failed = self.run_folder([record("deltas", "pass")], ["full_deltas", "full_busy_writer"])
+        self.assertTrue(failed)
+        self.assertIn("| busy-writer | missing: no record | | | |", lines)
+
+    def test_every_ignored_test_of_the_suite_has_a_case(self):
+        source = Path(__file__).parent.parent.joinpath("tests", "capacity.rs").read_text()
+        ignored = set(re.findall(r"^#\[ignore[^\n]*\n(?:///[^\n]*\n)*fn (\w+)\(", source, re.MULTILINE))
+        self.assertEqual(len(ignored), 11)
+        self.assertEqual(ignored, set(SUMMARY.TEST_CASES))
+
+    def main_status(self, records, cases=()):
+        """Run main on a folder of RECORDS, and give its exit status and its output."""
+        with tempfile.TemporaryDirectory() as folder:
+            for item in records:
+                Path(folder, f"{item['case']}.json").write_text(json.dumps(item))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = SUMMARY.main(["capacity-summary.py", folder, *cases])
+            return status, output.getvalue()
+
+    def test_main_exits_0_without_an_unexpected_failure(self):
+        status, output = self.main_status([record("a", "pass"), record("b", "incomplete")], ["a", "b"])
+        self.assertEqual(status, 0)
+        self.assertIn("capacity: no unexpected failure", output)
+
+    def test_main_exits_1_on_a_failed_case(self):
+        status, output = self.main_status([record("a", "pass"), record("b", "fail", "fail")])
+        self.assertEqual(status, 1)
+        self.assertIn("capacity: an unexpected failure happened", output)
 
 
 if __name__ == "__main__":

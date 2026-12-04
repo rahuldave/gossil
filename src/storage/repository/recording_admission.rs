@@ -535,13 +535,38 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses any problem that `PRAGMA integrity_check` reports, and SQL failures.
     async fn require_index_integrity(&mut self, budget: &mut Budget) -> Result<(), StorageError> {
+        self.index_integrity("PRAGMA integrity_check(1)", budget)
+            .await
+    }
+
+    /// Run one integrity check with the `CHECK` constraints off, and always turn them
+    /// on again.
+    ///
+    /// `PRAGMA ignore_check_constraints` belongs to the connection and outlives the
+    /// transaction. A failed check latches the transaction, so the statement that
+    /// turns the constraints on again bypasses the latch. Otherwise a writable owner
+    /// whose proof failed would keep the constraints off for its later writes.
+    /// # Arguments
+    /// * `check` - The fixed integrity check, which a test replaces with a failing one.
+    /// * `budget` - The ledger of the operation.
+    /// # Returns
+    /// Success when SQLite reports no problem.
+    /// # Errors
+    /// Refuses any problem that the check reports, and SQL failures.
+    async fn index_integrity(
+        &mut self,
+        check: &str,
+        budget: &mut Budget,
+    ) -> Result<(), StorageError> {
         budget.charge_decoded(128)?;
         self.query_bound("PRAGMA ignore_check_constraints=ON", vec![])
             .await?;
-        let integrity = self.query_bound("PRAGMA integrity_check(1)", vec![]).await;
-        self.query_bound("PRAGMA ignore_check_constraints=OFF", vec![])
-            .await?;
-        if integrity? != vec![vec![Value::Text("ok".into())]] {
+        let integrity = self.query_bound(check, vec![]).await;
+        let reset = self.control("PRAGMA ignore_check_constraints=OFF").await;
+        let reset = self.record(reset);
+        let integrity = integrity?;
+        reset?;
+        if integrity != vec![vec![Value::Text("ok".into())]] {
             return Err(StorageError::state("repository index integrity failure"));
         }
         Ok(())
@@ -1103,6 +1128,46 @@ mod tests {
                 .operation,
             "registered checkout root or authority differs"
         );
+    }
+
+    /// A failed integrity check latches the transaction, but still turns the `CHECK`
+    /// constraints of the connection on again, so a later write of the owner keeps them.
+    #[tokio::test]
+    async fn a_failed_integrity_check_turns_the_check_constraints_on_again() {
+        let mut store = LocalStore::open_inner(":memory:", false).await.unwrap();
+        let mut tx = store.begin_write().await.unwrap();
+        tx.execute("CREATE TABLE t(x INTEGER CHECK(x>0))")
+            .await
+            .unwrap();
+        let error = tx
+            .index_integrity("PRAGMA integrity_check(1) junk", &mut budget(4096))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("syntax error"), "{error}");
+        assert!(tx.rollback().await.is_err());
+        let mut tx = store.begin_write().await.unwrap();
+        tx.execute("CREATE TABLE t(x INTEGER CHECK(x>0))")
+            .await
+            .unwrap();
+        assert_eq!(
+            tx.query_bound("PRAGMA ignore_check_constraints", vec![])
+                .await
+                .unwrap(),
+            vec![vec![Value::Integer(0)]]
+        );
+        assert!(tx.execute("INSERT INTO t VALUES(0)").await.is_err());
+        tx.rollback().await.unwrap_err();
+        let mut tx = store.begin_write().await.unwrap();
+        tx.index_integrity("PRAGMA integrity_check(1)", &mut budget(4096))
+            .await
+            .unwrap();
+        assert_eq!(
+            tx.query_bound("PRAGMA ignore_check_constraints", vec![])
+                .await
+                .unwrap(),
+            vec![vec![Value::Integer(0)]]
+        );
+        tx.rollback().await.unwrap();
     }
 
     /// Private memory fixtures have no disk namespace to authenticate.

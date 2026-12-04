@@ -58,7 +58,8 @@ pub(super) struct RecordedHistory {
 /// Name how much of the private chain [`WriteTransaction::walk_recorded_history`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reach {
-    /// Every check-in and the content of each of its files, for the full proof.
+    /// Every check-in and the row of each of its files, for the full proof. The walk
+    /// reads no file content, because the proof reads every stored artifact once before it.
     Proof,
     /// At most the second number of check-in manifests, newest first, for a page of
     /// the timeline. For the first number of them, which the page skips, the walk
@@ -167,7 +168,9 @@ impl RecordedHistory {
 ///
 /// The manifest is canonical when the SHA3-256 of the manifest that replay builds is
 /// its name. Its bytes were checked against that name when they were read, so the
-/// check needs no copy of them.
+/// check needs no copy of them. Gossil names each manifest with SHA3-256, also in a
+/// repository whose hash policy is SHA1, and the walk refuses a manifest with another
+/// name with `recording manifest hash policy` before this check.
 /// # Arguments
 /// * `first` - True when the parent is the shared root.
 /// * `read` - The facts of the check-in, and the length of its manifest.
@@ -180,7 +183,7 @@ impl RecordedHistory {
 /// Success when the check-in is the one that replay would write.
 /// # Errors
 /// Refuses each difference, exhausted work and a manifest that cannot be built.
-pub(super) fn check_recorded_commit(
+fn check_recorded_commit(
     first: bool,
     read: (&WalkedCommit, usize),
     previous: &RecordedCommit,
@@ -798,20 +801,7 @@ pub(super) async fn parse_recording_budgeted(
     parse: &mut ParseWork,
     work: &mut Budget,
 ) -> Result<crate::artifact::ParsedArtifact, StorageError> {
-    let capacity = bytes
-        .len()
-        .checked_mul(64)
-        .and_then(|n| n.checked_add(4096))
-        .ok_or_else(|| StorageError::state("recording parser capacity overflow"))?;
-    let mut remaining = parse.remaining;
-    remaining.owned_bytes = remaining.owned_bytes.min(capacity);
-    work.charge_decoded(
-        bytes
-            .len()
-            .checked_add(remaining.owned_bytes)
-            .and_then(|n| n.checked_add(256))
-            .ok_or_else(|| StorageError::state("recording parser charge overflow"))?,
-    )?;
+    let remaining = charge_recording_parse(bytes.len(), parse, work)?;
     let result = async {
         let (artifact, usage) =
             crate::artifact::parse_artifact_with_usage(bytes, remaining, &super::OwnerDates(tx))
@@ -822,6 +812,71 @@ pub(super) async fn parse_recording_budgeted(
     }
     .await;
     tx.record(result)
+}
+
+/// Parse one native artifact that the caller gives up, under the same charges as
+/// [`parse_recording_budgeted`].
+///
+/// The artifact keeps `bytes` in place of a copy, so the parse of a large manifest
+/// holds one copy of it, and not two.
+/// # Arguments
+/// * `tx` - Live provider transaction used for native date conversion.
+/// * `bytes` - Complete exact artifact bytes, which the artifact keeps.
+/// * `parse` - Shared cumulative parser ledger.
+/// * `work` - Shared total content/SQL/hash ledger.
+/// # Returns
+/// The parsed artifact after both ledgers accept the charge.
+/// # Errors
+/// Refuses what [`parse_recording_budgeted`] refuses.
+async fn parse_owned_recording_budgeted(
+    tx: &mut WriteTransaction<'_>,
+    bytes: Vec<u8>,
+    parse: &mut ParseWork,
+    work: &mut Budget,
+) -> Result<crate::artifact::ParsedArtifact, StorageError> {
+    let remaining = charge_recording_parse(bytes.len(), parse, work)?;
+    let result = async {
+        let (artifact, usage) = crate::artifact::parse_owned_artifact_with_usage(
+            bytes,
+            remaining,
+            &super::OwnerDates(tx),
+        )
+        .await
+        .map_err(|e| StorageError::caused("recording native artifact validation", e))?;
+        parse.charge(usage)?;
+        Ok(artifact)
+    }
+    .await;
+    tx.record(result)
+}
+
+/// Charge the parse of one artifact, and give the parser ceilings that remain.
+/// # Arguments
+/// * `length` - The bytes of the artifact.
+/// * `parse` - Shared cumulative parser ledger.
+/// * `work` - Shared total content/SQL/hash ledger.
+/// # Returns
+/// The parser ceilings of the parse.
+/// # Errors
+/// Refuses an overflow and an exhausted ledger.
+fn charge_recording_parse(
+    length: usize,
+    parse: &ParseWork,
+    work: &mut Budget,
+) -> Result<crate::artifact::ParseLimits, StorageError> {
+    let capacity = length
+        .checked_mul(64)
+        .and_then(|n| n.checked_add(4096))
+        .ok_or_else(|| StorageError::state("recording parser capacity overflow"))?;
+    let mut remaining = parse.remaining;
+    remaining.owned_bytes = remaining.owned_bytes.min(capacity);
+    work.charge_decoded(
+        length
+            .checked_add(remaining.owned_bytes)
+            .and_then(|n| n.checked_add(256))
+            .ok_or_else(|| StorageError::state("recording parser charge overflow"))?,
+    )?;
+    Ok(remaining)
 }
 
 impl WriteTransaction<'_> {
@@ -978,9 +1033,11 @@ impl WriteTransaction<'_> {
     /// the length of the manifest. With [`Reach::Proof`] it checks each check-in
     /// against its parent through [`check_recorded_commit`] as soon as it has read the
     /// parent, then replays it through [`WriteTransaction::replay_checkin`], and drops
-    /// it unless it is the newest check-in. So the proof holds one manifest and one
-    /// parse at a time, the files of at most three check-ins, and a few facts of each
-    /// other check-in. With [`Reach::Parent`] the walk checks only the selected
+    /// it unless it is the newest check-in. The parse keeps the bytes of the manifest
+    /// that it reads, with no copy, and the check builds the manifest of a check-in
+    /// after the parse is dropped. So the proof holds one manifest at a time, in its
+    /// parse or in the check, the files of at most three check-ins, and a few facts of
+    /// each other check-in. With [`Reach::Parent`] the walk checks only the selected
     /// check-in against its parent. With [`Reach::Manifests`] it keeps only the hash of
     /// each check-in that the page skips, and checks no check-in against its parent.
     ///
@@ -1090,10 +1147,10 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state("recording manifest hash policy"));
             }
             charge_manifest_retention(&bytes, work)?;
-            let artifact = parse_recording_budgeted(self, &bytes, parse, work).await?;
             // A check needs only the length of the manifest after the parse.
             let length = check.then_some(bytes.len());
-            drop(bytes);
+            // The parse keeps the bytes, so it holds one copy of a long comment.
+            let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
             let parents = artifact.parents();
             if parents.len() == 1 && parents[0].as_slice() == shared_hash.as_bytes() {
                 cursor = None;
@@ -1154,16 +1211,14 @@ impl WriteTransaction<'_> {
             let julian = artifact
                 .date()
                 .ok_or_else(|| StorageError::state("recording Julian date missing"))?;
-            // A page keeps no card of a check-in that it skips.
+            // A page keeps no card of a check-in that it skips. The cards leave the
+            // artifact with no copy, and the rest of it is freed.
             let (user, comment) = if read >= skip {
-                (
-                    artifact.user().map(|card| card.bytes.clone()),
-                    artifact.comment().map(|card| card.bytes.clone()),
-                )
+                let (user, comment) = artifact.into_user_and_comment();
+                (user.map(|card| card.bytes), comment.map(|card| card.bytes))
             } else {
                 (None, None)
             };
-            drop(artifact);
             let walked = WalkedCommit {
                 commit: RecordedCommit {
                     rid,
@@ -1759,6 +1814,29 @@ impl WriteTransaction<'_> {
 mod controls {
     use super::*;
     use crate::storage::{InitializeOptions, Limits, LocalOwnerRepository};
+
+    /// Refuse a manifest length whose parser charge cannot be counted, before any charge.
+    /// # Arguments
+    /// No arguments.
+    /// # Returns
+    /// Nothing.
+    /// # Errors
+    /// Panics when an overflow is admitted or charged.
+    #[test]
+    fn a_parse_charge_that_overflows_is_refused() {
+        let b = bounds();
+        let parse = ParseWork::new(crate::artifact::ParseLimits {
+            owned_bytes: usize::MAX,
+            ..b.parser
+        })
+        .unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        let error = charge_recording_parse(usize::MAX, &parse, &mut work).unwrap_err();
+        assert_eq!(error.operation, "recording parser capacity overflow");
+        let error = charge_recording_parse(usize::MAX / 64 - 100, &parse, &mut work).unwrap_err();
+        assert_eq!(error.operation, "recording parser charge overflow");
+        assert!(charge_recording_parse(16, &parse, &mut work).is_ok());
+    }
 
     /// Supply finite native and parser bounds for decoder and real-provider controls.
     /// # Arguments
