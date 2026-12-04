@@ -209,6 +209,12 @@ checks `task create` the same way. It runs the same command line with the same s
 `gos`. It then requires the same exit status, and the same title, description, priority, status and
 metadata in `task show --json`.
 
+Each of the two tests runs each case once. A reference `gest` that dies on a signal fails the test,
+and the message names the signal. The job `check` of the release workflow builds the reference `gest`
+from the source of the fork, with glibc, at the commit of the fork's tag v0.6.0. The workflow does not
+use the musl release binary of v0.6.0, because that binary dies at random on SIGSEGV when it closes its
+database.
+
 `just issue-read-oracle` runs only these two tests. To run them with another `gest`, set
 `GOSSIL_GEST_REFERENCE`. Without a `gest`, the recipe exits with 5, which means `not-run` and not a
 pass.

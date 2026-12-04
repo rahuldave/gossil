@@ -972,9 +972,11 @@ fn gest(gest: &std::ffi::OsStr, home: &std::path::Path, args: &[&str]) -> String
         .args(args)
         .output()
         .expect("run the reference gest: put gest on the path or set GOSSIL_GEST_REFERENCE");
+    // A reference that dies on a signal fails here with the signal in the message.
     assert!(
         output.status.success(),
-        "{args:?}: {}",
+        "{args:?}: {}: {}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()

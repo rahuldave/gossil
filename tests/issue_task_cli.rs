@@ -1192,10 +1192,9 @@ fn shown_fields(shown: &str) -> [serde_json::Value; 5] {
     ["title", "description", "priority", "status", "metadata"].map(|key| shown[key].clone())
 }
 
-/// Run one `task create` case in the reference `gest`, in a new home each time. The
-/// pinned gest 0.6.0 release build sometimes dies on SIGSEGV while it closes its
-/// database. A run that ends on a signal says nothing about the task, so the case
-/// runs again, up to 5 runs in all.
+/// Run one `task create` case in the reference `gest`, in a new home. The case runs
+/// once, with no retry. A reference that dies on a signal fails the test, because CI
+/// builds the reference from source and a sound build does not crash.
 /// # Arguments
 /// * `gest` - The reference `gest`.
 /// * `args` - The arguments of `task create`.
@@ -1207,33 +1206,24 @@ fn reference_case(
     args: &[&str],
     input: &[u8],
 ) -> (Option<i32>, Option<[serde_json::Value; 5]>) {
-    let killed = |out: &Output| out.status.code().is_none();
-    for _ in 0..5 {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-        std::fs::create_dir_all(home.join("proj")).unwrap();
-        let init = gest_in(gest, home, &["init"], b"");
-        if killed(&init) {
-            continue;
-        }
-        assert!(init.status.success(), "{init:?}");
-        let created = gest_in(gest, home, args, input);
-        if killed(&created) {
-            continue;
-        }
-        if !created.status.success() {
-            return (created.status.code(), None);
-        }
-        let id = String::from_utf8(created.stdout).unwrap();
-        let shown = gest_in(gest, home, &["task", "show", id.trim(), "--json"], b"");
-        if killed(&shown) {
-            continue;
-        }
-        assert!(shown.status.success(), "{shown:?}");
-        let fields = shown_fields(&String::from_utf8(shown.stdout).unwrap());
-        return (created.status.code(), Some(fields));
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    std::fs::create_dir_all(home.join("proj")).unwrap();
+    let init = gest_in(gest, home, &["init"], b"");
+    assert!(init.status.success(), "{init:?}");
+    let created = gest_in(gest, home, args, input);
+    assert!(
+        created.status.code().is_some(),
+        "the reference gest died on a signal for {args:?}: {created:?}"
+    );
+    if !created.status.success() {
+        return (created.status.code(), None);
     }
-    panic!("the reference gest died on a signal 5 times for {args:?}");
+    let id = String::from_utf8(created.stdout).unwrap();
+    let shown = gest_in(gest, home, &["task", "show", id.trim(), "--json"], b"");
+    assert!(shown.status.success(), "{shown:?}");
+    let fields = shown_fields(&String::from_utf8(shown.stdout).unwrap());
+    (created.status.code(), Some(fields))
 }
 
 #[test]
