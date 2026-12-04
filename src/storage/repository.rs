@@ -8,6 +8,8 @@ use std::path::Path;
 
 /// Register and authenticate the sole supported native empty-root checkout.
 mod checkout;
+/// Compare the native tables with the replay of the history, one check-in at a time.
+mod history_proof;
 /// Persist and read immutable explicit tracked-path scope choices.
 mod path_scope;
 /// Read complete authenticated check-in metadata without changing repository state.
@@ -1141,24 +1143,18 @@ impl super::WriteTransaction<'_> {
         }
         self.recording_preflight(limits, work).await?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
-        let (_, tags) = issue_ticket::assign_tags(None, "", &issues);
+        let (_, tags) = issue_ticket::assign_tags(None, "", &issues.facts);
         self.expect_shared_tables(
-            recorded_history::SharedTables {
+            history_proof::SharedTables {
                 shared_rid: 1,
+                shared_hash: root.to_owned(),
                 shared_receipt: 1,
-                plink: vec![],
-                mlink: vec![],
-                events: vec![],
-                tagxref: vec![],
+                replay: history_proof::ReplayFacts::default(),
+                branch_tag: 0,
                 tags,
-                filenames: vec![],
                 leaves: vec![vec![Value::Integer(1)]],
-                unsent: std::collections::BTreeSet::new(),
-                referenced: [(1, (root.to_owned(), 1))].into(),
-                owners: vec![],
             },
             &issues,
-            limits.parser.entries,
             limits.parser.input_bytes,
             work,
         )

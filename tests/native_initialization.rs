@@ -577,3 +577,57 @@ async fn empty_catalog6_refuses_extra_local_owner_row() {
         .expect("extra durable owner row must refuse admission");
     assert_eq!(error.operation, "unsupported catalog6 owner cardinality");
 }
+
+#[tokio::test]
+/// Without a checkout, the full proof still proves every delta chain first. The root
+/// stored as a delta of an extra full artifact is rebuilt, and then the extra artifact
+/// is refused as a row that replay does not give. A root whose delta does not rebuild
+/// it is refused by its hash.
+async fn a_repository_without_a_checkout_proves_its_delta_chains() {
+    for (broken, expected) in [
+        (false, "recording native projection differs"),
+        (true, "native content hash mismatch"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("repo");
+        initialize(&path).await;
+        let c = connection(&path).await;
+        let root = rows(&c, "SELECT content FROM blob WHERE rid=1").await;
+        let Value::Blob(packed) = &root[0][0] else {
+            panic!("root content");
+        };
+        let gossil::compression::Unpacked::Bytes(mut root) =
+            gossil::compression::unpack(packed, 1 << 20).unwrap()
+        else {
+            panic!("root payload");
+        };
+        let bytes = b"actual additional native file content";
+        let hash = gossil::content_hash::hex(&gossil::content_hash::sha3(bytes, 256).unwrap());
+        c.execute(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(2,1,?1,?2,?3)",
+            libsql::params![
+                bytes.len() as i64,
+                hash,
+                gossil::compression::pack(bytes, -1).unwrap()
+            ],
+        )
+        .await
+        .unwrap();
+        if broken {
+            root[0] ^= 1;
+        }
+        let delta = gossil::delta::create(bytes, &root).unwrap();
+        c.execute(
+            "UPDATE blob SET content=?1 WHERE rid=1",
+            libsql::params![gossil::compression::pack(&delta, -1).unwrap()],
+        )
+        .await
+        .unwrap();
+        c.execute("INSERT INTO delta(rid,srcid) VALUES(1,2)", ())
+            .await
+            .unwrap();
+        drop(c);
+        let (_, message) = proof::verify_refusal(&path, admission()).await;
+        assert_eq!(message, expected, "broken {broken}");
+    }
+}

@@ -659,7 +659,7 @@ mod tests {
             for allowance in [exact, exact - 1] {
                 let mut full_work = Budget::new(limits.content).unwrap();
                 let mut parse = ParseWork::new(limits.parser).unwrap();
-                let history = tx
+                let proven = tx
                     .validate_recording_repository_history(
                         &owner.principal,
                         limits,
@@ -669,6 +669,20 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
+                assert_eq!(proven.checkins, commits);
+                // The proof keeps only the newest check-in, so a second walk reads every one.
+                let history = tx
+                    .walk_recorded_history(
+                        &owner.principal,
+                        &proven.shared.hash,
+                        limits,
+                        &mut full_work,
+                        &mut parse,
+                        Reach::Manifests(0, usize::MAX),
+                    )
+                    .await
+                    .unwrap()
+                    .history();
                 let hash_pointer = history.shared.hash.as_ptr();
                 let date_pointer = history.shared.date.as_ptr();
                 let mut content = limits.content;
@@ -879,7 +893,7 @@ mod tests {
                 Some((count, complete)) => {
                     let walk = walk.unwrap();
                     assert_eq!(
-                        (walk.commits.len(), walk.complete),
+                        (walk.read, walk.complete),
                         (count, complete),
                         "{generation} {reach:?}"
                     );

@@ -1,0 +1,1401 @@
+//! Compare the native tables with the replay of the history, one check-in at a time.
+//!
+//! The full proof walks the private chain from the newest check-in to the oldest.
+//! After the walk has checked a check-in against its parent,
+//! [`WriteTransaction::replay_checkin`](crate::storage::WriteTransaction::replay_checkin) takes the check-in. It reads the rows of that
+//! check-in in `plink`, `mlink`, `event` and `tagxref` by their key, compares them
+//! and counts them.
+//!
+//! After the walk, [`WriteTransaction::expect_shared_tables`](crate::storage::WriteTransaction::expect_shared_tables) checks the count of
+//! each of those tables, so that a row that no key reaches still changes the count.
+//! It reads every other table in pages of 256 rows. So the proof holds the rows of
+//! one check-in at a time, and a few facts for each check-in. The replay keeps the
+//! RID and the receipt of each check-in, and the walk keeps its hash.
+//!
+//! The earlier proof built every expected row and read each table whole. The walk
+//! makes the same checks. It keeps a difference that it finds until the point where
+//! the earlier proof compared the tables. So each defect still gives its message in
+//! the same order of the phases of the proof.
+//!
+//! ## Recommendations
+//! Count every table that a key reads, with a scan that uses no index, so that a row
+//! that no key reaches still changes the count.
+use super::StorageError;
+use super::issue_ticket::AdmittedIssues;
+use super::recorded_history::{
+    RecordedCommit, RecordedFile, WalkedCommit, bounded_rows, charge_retained_text, scalar_i64,
+    validate_retained_rows,
+};
+use crate::storage::{WriteTransaction, content::Budget};
+use libsql::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The refusal of a native table that differs from the replay.
+pub(super) const DIFFERS: &str = "recording native projection differs";
+/// The refusal of a file whose first use in the history does not own its receipt.
+const FIRST_USE: &str = "recording first-use receipt mismatch";
+
+/// The state of the first use of one file artifact, while the walk goes back in time.
+///
+/// The earlier proof replayed the check-ins oldest first. A file artifact that no older
+/// check-in, the shared root or an older manifest named had to carry the receipt of the
+/// check-in that named it, and every later use a receipt no later than its check-in.
+/// The walk goes newest first, so it keeps what each later use still needs from an
+/// older one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstUse {
+    /// The artifact has an earlier receipt than the oldest check-in that names it so
+    /// far, with this receipt. An older check-in must name it too, or it must be the
+    /// manifest of an older check-in.
+    Owed(i64),
+    /// The artifact has a later receipt than a check-in that names it. So its first
+    /// use fails, at the oldest check-in that names it, whose receipt this is.
+    Late(i64),
+}
+
+/// The state that the proof keeps while it walks.
+///
+/// It holds the facts of each check-in, the first uses that wait, the counts of rows
+/// and the first difference of each kind.
+pub(super) struct Replay {
+    /// The RID of the shared root.
+    shared_rid: i64,
+    /// The private branch, the value of each `branch` tag row.
+    branch: String,
+    /// The ceiling of the bytes of one row.
+    width: usize,
+    /// The RID and receipt of each check-in, newest first.
+    checkins: Vec<(i64, i64)>,
+    /// The file artifacts whose first use waits for an older check-in.
+    first_use: BTreeMap<i64, FirstUse>,
+    /// The first failure of the replay in the order of the earlier proof, as the
+    /// receipt of its check-in, its rank in that check-in and the refusal.
+    replay_error: Option<(i64, u8, StorageError)>,
+    /// The first table difference that the walk found.
+    differs: Option<StorageError>,
+    /// The `plink` rows of the check-ins.
+    plink: usize,
+    /// The `mlink` rows of the check-ins.
+    mlink: usize,
+    /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
+    branch_tag: Option<i64>,
+}
+
+impl Replay {
+    /// Start the replay of a history.
+    /// # Arguments
+    /// * `shared` - The shared root.
+    /// * `branch` - The private branch.
+    /// * `width` - The ceiling of the bytes of one row.
+    /// # Returns
+    /// The empty replay.
+    pub(super) fn new(shared: &RecordedCommit, branch: &str, width: usize) -> Self {
+        Self {
+            shared_rid: shared.rid,
+            branch: branch.to_owned(),
+            width,
+            checkins: Vec::new(),
+            first_use: BTreeMap::new(),
+            replay_error: None,
+            differs: None,
+            plink: 0,
+            mlink: 0,
+            branch_tag: None,
+        }
+    }
+
+    /// Keep the first failure of the replay in the order of the earlier proof.
+    ///
+    /// That proof went oldest first, and in each check-in it checked the files, then
+    /// the user, then the comment. So the failure with the earliest receipt and then
+    /// the lowest rank comes first.
+    /// # Arguments
+    /// * `receipt` - The receipt of the check-in.
+    /// * `rank` - 0 for a file, 1 for the user and 2 for the comment.
+    /// * `error` - The refusal.
+    fn note(&mut self, receipt: i64, rank: u8, error: StorageError) {
+        if self
+            .replay_error
+            .as_ref()
+            .is_none_or(|(r, k, _)| (receipt, rank) < (*r, *k))
+        {
+            self.replay_error = Some((receipt, rank, error));
+        }
+    }
+
+    /// Take the card of the user or the comment of a check-in, or note that it is not
+    /// UTF-8.
+    /// # Arguments
+    /// * `receipt` - The receipt of the check-in.
+    /// * `rank` - 1 for the user and 2 for the comment.
+    /// * `bytes` - The text of the card.
+    /// # Returns
+    /// The card, or `None` when the text is not UTF-8.
+    /// # Errors
+    /// Refuses when hashing is unavailable.
+    fn card(&mut self, receipt: i64, rank: u8, bytes: &[u8]) -> Result<Option<Card>, StorageError> {
+        let what = if rank == 1 {
+            "recording actor UTF-8"
+        } else {
+            "recording comment UTF-8"
+        };
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Card::of(text).map(Some),
+            Err(e) => {
+                self.note(receipt, rank, StorageError::caused(what, e));
+                Ok(None)
+            }
+        }
+    }
+
+    /// Record one use of a file artifact by a check-in, which is older than every
+    /// check-in that the walk gave before.
+    /// # Arguments
+    /// * `rid` - The file artifact.
+    /// * `file_receipt` - Its receipt.
+    /// * `commit_receipt` - The receipt of the check-in.
+    fn use_file(&mut self, rid: i64, file_receipt: i64, commit_receipt: i64) {
+        // A late artifact fails at its oldest use, so each older use moves the failure.
+        if let Some(FirstUse::Late(_)) = self.first_use.get(&rid) {
+            self.first_use.insert(rid, FirstUse::Late(commit_receipt));
+            return;
+        }
+        // This use is older than the one that owed it, so that debt is paid.
+        self.first_use.remove(&rid);
+        // The shared root is used before every check-in, with the first receipt.
+        if rid == self.shared_rid || file_receipt == commit_receipt {
+            return;
+        }
+        let state = if file_receipt < commit_receipt {
+            FirstUse::Owed(commit_receipt)
+        } else {
+            FirstUse::Late(commit_receipt)
+        };
+        self.first_use.insert(rid, state);
+    }
+
+    /// Record a table difference, unless one is already recorded.
+    /// # Arguments
+    /// * `error` - The refusal.
+    fn differ(&mut self, error: StorageError) {
+        if self.differs.is_none() {
+            self.differs = Some(error);
+        }
+    }
+
+    /// End the walk, and give the first failure of the replay, then the first table
+    /// difference.
+    ///
+    /// A first use that still waits fails at the check-in that owes it, unless the
+    /// artifact is the manifest of an older check-in, which the earlier proof counted
+    /// as used.
+    /// # Returns
+    /// The facts that the comparison of the shared tables needs.
+    /// # Errors
+    /// Refuses the first failure of the replay, then the first table difference.
+    pub(super) fn finish(mut self) -> Result<ReplayFacts, StorageError> {
+        let mut checkins: Vec<i64> = self.checkins.iter().map(|(rid, _)| *rid).collect();
+        checkins.sort_unstable();
+        let waiting = std::mem::take(&mut self.first_use);
+        for (rid, state) in waiting {
+            match state {
+                FirstUse::Late(receipt) => self.note(receipt, 0, StorageError::state(FIRST_USE)),
+                FirstUse::Owed(receipt) if checkins.binary_search(&rid).is_err() => {
+                    self.note(receipt, 0, StorageError::state(FIRST_USE));
+                }
+                FirstUse::Owed(_) => (),
+            }
+        }
+        if let Some((_, _, error)) = self.replay_error {
+            return Err(error);
+        }
+        if let Some(error) = self.differs {
+            return Err(error);
+        }
+        Ok(ReplayFacts {
+            checkins: self.checkins,
+            plink: self.plink,
+            mlink: self.mlink,
+            branch_tag: self.branch_tag,
+        })
+    }
+}
+
+/// The facts of the check-ins that the comparison of the shared tables needs.
+#[derive(Debug, Default)]
+pub(super) struct ReplayFacts {
+    /// The RID and receipt of each check-in, newest first.
+    pub(super) checkins: Vec<(i64, i64)>,
+    /// The `plink` rows of the check-ins.
+    pub(super) plink: usize,
+    /// The `mlink` rows of the check-ins.
+    pub(super) mlink: usize,
+    /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
+    pub(super) branch_tag: Option<i64>,
+}
+
+/// The facts against which [`WriteTransaction::expect_shared_tables`] checks the
+/// native tables that check-ins and issues share.
+pub(super) struct SharedTables {
+    /// The RID of the shared root, whose `event` and `tagxref` rows admission checks first.
+    pub(super) shared_rid: i64,
+    /// The native name of the shared root.
+    pub(super) shared_hash: String,
+    /// The receive record of the shared root.
+    pub(super) shared_receipt: i64,
+    /// The facts of the check-ins.
+    pub(super) replay: ReplayFacts,
+    /// The ID that the tag of the private branch must have, or 0 without a check-in.
+    pub(super) branch_tag: i64,
+    /// Every `tag` row above the built-in 12, in ID order.
+    pub(super) tags: Vec<Vec<Value>>,
+    /// Every `leaf` row, in RID order.
+    pub(super) leaves: Vec<Vec<Value>>,
+}
+
+/// The length and SHA3-256 digest of a card of a manifest, which the proof compares
+/// in place of its text.
+struct Card {
+    /// The length of the text.
+    length: usize,
+    /// The digest of the text.
+    digest: Vec<u8>,
+}
+
+impl Card {
+    /// Take the length and digest of a text.
+    /// # Arguments
+    /// * `text` - The text.
+    /// # Returns
+    /// Its card.
+    /// # Errors
+    /// Refuses when hashing is unavailable.
+    fn of(text: &str) -> Result<Self, StorageError> {
+        let digest = crate::content_hash::sha3(text.as_bytes(), 256)
+            .ok_or(StorageError::state("recording native hash unavailable"))?;
+        Ok(Self {
+            length: text.len(),
+            digest,
+        })
+    }
+
+    /// Say whether a text is the text of this card.
+    /// # Arguments
+    /// * `text` - The text.
+    /// # Returns
+    /// True when the length and the digest match.
+    fn is(&self, text: &str) -> bool {
+        text.len() == self.length
+            && crate::content_hash::sha3(text.as_bytes(), 256).is_some_and(|d| d == self.digest)
+    }
+}
+
+/// Say whether one row of `event` is the row that replay of a check-in gives.
+/// # Arguments
+/// * `row` - The row, in the column order type, mtime, objid, tagid, uid, bgcolor,
+///   euser, user, ecomment, comment, brief and omtime.
+/// * `rid` - The RID of the check-in.
+/// * `date` - Its native date value.
+/// * `actor` - The card of its user.
+/// * `comment` - The card of its comment.
+/// # Returns
+/// True for the exact row.
+fn event_matches(row: &[Value], rid: i64, date: &Value, actor: &Card, comment: &Card) -> bool {
+    matches!(
+        row,
+        [
+            Value::Text(kind),
+            mtime,
+            Value::Integer(objid),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Text(user),
+            Value::Null,
+            Value::Text(text),
+            Value::Null,
+            omtime,
+        ] if kind == "ci" && mtime == date && *objid == rid && actor.is(user)
+            && comment.is(text) && omtime == date
+    )
+}
+
+/// One `mlink` row that the replay of a check-in gives, keyed by its path.
+struct ExpectedLink<'a> {
+    /// The path, whose `filename` row the `fnid` of the row must name.
+    path: &'a str,
+    /// The `isaux` value.
+    isaux: i64,
+    /// The values mid, fid, pmid, pid, pfnid and mperm.
+    values: [i64; 6],
+}
+
+/// Give the `mlink` rows that replay of one check-in gives, in path order.
+///
+/// A file that is new or changed against the parent gives one row, and a second row
+/// against the shared root after the first check-in. A file of the parent that the
+/// check-in leaves out gives one row with `fid` 0, as `add_mlink` of Fossil does.
+/// # Arguments
+/// * `commit` - The check-in.
+/// * `parent` - Its parent, or the shared root.
+/// * `first` - True when the parent is the shared root.
+/// * `shared` - The RID of the shared root.
+/// # Returns
+/// The rows, sorted by path and `isaux`.
+fn expected_links<'a>(
+    commit: &'a RecordedCommit,
+    parent: &'a RecordedCommit,
+    first: bool,
+    shared: i64,
+) -> Vec<ExpectedLink<'a>> {
+    let find = |files: &'a [RecordedFile], path: &str| {
+        files
+            .binary_search_by(|file| file.path.as_str().cmp(path))
+            .ok()
+            .map(|index| &files[index])
+    };
+    let mut links = Vec::new();
+    for file in &commit.files {
+        let old = find(&parent.files, &file.path);
+        if old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode) {
+            let pid = old.map_or(0, |old| old.rid);
+            links.push(ExpectedLink {
+                path: &file.path,
+                isaux: 0,
+                values: [commit.rid, file.rid, parent.rid, pid, 0, file.mode],
+            });
+            if !first {
+                links.push(ExpectedLink {
+                    path: &file.path,
+                    isaux: 1,
+                    values: [commit.rid, file.rid, shared, 0, 0, file.mode],
+                });
+            }
+        }
+    }
+    for old in &parent.files {
+        if find(&commit.files, &old.path).is_none() {
+            links.push(ExpectedLink {
+                path: &old.path,
+                isaux: 0,
+                values: [commit.rid, 0, parent.rid, old.rid, 0, 0],
+            });
+        }
+    }
+    links.sort_by(|a, b| (a.path, a.isaux).cmp(&(b.path, b.isaux)));
+    links
+}
+
+/// Say whether the `mlink` rows of one check-in are the rows that replay gives.
+///
+/// Each row carries the name of its `fnid`, which must be the path of the expected
+/// row. The `filename` table maps each name to one ID, so the `fnid` is the ID that
+/// replay assigns, once [`WriteTransaction::expect_shared_tables`] has checked
+/// that each ID follows the first use of its name.
+/// # Arguments
+/// * `rows` - The rows, each with mid, fid, pmid, pid, fnid, pfnid, mperm, isaux and
+///   the name of the `fnid`.
+/// * `expected` - The rows of the replay, sorted by path and `isaux`.
+/// # Returns
+/// True when each row matches one expected row and each expected row is matched.
+fn links_match(rows: &[Vec<Value>], expected: &[ExpectedLink<'_>]) -> bool {
+    if rows.len() != expected.len() {
+        return false;
+    }
+    let mut used = vec![false; expected.len()];
+    for row in rows {
+        let [
+            Value::Integer(mid),
+            Value::Integer(fid),
+            Value::Integer(pmid),
+            Value::Integer(pid),
+            Value::Integer(_),
+            Value::Integer(pfnid),
+            Value::Integer(mperm),
+            Value::Integer(isaux),
+            Value::Text(name),
+        ] = row.as_slice()
+        else {
+            return false;
+        };
+        let Ok(index) =
+            expected.binary_search_by(|link| (link.path, link.isaux).cmp(&(name.as_str(), *isaux)))
+        else {
+            return false;
+        };
+        if used[index] || expected[index].values != [*mid, *fid, *pmid, *pid, *pfnid, *mperm] {
+            return false;
+        }
+        used[index] = true;
+    }
+    true
+}
+
+/// Make the query of one page of a table in key order.
+/// # Arguments
+/// * `select` - The columns and the table, with no `WHERE`.
+/// * `key` - The integer key column, which the first column of each row holds.
+/// * `next` - True for a page after a key, bound as `?1`.
+/// # Returns
+/// The query of at most 256 rows.
+fn page_sql(select: &str, key: &str, next: bool) -> String {
+    if next {
+        format!("{select} WHERE {key}>?1 ORDER BY {key} LIMIT 256")
+    } else {
+        format!("{select} ORDER BY {key} LIMIT 256")
+    }
+}
+
+impl WriteTransaction<'_> {
+    /// Turn the result of one comparison of the walk into a recorded difference.
+    ///
+    /// A provider failure latches the transaction, so it fails at once. A row over its
+    /// ceiling or a row that differs waits, as a difference.
+    /// # Arguments
+    /// * `replay` - The replay.
+    /// * `result` - True when the rows match, or the refusal of the read.
+    /// # Returns
+    /// Success, unless the transaction latched a failure.
+    /// # Errors
+    /// Refuses a latched provider failure.
+    fn defer(
+        &self,
+        replay: &mut Replay,
+        result: Result<bool, StorageError>,
+    ) -> Result<(), StorageError> {
+        settle(self.failure.is_some(), replay, result)
+    }
+
+    /// Replay one check-in that the walk checked against its parent, and compare its rows.
+    ///
+    /// It records the first use of each file artifact, and checks that the user and
+    /// the comment are UTF-8, as the earlier replay did. Then it reads the `plink`,
+    /// `mlink`, `event` and `tagxref` rows of the check-in by their key and compares
+    /// them with replay. A difference waits in `replay` until the proof reaches its
+    /// comparison of the tables.
+    /// # Arguments
+    /// * `replay` - The replay.
+    /// * `walked` - The check-in, with its user, comment and the receipt of each file.
+    ///   The replay takes the user and the comment.
+    /// * `parent` - Its parent, or the shared root.
+    /// * `first` - True when the parent is the shared root.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// Success, also when a difference waits.
+    /// # Errors
+    /// Refuses a check-in without a user or comment, and a latched provider failure.
+    pub(super) async fn replay_checkin(
+        &mut self,
+        replay: &mut Replay,
+        walked: &mut WalkedCommit,
+        parent: &RecordedCommit,
+        first: bool,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let commit = &walked.commit;
+        replay.checkins.push((commit.rid, commit.receipt));
+        let mut named = BTreeSet::new();
+        for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
+            if named.insert(file.rid) {
+                replay.use_file(file.rid, *receipt, commit.receipt);
+            }
+        }
+        // The cards are dropped here, and only their digests compared, so the proof holds
+        // one copy of a long comment while it reads its `event` row.
+        let actor = walked
+            .user
+            .take()
+            .ok_or(StorageError::state("recording actor missing"))?;
+        let comment = walked
+            .comment
+            .take()
+            .ok_or(StorageError::state("recording comment missing"))?;
+        let actor = replay.card(commit.receipt, 1, &actor)?;
+        let comment = replay.card(commit.receipt, 2, &comment)?;
+        // A difference or a failure of the replay is already certain.
+        let (Some(actor), Some(comment), None, None) =
+            (actor, comment, &replay.differs, &replay.replay_error)
+        else {
+            return Ok(());
+        };
+        let width = replay.width;
+        let date = super::native_stored_date(commit.julian);
+        let rid = Value::Integer(commit.rid);
+        let mut plink = vec![vec![
+            Value::Integer(parent.rid),
+            rid.clone(),
+            Value::Integer(1),
+            date.clone(),
+            Value::Null,
+        ]];
+        if !first {
+            plink.push(vec![
+                Value::Integer(replay.shared_rid),
+                rid.clone(),
+                Value::Integer(0),
+                date.clone(),
+                Value::Null,
+            ]);
+        }
+        replay.plink += plink.len();
+        let result = self
+            .keyed(
+                "SELECT pid,cid,isprim,mtime,baseid FROM plink WHERE cid=?1 ORDER BY isprim DESC",
+                rid.clone(),
+                plink.len(),
+                width,
+                work,
+            )
+            .await
+            .map(|held| held.is_some_and(|held| held == plink));
+        self.defer(replay, result)?;
+        let links = expected_links(commit, parent, first, replay.shared_rid);
+        replay.mlink += links.len();
+        let result = self
+            .keyed(
+                "SELECT m.mid,m.fid,m.pmid,m.pid,m.fnid,m.pfnid,m.mperm,m.isaux,f.name FROM mlink m LEFT JOIN filename f ON f.fnid=m.fnid WHERE m.mid=?1",
+                rid.clone(),
+                links.len(),
+                width,
+                work,
+            )
+            .await
+            .map(|held| held.is_some_and(|held| links_match(&held, &links)));
+        self.defer(replay, result)?;
+        let result = self
+            .keyed(
+                "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1",
+                rid.clone(),
+                1,
+                width,
+                work,
+            )
+            .await
+            .map(|held| {
+                matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment))
+            });
+        self.defer(replay, result)?;
+        let result = self
+            .keyed(
+                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
+                rid.clone(),
+                3,
+                width,
+                work,
+            )
+            .await
+            .map(|held| {
+            let Some(held) = held else { return false };
+            // The third row names the tag of the private branch, above the 12 built-in tags.
+            let tag = match held.get(2).and_then(|row| row.first()) {
+                Some(Value::Integer(tag)) if *tag > 12 => *tag,
+                _ => return false,
+            };
+            if replay.branch_tag.is_some_and(|known| known != tag) {
+                return false;
+            }
+            replay.branch_tag = Some(tag);
+            let row = |tag: i64, kind: i64, value: Value| {
+                vec![
+                    Value::Integer(tag),
+                    Value::Integer(kind),
+                    rid.clone(),
+                    rid.clone(),
+                    value,
+                    date.clone(),
+                    rid.clone(),
+                ]
+            };
+            held == [
+                row(8, 2, Value::Text(replay.branch.clone())),
+                row(12, 0, Value::Null),
+                row(tag, 2, Value::Null),
+            ]
+        });
+        self.defer(replay, result)
+    }
+
+    /// Read the rows of one key, when there are exactly as many as replay gives.
+    ///
+    /// The query reads at most one row more than replay gives, so a key with foreign
+    /// rows costs no more than an honest one.
+    /// # Arguments
+    /// * `sql` - The fixed query of one key, bound as `?1`, without a `LIMIT`.
+    /// * `key` - The key.
+    /// * `expected` - The count of rows that replay gives.
+    /// * `width` - The ceiling of the bytes of one row.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// The rows, or `None` when the key holds another count of rows.
+    /// # Errors
+    /// Refuses a row over `width`, exhausted work and SQL failures.
+    async fn keyed(
+        &mut self,
+        sql: &str,
+        key: Value,
+        expected: usize,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<Option<Vec<Vec<Value>>>, StorageError> {
+        let limit = expected.saturating_add(1);
+        let sql = format!("{sql} LIMIT {limit}");
+        work.charge_decoded(
+            limit
+                .saturating_mul(512)
+                .saturating_add(sql.len())
+                .saturating_add(128),
+        )?;
+        let rows = self.query_bound(&sql, vec![key]).await?;
+        if rows.len() != expected {
+            return Ok(None);
+        }
+        validate_retained_rows(&rows, expected, width)?;
+        charge_retained_text(&rows, work)?;
+        Ok(Some(rows))
+    }
+
+    /// Count the rows of one table with a scan that uses no index.
+    /// # Arguments
+    /// * `sql` - The fixed count query, with `NOT INDEXED`.
+    /// * `args` - Its bound values.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// The count.
+    /// # Errors
+    /// Refuses a count that is not one integer and SQL failures.
+    async fn count_rows(
+        &mut self,
+        sql: &str,
+        args: Vec<Value>,
+        work: &mut Budget,
+    ) -> Result<usize, StorageError> {
+        work.charge_decoded(sql.len() + 64)?;
+        let count = scalar_i64(&self.query_bound(sql, args).await?)?;
+        usize::try_from(count).map_err(|_| StorageError::state(DIFFERS))
+    }
+
+    /// Read one page of a table in key order, and charge it.
+    /// # Arguments
+    /// * `select` - The columns and the table, with no `WHERE`.
+    /// * `key` - The integer key column, which the first column of each row holds.
+    /// * `after` - The last key of the page before, or `None` for the first page.
+    /// * `width` - The ceiling of the bytes of one row.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// The rows of the page, and the key of its last row.
+    /// # Errors
+    /// Refuses a row over `width`, a key that is not an integer and SQL failures.
+    async fn page(
+        &mut self,
+        select: &str,
+        key: &str,
+        after: Option<i64>,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(Vec<Vec<Value>>, Option<i64>), StorageError> {
+        let sql = page_sql(select, key, after.is_some());
+        let args = after.map(Value::Integer).into_iter().collect();
+        work.charge_decoded(sql.len() + 256 * 512 + 128)?;
+        let rows = self.query_bound(&sql, args).await?;
+        validate_retained_rows(&rows, rows.len(), width)?;
+        charge_retained_text(&rows, work)?;
+        let last = rows.last().map(|row| integer_key(row)).transpose()?;
+        Ok((rows, last))
+    }
+
+    /// Compare every shared native table with replay of the check-ins and the issues.
+    ///
+    /// The walk compared the `plink`, `mlink`, `event` and `tagxref` rows of each
+    /// check-in by key. Here the count of each of those tables must be the count of
+    /// the rows of the replay, and the rows of each issue must match. Each table must
+    /// hold exactly the replay rows, in native order, except `unsent`. That table may
+    /// hold any subset of its replay rows, because a stock `fossil push` or `fossil
+    /// sync` that sends nothing deletes them. Every receive record after the shared
+    /// root's must belong to one check-in or one issue.
+    ///
+    /// The tables of artifacts, `blob`, `private` and `unsent`, and the tables
+    /// `filename` and `rcvfrom` are read in pages. The replay of the history names a
+    /// file artifact exactly when an `mlink` row names it, because the first check-in
+    /// that names a file artifact has it new or changed against its parent. So once
+    /// `mlink` equals replay, an artifact is a file of the history when an `mlink` row
+    /// names it. The first use of each name in `mlink` likewise gives the order of the
+    /// IDs of `filename`.
+    /// # Arguments
+    /// * `tables` - The facts of the check-ins.
+    /// * `admitted` - Every admitted issue, in receipt order, and the first difference
+    ///   in the `event` and `tagxref` rows of the issues.
+    /// * `width` - The parser input ceiling, which bounds each row.
+    /// * `work` - Shared operation allowance.
+    /// # Returns
+    /// Success only when every table equals replay.
+    /// # Errors
+    /// Rejects foreign, missing or divergent rows, unexplained receipts and exhausted limits.
+    pub(super) async fn expect_shared_tables(
+        &mut self,
+        tables: SharedTables,
+        admitted: &AdmittedIssues,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let differs = || StorageError::state(DIFFERS);
+        let issues = admitted.facts.as_slice();
+        let shared = Value::Integer(tables.shared_rid);
+        let n = tables.replay.checkins.len();
+        let extra = issues.len();
+        let mut checkins: Vec<i64> = tables.replay.checkins.iter().map(|(rid, _)| *rid).collect();
+        checkins.sort_unstable();
+        let mut issue_rids: Vec<i64> = issues.iter().map(|issue| issue.rid).collect();
+        issue_rids.sort_unstable();
+        distinct_owners(&checkins, &issue_rids)?;
+        let plink = self
+            .count_rows("SELECT count(*) FROM plink NOT INDEXED", vec![], work)
+            .await?;
+        if plink != tables.replay.plink {
+            return Err(differs());
+        }
+        work.count_comparison();
+        let mlink = self
+            .count_rows("SELECT count(*) FROM mlink NOT INDEXED", vec![], work)
+            .await?;
+        if mlink != tables.replay.mlink {
+            return Err(differs());
+        }
+        work.count_comparison();
+        // Admission compared the `event` and `tagxref` rows of each issue.
+        if let Some(error) = &admitted.rows {
+            return Err(error.clone());
+        }
+        let events = self
+            .count_rows(
+                "SELECT count(*) FROM event NOT INDEXED WHERE objid IS NOT ?1",
+                vec![shared.clone()],
+                work,
+            )
+            .await?;
+        if events != n.saturating_add(extra) {
+            return Err(differs());
+        }
+        work.count_comparison();
+        // Tag rows 1..12 and the root's two xrefs are authenticated before this call.
+        let tagxref = self
+            .count_rows(
+                "SELECT count(*) FROM tagxref NOT INDEXED WHERE rid IS NOT ?1",
+                vec![shared.clone()],
+                work,
+            )
+            .await?;
+        if tagxref != n.saturating_mul(3).saturating_add(extra)
+            || (n > 0 && tables.replay.branch_tag != Some(tables.branch_tag))
+        {
+            return Err(differs());
+        }
+        work.count_comparison();
+        let tags = bounded_rows(
+            self,
+            "SELECT tagid,tagname FROM tag WHERE tagid>12 ORDER BY tagid",
+            vec![],
+            extra.saturating_add(1),
+            width,
+            work,
+        )
+        .await?;
+        if tags != tables.tags {
+            return Err(differs());
+        }
+        work.count_comparison();
+        self.expect_filenames(width, work).await?;
+        work.count_comparison();
+        for (sql, expected, count) in [
+            ("SELECT rid FROM leaf ORDER BY rid", tables.leaves, 2),
+            (
+                "SELECT rid FROM unclustered ORDER BY rid",
+                vec![vec![shared.clone()]],
+                1,
+            ),
+        ] {
+            if bounded_rows(self, sql, vec![], count, 64, work).await? != expected {
+                return Err(differs());
+            }
+            work.count_comparison();
+        }
+        let issue_rows: BTreeMap<i64, (&str, i64)> = issues
+            .iter()
+            .map(|issue| (issue.rid, (issue.hash.as_str(), issue.receipt)))
+            .collect();
+        let member = |rid: i64, file: &Value| {
+            rid == tables.shared_rid
+                || checkins.binary_search(&rid).is_ok()
+                || issue_rids.binary_search(&rid).is_ok()
+                || *file == Value::Integer(1)
+        };
+        // Each artifact that replay names exists, because the walk read each check-in
+        // and the row of each file, and admission read each issue and the shared root.
+        // So the table equals replay when each row is a member, and `private` holds
+        // each member but the shared root.
+        let mut after = None;
+        let mut blobs = 0_usize;
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0) FROM blob b",
+                    "b.rid",
+                    after,
+                    width,
+                    work,
+                )
+                .await?;
+            for row in &rows {
+                let [
+                    Value::Integer(rid),
+                    Value::Text(uuid),
+                    Value::Integer(rcvid),
+                    file,
+                ] = row.as_slice()
+                else {
+                    return Err(differs());
+                };
+                // The walk found each check-in and file by its name. The root and the
+                // issues are checked here, by name and receipt.
+                let named = match issue_rows.get(rid) {
+                    _ if *rid == tables.shared_rid => {
+                        (uuid.as_str(), *rcvid)
+                            == (tables.shared_hash.as_str(), tables.shared_receipt)
+                    }
+                    Some(fact) => (uuid.as_str(), *rcvid) == *fact,
+                    None => true,
+                };
+                if !named || !member(*rid, file) {
+                    return Err(differs());
+                }
+            }
+            blobs += rows.len();
+            if last.is_none() {
+                break;
+            }
+            after = last;
+        }
+        let private = self
+            .count_rows("SELECT count(*) FROM private NOT INDEXED", vec![], work)
+            .await?;
+        if private.saturating_add(1) != blobs {
+            return Err(differs());
+        }
+        let mut after = None;
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT p.rid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=p.rid AND m.fid<>0) FROM private p",
+                    "p.rid",
+                    after,
+                    64,
+                    work,
+                )
+                .await?;
+            for row in &rows {
+                let (rid, file) = rid_and_flag(row)?;
+                if *rid == tables.shared_rid || !member(*rid, file) {
+                    return Err(differs());
+                }
+            }
+            if last.is_none() {
+                break;
+            }
+            after = last;
+        }
+        work.count_comparison();
+        work.count_comparison();
+        // A stock `fossil push` or `fossil sync` that sends nothing deletes the rows of
+        // `unsent`, so the table may hold any subset of the replay rows. Those rows are
+        // each check-in and each file artifact that is new or changed in a check-in.
+        let mut after = None;
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT u.rid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=u.rid AND m.fid<>0 AND m.isaux=0) FROM unsent u",
+                    "u.rid",
+                    after,
+                    64,
+                    work,
+                )
+                .await?;
+            for row in &rows {
+                let (rid, file) = rid_and_flag(row)?;
+                if checkins.binary_search(rid).is_err() && *file != Value::Integer(1) {
+                    return Err(differs());
+                }
+            }
+            if last.is_none() {
+                break;
+            }
+            after = last;
+        }
+        work.count_comparison();
+        let owners: Vec<i64> = tables
+            .replay
+            .checkins
+            .iter()
+            .map(|(_, receipt)| *receipt)
+            .chain(issues.iter().map(|issue| issue.receipt))
+            .collect();
+        self.expect_receipts(tables.shared_receipt, owners, work)
+            .await
+    }
+
+    /// Check that the IDs of `filename` follow the first use of each name in the history.
+    ///
+    /// Replay gives the next ID to each name at its first check-in, and in path order
+    /// inside that check-in. The first check-in of a name is the one with the earliest
+    /// receipt among the `mlink` rows of the name. So the IDs must run from 1 without a
+    /// gap, and the receipt and the name of each must come after those of the one
+    /// before. Every name of the history has a row, because each expected `mlink` row
+    /// names one. A scan with no index checks that each name has one row only, so a
+    /// stale unique index of `filename` cannot hide a second row of a name.
+    /// # Arguments
+    /// * `width` - The ceiling of the bytes of one row.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// Success when the IDs follow the first uses.
+    /// # Errors
+    /// Refuses a gap, a name that no `mlink` row names, a name out of order and SQL
+    /// failures.
+    async fn expect_filenames(
+        &mut self,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let mut after = None;
+        let mut previous: Option<(i64, String)> = None;
+        let mut next = 1_i64;
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT f.fnid,f.name,(SELECT min(b.rcvid) FROM mlink m JOIN blob b ON b.rid=m.mid WHERE m.fnid=f.fnid) FROM filename f",
+                    "f.fnid",
+                    after,
+                    width,
+                    work,
+                )
+                .await?;
+            for row in rows {
+                let mut row = row.into_iter();
+                let (
+                    Some(Value::Integer(fnid)),
+                    Some(Value::Text(name)),
+                    Some(Value::Integer(first)),
+                ) = (row.next(), row.next(), row.next())
+                else {
+                    return Err(StorageError::state(DIFFERS));
+                };
+                let ordered = previous.as_ref().is_none_or(|(receipt, prior)| {
+                    (*receipt, prior.as_str()) < (first, name.as_str())
+                });
+                if fnid != next || !ordered {
+                    return Err(StorageError::state(DIFFERS));
+                }
+                next += 1;
+                previous = Some((first, name));
+            }
+            if last.is_none() {
+                return Ok(());
+            }
+            after = last;
+        }
+    }
+
+    /// Check every receive record against the receipts that check-ins and issues own.
+    ///
+    /// The first record is the shared root's. Each later one belongs to exactly one
+    /// check-in or issue, with no gap, and is a local record. The records are read in
+    /// pages.
+    /// # Arguments
+    /// * `root_receipt` - The receipt of the shared root.
+    /// * `owners` - The receipt of each check-in and issue, in any order.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// Success when every record is explained.
+    /// # Errors
+    /// Refuses a row over 128 bytes, an unexplained or missing receipt, a wrong root
+    /// record, a record that is not local and SQL failures.
+    async fn expect_receipts(
+        &mut self,
+        root_receipt: i64,
+        mut owners: Vec<i64>,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        owners.sort_unstable();
+        let mut after = None;
+        let (mut count, mut policy) = (0_usize, None);
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT rcvid,uid,typeof(mtime),nonce,ipaddr,datetime(mtime) IS NOT NULL FROM rcvfrom",
+                    "rcvid",
+                    after,
+                    128,
+                    work,
+                )
+                .await?;
+            for row in &rows {
+                if policy.is_none()
+                    && let Err(error) = receipt_policy(row, count, root_receipt)
+                {
+                    policy = Some(error);
+                }
+                count += 1;
+            }
+            if last.is_none() {
+                break;
+            }
+            after = last;
+        }
+        receipt_count(count, root_receipt, &owners)?;
+        policy.map_or(Ok(()), Err)
+    }
+}
+
+/// Turn the result of one comparison of the walk into a recorded difference.
+///
+/// A provider failure latches the transaction, so it fails at once. A row over its
+/// ceiling or a row that differs waits, as a difference.
+/// # Arguments
+/// * `latched` - True when the transaction latched a provider failure.
+/// * `replay` - The replay.
+/// * `result` - True when the rows match, or the refusal of the read.
+/// # Returns
+/// Success, unless the transaction latched a failure.
+/// # Errors
+/// Refuses a latched provider failure.
+fn settle(
+    latched: bool,
+    replay: &mut Replay,
+    result: Result<bool, StorageError>,
+) -> Result<(), StorageError> {
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            replay.differ(StorageError::state(DIFFERS));
+            Ok(())
+        }
+        Err(error) if latched => Err(error),
+        Err(error) => {
+            replay.differ(error);
+            Ok(())
+        }
+    }
+}
+
+/// Read the integer key in the first column of a row of a page.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The key.
+/// # Errors
+/// Refuses a key that is not an integer.
+fn integer_key(row: &[Value]) -> Result<i64, StorageError> {
+    match row.first() {
+        Some(Value::Integer(key)) => Ok(*key),
+        _ => Err(StorageError::state(DIFFERS)),
+    }
+}
+
+/// Read a row of RID and flag, from the pages of `private` and `unsent`.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The RID and the flag.
+/// # Errors
+/// Refuses a row of another shape.
+fn rid_and_flag(row: &[Value]) -> Result<(&i64, &Value), StorageError> {
+    match row {
+        [Value::Integer(rid), flag] => Ok((rid, flag)),
+        _ => Err(StorageError::state(DIFFERS)),
+    }
+}
+
+/// Check that no issue artifact is also a check-in.
+/// # Arguments
+/// * `checkins` - The RIDs of the check-ins, sorted.
+/// * `issues` - The RIDs of the issues.
+/// # Returns
+/// Success when the two sets share no RID.
+/// # Errors
+/// Refuses a RID in both sets.
+fn distinct_owners(checkins: &[i64], issues: &[i64]) -> Result<(), StorageError> {
+    if issues.iter().any(|rid| checkins.binary_search(rid).is_ok()) {
+        return Err(StorageError::state(DIFFERS));
+    }
+    Ok(())
+}
+
+/// Check that the receive records are the root's and one for each owner, with no gap.
+/// # Arguments
+/// * `count` - The count of records.
+/// * `root_receipt` - The receipt of the shared root.
+/// * `owners` - The receipt of each check-in and issue, sorted.
+/// # Returns
+/// Success when the owners take the receipts after the root's, one each.
+/// # Errors
+/// Refuses a missing, shared or extra receipt.
+fn receipt_count(count: usize, root_receipt: i64, owners: &[i64]) -> Result<(), StorageError> {
+    if count != owners.len() + 1
+        || owners
+            .iter()
+            .zip(root_receipt + 1..)
+            .any(|(owner, expected)| *owner != expected)
+    {
+        return Err(StorageError::state("recording unexplained receipt"));
+    }
+    Ok(())
+}
+
+/// Check one receive record at its index, after the count of records is known.
+/// # Arguments
+/// * `row` - The record, with rcvid, uid, type of mtime, nonce, ipaddr and whether mtime is a date.
+/// * `index` - Its index in receipt order.
+/// * `root_receipt` - The receipt of the shared root.
+/// # Returns
+/// Success for the root record at index 0 and a local record at its receipt after it.
+/// # Errors
+/// Refuses a wrong root record and a record that is not local.
+fn receipt_policy(row: &[Value], index: usize, root_receipt: i64) -> Result<(), StorageError> {
+    if index == 0 {
+        if !matches!(row.first(), Some(Value::Integer(id)) if *id == root_receipt) {
+            return Err(StorageError::state("recording root receipt"));
+        }
+        return Ok(());
+    }
+    if !matches!(row,[Value::Integer(id),Value::Integer(0),Value::Text(kind),Value::Null,Value::Null,Value::Integer(1)] if *id==root_receipt+index as i64 && (kind=="real" || kind=="integer"))
+    {
+        return Err(StorageError::state("recording local receipt policy"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+/// Check the first uses, the order of the failures and the receive records.
+mod controls {
+    use super::*;
+
+    /// Refuse a result unless it fails with the message.
+    /// # Arguments
+    /// * `result` - The result.
+    /// * `message` - The expected refusal.
+    /// # Panics
+    /// Panics on success or on another message.
+    fn refuses<T: std::fmt::Debug>(result: Result<T, StorageError>, message: &str) {
+        let error = result.expect_err(message);
+        assert!(error.to_string().contains(message), "{error} / {message}");
+    }
+
+    /// Start a replay whose shared root has RID 1 and receipt 1.
+    /// # Returns
+    /// The empty replay.
+    fn fresh() -> Replay {
+        let shared = RecordedCommit {
+            rid: 1,
+            hash: String::new(),
+            date: vec![],
+            julian: 0.0,
+            receipt: 1,
+            files: vec![],
+        };
+        Replay::new(&shared, "branch", 1024)
+    }
+
+    /// A check-in of a test, with its RID, its receipt and the RID and receipt of each
+    /// file.
+    type Checkin<'a> = (i64, i64, &'a [(i64, i64)]);
+
+    /// Replay check-ins newest first, each with its RID, its receipt and the RID and
+    /// receipt of each file, and finish.
+    /// # Arguments
+    /// * `checkins` - The check-ins, newest first.
+    /// # Returns
+    /// The result of the replay.
+    fn walk(checkins: &[Checkin<'_>]) -> Result<ReplayFacts, StorageError> {
+        let mut replay = fresh();
+        for (rid, receipt, files) in checkins {
+            replay.checkins.push((*rid, *receipt));
+            for (file, file_receipt) in *files {
+                replay.use_file(*file, *file_receipt, *receipt);
+            }
+        }
+        replay.finish()
+    }
+
+    /// The first use of each file must own its receipt, and each later use must come
+    /// after it, as when the earlier proof replayed oldest first.
+    #[test]
+    fn first_use_follows_the_oldest_use() {
+        // New in its check-in, kept by a later one, the shared root, an older manifest.
+        walk(&[(3, 3, &[(10, 2)]), (2, 2, &[(10, 2)])]).unwrap();
+        walk(&[(2, 2, &[(1, 1)])]).unwrap();
+        walk(&[(3, 3, &[(2, 2)]), (2, 2, &[])]).unwrap();
+        // Older than the oldest use, newer than a use, or the receipt of an issue.
+        refuses(walk(&[(2, 2, &[(10, 1)])]), FIRST_USE);
+        refuses(walk(&[(3, 3, &[(10, 3)]), (2, 2, &[(10, 3)])]), FIRST_USE);
+        refuses(walk(&[(3, 3, &[(10, 2)])]), FIRST_USE);
+        // A file that an older check-in left out and a newer one names again.
+        walk(&[(4, 4, &[(10, 2)]), (3, 3, &[]), (2, 2, &[(10, 2)])]).unwrap();
+    }
+
+    /// A late file artifact fails at its oldest use.
+    #[test]
+    fn a_late_file_fails_at_its_oldest_use() {
+        refuses(walk(&[(3, 3, &[(10, 4)]), (2, 2, &[(10, 4)])]), FIRST_USE);
+    }
+
+    /// A user or comment that is not UTF-8 is noted with its rank, and gives no card.
+    #[test]
+    fn a_card_that_is_not_utf8_is_noted() {
+        let mut replay = fresh();
+        assert!(replay.card(2, 1, b"Owner").unwrap().is_some());
+        assert!(replay.card(2, 2, b"\xff").unwrap().is_none());
+        assert!(replay.card(2, 1, b"\xfe").unwrap().is_none());
+        refuses(replay.finish(), "recording actor UTF-8");
+        let mut replay = fresh();
+        assert!(replay.card(3, 2, b"\xff").unwrap().is_none());
+        refuses(replay.finish(), "recording comment UTF-8");
+    }
+
+    /// A match passes, a difference or a refused read waits, and a latched failure
+    /// fails at once.
+    #[test]
+    fn a_comparison_waits_unless_the_transaction_failed() {
+        let mut replay = fresh();
+        settle(false, &mut replay, Ok(true)).unwrap();
+        assert!(replay.differs.is_none());
+        settle(false, &mut replay, Err(StorageError::state("ceiling"))).unwrap();
+        settle(false, &mut replay, Ok(false)).unwrap();
+        refuses(
+            settle(true, &mut replay, Err(StorageError::state("latched"))),
+            "latched",
+        );
+        refuses(replay.finish(), "ceiling");
+        let mut replay = fresh();
+        settle(false, &mut replay, Ok(false)).unwrap();
+        refuses(replay.finish(), DIFFERS);
+    }
+
+    /// The rows of a page must have the shapes that the proof reads.
+    #[test]
+    fn rows_of_another_shape_are_refused() {
+        assert_eq!(integer_key(&[Value::Integer(7)]).unwrap(), 7);
+        refuses(integer_key(&[Value::Text("7".into())]), DIFFERS);
+        refuses(integer_key(&[]), DIFFERS);
+        let row = [Value::Integer(5), Value::Integer(1)];
+        assert_eq!(rid_and_flag(&row).unwrap(), (&5, &Value::Integer(1)));
+        refuses(rid_and_flag(&[Value::Null, Value::Integer(1)]), DIFFERS);
+        distinct_owners(&[2, 4], &[3, 5]).unwrap();
+        refuses(distinct_owners(&[2, 4], &[5, 4]), DIFFERS);
+    }
+
+    /// The failure of the oldest check-in comes first, and in one check-in a file
+    /// comes before the user and the user before the comment.
+    #[test]
+    fn the_oldest_failure_comes_first() {
+        let mut replay = fresh();
+        replay.note(3, 0, StorageError::state("third"));
+        replay.note(2, 2, StorageError::state("comment"));
+        replay.note(2, 1, StorageError::state("actor"));
+        replay.note(4, 0, StorageError::state("fourth"));
+        replay.differ(StorageError::state("table"));
+        refuses(replay.finish(), "actor");
+        let mut replay = fresh();
+        replay.differ(StorageError::state("first table"));
+        replay.differ(StorageError::state("second table"));
+        refuses(replay.finish(), "first table");
+    }
+
+    /// The receive records are the root's, then one local record for each owner.
+    #[test]
+    fn receipts_are_exact() {
+        let root = vec![Value::Integer(1)];
+        let local = vec![
+            Value::Integer(2),
+            Value::Integer(0),
+            Value::Text("real".into()),
+            Value::Null,
+            Value::Null,
+            Value::Integer(1),
+        ];
+        receipt_count(2, 1, &[2]).unwrap();
+        receipt_count(1, 1, &[]).unwrap();
+        receipt_policy(&root, 0, 1).unwrap();
+        receipt_policy(&local, 1, 1).unwrap();
+        // Two owners of one receipt, or an owner past the last receipt, leave one unexplained.
+        for owners in [&[2, 2][..], &[2, 4], &[3]] {
+            refuses(
+                receipt_count(owners.len() + 1, 1, owners),
+                "recording unexplained receipt",
+            );
+        }
+        refuses(receipt_count(0, 1, &[]), "recording unexplained receipt");
+        refuses(
+            receipt_policy(&[Value::Integer(2)], 0, 1),
+            "recording root receipt",
+        );
+        for (index, value) in [
+            (0, Value::Integer(3)),
+            (1, Value::Integer(1)),
+            (2, Value::Text("text".into())),
+            (3, Value::Text("nonce".into())),
+            (4, Value::Text("ip".into())),
+            (5, Value::Integer(0)),
+        ] {
+            let mut row = local.clone();
+            row[index] = value;
+            refuses(receipt_policy(&row, 1, 1), "recording local receipt policy");
+        }
+        let mut integer_time = local;
+        integer_time[2] = Value::Text("integer".into());
+        receipt_policy(&integer_time, 1, 1).unwrap();
+    }
+
+    /// The `mlink` rows of a check-in match when each row names the path of one
+    /// expected row, once.
+    #[test]
+    fn links_match_by_path() {
+        let file = |path: &str, rid| RecordedFile {
+            path: path.into(),
+            hash: String::new(),
+            rid,
+            mode: 0,
+        };
+        let commit = |rid, files| RecordedCommit {
+            rid,
+            hash: String::new(),
+            date: vec![],
+            julian: 0.0,
+            receipt: rid,
+            files,
+        };
+        let parent = commit(2, vec![file("a", 10), file("b", 11)]);
+        let child = commit(3, vec![file("a", 12), file("c", 11)]);
+        let links = expected_links(&child, &parent, false, 1);
+        let row = |values: [i64; 8], name: &str| {
+            let mut row: Vec<Value> = values.into_iter().map(Value::Integer).collect();
+            row.push(Value::Text(name.into()));
+            row
+        };
+        let rows = vec![
+            row([3, 12, 2, 10, 1, 0, 0, 0], "a"),
+            row([3, 12, 1, 0, 1, 0, 0, 1], "a"),
+            row([3, 0, 2, 11, 2, 0, 0, 0], "b"),
+            row([3, 11, 2, 0, 3, 0, 0, 0], "c"),
+            row([3, 11, 1, 0, 3, 0, 0, 1], "c"),
+        ];
+        assert!(links_match(&rows, &links));
+        let mut twice = rows.clone();
+        twice[4] = twice[3].clone();
+        assert!(!links_match(&twice, &links));
+        let mut renamed = rows.clone();
+        renamed[2][8] = Value::Text("c".into());
+        assert!(!links_match(&renamed, &links));
+        let mut nameless = rows.clone();
+        nameless[0][8] = Value::Null;
+        assert!(!links_match(&nameless, &links));
+        assert!(!links_match(&rows[1..], &links));
+    }
+}

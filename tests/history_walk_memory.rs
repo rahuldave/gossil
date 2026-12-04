@@ -10,179 +10,24 @@
 //!
 //! In a debug build of the change that made the walk drop each manifest, the first
 //! page held 8.0 MB, the page of the oldest check-in 22.0 MB and the proof 48.0 MB.
+//! After the change that made the proof compare each check-in as it walks, the proof
+//! held 24.0 MB.
 //! The source of 0.25.0, which kept each manifest and its parse, held 10.0 MB,
 //! 66.0 MB and 68.0 MB.
 use gossil::storage::{
-    AdmissionLimits, Limits, LocalOwnerRepository, PathScope, PrivateRecordingOutcome,
-    PrivateRecordingRequest, TrackingLimits,
+    LocalOwnerRepository, PathScope, PrivateRecordingOutcome, PrivateRecordingRequest,
 };
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
-use std::process::Output;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[path = "support/live_memory.rs"]
+mod live_memory;
+use live_memory::{cli_limits, measure, ok, tracking, vcs};
 
 /// The bytes of the comment of each check-in. The content cache keeps an artifact of
 /// up to 32,000,000 bytes, so it keeps each of these manifests.
 const COMMENT: usize = 2_000_000;
 /// The check-ins of the history.
 const CHECKINS: usize = 8;
-
-/// The live bytes of every Rust allocation of the process.
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-/// The most live bytes since the last [`measure`] began.
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-/// Count the live bytes of each allocation, and forward the allocation to `System`.
-struct Counting;
-
-/// Add `size` live bytes and raise the peak.
-/// # Arguments
-/// * `size` - The bytes allocated.
-fn grow(size: usize) {
-    let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
-    PEAK.fetch_max(live, Ordering::Relaxed);
-}
-
-// SAFETY: every request and its layout are forwarded unchanged to System.
-unsafe impl GlobalAlloc for Counting {
-    /// Forward an allocation and count its bytes.
-    /// # Safety
-    /// The caller must supply a nonzero layout satisfying [`GlobalAlloc::alloc`].
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller supplies GlobalAlloc's valid layout contract.
-        let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
-            grow(layout.size());
-        }
-        pointer
-    }
-    /// Forward a zeroed allocation and count its bytes.
-    /// # Safety
-    /// The caller must supply a nonzero layout satisfying [`GlobalAlloc::alloc_zeroed`].
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller supplies GlobalAlloc's valid layout contract.
-        let pointer = unsafe { System.alloc_zeroed(layout) };
-        if !pointer.is_null() {
-            grow(layout.size());
-        }
-        pointer
-    }
-    /// Release an allocation and stop counting its bytes.
-    /// # Safety
-    /// The pointer must be a live allocation from this allocator with the original layout.
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: this is the original pointer and layout from this allocator.
-        unsafe { System.dealloc(pointer, layout) };
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-    }
-    /// Forward a resize and count the change of its bytes.
-    /// # Safety
-    /// The pointer and layout must identify a live allocation from this allocator, and
-    /// the new size must satisfy [`GlobalAlloc::realloc`].
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: the caller supplies the original allocation and a valid new size.
-        let moved = unsafe { System.realloc(pointer, layout, size) };
-        if !moved.is_null() {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            grow(size);
-        }
-        moved
-    }
-}
-
-/// The allocator of this test binary.
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-/// Run `work` and give the most live bytes that it added to those before it.
-/// # Arguments
-/// * `work` - The code to measure.
-/// # Returns
-/// The result of `work` and its peak of live bytes over the start.
-fn measure<T>(work: impl FnOnce() -> T) -> (T, usize) {
-    let base = LIVE.load(Ordering::Relaxed);
-    PEAK.store(base, Ordering::Relaxed);
-    let result = work();
-    let peak = PEAK.load(Ordering::Relaxed);
-    (result, peak.saturating_sub(base))
-}
-
-/// Give the ceilings of one `gos v` command, as `vcs_open::limits` sets them.
-/// # Returns
-/// The content and parser ceilings of the CLI, with no total.
-fn cli_limits() -> AdmissionLimits {
-    let file: usize = 2_147_418_109;
-    AdmissionLimits {
-        content: Limits {
-            max_stored_bytes: 999_998_976,
-            max_output_bytes: u32::try_from(file).unwrap(),
-            max_total_stored_bytes: u64::MAX,
-            max_total_decoded_bytes: u64::MAX,
-        },
-        parser: gossil::artifact::ParseLimits {
-            input_bytes: file,
-            cards: file / 2,
-            owned_bytes: 4 * file,
-            entries: file / 2,
-        },
-    }
-}
-
-/// Give the tracking ceilings of `gos v commit`.
-/// # Returns
-/// The path and read ceilings of the CLI.
-fn tracking() -> TrackingLimits {
-    TrackingLimits {
-        paths: 4096,
-        path_bytes: 4096,
-        components: 128,
-        retained_bytes: 64 << 20,
-        io_buffer_bytes: 65536,
-    }
-}
-
-/// Run one verb of `gos v` in the fixture home on the repository and checkout `work`.
-/// # Arguments
-/// * `home` - The fixture home.
-/// * `verb` - The verb and its own flags.
-/// * `selected` - True to add the repository and checkout selections.
-/// # Returns
-/// The finished process output.
-fn vcs(home: &Path, verb: &[&str], selected: bool) -> Output {
-    let repo = home.join("repo");
-    let mut args = vec!["v", verb[0]];
-    if selected {
-        args.extend(["--repository", repo.to_str().unwrap(), "--checkout", "work"]);
-    }
-    args.extend_from_slice(&verb[1..]);
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_gos"));
-    for (key, _) in std::env::vars_os() {
-        if key.to_str().is_some_and(|key| key.starts_with("GEST_")) {
-            command.env_remove(key);
-        }
-    }
-    command
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home)
-        .env("XDG_DATA_HOME", home)
-        .env("GOSSIL_USER", "tester")
-        .current_dir(home.join("root"))
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-/// Require a command to succeed.
-/// # Arguments
-/// * `output` - The finished process output.
-fn ok(output: &Output) {
-    assert!(
-        output.status.success(),
-        "status {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// Make the repository, open the checkout `work` and track one private file.
 /// # Arguments
@@ -252,10 +97,11 @@ async fn commit(owner: &mut LocalOwnerRepository, home: &Path) {
 /// copy of each, one comment for each check-in. Besides the cache, the page holds
 /// the comment that it prints and the manifest and parse that it reads, about three
 /// comments, as the first page does. Up to 0.25.0 it also kept each manifest and
-/// its parse, about three comments for each check-in. The proof keeps the comment of
-/// each check-in and reads the event table, which holds it again, so with the cache it
-/// holds about three comments for each check-in. Up to 0.25.0 it held more than
-/// four.
+/// its parse, about three comments for each check-in. The proof compares each
+/// check-in as it walks, and keeps the cards of none, so besides the cache it holds
+/// the manifest, the parse and the `event` row of one check-in, about four comments.
+/// Up to 0.28.1 it kept the comment of each check-in and read the whole `event`
+/// table, about three comments for each check-in with the cache.
 /// # Panics
 /// Panics if a page or the proof holds more than these bounds.
 fn a_walk_holds_the_facts_of_each_check_in_and_not_its_manifest() {
@@ -304,6 +150,6 @@ fn a_walk_holds_the_facts_of_each_check_in_and_not_its_manifest() {
     let cache = CHECKINS * COMMENT;
     assert!(deep < cache + 5 * COMMENT, "deep page held {deep} bytes");
     assert!(shallow < 5 * COMMENT, "first page held {shallow} bytes");
-    // The proof holds three and a half comments for each check-in at most.
-    assert!(proof < 7 * cache / 2, "proof held {proof} bytes");
+    // The proof holds the cache and five comments at most.
+    assert!(proof < cache + 5 * COMMENT, "proof held {proof} bytes");
 }

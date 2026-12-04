@@ -49,6 +49,11 @@ const EDITS: u32 = 5;
 /// first page. The content cache of the chain reader keeps each manifest that the page
 /// reads, about 8 KB for each of 5,000 check-ins of 100 files, so about 40 MB.
 const DEEP_PAGE_BYTES: u64 = 64_000_000;
+/// The most memory that `gos v verify` in long-history may take over the first page of
+/// the timeline, and over the larger peak of `fossil test-integrity` and `git fsck`.
+/// The proof compares each check-in as it walks, so it holds the content cache, as
+/// the page of the shared root does, and the rows of one check-in.
+const VERIFY_BYTES: u64 = DEEP_PAGE_BYTES;
 /// The reason that the small tier gives for a tool that it does not run.
 const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time";
 
@@ -2085,6 +2090,8 @@ fn long_history(tier: Tier) {
     let changed = |k: u32| usize::try_from(k % 100).unwrap();
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ends = (None, None);
+    // The peak of `gos v verify`, and the larger peak of the full checks of Fossil and Git.
+    let (mut verify_peak, mut reference_peak) = (None, None::<u64>);
     if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         gos_commit(&mut case, &g, "commit 1, every file", 1);
         if tier == Tier::Full {
@@ -2136,6 +2143,13 @@ fn long_history(tier: Tier) {
             run.out().starts_with(&expected),
             json!({"stdout": run.out(), "expected_start": expected}),
         );
+        case.check(
+            "verify-memory-follows-the-page",
+            "verify, which compares every check-in, takes at most 64 MB more memory than the first page of the timeline",
+            run.ok() && run.peak <= first.peak + VERIFY_BYTES,
+            json!({"first_peak_bytes": first.peak, "verify_peak_bytes": run.peak, "limit_bytes": VERIFY_BYTES}),
+        );
+        verify_peak = run.ok().then_some(run.peak);
         case.size("gos", "repository", &g.repo);
     }
     std::fs::remove_dir_all(&g.home).unwrap();
@@ -2177,7 +2191,10 @@ fn long_history(tier: Tier) {
                 Expect::Success,
             );
             let mut command = fossil(&f, &["test-integrity"]);
-            case.step("fossil", "test-integrity", &mut command, Expect::Success);
+            let run = case.step("fossil", "test-integrity", &mut command, Expect::Success);
+            if run.ok() {
+                reference_peak = Some(reference_peak.unwrap_or(0).max(run.peak));
+            }
             case.size("fossil", "repository", &f.repo);
         }
         std::fs::remove_dir_all(&f.home).unwrap();
@@ -2208,7 +2225,10 @@ fn long_history(tier: Tier) {
                 Expect::Success,
             );
             let mut command = git(&p, &["fsck", "--no-progress"]);
-            case.step("git", "fsck", &mut command, Expect::Success);
+            let run = case.step("git", "fsck", &mut command, Expect::Success);
+            if run.ok() {
+                reference_peak = Some(reference_peak.unwrap_or(0).max(run.peak));
+            }
             case.size("git", "repository", &p.repo);
             let mut command = git(&p, &["gc", "--quiet"]);
             case.step("git", "gc", &mut command, Expect::Success);
@@ -2228,6 +2248,28 @@ fn long_history(tier: Tier) {
             "limit": 2.0,
         }),
     );
+    let text = "verify takes at most 64 MB more memory than the larger of fossil test-integrity and git fsck";
+    let id = "verify-memory-within-64mb-of-fossil-and-git";
+    match (verify_peak, reference_peak) {
+        (Some(g), Some(r)) => case.check(
+            id,
+            text,
+            g <= r + VERIFY_BYTES,
+            json!({"verify_peak_bytes": g, "reference_peak_bytes": r, "limit_bytes": VERIFY_BYTES}),
+        ),
+        _ if tier == Tier::Small => case.unchecked(
+            id,
+            text,
+            "not-in-tier",
+            "the small tier makes no Fossil or Git history, to stay within its time",
+        ),
+        _ => case.unchecked(
+            id,
+            text,
+            "not-run",
+            "verify, fossil test-integrity or git fsck did not run",
+        ),
+    }
     let text = "the gos repository on disk is no larger than 1.5 times Fossil's";
     let id = "repository-within-1.5x-fossil";
     match (

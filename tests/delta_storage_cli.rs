@@ -462,6 +462,7 @@ fn verify_refuses_each_broken_chain() {
         true,
     );
     let repo_text = repo.to_str().unwrap();
+    let before = std::fs::read(&repo).unwrap();
     let out = run(
         home,
         &[
@@ -474,8 +475,11 @@ fn verify_refuses_each_broken_chain() {
         ],
     );
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(!out.status.success(), "{stderr}");
+    // The usual failure status of `timeline` is 1, as docs/cli.md says.
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("content delta cycle"), "{stderr}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
 }
 
 /// Spell bytes as lowercase hexadecimal for an SQL blob literal.

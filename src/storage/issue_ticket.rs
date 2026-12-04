@@ -40,7 +40,10 @@
 //! ## Recommendations
 //! Keep the ticket shapes that this module writes and the rows that admission expects
 //! in this one module, so the writer and the validator cannot drift apart.
-use super::recorded_history::{bounded_rows, native_name, parse_recording_budgeted, scalar_i64};
+use super::recorded_history::{
+    bounded_rows, bounded_scalar, charge_retained_text, native_name, parse_recording_budgeted,
+    scalar_i64, validate_retained_rows,
+};
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, PathScope, Principal, StorageError};
 use crate::artifact::{ArtifactType, ParsedArtifact};
 use crate::gest_project_values::{ProjectValueInputs, ProjectValues, project_from_values};
@@ -48,7 +51,7 @@ use crate::gest_task_values::{TaskValueInputs, TaskValues, task_from_values};
 use crate::native_date::NativeDate;
 use crate::storage::{WriteTransaction, content::Budget, metered_query::SqlWork};
 use libsql::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// The `scope_key` of every typed row of this build, which names the owner's combined scope.
 const SCOPE: &str = "combined";
@@ -170,8 +173,6 @@ struct KindSql {
     change: &'static str,
     /// Insert the typed row from the values of [`KindSql::typed_fields`].
     typed: &'static str,
-    /// Read every typed row of the kind, in typed column order and key order.
-    typed_all: &'static str,
     /// Read the typed row of the kind in the combined scope whose `id` is `?1`, by its primary key.
     typed_one: &'static str,
     /// The J field of each typed column after `scope_key`, in table column order.
@@ -184,7 +185,6 @@ const TASK: KindSql = KindSql {
     ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
     change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_tasks(scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at) VALUES('combined',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-    typed_all: "SELECT scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks ORDER BY scope_key,id",
     typed_one: "SELECT scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks WHERE scope_key='combined' AND id=?1",
     typed_fields: &[
         "gest_id",
@@ -207,7 +207,6 @@ const PROJECT: KindSql = KindSql {
     ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9)",
     change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_projects(scope_key,id,created_at,updated_at,archived_at) VALUES('combined',?1,?2,?3,?4)",
-    typed_all: "SELECT scope_key,id,created_at,updated_at,archived_at FROM g_gest_projects ORDER BY scope_key,id",
     typed_one: "SELECT scope_key,id,created_at,updated_at,archived_at FROM g_gest_projects WHERE scope_key='combined' AND id=?1",
     typed_fields: &["gest_id", "created_at", "updated_at", "archived_at"],
 };
@@ -547,20 +546,33 @@ thread_local! {
     static ISSUE_FAILURE: std::cell::Cell<Option<IssuePhase>> = const { std::cell::Cell::new(None) };
 }
 
-/// One admitted issue creation, with the native rows that its artifact gives.
-///
-/// The recording validators merge these rows into their complete table comparisons.
-pub(super) struct AdmittedIssue {
+/// The facts of one issue creation that the full proof keeps after it admits the issue.
+pub(super) struct IssueFact {
     /// The RID of the creation artifact.
     pub(super) rid: i64,
     /// The receive record that the artifact owns.
     pub(super) receipt: i64,
     /// The full native name of the artifact.
     pub(super) hash: String,
-    /// The ID of the `tkt-K` tag.
-    pub(super) tagid: i64,
     /// The name of the `tkt-K` tag.
     pub(super) tag: String,
+}
+
+/// The facts of the issues that the full proof keeps.
+///
+/// It keeps the facts of each issue, and the first difference in the `event` and
+/// `tagxref` rows of an issue, which the proof reports when it compares those tables.
+pub(super) struct AdmittedIssues {
+    /// The facts of each issue, in receipt order.
+    pub(super) facts: Vec<IssueFact>,
+    /// The first difference in the `event` or `tagxref` row of an issue.
+    pub(super) rows: Option<StorageError>,
+}
+
+/// One admitted issue creation, with the native rows that its artifact gives.
+///
+/// The proof of one issue compares these rows.
+pub(super) struct AdmittedIssue {
     /// The `event` row, in the column order type, mtime, objid, tagid, uid, bgcolor,
     /// euser, user, ecomment, comment, brief and omtime.
     pub(super) event: Vec<Value>,
@@ -585,7 +597,7 @@ pub(super) struct AdmittedIssue {
 pub(super) fn assign_tags(
     first_commit: Option<i64>,
     branch: &str,
-    issues: &[AdmittedIssue],
+    issues: &[IssueFact],
 ) -> (i64, Vec<Vec<Value>>) {
     let mut created: Vec<(i64, &str)> = issues
         .iter()
@@ -613,15 +625,22 @@ impl WriteTransaction<'_> {
     /// Each `tkt-` tag names one artifact, which must be one canonical task or project
     /// creation. The `ticket`, `ticketchng`, `g_gest_tasks` and `g_gest_projects` tables
     /// must equal what replay of those artifacts gives, row for row. No ticket ID or
-    /// Gest ID may appear twice, across both kinds. The caller compares the other rows
-    /// of each issue.
+    /// Gest ID may appear twice, across both kinds.
+    ///
+    /// The issues are read in pages of 256, in receipt order, and each one is replayed
+    /// and compared by its keys, then dropped. The count of each table must then be the
+    /// count of the issues. So the memory of the proof follows the largest issue, and
+    /// it keeps only a few facts of each one. A difference in the rows of an issue waits
+    /// until each artifact is admitted. A difference in its `event` and `tagxref` rows
+    /// waits for the caller, which reports it where it compares those tables.
     /// # Arguments
     /// * `principal` - The authenticated owner, who may read private content.
     /// * `limits` - The admission ceilings. The parser entry ceiling bounds the issues.
     /// * `work` - The operation's content ledger.
     /// * `parse` - The operation's parser ledger.
     /// # Returns
-    /// Each admitted issue, in receipt order.
+    /// The facts of each admitted issue, in receipt order, and the first difference in
+    /// its `event` and `tagxref` rows.
     /// # Errors
     /// Refuses an artifact that is not a canonical creation, a row that differs from
     /// replay, a repeated ticket or Gest ID, exhausted ceilings and SQL failures.
@@ -631,70 +650,177 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
-    ) -> Result<Vec<AdmittedIssue>, StorageError> {
+    ) -> Result<AdmittedIssues, StorageError> {
         let (n, width) = (limits.parser.entries, limits.parser.input_bytes);
-        let found = bounded_rows(self, "SELECT x.rid,b.uuid,b.rcvid,t.tagid,t.tagname FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname GLOB 'tkt-*' ORDER BY b.rcvid,x.rid", vec![], n, width, work).await?;
-        let mut issues = Vec::new();
-        let mut creations = Vec::new();
+        let row_bytes = width.saturating_mul(2).saturating_add(512);
+        let total = bounded_scalar(self, "SELECT count(*) FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname GLOB 'tkt-*'", vec![], work).await?;
+        within_count(total, n)?;
+        let ticket_columns = column_names(self, "ticket", work).await?;
+        let change_columns = column_names(self, "ticketchng", work).await?;
+        let mut facts = Vec::new();
         // The unique tag names and ticket IDs keep each K once, and the stored ticket
         // rows must match. The typed tables cannot show a Gest ID that two artifacts share.
         let mut gest_ids = BTreeSet::new();
-        for row in &found {
-            let [
-                Value::Integer(rid),
-                Value::Text(hash),
-                Value::Integer(receipt),
-                Value::Integer(tagid),
-                Value::Text(tag),
-            ] = row.as_slice()
-            else {
-                return Err(StorageError::state(DIFFERS));
-            };
-            let (_, _, bytes) = self.recorded_content(principal, hash, work).await?;
-            let creation = derive_creation(self, &bytes, parse, work).await?;
-            let gest_id = creation.field("gest_id").unwrap_or_default();
-            if *tag != format!("tkt-{}", creation.ticket_id) || !gest_ids.insert(gest_id.to_owned())
-            {
-                return Err(StorageError::state(DIFFERS));
+        // The first difference in the ticket and typed rows, which comes after every
+        // artifact is admitted, and the first in the `event` and `tagxref` rows.
+        let (mut tables, mut rows) = (None, None);
+        let (mut tasks, mut projects) = (0_i64, 0_i64);
+        let mut after = (i64::MIN, i64::MIN, i64::MIN);
+        loop {
+            work.charge_decoded(256 * 512 + 512)?;
+            let page = self.query_bound("SELECT x.rid,b.uuid,b.rcvid,t.tagid,t.tagname FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname GLOB 'tkt-*' AND (b.rcvid,x.rid,t.tagid)>(?1,?2,?3) ORDER BY b.rcvid,x.rid,t.tagid LIMIT 256", vec![Value::Integer(after.0), Value::Integer(after.1), Value::Integer(after.2)]).await?;
+            validate_retained_rows(&page, page.len(), width)?;
+            charge_retained_text(&page, work)?;
+            if page.is_empty() {
+                break;
             }
-            issues.push(admitted(*rid, *receipt, hash, *tagid, tag, &creation));
-            creations.push(creation);
+            for row in &page {
+                let (rid, hash, receipt, tagid, tag) = issue_row(row)?;
+                after = (*receipt, *rid, *tagid);
+                let (_, _, bytes) = self.recorded_content(principal, hash, work).await?;
+                let creation = derive_creation(self, &bytes, parse, work).await?;
+                drop(bytes);
+                let gest_id = creation.field("gest_id").unwrap_or_default();
+                if *tag != format!("tkt-{}", creation.ticket_id)
+                    || !gest_ids.insert(gest_id.to_owned())
+                {
+                    return Err(StorageError::state(DIFFERS));
+                }
+                let tkt_id = Value::Integer(facts.len() as i64 + 1);
+                match creation.record {
+                    IssueRecord::Task(_) => tasks += 1,
+                    IssueRecord::Project(_) => projects += 1,
+                }
+                if tables.is_none() {
+                    let result = self
+                        .issue_tables(
+                            &ticket_columns,
+                            &change_columns,
+                            &creation,
+                            *rid,
+                            tkt_id,
+                            row_bytes,
+                            work,
+                        )
+                        .await;
+                    tables = self.deferred(result, DIFFERS)?;
+                }
+                if rows.is_none() {
+                    let issue = admitted(*rid, hash, *tagid, &creation);
+                    let result = async {
+                        let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
+                        let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
+                        Ok(event == [issue.event] && tagxref == [issue.tagxref])
+                    }
+                    .await;
+                    rows = self.deferred(result, "recording native projection differs")?;
+                }
+                facts.push(IssueFact {
+                    rid: *rid,
+                    receipt: *receipt,
+                    hash: hash.clone(),
+                    tag: tag.clone(),
+                });
+            }
         }
-        let ticket_columns = column_names(self, "ticket", work).await?;
-        let change_columns = column_names(self, "ticketchng", work).await?;
-        let (mut tickets, mut changes) = (Vec::new(), Vec::new());
-        let (mut tasks, mut projects) = (BTreeMap::new(), BTreeMap::new());
-        for ((issue, creation), tkt_id) in issues.iter().zip(&creations).zip(1..) {
-            let tkt_id = Value::Integer(tkt_id);
-            let (ticket, change) = native_rows(
-                &ticket_columns,
-                &change_columns,
-                creation,
-                issue.rid,
-                &tkt_id,
-            );
-            tickets.push(ticket);
-            changes.push(change);
-            let typed = typed_row(creation);
-            let key = creation.field("gest_id").unwrap_or_default().to_owned();
-            match &creation.record {
-                IssueRecord::Task(_) => tasks.insert(key, typed),
-                IssueRecord::Project(_) => projects.insert(key, typed),
-            };
+        // A row that the page skips, such as one without an integer receipt, is foreign.
+        if facts.len() as i64 != total {
+            return Err(StorageError::state(DIFFERS));
         }
-        let row_bytes = width.saturating_mul(2).saturating_add(512);
+        if let Some(error) = tables {
+            return Err(error);
+        }
+        let issues = facts.len() as i64;
         for (sql, expected) in [
-            ("SELECT * FROM ticket ORDER BY tkt_id", tickets),
-            ("SELECT * FROM ticketchng ORDER BY tkt_id,tkt_rid", changes),
-            (TASK.typed_all, tasks.into_values().collect()),
-            (PROJECT.typed_all, projects.into_values().collect()),
+            ("SELECT count(*) FROM ticket NOT INDEXED", issues),
+            ("SELECT count(*) FROM ticketchng NOT INDEXED", issues),
+            ("SELECT count(*) FROM g_gest_tasks NOT INDEXED", tasks),
+            ("SELECT count(*) FROM g_gest_projects NOT INDEXED", projects),
         ] {
-            if bounded_rows(self, sql, vec![], n, row_bytes, work).await? != expected {
+            if bounded_scalar(self, sql, vec![], work).await? != expected {
                 return Err(StorageError::state(DIFFERS));
             }
             work.count_comparison();
         }
-        Ok(issues)
+        Ok(AdmittedIssues { facts, rows })
+    }
+
+    /// Say whether the `ticket`, `ticketchng` and typed rows of one issue are the rows
+    /// that its creation gives.
+    /// # Arguments
+    /// * `ticket_columns` - The `ticket` column names, in column order.
+    /// * `change_columns` - The `ticketchng` column names, in column order.
+    /// * `creation` - The derived creation.
+    /// * `rid` - The RID of the artifact.
+    /// * `tkt_id` - The `tkt_id` that replay gives the ticket, its place in receipt order.
+    /// * `row_bytes` - The ceiling of the bytes of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// True when each row matches.
+    /// # Errors
+    /// Refuses a key with more rows than its ceiling, a row over `row_bytes`, exhausted
+    /// work and SQL failures.
+    #[allow(clippy::too_many_arguments)]
+    async fn issue_tables(
+        &mut self,
+        ticket_columns: &[String],
+        change_columns: &[String],
+        creation: &Creation,
+        rid: i64,
+        tkt_id: Value,
+        row_bytes: usize,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        let (ticket, change) = native_rows(ticket_columns, change_columns, creation, rid, &tkt_id);
+        let held = bounded_rows(
+            self,
+            "SELECT * FROM ticket WHERE tkt_id=?1",
+            vec![tkt_id.clone()],
+            2,
+            row_bytes,
+            work,
+        )
+        .await?;
+        if held != [ticket] {
+            return Ok(false);
+        }
+        let held = bounded_rows(
+            self,
+            "SELECT * FROM ticketchng WHERE tkt_id=?1 ORDER BY tkt_rid",
+            vec![tkt_id],
+            2,
+            row_bytes,
+            work,
+        )
+        .await?;
+        if held != [change] {
+            return Ok(false);
+        }
+        let own = match creation.record {
+            IssueRecord::Task(_) => &TASK,
+            IssueRecord::Project(_) => &PROJECT,
+        };
+        let gest_id = creation.typed_values().remove(0);
+        let held = bounded_rows(self, own.typed_one, vec![gest_id], 2, row_bytes, work).await?;
+        Ok(held == [typed_row(creation)])
+    }
+
+    /// Keep the first difference of an issue until the proof reaches its comparison.
+    ///
+    /// A provider failure latches the transaction, so it fails at once.
+    /// # Arguments
+    /// * `result` - True when the rows match, or the refusal of the read.
+    /// * `message` - The refusal of rows that differ.
+    /// # Returns
+    /// The difference, or `None` when the rows match.
+    /// # Errors
+    /// Refuses a latched provider failure.
+    fn deferred(
+        &self,
+        result: Result<bool, StorageError>,
+        message: &str,
+    ) -> Result<Option<StorageError>, StorageError> {
+        settle_difference(self.failure.is_some(), result, message)
     }
 
     /// Admit the binding of a project to the registered checkout, as `issue init` writes it.
@@ -828,7 +954,7 @@ impl WriteTransaction<'_> {
         if (content_rid, content_receipt) != (rid, receipt) || creation.ticket_id != ticket_id {
             return Err(differs());
         }
-        let issue = admitted(rid, receipt, &hash, tagid, &tag, &creation);
+        let issue = admitted(rid, &hash, tagid, &creation);
         let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
         let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
         if event != vec![issue.event.clone()] || tagxref != vec![issue.tagxref.clone()] {
@@ -1213,29 +1339,15 @@ impl LocalOwnerRepository {
 /// Build the admitted issue of one creation, with the `event` and `tagxref` rows that it gives.
 /// # Arguments
 /// * `rid` - The RID of the artifact.
-/// * `receipt` - The receive record that the artifact owns.
 /// * `hash` - The full native name of the artifact.
 /// * `tagid` - The ID of the `tkt-K` tag.
-/// * `tag` - The name of the `tkt-K` tag.
 /// * `creation` - The derived creation.
 /// # Returns
 /// The issue with its expected native rows and its ticket.
-fn admitted(
-    rid: i64,
-    receipt: i64,
-    hash: &str,
-    tagid: i64,
-    tag: &str,
-    creation: &Creation,
-) -> AdmittedIssue {
+fn admitted(rid: i64, hash: &str, tagid: i64, creation: &Creation) -> AdmittedIssue {
     let (comment, brief) = creation.event_text();
     let (rid_value, mtime, null) = (Value::Integer(rid), creation.mtime.clone(), Value::Null);
     AdmittedIssue {
-        rid,
-        receipt,
-        hash: hash.into(),
-        tagid,
-        tag: tag.into(),
         event: vec![
             Value::Text("t".into()),
             mtime.clone(),
@@ -1362,6 +1474,68 @@ fn expected_row(
             })
         })
         .collect()
+}
+
+/// Check that the count of issues fits the count ceiling.
+/// # Arguments
+/// * `total` - The count of issue artifacts.
+/// * `n` - The ceiling.
+/// # Returns
+/// Success when the count fits.
+/// # Errors
+/// Refuses a count over the ceiling, or one that is not a count.
+fn within_count(total: i64, n: usize) -> Result<(), StorageError> {
+    if usize::try_from(total).map_or(true, |total| total > n) {
+        return Err(StorageError::state("recording SQL count limit"));
+    }
+    Ok(())
+}
+
+/// The RID, name, receipt, tag ID and tag name of one issue row.
+type IssueRow<'a> = (&'a i64, &'a String, &'a i64, &'a i64, &'a String);
+
+/// Read one row of the page of issues.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The RID, name, receipt, tag ID and tag name of the issue.
+/// # Errors
+/// Refuses a row of another shape.
+fn issue_row(row: &[Value]) -> Result<IssueRow<'_>, StorageError> {
+    match row {
+        [
+            Value::Integer(rid),
+            Value::Text(hash),
+            Value::Integer(receipt),
+            Value::Integer(tagid),
+            Value::Text(tag),
+        ] => Ok((rid, hash, receipt, tagid, tag)),
+        _ => Err(StorageError::state(DIFFERS)),
+    }
+}
+
+/// Turn the result of one comparison into a difference that waits.
+///
+/// A provider failure latches the transaction, so it fails at once.
+/// # Arguments
+/// * `latched` - True when the transaction latched a provider failure.
+/// * `result` - True when the rows match, or the refusal of the read.
+/// * `message` - The refusal of rows that differ.
+/// # Returns
+/// The difference, or `None` when the rows match.
+/// # Errors
+/// Refuses a latched provider failure.
+fn settle_difference(
+    latched: bool,
+    result: Result<bool, StorageError>,
+    message: &str,
+) -> Result<Option<StorageError>, StorageError> {
+    match result {
+        Ok(true) => Ok(None),
+        Ok(false) => Ok(Some(StorageError::state(message))),
+        Err(error) if latched => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
 }
 
 #[cfg(test)]
