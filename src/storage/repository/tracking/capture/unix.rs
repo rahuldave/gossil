@@ -113,6 +113,30 @@ fn directory_at(parent: &File, child: &CStr) -> Result<File, StorageError> {
     exact_spelling(&file, child)?;
     Ok(file)
 }
+/// Open a directory for lookups only, so that the open needs search permission and
+/// not read permission.
+///
+/// Linux opens it with `O_PATH`, and other systems with `O_SEARCH`. The descriptor can
+/// give its own metadata and serve as the directory of `fstatat`, but it cannot list
+/// the entries of the directory.
+/// # Arguments
+/// * `path` - Path of the directory.
+/// # Returns
+/// The descriptor.
+/// # Errors
+/// Returns the error of the open.
+pub(super) fn search_directory(path: &std::path::Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = libc::O_PATH | libc::O_DIRECTORY;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = libc::O_SEARCH;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)
+}
+
 /// Open one directory edge without following its final symlink, and keep the raw error.
 /// # Arguments
 /// * `parent` - Open descriptor of the directory containing the child.
@@ -511,6 +535,40 @@ impl OpenedRoot {
             Err(error) if absent(&error) => Ok(false),
             Err(error) => Err(io(error)),
         }
+    }
+    /// Open the `.gossil` directory of the checkout from the held root, with no symlink
+    /// followed.
+    /// # Returns
+    /// The open directory, or `None` when nothing is there, or when the entry is a
+    /// symlink or not a directory. In each of these cases the checkout has no locator.
+    /// # Errors
+    /// Refuses every other filesystem failure.
+    pub(super) fn locator_directory(&self) -> Result<Option<File>, StorageError> {
+        match open_directory(&self.directory, &name(b".gossil")?) {
+            Ok(directory) => Ok(Some(directory)),
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP)
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(io(error)),
+        }
+    }
+    /// Give the device and inode of one entry of the root, with no symlink followed.
+    /// # Arguments
+    /// * `child` - The name of the entry.
+    /// # Returns
+    /// The device and inode, or `None` when no entry has the name.
+    /// # Errors
+    /// Refuses a lookup that fails for a reason other than an absent entry.
+    pub(super) fn entry_identity(&self, child: &[u8]) -> Result<Option<(u64, u64)>, StorageError> {
+        // The casts match `MetadataExt::dev` and `ino`. `dev_t` is signed on macOS.
+        #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+        Ok(entry_stat_if_present(&self.directory, &name(child)?)?
+            .map(|stat| (stat.st_dev as u64, stat.st_ino as u64)))
     }
     /// Give the kind of the entry at a path, without following a symlink.
     /// # Arguments

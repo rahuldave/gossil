@@ -746,8 +746,21 @@ symlinks and special files. It also rejects a named path whose last name is a na
 of the Fossil checkout database, such as `d/_FOSSIL_`. On macOS, paths must also be ASCII. This implementation rejects non-ASCII
 paths because their filesystem name comparisons have not been qualified.
 
-The `.gossil` namespace, selected database, SQLite sidecars and
-known hard-link aliases are protected. Parent directories and leaves are opened
+Add and commit guard the `.gossil` namespace, the selected database, its SQLite
+sidecars and the locator `.gossil/checkout.json`. The guard stops them from taking
+these files into a check-in by accident. Such an accident comes from a hard link, a
+rename or a checkout inside the directory of the database. Add and commit identify the database,
+the sidecars and the locator by device and inode. So they refuse a hard link in the
+checkout to one of them. Commit refuses such a link before it reads a byte of it.
+
+Two cases are outside the guard. One is a second mount of the directory of the
+database, such as an overlay, FUSE or NFS mount. The other is a write-ahead log (WAL) of SQLite that
+someone renamed out of that directory before the command started. The person who sets
+either one up can already read the database, and a private check-in of it damages
+nothing. The section "Track native pending additions" of `docs/native-storage.md`
+gives the details.
+
+Parent directories and leaves are opened
 without following symlinks, and their identities are rechecked before commit.
 Add and commit check the path of the checkout root once before the first file
 and once after the last. If the path names another directory after the last
@@ -863,7 +876,7 @@ The walk leaves out these entries without a line on stderr, as Fossil does:
 - The `.gossil` directory at the root, and each name of a Fossil checkout database,
   such as `_FOSSIL_` and `.fslckout`. Case does not matter, and a name with a
   suffix such as `-wal` is left out too.
-- The selected repository and its SQLite sidecars, which the walk finds by device and inode.
+- The selected repository, its SQLite sidecars and the locator, which the walk finds by device and inode.
 - A directory below the walked one that holds a `.gossil` directory, or a Fossil
   checkout database of at least 1,024 bytes. That directory is another checkout.
 - A FIFO, a socket or a device.

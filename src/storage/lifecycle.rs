@@ -9,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// `Identity` is the device and inode of a file or a directory.
+pub(super) type Identity = (u64, u64);
+
 /// This identity records the expected regular file at separate pathname observation boundaries.
 #[derive(Clone)]
 pub(super) struct FileIdentity {
@@ -20,6 +23,10 @@ pub(super) struct FileIdentity {
     follow: bool,
     /// Exclusive-created or initially observed device and inode.
     identity: (u64, u64),
+    /// The device and inode of the directory of the resolved database, from the open
+    /// of the store. A command uses them to tell that directory from a new one of the
+    /// same name.
+    directory: (u64, u64),
 }
 impl FileIdentity {
     /// Return the retained resolved provider namespace and its SQLite sidecars.
@@ -37,6 +44,23 @@ impl FileIdentity {
             paths.push(PathBuf::from(value));
         }
         Ok(paths)
+    }
+
+    /// Give the resolved path of the database, with the device and inode of the
+    /// database and of its directory.
+    ///
+    /// The store kept the devices and inodes when it opened the database. They come
+    /// from the open, and not from a new lookup, so a later rename or hard link cannot
+    /// change them.
+    /// # Returns
+    /// The resolved database path, its retained device and inode, and those of its
+    /// directory.
+    /// # Errors
+    /// Refuses a changed identity of the selected file, a changed resolved namespace and a
+    /// failed observation.
+    pub(super) fn provider(&self) -> Result<(&Path, Identity, Identity), StorageError> {
+        self.observe()?;
+        Ok((&self.resolved_provider, self.identity, self.directory))
     }
 
     /// Retain regular-file metadata from an exclusive descriptor or an existing pathname.
@@ -72,11 +96,15 @@ impl FileIdentity {
                 "resolved provider identity disagreement",
             ));
         }
+        // A canonical path of a file always has a directory.
+        let parent = resolved_provider.parent().unwrap_or(Path::new("/"));
+        let directory = Self::metadata(parent, true)?;
         Ok(Self {
             path: path.into(),
-            resolved_provider,
             follow,
             identity: (metadata.dev(), metadata.ino()),
+            directory: (directory.dev(), directory.ino()),
+            resolved_provider,
         })
     }
     /// Observe the saved regular-file identity; observations are not atomic binding.
