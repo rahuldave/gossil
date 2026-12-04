@@ -224,7 +224,9 @@ A hard link to the database is a second path to the same inode. So add and commi
 refuse a hard link in the checkout to a protected file, and the walk of a directory
 leaves it out.
 
-Three cases are outside the guard:
+A rename of the directory of the database, or a swap of the database, while the
+command opens the database is outside the guard. A later paragraph of this section
+gives the details. Three other cases are outside the guard too:
 
 - A second mount of the directory of the database, such as an overlay, FUSE or NFS
   mount, shows the database on another device. Its files then have identities that
@@ -242,6 +244,17 @@ private check-in of these bytes damages nothing in the repository. A check of th
 content of each file would need to open the database file. But when a process closes
 any descriptor of that file, it drops every lock that SQLite holds on the file. So
 commit does not open it.
+
+For the same reason, add and commit refuse a file that the guard knows as
+protected, and never open it. Before they open a file of the checkout, they read its
+device and inode by its name, and follow no symlink. A second program could put
+another file at the name between that read and the open. So the open file must have
+the device and inode that the read gave.
+
+If the open file has another device or inode, the command refuses the file. It keeps
+the descriptor of that file open until the process exits, because a close could drop
+the locks of SQLite. The command stops at that refusal, so it keeps at most one such
+descriptor.
 
 A command of add or commit holds two directories open, the directory of the
 database and the `.gossil` directory of the checkout. It knows each one by its
@@ -288,9 +301,13 @@ sidecars in the directory that it opened. So the command also refuses a new
 directory of the same name, even when that directory holds a hard link to the
 database.
 
-A second program could rename the directory between that lookup and the open by
-SQLite, and put it back before the command builds its guard. The sidecars would then
-be in another directory. That case is outside the guard.
+A second program could rename the directory, or replace the database, between that
+lookup and the open by SQLite, and undo the change before the command builds its
+guard. SQLite would then hold a database or sidecars that the
+guard does not know, and that case is outside the guard. The command can open and
+close a hard link in the checkout to one of those files. The close drops the locks
+that SQLite holds on that file. Whoever sets up this case can already write to the
+directory of the database.
 
 SQLite can create a sidecar while a command runs. So each check also looks the
 sidecars up by name in the held directory. A pass keeps each identity that it finds
@@ -303,8 +320,8 @@ file that commit read had two such walks.
 
 Commit still makes each other check of a read for each file. The read follows no
 symlink. The leaf must be a regular file, and its identity must differ from the
-identity of each protected file. Commit compares the identities before it reads a
-byte of the file.
+identity of each protected file. Commit compares the identities before it opens
+the file.
 
 Suppose that the directory of the database moves during the commit, and a tracked
 file becomes a hard link to the database. The file has two names, so commit runs the
@@ -312,8 +329,9 @@ check before the read. The check refuses the changed directory. Up to 0.28.0, co
 the bytes of the database. The check after the last file then refused the commit,
 and commit stored nothing.
 
-After the read, each directory of the path opens again from its parent, and the
-leaf opens again with the same facts.
+After the read, each directory of the path opens again from its parent. The leaf
+opens again only when its name still gives the same facts, and the open file must
+have them too.
 
 Suppose that the root path names another directory between two files, for
 example a symlink to another tree. The next file still opens through the held

@@ -444,8 +444,10 @@ impl Guard {
     ///   locator stay known, and so does each sidecar that a check found.
     ///
     /// Any other file has its checkout name as its only name, so it is not a protected
-    /// file, and the pass skips the check. A file on another device than both held
-    /// directories is never a protected file.
+    /// file, and the pass skips the check. A check never finds a protected file on a
+    /// device other than the devices of the two held directories. A second mount
+    /// of a protected file, such as an overlay, FUSE or NFS mount, can show it on
+    /// another device, and that case is outside the guard.
     /// # Arguments
     /// * `identity` - The device and inode of the file.
     /// * `links` - The number of names of the file.
@@ -597,6 +599,21 @@ impl<'a> Pass<'a> {
         Ok(protected.contains(&identity))
     }
 
+    /// Refuse a leaf whose device and inode are those of a protected file.
+    /// # Arguments
+    /// * `seen` - The facts of the leaf, read before any open.
+    /// * `parent` - The device and inode of the directory that holds the leaf.
+    /// # Returns
+    /// Success when the leaf is not protected.
+    /// # Errors
+    /// Refuses a protected leaf, and each error of [`Pass::reserved`].
+    fn refuse_reserved(&self, seen: &Facts, parent: (u64, u64)) -> Result<(), StorageError> {
+        if self.reserved((seen.device, seen.inode), seen.links, parent)? {
+            return Err(StorageError::state("selected repository path is reserved"));
+        }
+        Ok(())
+    }
+
     /// Check the root path again after the last file of the pass, and with a guard
     /// every protected identity.
     /// # Returns
@@ -614,6 +631,9 @@ impl<'a> Pass<'a> {
     }
 
     /// Open a tracked leaf through the held root, and read its facts.
+    ///
+    /// It refuses a protected leaf through [`unix::Parent::regular`] before it opens
+    /// it, so that it never closes a descriptor of the database.
     /// # Arguments
     /// * `path` - Exact relative tracked path, already checked.
     /// # Returns
@@ -623,13 +643,10 @@ impl<'a> Pass<'a> {
     fn open(&self, path: &str) -> Result<(unix::Parent, Facts), StorageError> {
         let parent = self.root.parent_within(path)?;
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
-        let file = parent.regular(&name)?;
-        let facts = Facts::read(&file)?;
-        let identity = (facts.device, facts.inode);
-        if self.reserved(identity, facts.links, parent.identity(self.root))? {
-            return Err(StorageError::state("selected repository path is reserved"));
-        }
-        Ok((parent, facts))
+        let file = parent.regular(&name, |seen| {
+            self.refuse_reserved(seen, parent.identity(self.root))
+        })?;
+        Ok((parent, Facts::read(&file)?))
     }
 
     /// Read a tracked file whole, as commit does for each changed file.
@@ -638,9 +655,10 @@ impl<'a> Pass<'a> {
     /// path. The pass checks the root path before its first file and after its last.
     /// The capture still makes every other check for each file. It follows no
     /// symlink. The leaf must be a regular file, and it must not be a protected path,
-    /// whose metadata the capture reads again for this file. After the read, each
-    /// directory edge opens again from its retained parent, and the leaf opens again
-    /// with the same facts.
+    /// whose metadata the capture reads again for this file. The capture refuses a
+    /// protected leaf before it opens it. After the read, each directory edge opens
+    /// again from its retained parent, and the leaf opens again only when it still has
+    /// the same facts.
     /// # Arguments
     /// * `path` - Exact relative tracked path.
     /// * `protected` - Database and sidecar names from the retained provider identity.
@@ -685,8 +703,8 @@ impl<'a> Pass<'a> {
     /// Read the facts of a tracked file, and not its bytes.
     ///
     /// It opens the file as a capture does, with no symlink followed, and refuses the
-    /// same files: a special file and a protected identity. It keeps the same facts
-    /// for the final recheck.
+    /// same files before the open: a special file and a protected identity. It keeps
+    /// the same facts for the final recheck.
     /// # Arguments
     /// * `path` - Exact relative tracked path.
     /// * `limits` - Finite capture bounds.
@@ -720,9 +738,10 @@ impl<'a> Pass<'a> {
     /// Check that a file is still the one that its capture or observation saw,
     /// without reading it again.
     ///
-    /// The check opens the path again from the held root, and compares the identity
-    /// of each directory on it and every fact of the leaf: device, inode, mode, size
-    /// and the modification and change times. A write to the file changes its change
+    /// The check opens the path again from the held root, and refuses a protected leaf
+    /// before it opens it. It compares the identity of each directory on the path and
+    /// every fact of the leaf: device, inode, mode, size and the modification and
+    /// change times. A write to the file changes its change
     /// time, so the check finds it without a read of the bytes. On a filesystem with
     /// coarse times, a write of the same size in the same tick as the capture keeps
     /// every fact, and the check does not find it.
@@ -971,6 +990,14 @@ impl Pass<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test sets a step here, and a capture runs it after it reads its file and
+    /// before it opens the file again.
+    static CAPTURE_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// Share descriptor validation while optionally charging recording work.
 /// # Arguments
 /// * `root` - Retained registered root descriptor.
@@ -1000,20 +1027,20 @@ fn capture_inner(
         RootCheck::Pass(_) => root.parent_within(path)?,
     };
     let name = unix::name(path.rsplit('/').next().unwrap().as_bytes())?;
-    let mut file = parent.regular(&name)?;
-    reject_protected(&file, protected)?;
     let pass = match check {
         #[cfg(test)]
         RootCheck::EachFile => None,
         RootCheck::Pass(pass) => Some(pass),
     };
-    if let Some(pass) = pass {
-        let facts = Facts::read(&file)?;
-        let identity = (facts.device, facts.inode);
-        if pass.reserved(identity, facts.links, parent.identity(root))? {
-            return Err(StorageError::state("selected repository path is reserved"));
+    // Each refusal of a protected file comes before the open, so that no descriptor
+    // of the database is opened and closed: see [`unix::Parent::regular`].
+    let mut file = parent.regular(&name, |seen| {
+        reject_protected((seen.device, seen.inode), protected)?;
+        match pass {
+            Some(pass) => pass.refuse_reserved(seen, parent.identity(root)),
+            None => Ok(()),
         }
-    }
+    })?;
     let (bytes, facts) = match work {
         Some(work) => unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?,
         None => unix::read(&mut file, path, remaining, limits.io_buffer_bytes)?,
@@ -1023,7 +1050,19 @@ fn capture_inner(
         RootCheck::EachFile => parent.recheck(root)?,
         RootCheck::Pass(_) => parent.recheck_edges()?,
     }
-    let live = parent.regular(&name)?;
+    #[cfg(test)]
+    if let Some(step) = CAPTURE_READ.with(|slot| slot.take()) {
+        step();
+    }
+    // The leaf must have the same facts before the capture opens it again, so a
+    // replaced leaf is never opened.
+    let live = parent.regular(&name, |seen| {
+        if seen == &facts {
+            Ok(())
+        } else {
+            Err(StorageError::state("tracking leaf replaced"))
+        }
+    })?;
     require_same_leaf(&facts, &live)?;
     Ok(Captured {
         mode: i64::from(facts.mode & 0o111 != 0),
@@ -1053,19 +1092,16 @@ fn require_same_leaf(before: &Facts, live: &File) -> Result<(), StorageError> {
 /// The caller supplies names only from the store's retained resolved namespace;
 /// appending sidecars to an unresolved symlink spelling is not sufficient.
 /// # Arguments
-/// * `file` - Open candidate descriptor whose device and inode are compared.
+/// * `actual` - The device and inode of the candidate, read before any open.
 /// * `protected` - Resolved provider and sidecar names supplied by retained private identity.
 /// # Returns
 /// Success when no existing protected object shares the candidate identity.
 /// # Errors
 /// Refuses matching protected identities and metadata failures other than absent protected paths.
-fn reject_protected(file: &File, protected: &[&Path]) -> Result<(), StorageError> {
-    let actual = file
-        .metadata()
-        .map_err(|e| StorageError::caused("tracking descriptor metadata", e))?;
+fn reject_protected(actual: (u64, u64), protected: &[&Path]) -> Result<(), StorageError> {
     for path in protected {
         match std::fs::metadata(path) {
-            Ok(value) if (value.dev(), value.ino()) == (actual.dev(), actual.ino()) => {
+            Ok(value) if (value.dev(), value.ino()) == actual => {
                 return Err(StorageError::state("selected repository path is reserved"));
             }
             Ok(_) => (),
@@ -1546,7 +1582,7 @@ mod tests {
             max_stored_bytes: 128,
             max_output_bytes: 128,
             max_total_stored_bytes: 128,
-            max_total_decoded_bytes: 16 << 20,
+            max_total_decoded_bytes: 64 << 20,
         })
         .unwrap();
         let pass = Pass::guarded(&opened, &protected, &guard).unwrap();
@@ -2392,7 +2428,7 @@ mod tests {
         let before = Facts::read(&file).unwrap();
         let protected = path.join("impossible-child");
         assert_eq!(
-            reject_protected(&file, &[&protected])
+            reject_protected((before.device, before.inode), &[&protected])
                 .unwrap_err()
                 .operation,
             "tracking protected metadata"
@@ -2408,5 +2444,232 @@ mod tests {
         );
         assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
         assert_eq!(std::fs::read(root.join("saved")).unwrap(), b"original");
+    }
+
+    /// [`lock_probe`] tries the lock of the file that this environment variable names.
+    const PROBE: &str = "GOSSIL_TRACKING_LOCK_PROBE";
+
+    /// Take or try a POSIX write lock on the whole of an open file, as SQLite does.
+    /// # Arguments
+    /// * `file` - The open file.
+    /// # Returns
+    /// The result of `fcntl` with `F_SETLK`.
+    fn write_lock(file: &File) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: an all-zero flock is a valid record, and the fields are set below.
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        lock.l_type = libc::F_WRLCK as _;
+        lock.l_whence = libc::SEEK_SET as _;
+        // SAFETY: the descriptor is open and the record lives through the call.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    /// This test runs as a child process that [`lock_held`] starts for the lock tests.
+    /// It tries to lock the file that [`PROBE`] names, and fails when it gets the lock,
+    /// because the parent must still hold it. With no [`PROBE`] it does nothing.
+    /// # Panics
+    /// Panics when the lock is free.
+    #[test]
+    #[ignore = "a child process that lock_held starts for the lock tests"]
+    fn lock_probe() {
+        std::env::var_os(PROBE)
+            .iter()
+            .for_each(|path| probe_lock(Path::new(path)));
+    }
+
+    /// Fail when the lock of a file is free, as [`lock_probe`] asks.
+    /// # Arguments
+    /// * `path` - The file that the parent locked.
+    /// # Panics
+    /// Panics when the lock is free.
+    fn probe_lock(path: &Path) {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let error = write_lock(&file).expect_err("the lock of the parent was dropped");
+        assert!(
+            matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)),
+            "{error}"
+        );
+    }
+
+    /// Say whether this process still holds its lock on a file, by a child process
+    /// that tries to take it.
+    /// # Arguments
+    /// * `path` - The locked file.
+    /// # Returns
+    /// Whether the child found the lock held.
+    fn lock_held(path: &Path) -> bool {
+        let name = format!("{}::lock_probe", module_path!());
+        let name = name
+            .split_once("::")
+            .map_or(name.as_str(), |(_, rest)| rest);
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--quiet", "--test-threads=1"])
+            .env(PROBE, path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// An open refuses a leaf that another file replaced between the read of its
+    /// identity and the open. It keeps the open descriptor, so a close cannot drop
+    /// the locks of SQLite.
+    ///
+    /// The test puts a hard link to the locked database at the name of the leaf
+    /// inside `admit`, which runs between the two calls.
+    /// # Panics
+    /// Panics if the open accepts the replaced leaf or drops the lock.
+    #[test]
+    fn a_leaf_replaced_before_the_open_is_refused_and_keeps_the_locks() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let database = base.join("repo");
+        std::fs::write(&database, b"database bytes").unwrap();
+        std::fs::write(root.join("leaf"), b"ordinary").unwrap();
+        std::fs::hard_link(&database, root.join("spare")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&database)
+            .unwrap();
+        write_lock(&held).unwrap();
+        let opened = opened(&root);
+        let parent = opened.parent_within("leaf").unwrap();
+        let name = unix::name(b"leaf").unwrap();
+        let error = parent
+            .regular(&name, |_| {
+                std::fs::rename(root.join("spare"), root.join("leaf")).unwrap();
+                Ok(())
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.operation, "tracking leaf replaced");
+        assert!(lock_held(&database), "the refused open dropped the lock");
+        drop(held);
+    }
+
+    /// When the facts of a leaf change after a capture reads it, the capture refuses
+    /// the leaf before it opens it again. So a hard link to the database put at the
+    /// name of the leaf is never opened, and SQLite keeps its locks.
+    /// # Panics
+    /// Panics if the capture accepts the replaced leaf or drops the lock.
+    #[test]
+    fn a_leaf_replaced_after_the_read_is_not_opened_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let database = base.join("repo");
+        std::fs::write(&database, b"database bytes").unwrap();
+        std::fs::write(root.join("leaf"), b"ordinary").unwrap();
+        std::fs::hard_link(&database, root.join("spare")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&database)
+            .unwrap();
+        write_lock(&held).unwrap();
+        let opened = opened(&root);
+        let (from, to) = (root.join("spare"), root.join("leaf"));
+        CAPTURE_READ.with(|slot| {
+            slot.set(Some(Box::new(move || std::fs::rename(&from, &to).unwrap())));
+        });
+        let error = capture(&opened, "leaf", &[], limits(), 1024).err().unwrap();
+        CAPTURE_READ.with(|slot| slot.set(None));
+        assert_eq!(error.operation, "tracking leaf replaced");
+        assert!(lock_held(&database), "the second open dropped the lock");
+        drop(held);
+    }
+
+    /// A pass refuses a hard link to the database before it opens it, so SQLite keeps
+    /// its POSIX locks on the database.
+    ///
+    /// When a process closes any descriptor of a file, the system drops every POSIX
+    /// lock of the process on that file. The test holds a write lock on the database.
+    /// A child process checks that the lock is still held after the pass refuses
+    /// each alias through `observe`, `capture` and `recheck`. Without the refusal before
+    /// the open, the first refusal drops the lock.
+    /// # Panics
+    /// Panics if a pass accepts an alias or drops the lock.
+    #[test]
+    fn a_refused_link_to_the_database_keeps_its_locks() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let directory = base.join("dbdir");
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join(".gossil")).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let database = directory.join("repo");
+        std::fs::write(&database, b"database bytes").unwrap();
+        std::fs::hard_link(&database, root.join("db-alias")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&database)
+            .unwrap();
+        write_lock(&held).unwrap();
+        assert!(lock_held(&database), "the probe does not see the lock");
+        let identity = std::fs::metadata(&database).unwrap();
+        let folder = std::fs::metadata(&directory).unwrap();
+        let opened = opened(&root);
+        let guard = Guard::new(
+            &database,
+            (identity.dev(), identity.ino()),
+            (folder.dev(), folder.ino()),
+            &opened,
+        )
+        .unwrap();
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        let reserved = "selected repository path is reserved";
+        let named: [&Path; 1] = [&database];
+        let none: [&Path; 0] = [];
+        let guarded = Pass::guarded(&opened, &none, &guard).unwrap();
+        let plain = Pass::begin(&opened, &named).unwrap();
+        for pass in [&guarded, &plain] {
+            let error = pass.observe("db-alias", limits(), &mut work).err().unwrap();
+            assert_eq!(error.operation, reserved);
+            assert!(lock_held(&database), "observe dropped the lock");
+            let error = pass
+                .capture("db-alias", &none, limits(), 1024, &mut work)
+                .err()
+                .unwrap();
+            assert_eq!(error.operation, reserved);
+            assert!(lock_held(&database), "capture dropped the lock");
+            let seen = Observed {
+                edges: Vec::new(),
+                facts: Facts::read(&held).unwrap(),
+            };
+            let error = pass.recheck("db-alias", &seen).err().unwrap();
+            assert_eq!(error.operation, reserved);
+            assert!(lock_held(&database), "recheck dropped the lock");
+        }
+        // A capture with no pass refuses the named database before the open too.
+        let error = capture(&opened, "db-alias", &named, limits(), 1024)
+            .err()
+            .unwrap();
+        assert_eq!(error.operation, reserved);
+        assert!(
+            lock_held(&database),
+            "a capture with no pass dropped the lock"
+        );
+        drop(held);
+        assert!(!lock_held(&database), "the probe sees a lock that is gone");
     }
 }
