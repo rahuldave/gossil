@@ -19,10 +19,12 @@ use libsql::Value;
 /// ceilings of one artifact and one row bound each command.
 pub(crate) const UNMETERED: u64 = 1 << 60;
 
-/// Count the rows of the tables that the proof reads whole.
+/// Count the rows of the tables that the proof reads or counts.
 ///
 /// The proof uses the sum as its ceiling on the rows of one query, in place of the
-/// fixed entry ceiling of a command.
+/// fixed entry ceiling of a command. The proof reads the rows of a check-in or an
+/// issue by key, and most other tables in pages. It still reads a few small tables
+/// whole, such as `tag`, `leaf` and `g_vfile`.
 const ROWS: &str = "SELECT (SELECT count(*) FROM blob)+(SELECT count(*) FROM event)+(SELECT count(*) FROM tag)+(SELECT count(*) FROM tagxref)+(SELECT count(*) FROM rcvfrom)+(SELECT count(*) FROM ticket)+(SELECT count(*) FROM ticketchng)+(SELECT count(*) FROM filename)+(SELECT count(*) FROM plink)+(SELECT count(*) FROM mlink)+(SELECT count(*) FROM g_vfile)+(SELECT count(*) FROM g_path_scope)+(SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";
 
 /// Read one text value of a row.
@@ -91,7 +93,9 @@ pub(super) fn proof_ledgers(
 impl LocalOwnerRepository {
     /// Run the full proof of the repository and count what it checked.
     ///
-    /// The proof replays every check-in and every issue artifact, and compares every
+    /// After the checks of admission and of the checkout registration, the proof runs
+    /// the SQLite integrity check, to check that each index matches its table. It then
+    /// replays every check-in and every issue artifact, and compares every
     /// native and typed table with that replay. `limits` bound each artifact and each
     /// row. The proof has no ceiling on the whole repository. It changes nothing.
     /// # Arguments
@@ -100,7 +104,8 @@ impl LocalOwnerRepository {
     /// # Returns
     /// The counts of check-ins, issues and table comparisons.
     /// # Errors
-    /// Gives the fixed refusal of the first check that fails, the refusals of an
+    /// Gives the fixed refusal of the first check that fails, such as `repository
+    /// index integrity failure` for a failed integrity check, the refusals of an
     /// artifact or row over its ceiling, and SQL failures.
     /// # Examples
     /// ```no_run
@@ -135,7 +140,7 @@ impl LocalOwnerRepository {
             let tags = "SELECT count(*) FROM tag WHERE tagname GLOB 'tkt-*'";
             let issues = scalar_i64(&tx.query_bound(tags, vec![]).await?)?;
             Ok(VerifySummary {
-                checkins: history.map_or(0, |history| history.commits.len()),
+                checkins: history.map_or(0, |history| history.checkins),
                 issues: usize::try_from(issues)
                     .map_err(|_| StorageError::state("verify issue count"))?,
                 tables: budget.compared(),

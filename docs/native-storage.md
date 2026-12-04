@@ -547,11 +547,15 @@ command and `gos v verify`.
    [private recording](#private-recording-library) and
    [recorded ancestry](#read-recorded-checkout-ancestry) give the checks of each
    command.
-3. **`gos v verify`** gives the full proof. It first proves every stored
-   artifact, as [delta storage](#delta-storage) says. Then it replays every
-   check-in and every issue artifact and compares each table with that replay.
+3. **`gos v verify`** gives the full proof. It first checks the repository as
+   open does, and checks the registration. Then it runs `PRAGMA integrity_check`
+   of SQLite, as [the memory of the proof](#the-memory-of-the-proof) says. Next
+   it proves every stored artifact, as [delta storage](#delta-storage) says. Then
+   it replays every check-in and every issue artifact and compares each table with that replay.
    That first proof decodes and hashes each stored artifact once, and the replay
    then reads only the name and row of each file. It keeps nothing between runs.
+   [The memory of the proof](#the-memory-of-the-proof) says how it compares the
+   tables.
 
 Only a scan of the history or of a whole table can check some facts. Commands
 trust these facts, and only `verify` checks them. This guide calls them the
@@ -653,6 +657,61 @@ missing. Replacement removes the stale delta row and clears phantom state.
 Typed dependents are records in the adapter projections that require the content.
 Required orphan, delta or typed dependents cause an explicit refusal until
 their native and typed crosslinks are implemented.
+
+## The memory of the proof
+
+`gos v verify` compares each native table with the replay of the history, as
+[check a repository](#check-a-repository) says. Its memory follows the largest
+artifact, and not the size of every artifact or every row of the history. It also
+keeps a few bytes for each check-in and each issue, about 200 bytes for each
+check-in.
+
+The proof walks the private chain from the newest check-in to the oldest. When
+the walk has read the parent of a check-in, it checks the check-in against its
+parent. Then it reads the `plink`, `mlink`, `event` and `tagxref` rows of the
+check-in by their key and compares them with the replay. The proof then drops the
+check-in, unless it is the newest check-in. So the walk holds at most two
+manifests, one parse and the files of at most three check-ins at a time.
+
+The proof keeps a few facts of each other check-in, which are its RID, its
+receipt and its hash. The receipt is the ID of the receive record of the
+check-in. The walk goes from the newest check-in to the oldest, so the proof also
+keeps each file artifact whose first use waits for an older check-in.
+
+After the walk, the proof counts each of those four tables with a scan that uses
+no index. Each count must be the count of rows that the replay gives, so a row
+that no key reaches still changes the count. The proof reads the tables `blob`, `private`, `unsent`,
+`filename` and `rcvfrom` in pages of 256 rows. It admits the issues one at a
+time, in pages of 256, and it counts the `ticket`, `ticketchng` and typed tables.
+
+The proof keeps the content cache of the chain reader, which holds at most
+256,000,000 bytes. For a check-in, it compares the length and the SHA3-256 digest
+of the user and the comment in `event`. So it holds one copy of a long comment
+while it reads the row.
+
+The earlier proof read each table whole and then compared the tables. The proof keeps a difference that the walk finds until that
+same point. So each phase of the proof still reports in the order of the earlier
+proof:
+
+1. a defect of a manifest or of the chain, newest first
+2. a chain whose length is not the generation of the checkout
+3. a defect of an issue or of the project binding
+4. a first use of a file artifact under another receipt, or a user or comment
+   that is not UTF-8, of the oldest check-in first
+5. a table that differs from the replay
+6. a receive record that no check-in or issue owns, then the checkout keys and
+   the tracked files
+
+In a repository with two defects in one phase, the proof can report a different
+one of them than the earlier proof did. Most refusals of phase 5 have the same message,
+`recording native projection differs`.
+
+The proof first runs the checks of open and of the checkout registration.
+Then, before these phases, it runs `PRAGMA integrity_check` of SQLite. The proof
+reads rows through indexes that the earlier proof did not use, so an index that no
+longer matches its table could hide a row or show a row that is gone. If the check
+fails, the proof refuses the repository with `repository index integrity failure`, exit 74.
+The check reads every page of the file once, and keeps one bit for each page.
 
 ## Delta storage
 
@@ -777,10 +836,24 @@ the cache, that copy counts toward no total.
 `gos v verify` proves every stored artifact before it replays the history. It
 rebuilds each delta outward from the full artifacts, as `rebuild_step` of Fossil
 does, so it applies each delta once. Its time is linear in the decoded bytes of
-all the versions. The proof keeps the bytes of a source until it has rebuilt each
-delta of that source. In a tree where one source has several deltas, the proof can
-hold the bytes of each level of the tree at once. So a hostile tree of copy deltas
-can make it hold the depth of the tree times the size of a version.
+all the versions. It reads the full artifacts, and the deltas of each source, in
+pages of 256 rows.
+
+The proof keeps the bytes of a source until it has rebuilt each delta of that
+source. In a tree where one source has several deltas, the sources of several
+levels of the tree wait at once. The proof keeps at most 64,000,000 bytes of
+these waiting sources, besides the source of the next delta. Over that ceiling,
+it drops the sources that have waited longest. When the next delta of a dropped
+source comes, the proof reads the source again through its chain.
+
+So a hostile tree of copy deltas costs time, because the proof reads sources
+again. It does not make the proof hold the depth of the tree times the size of a
+version. Fossil keeps each level in the recursion of
+`rebuild_step`, with no ceiling.
+
+The proof reads the size and the stored length of an artifact before it loads
+the artifact. It refuses a size over the output ceiling, and a stored length over
+the stored ceiling, with no load.
 
 It refuses:
 
@@ -934,9 +1007,10 @@ The timeline sets no parser or content bound on the whole chain, and no bound on
 the memory of a page. The walk of a page, of a commit or of the full proof holds
 the facts of each check-in that it keeps, and not its manifest. A commit and the
 full proof check each check-in against its parent as soon as the walk reads the
-parent. So the walk holds at most two manifests and one parse at a time. But the full
-proof keeps the files and the comment of every check-in, so its memory grows
-with the history.
+parent. So the walk holds at most two manifests and one parse at a time. The full
+proof also compares the rows of each check-in as it reads it, and then keeps only
+the newest check-in.
+[The memory of the proof](#the-memory-of-the-proof) gives what else it keeps.
 
 The required object
 inventory and complete stored definitions are

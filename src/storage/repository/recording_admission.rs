@@ -449,7 +449,9 @@ impl WriteTransaction<'_> {
     /// Return supported history only after every complete catalog6 admission guard.
     ///
     /// It starts a new admission on `budget`, so each whole shared surface is charged
-    /// again, once.
+    /// again, once. After the checks of the shared root and the registration, it runs
+    /// `PRAGMA integrity_check(1)`, because the proof of the history reads rows
+    /// through indexes that must match their tables.
     /// # Arguments
     /// * `principal` - Sealed owner binding.
     /// * `limits` - Complete native and registration ceilings.
@@ -459,7 +461,8 @@ impl WriteTransaction<'_> {
     /// Authenticated history for the sole registration, or None only for valid unregistered state.
     /// The compatibility wrapper discards this value without adding charges or queries.
     /// # Errors
-    /// Refuses foreign schema/policy/provider, corrupted S, unsupported tables,
+    /// Refuses a failed SQLite integrity check with `repository index integrity
+    /// failure`. Refuses foreign schema/policy/provider, corrupted S, unsupported tables,
     /// invalid registration or any history/projection/fingerprint mismatch.
     pub(super) async fn validate_recording_repository_history(
         &mut self,
@@ -501,17 +504,47 @@ impl WriteTransaction<'_> {
             let counts=self.query_bound("SELECT (SELECT count(*) FROM g_checkout),(SELECT count(*) FROM g_checkout_owner),checkout_count FROM g_storage WHERE singleton=1",vec![]).await?;
             let history = if counts==vec![vec![Value::Integer(0);3]] {
                 // Without a registration, reject private history and scoped or native rows.
+                self.require_index_integrity(budget).await?;
                 self.validate_empty_catalog6(root,principal,limits,budget,parse).await?;
                 None
             } else {
                 if counts!=vec![vec![Value::Integer(1);3]] {return Err(StorageError::state("unsupported native checkout inventory"));}
                 self.validate_recording_registration(principal,root,limits).await?;
+                self.require_index_integrity(budget).await?;
                 Some(self.validate_recorded_history(principal,root,limits,budget,parse).await?)
             };
             self.observe_recording_provider()?;
             Ok(history)
         }.await;
         self.record(result)
+    }
+
+    /// Check that each index of the repository matches its table, before the proof of
+    /// the history.
+    ///
+    /// The proof of the history reads rows through indexes that the checks before it
+    /// do not use, so a stale index could hide a row or show a row that is gone.
+    /// SQLite checks every page and index, in bounded memory. It skips the `CHECK`
+    /// constraints, which the proof checks with its own messages, as the earlier proof
+    /// did. The check comes after the checks of the registration, so their refusals
+    /// keep their messages.
+    /// # Arguments
+    /// * `budget` - The ledger of the operation.
+    /// # Returns
+    /// Success when SQLite reports no problem.
+    /// # Errors
+    /// Refuses any problem that `PRAGMA integrity_check` reports, and SQL failures.
+    async fn require_index_integrity(&mut self, budget: &mut Budget) -> Result<(), StorageError> {
+        budget.charge_decoded(128)?;
+        self.query_bound("PRAGMA ignore_check_constraints=ON", vec![])
+            .await?;
+        let integrity = self.query_bound("PRAGMA integrity_check(1)", vec![]).await;
+        self.query_bound("PRAGMA ignore_check_constraints=OFF", vec![])
+            .await?;
+        if integrity? != vec![vec![Value::Text("ok".into())]] {
+            return Err(StorageError::state("repository index integrity failure"));
+        }
+        Ok(())
     }
 
     /// Check exact owner/root and scalar boundaries independently of private history.

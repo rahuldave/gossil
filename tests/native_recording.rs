@@ -2097,7 +2097,7 @@ async fn open_view_and_commit_do_not_grow_with_checkins() {
 /// A commit checks the receipt of its parent against the grandparent. So it refuses
 /// a parent whose receipt does not follow the receipt of the grandparent, and changes
 /// no byte. Open reads only the receipt of the head, so it admits the change. The full
-/// proof refuses it too, at its earlier check of first use of each receipt.
+/// proof refuses it with the same message, when its walk checks the parent.
 async fn commit_refuses_a_parent_receipt_out_of_order() {
     let mut f = Fixture::new().await;
     f.private(&["a", "b"]).await;
@@ -2306,4 +2306,383 @@ async fn add_and_commit_agree_on_the_file_ceiling() {
         .add_files("work", &["more"], &f.view, bounds, four)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+/// The full proof refuses a second row of a name in `filename` that a stale unique
+/// index hides. The earlier proof, which read the table whole, refused it too.
+/// The check of the indexes comes first, so it gives the refusal.
+/// # Panics
+/// Panics if the proof admits the repository or refuses it with another message.
+async fn the_proof_refuses_a_name_with_two_rows_behind_a_stale_index() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
+    f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
+    let Fixture {
+        _temp, owner, repo, ..
+    } = f;
+    drop(owner);
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    let c = db.connect().unwrap();
+    // A copy of `filename` with a second row of `a` takes the place of the table,
+    // and the unique index of the old table stays, so the index no longer matches.
+    c.execute_batch(
+        "CREATE TABLE f2(fnid INTEGER PRIMARY KEY, name TEXT);
+         INSERT INTO f2 SELECT fnid,name FROM filename;
+         INSERT INTO f2 VALUES((SELECT max(fnid)+1 FROM filename),'a');
+         UPDATE mlink SET fnid=(SELECT max(fnid) FROM f2)
+           WHERE fnid=(SELECT fnid FROM filename WHERE name='a')
+           AND mid=(SELECT max(mid) FROM mlink);
+         CREATE TEMP TABLE roots AS SELECT name,rootpage FROM sqlite_schema WHERE name IN ('filename','f2');
+         PRAGMA writable_schema=ON;
+         UPDATE sqlite_schema SET rootpage=(SELECT r.rootpage FROM roots r WHERE r.name<>sqlite_schema.name)
+           WHERE name IN ('filename','f2');
+         PRAGMA writable_schema=OFF;",
+    )
+    .await
+    .unwrap();
+    let mut rows = c.query("PRAGMA schema_version", ()).await.unwrap();
+    let version: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    drop(rows);
+    c.execute_batch(&format!("PRAGMA schema_version={}", version + 1))
+        .await
+        .unwrap();
+    drop(c);
+    drop(db);
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    let c = db.connect().unwrap();
+    c.execute_batch("DROP TABLE f2").await.unwrap();
+    let mut rows = c
+        .query(
+            "SELECT count(*) FROM filename NOT INDEXED WHERE name='a'",
+            (),
+        )
+        .await
+        .unwrap();
+    let copies: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    assert_eq!(copies, 2);
+    drop(rows);
+    drop(c);
+    drop(db);
+    let corrupt = snapshot(&repo).await;
+    let (_, message) = proof::verify_refusal(&repo, limits()).await;
+    assert_eq!(
+        message.lines().next(),
+        Some("repository index integrity failure")
+    );
+    assert_eq!(snapshot(&repo).await, corrupt);
+}
+
+/// Run SQL on a repository while one index is out of the schema, so the index keeps
+/// its old entries and no longer matches its table.
+/// # Arguments
+/// * `repo` - The repository file, with no open owner.
+/// * `index` - The name of an index on the table that `sql` changes.
+/// * `sql` - The statements to run.
+/// # Panics
+/// Panics if a statement fails.
+async fn with_stale_index(repo: &std::path::Path, index: &str, sql: &str) {
+    async fn bump(c: &libsql::Connection) {
+        let mut rows = c.query("PRAGMA schema_version", ()).await.unwrap();
+        let version: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        drop(rows);
+        c.execute_batch(&format!("PRAGMA schema_version={}", version + 1))
+            .await
+            .unwrap();
+    }
+    let db = libsql::Builder::new_local(repo).build().await.unwrap();
+    let c = db.connect().unwrap();
+    c.execute_batch(&format!(
+        "CREATE TABLE saved AS SELECT * FROM sqlite_schema WHERE name='{index}';
+         PRAGMA writable_schema=ON;
+         DELETE FROM sqlite_schema WHERE name='{index}';
+         PRAGMA writable_schema=OFF;"
+    ))
+    .await
+    .unwrap();
+    bump(&c).await;
+    drop(c);
+    drop(db);
+    let db = libsql::Builder::new_local(repo).build().await.unwrap();
+    let c = db.connect().unwrap();
+    c.execute_batch(sql).await.unwrap();
+    c.execute_batch(
+        "PRAGMA writable_schema=ON;
+         INSERT INTO sqlite_schema SELECT * FROM saved;
+         PRAGMA writable_schema=OFF;",
+    )
+    .await
+    .unwrap();
+    bump(&c).await;
+    drop(c);
+    drop(db);
+    let db = libsql::Builder::new_local(repo).build().await.unwrap();
+    db.connect()
+        .unwrap()
+        .execute_batch("DROP TABLE saved")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+/// The full proof reads `private`, `unsent` and `filename` in pages of 256 rows, and
+/// refuses a row past the first page. One check-in of 302 files gives each table more
+/// than 256 rows, and each case puts its bad row last.
+/// # Panics
+/// Panics if the proof admits a case, refuses it with another message, or changes a
+/// byte.
+async fn the_proof_refuses_a_bad_row_past_the_first_page() {
+    for sql in [
+        // A file artifact gives its place in `private` to a RID that no blob has.
+        "UPDATE private SET rid=(SELECT max(rid)+1000 FROM blob)
+           WHERE rid=(SELECT max(fid) FROM mlink)",
+        // A RID that no blob has waits to be sent.
+        "INSERT INTO unsent VALUES((SELECT max(rid)+1000 FROM blob))",
+        // The last name takes an ID past a gap.
+        "UPDATE mlink SET fnid=1000 WHERE fnid=(SELECT max(fnid) FROM filename);
+         UPDATE filename SET fnid=1000 WHERE fnid=(SELECT max(fnid) FROM filename)",
+    ] {
+        let mut f = Fixture::new().await;
+        let names: Vec<String> = (0..300).map(|i| format!("f{i:03}")).collect();
+        for name in &names {
+            std::fs::write(f.root.join(name), name.as_bytes()).unwrap();
+        }
+        let added: Vec<&str> = names.iter().map(String::as_str).collect();
+        // The checkout of the fixture tracks at most 128 files, so this one tracks more.
+        let wide = TrackingLimits {
+            paths: 512,
+            ..tracking()
+        };
+        f.view = f
+            .owner
+            .add_files("work", &added, &f.view, limits(), wide)
+            .await
+            .unwrap();
+        let mut paths = vec!["a", "b"];
+        paths.extend(added.iter().copied());
+        let selections: Vec<_> = paths
+            .iter()
+            .map(|path| PathScopeSelection {
+                path: (*path).into(),
+                scope: PathScope::Private,
+            })
+            .collect();
+        f.view = f
+            .owner
+            .select_path_scopes("work", &f.view, &selections, limits(), wide)
+            .await
+            .unwrap();
+        let outcome = f
+            .owner
+            .commit_private_tracked_files(
+                "work",
+                PrivateRecordingRequest {
+                    hash_every_file: false,
+                    expected: &f.view,
+                    paths: &paths,
+                    scope: PathScope::Private,
+                    actor: b"Owner",
+                    comment: b"many files",
+                    date: b"2026-11-20T00:00:01",
+                },
+                limits(),
+                wide,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(outcome, PrivateRecordingOutcome::Recorded { .. }));
+        let Fixture {
+            _temp, owner, repo, ..
+        } = f;
+        drop(owner);
+        let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+        let c = db.connect().unwrap();
+        for table in ["private", "unsent", "filename"] {
+            let mut rows = c
+                .query(&format!("SELECT count(*) FROM {table}"), ())
+                .await
+                .unwrap();
+            let count: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert!(count > 256, "{table} has {count} rows");
+        }
+        c.execute_batch(sql).await.unwrap();
+        drop(c);
+        drop(db);
+        let corrupt = snapshot(&repo).await;
+        let (_, message) = proof::verify_refusal(&repo, limits()).await;
+        assert_eq!(
+            message.lines().next(),
+            Some("recording native projection differs"),
+            "{sql}"
+        );
+        assert_eq!(snapshot(&repo).await, corrupt, "repaired {sql}");
+    }
+}
+
+#[tokio::test]
+/// The full proof refuses an older check-in whose branch tag is not the tag of the
+/// newer one, as the earlier proof did.
+/// # Panics
+/// Panics if the proof admits the repository or refuses it with another message.
+async fn the_proof_refuses_check_ins_on_two_branch_tags() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
+    f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
+    let Fixture {
+        _temp, owner, repo, ..
+    } = f;
+    drop(owner);
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    db.connect()
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO tag(tagname) VALUES('sym-other');
+             UPDATE tagxref SET tagid=(SELECT tagid FROM tag WHERE tagname='sym-other')
+               WHERE tagid=13 AND rid=(SELECT min(rid) FROM tagxref WHERE tagid=13)",
+        )
+        .await
+        .unwrap();
+    drop(db);
+    let corrupt = snapshot(&repo).await;
+    let (_, message) = proof::verify_refusal(&repo, limits()).await;
+    assert_eq!(
+        message.lines().next(),
+        Some("recording native projection differs")
+    );
+    assert_eq!(snapshot(&repo).await, corrupt);
+}
+
+#[tokio::test]
+/// The full proof refuses a repository whose index no longer matches its table. The
+/// proof reads rows through indexes that the earlier proof did not use, such as the
+/// file IDs and the names of `mlink`, so a stale entry there could make a foreign
+/// row look like part of the history. Each case changes a table behind a stale index.
+/// # Panics
+/// Panics if the proof admits a case or refuses it with another message.
+async fn the_proof_refuses_an_index_that_differs_from_its_table() {
+    for (index, before, sql) in [
+        // A foreign name gets a first use from an `mlink` row that the index keeps.
+        (
+            "mlink_i2",
+            "INSERT INTO filename(name) VALUES('zzz');
+             CREATE TABLE kept AS SELECT rowid AS r,fnid FROM mlink
+               WHERE rowid=(SELECT max(rowid) FROM mlink);
+             UPDATE mlink SET fnid=(SELECT fnid FROM filename WHERE name='zzz')
+               WHERE rowid=(SELECT r FROM kept)",
+            "UPDATE mlink SET fnid=(SELECT fnid FROM kept) WHERE rowid=(SELECT r FROM kept);
+             DROP TABLE kept",
+        ),
+        // A foreign file artifact keeps an `mlink` row in the index only.
+        (
+            "mlink_i3",
+            "INSERT INTO mlink(rowid,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux)
+               SELECT 1000,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux FROM mlink
+               WHERE rowid=(SELECT max(rowid) FROM mlink)",
+            "DELETE FROM mlink WHERE rowid=1000",
+        ),
+    ] {
+        let mut f = Fixture::new().await;
+        f.private(&["a", "b"]).await;
+        f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+        let Fixture {
+            _temp, owner, repo, ..
+        } = f;
+        drop(owner);
+        let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+        db.connect().unwrap().execute_batch(before).await.unwrap();
+        drop(db);
+        with_stale_index(&repo, index, sql).await;
+        let corrupt = snapshot(&repo).await;
+        let (_, message) = proof::verify_refusal(&repo, limits()).await;
+        assert_eq!(
+            message.lines().next(),
+            Some("repository index integrity failure"),
+            "{index}"
+        );
+        assert_eq!(snapshot(&repo).await, corrupt, "repaired {index}");
+    }
+}
+
+#[tokio::test]
+/// The full proof reads the rows of each check-in by their key, and counts each table.
+/// Each row that no key of a check-in reaches, each name out of the order of its first
+/// use and each changed card is still refused, with the message of the earlier proof,
+/// which read each table whole. When a repository has two defects, the defect of the
+/// earlier phase of the proof is reported, as before.
+/// # Panics
+/// Panics if the proof admits a case or refuses it with another message.
+async fn the_proof_by_key_refuses_rows_that_no_key_reaches() {
+    let differs = "recording native projection differs";
+    for (sql, expected) in [
+        (
+            "INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,999,0,2461363.5)",
+            differs,
+        ),
+        (
+            "INSERT INTO mlink(mid,fid,pmid,pid,fnid,pfnid,mperm,isaux) VALUES(999,0,0,0,1,0,0,0)",
+            differs,
+        ),
+        (
+            "UPDATE mlink SET fnid=(SELECT fnid FROM filename WHERE name='b') WHERE fnid=(SELECT fnid FROM filename WHERE name='a')",
+            differs,
+        ),
+        // The IDs of the two names change places in both tables, so every row still
+        // names its path, but the IDs no longer follow the first use of each name.
+        (
+            "UPDATE filename SET fnid=10-fnid; UPDATE filename SET fnid=fnid-7; UPDATE mlink SET fnid=10-fnid; UPDATE mlink SET fnid=fnid-7",
+            differs,
+        ),
+        ("INSERT INTO filename(name) VALUES('c')", differs),
+        (
+            "INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,999)",
+            differs,
+        ),
+        (
+            "UPDATE event SET comment=comment||'x' WHERE objid<>1",
+            differs,
+        ),
+        ("UPDATE event SET user='other' WHERE objid<>1", differs),
+        (
+            "INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,999,999,2461363.5,999)",
+            differs,
+        ),
+        ("INSERT INTO private VALUES(999)", differs),
+        // The shared root takes the place of a private row, so the count still holds.
+        (
+            "UPDATE private SET rid=1 WHERE rid=(SELECT max(rid) FROM private)",
+            differs,
+        ),
+        // The tag of the private branch becomes a built-in tag.
+        ("UPDATE tagxref SET tagid=11 WHERE tagid>12", differs),
+        ("INSERT INTO unsent VALUES(999)", differs),
+        // A failure of the replay comes before a table that differs.
+        (
+            "UPDATE plink SET isprim=0; UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM g_vfile WHERE pathname='a')",
+            "recording first-use receipt mismatch",
+        ),
+        // A table that differs comes before a receive record that no one owns.
+        (
+            "UPDATE mlink SET mperm=2; INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))",
+            differs,
+        ),
+    ] {
+        let mut f = Fixture::new().await;
+        f.private(&["a", "b"]).await;
+        f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+        let Fixture {
+            _temp, owner, repo, ..
+        } = f;
+        drop(owner);
+        let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+        db.connect().unwrap().execute_batch(sql).await.unwrap();
+        drop(db);
+        let corrupt = snapshot(&repo).await;
+        let (_, message) = proof::verify_refusal(&repo, limits()).await;
+        assert_eq!(message.lines().next(), Some(expected), "{sql}");
+        assert_eq!(snapshot(&repo).await, corrupt, "repaired {sql}");
+    }
 }

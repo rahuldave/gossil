@@ -1084,6 +1084,26 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
             "INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(8,2,1,1,'other',0,NULL)",
             projection,
         ),
+        (
+            "a task row in another scope",
+            "INSERT INTO g_gest_tasks SELECT 'other',id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks",
+            differs,
+        ),
+        (
+            "a second change row of a ticket",
+            "INSERT INTO ticketchng(tkt_id,tkt_rid) VALUES(1,1)",
+            differs,
+        ),
+        (
+            "a gap in the ticket IDs",
+            "UPDATE ticket SET tkt_id=tkt_id+10 WHERE tkt_id=2; UPDATE ticketchng SET tkt_id=tkt_id+10 WHERE tkt_id=2",
+            differs,
+        ),
+        (
+            "an issue comment that differs",
+            "UPDATE event SET comment=comment||'x' WHERE type='t'",
+            projection,
+        ),
     ];
     for (case, sql, message) in cases {
         let temp = tempfile::tempdir().unwrap();

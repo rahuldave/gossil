@@ -1593,7 +1593,12 @@ The four forms `gossil vcs verify`, `gossil v verify`, `gos vcs verify` and
 `Usage: gossil vcs verify --repository REPO [--issue ID]`. The command changes no byte
 of the repository.
 
-Without `--issue`, the command first proves every stored artifact. It rebuilds
+Without `--issue`, the command first checks the repository as `open` does, and
+checks its checkout registration. Then it runs `PRAGMA integrity_check` of SQLite,
+to check that each index matches its table. If the check fails, the command refuses
+the repository with `repository index integrity failure`, exit 74.
+
+The command then proves every stored artifact. It rebuilds
 each delta outward from the full artifacts, so it applies each delta once. It refuses a
 loop, a missing source, a wrong hash or size and a public artifact with a private
 source. [Delta storage](native-storage.md#delta-storage) gives each refusal.
@@ -1607,12 +1612,13 @@ In one run, the first step of the proof decodes and hashes each stored artifact
 once. The replay then reads only the name and row of each file. The proof keeps nothing
 from one run to the next.
 
-Like a page of the timeline, the proof drops each manifest
-and its parse once it has checked the check-in against its parent. It holds at most
-two manifests and one parse at a time. But it keeps the files and the comment of
-every check-in, to compare them with the native tables, and it reads each table
-whole. So the memory of the proof grows with the history, and the proof sets no
-ceiling on it.
+The proof compares the rows of each check-in by their key as it walks the
+history, and then drops the check-in. It counts the rows of each table that it
+reads by key, and reads most other tables in pages. So its memory follows the largest artifact, and not the size of
+the whole history. It also keeps the content cache of the chain reader, and a few
+facts of each check-in and issue, such as its hash.
+[The memory of the proof](native-storage.md#the-memory-of-the-proof) gives the
+details, and the order in which the proof reports a defect.
 
 On success the command prints one line and exits 0:
 

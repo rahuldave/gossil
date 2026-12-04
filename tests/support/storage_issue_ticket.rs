@@ -4,6 +4,37 @@
 use super::*;
 use crate::storage::{InitializeOptions, IssueMatch, Limits};
 
+/// The count of issues must fit its ceiling, each issue row must have its shape, and a
+/// difference waits unless the transaction latched a failure.
+#[test]
+fn the_page_of_issues_refuses_what_it_cannot_read() {
+    within_count(2, 2).unwrap();
+    for (total, n) in [(3, 2), (-1, 2)] {
+        assert_eq!(
+            within_count(total, n).unwrap_err().operation,
+            "recording SQL count limit"
+        );
+    }
+    let row = [
+        Value::Integer(5),
+        Value::Text("hash".into()),
+        Value::Integer(2),
+        Value::Integer(13),
+        Value::Text("tkt-x".into()),
+    ];
+    assert_eq!(issue_row(&row).unwrap().0, &5);
+    let mut wrong = row.to_vec();
+    wrong[2] = Value::Null;
+    assert_eq!(issue_row(&wrong).unwrap_err().operation, DIFFERS);
+    assert!(settle_difference(false, Ok(true), "m").unwrap().is_none());
+    let differs = settle_difference(false, Ok(false), "m").unwrap().unwrap();
+    assert_eq!(differs.operation, "m");
+    let held = settle_difference(false, Err(StorageError::state("ceiling")), "m");
+    assert_eq!(held.unwrap().unwrap().operation, "ceiling");
+    let latched = settle_difference(true, Err(StorageError::state("latched")), "m");
+    assert_eq!(latched.unwrap_err().operation, "latched");
+}
+
 /// Supply finite ceilings that every fixture fits.
 /// # Returns
 /// Generous content, parser and SQL ceilings.

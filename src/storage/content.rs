@@ -11,7 +11,6 @@ use super::{StorageError, WriteTransaction, metered_query::SqlWork, policy::Prin
 use crate::compression::{self, Unpacked};
 use libsql::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
 
 mod deltify;
 
@@ -79,6 +78,29 @@ const CACHE_ENTRIES: usize = 2000;
 const CACHE_BYTES: usize = 256_000_000;
 /// A reconstruction keeps every eighth intermediate, as `content_get` of Fossil does.
 const CACHE_STEP: usize = 8;
+/// The proof of every artifact keeps at most this many bytes of the sources whose
+/// deltas wait, besides the source of the next delta.
+///
+/// A source over the ceiling is read again when its next delta comes. Fossil keeps the
+/// bytes of each level of the tree in the recursion of `rebuild_step`, with no ceiling.
+#[cfg(not(test))]
+const PROOF_HELD_BYTES: usize = CACHE_BYTES / 4;
+/// The unit tests keep two small sources at most, so that each tree of deltas in
+/// them drops and reads sources again.
+#[cfg(test)]
+const PROOF_HELD_BYTES: usize = 16_384;
+
+/// One proven source on the stack of the proof, with the deltas against it that wait.
+struct WaitingSource {
+    /// The RID of the source.
+    rid: i64,
+    /// The lowest RID of the deltas read so far; the next page reads below it.
+    before: i64,
+    /// The RIDs of the current page that wait, the next one last.
+    children: Vec<i64>,
+    /// The verified bytes of the source, or `None` after the proof dropped them.
+    bytes: Option<Vec<u8>>,
+}
 
 /// A `Cached` entry holds one reconstructed artifact that the cache keeps.
 struct Cached {
@@ -484,10 +506,15 @@ const DELTA_CHECKS: [(&str, &str); 4] = [
 ];
 /// The query reads one page of the full artifacts after a RID, in RID order.
 const FULL_ROOTS: &str = "SELECT rid FROM blob WHERE rid>?1 AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=blob.rid) ORDER BY rid LIMIT 256";
-/// The query reads the artifacts stored as a delta against one RID.
-const DELTA_CHILDREN: &str = "SELECT rid FROM delta WHERE srcid=?1 ORDER BY rid";
-/// The query reads the size, name and envelope of one RID, for the proof.
-const PROOF_ROW: &str = "SELECT size,uuid,content FROM blob WHERE rid=?1";
+/// The query reads one page of the artifacts stored as a delta against one RID, below
+/// a RID, from the highest RID down.
+const DELTA_CHILDREN: &str =
+    "SELECT rid FROM delta WHERE srcid=?1 AND rid<?2 ORDER BY rid DESC LIMIT 256";
+/// The query says whether any artifact is stored as a delta against one RID.
+const DELTA_ANY: &str = "SELECT EXISTS(SELECT 1 FROM delta WHERE srcid=?1)";
+/// The query reads the size, name, envelope length and envelope type of one RID, for
+/// the proof, without the envelope.
+const PROOF_ROW: &str = "SELECT size,uuid,length(content),typeof(content) FROM blob WHERE rid=?1";
 /// The query counts the delta rows.
 const DELTA_COUNT: &str = "SELECT count(*) FROM delta";
 
@@ -614,6 +641,21 @@ fn payload(rows: &[Vec<Value>]) -> Result<&[u8], StorageError> {
         return Err(StorageError::state("corrupt native content payload"));
     };
     Ok(packed)
+}
+
+/// Check that a payload has the length that the row of the proof gave.
+/// # Arguments
+/// * `packed` - The payload.
+/// * `length` - The length of the content in the row of the proof.
+/// # Returns
+/// Success when both lengths agree.
+/// # Errors
+/// Refuses another length.
+fn same_length(packed: &[u8], length: i64) -> Result<(), StorageError> {
+    if packed.len() as u64 != length as u64 {
+        return Err(StorageError::state("corrupt native content row"));
+    }
+    Ok(())
 }
 
 /// Decode one row of [`NAME_ROW`] for a delta baseline.
@@ -1240,11 +1282,17 @@ impl WriteTransaction<'_> {
     /// and the name of each one. A delta row that no walk from a full artifact reaches
     /// belongs to a loop, and the proof refuses it.
     ///
-    /// Each artifact is read and hashed once, so the cost is linear in the decoded bytes
-    /// of all the artifacts and in the rows. The walk uses no recursion. It holds the
-    /// bytes of an artifact only while one of its delta children waits, as the recursion
-    /// of `rebuild_step` does. So a tree of deltas can make it hold one artifact for each
-    /// level of the tree at once.
+    /// Each artifact is decoded and hashed once, so the cost is linear in the decoded
+    /// bytes of all the artifacts and in the rows. The walk uses no recursion. It reads
+    /// the full artifacts and the deltas of each source in pages of 256 rows, so it holds
+    /// no list of every row.
+    ///
+    /// The walk keeps the bytes of a source while one of its deltas waits, as the
+    /// recursion of `rebuild_step` does, but at most [`PROOF_HELD_BYTES`] of them
+    /// besides the source of the next delta. Over that ceiling it drops the bytes of the
+    /// sources that wait longest, and reads such a source again through
+    /// [`Self::read_chain`] when its next delta comes. So a tree of deltas holds about
+    /// one level of the tree, and not each level at once.
     /// # Arguments
     /// * `budget` - The operation's content budget, which bounds each artifact.
     /// # Returns
@@ -1278,14 +1326,7 @@ impl WriteTransaction<'_> {
                     let rid = proof_rid(&row)?;
                     after = rid;
                     let bytes = self.prove_artifact(rid, None, budget).await?;
-                    let mut waiting = Vec::new();
-                    self.push_children(rid, bytes, &mut waiting).await?;
-                    while let Some((rid, base)) = waiting.pop() {
-                        let bytes = self.prove_artifact(rid, Some(&base), budget).await?;
-                        drop(base);
-                        proven += 1;
-                        self.push_children(rid, bytes, &mut waiting).await?;
-                    }
+                    proven += self.prove_deltas(rid, bytes, budget).await?;
                 }
             }
             let deltas = self.query_bound(DELTA_COUNT, vec![]).await?;
@@ -1297,35 +1338,121 @@ impl WriteTransaction<'_> {
         .await;
         self.record(result)
     }
-    /// Queue each artifact stored as a delta against one proven artifact.
+    /// Prove every artifact stored as a delta below one proven full artifact.
+    ///
+    /// The walk visits the tree of deltas depth first, and the deltas of one source
+    /// from the highest RID down, as the stack of the earlier proof did. Each source
+    /// on the stack keeps its bytes until [`PROOF_HELD_BYTES`] is passed. Then the
+    /// sources lowest on the stack drop their bytes, and a later delta reads them again
+    /// through [`Self::read_chain`].
+    /// # Arguments
+    /// * `root` - The proven full artifact.
+    /// * `bytes` - Its verified bytes.
+    /// * `budget` - The operation's content budget.
+    /// # Returns
+    /// The number of deltas proven.
+    /// # Errors
+    /// Refuses a corrupt row, envelope or delta, a size or hash mismatch, exhausted
+    /// allowances and SQL failures.
+    async fn prove_deltas(
+        &mut self,
+        root: i64,
+        bytes: Vec<u8>,
+        budget: &mut Budget,
+    ) -> Result<u64, StorageError> {
+        let mut proven = 0_u64;
+        let mut stack: Vec<WaitingSource> = Vec::new();
+        let mut held = 0_usize;
+        self.push_source(root, bytes, &mut stack, &mut held).await?;
+        while let Some(top) = stack.last_mut() {
+            let Some(rid) = top.children.pop() else {
+                // The page is done; read the next page, or leave the source.
+                let page = self
+                    .query_bound(
+                        DELTA_CHILDREN,
+                        vec![Value::Integer(top.rid), Value::Integer(top.before)],
+                    )
+                    .await?;
+                if page.is_empty() {
+                    if let Some(source) = stack.pop().and_then(|source| source.bytes) {
+                        held -= source.len();
+                    }
+                    continue;
+                }
+                for row in page.iter().rev() {
+                    top.children.push(proof_rid(row)?);
+                }
+                top.before = *top.children.first().unwrap_or(&top.before);
+                continue;
+            };
+            if top.bytes.is_none() {
+                let rows = self
+                    .query_bound(NAME_ROW, vec![Value::Integer(top.rid)])
+                    .await?;
+                let name = baseline_name(&rows)?;
+                let bytes = self
+                    .read_chain(&name, budget, &mut SqlMeter::Unmetered)
+                    .await?;
+                held += bytes.len();
+                top.bytes = Some(bytes);
+            }
+            let base = top.bytes.as_deref().unwrap_or_default();
+            let bytes = self.prove_artifact(rid, Some(base), budget).await?;
+            proven += 1;
+            self.push_source(rid, bytes, &mut stack, &mut held).await?;
+        }
+        Ok(proven)
+    }
+    /// Put a proven artifact on the stack of sources, when deltas are stored against it.
+    ///
+    /// After the push, the sources lowest on the stack drop their bytes while the
+    /// stack holds more than [`PROOF_HELD_BYTES`]. The source on top keeps its bytes.
     /// # Arguments
     /// * `rid` - The proven artifact.
-    /// * `bytes` - Its verified bytes, which each child shares.
-    /// * `waiting` - The children that wait for their proof, with their source bytes.
+    /// * `bytes` - Its verified bytes.
+    /// * `stack` - The sources whose deltas wait.
+    /// * `held` - The bytes that the stack holds.
     /// # Returns
-    /// Success after the children are queued.
+    /// Success after the push, or at once when no delta has this source.
     /// # Errors
-    /// Refuses a malformed row and SQL failures.
-    async fn push_children(
+    /// Refuses SQL failures.
+    async fn push_source(
         &mut self,
         rid: i64,
         bytes: Vec<u8>,
-        waiting: &mut Vec<(i64, Arc<Vec<u8>>)>,
+        stack: &mut Vec<WaitingSource>,
+        held: &mut usize,
     ) -> Result<(), StorageError> {
-        let children = self
-            .query_bound(DELTA_CHILDREN, vec![Value::Integer(rid)])
+        let any = self
+            .query_bound(DELTA_ANY, vec![Value::Integer(rid)])
             .await?;
-        if children.is_empty() {
+        if any != vec![vec![Value::Integer(1)]] {
             return Ok(());
         }
-        let shared = Arc::new(bytes);
-        for row in children {
-            waiting.push((proof_rid(&row)?, Arc::clone(&shared)));
+        *held += bytes.len();
+        stack.push(WaitingSource {
+            rid,
+            before: i64::MAX,
+            children: Vec::new(),
+            bytes: Some(bytes),
+        });
+        let top = stack.len() - 1;
+        for source in &mut stack[..top] {
+            if *held <= PROOF_HELD_BYTES {
+                break;
+            }
+            if let Some(bytes) = source.bytes.take() {
+                *held -= bytes.len();
+            }
         }
         Ok(())
     }
     /// Read one artifact for the proof, apply it to its source when it is a delta, and
     /// verify it.
+    ///
+    /// It reads the size, the name and the length of the stored envelope first, and
+    /// refuses a size over the output ceiling and an envelope over the stored ceiling
+    /// before it loads the envelope.
     /// # Arguments
     /// * `rid` - The artifact.
     /// * `source` - The verified bytes of its delta source, or `None` for a full artifact.
@@ -1347,14 +1474,30 @@ impl WriteTransaction<'_> {
         let [row] = rows.as_slice() else {
             return Err(StorageError::state("content unavailable"));
         };
-        let [Value::Integer(size), Value::Text(hash), Value::Blob(packed)] = row.as_slice() else {
+        let [
+            Value::Integer(size),
+            Value::Text(hash),
+            Value::Integer(length),
+            Value::Text(kind),
+        ] = row.as_slice()
+        else {
             return Err(StorageError::state("corrupt native content row"));
         };
+        if kind != "blob" {
+            return Err(StorageError::state("corrupt native content row"));
+        }
         if *size as u64 > u64::from(budget.limits.max_output_bytes) {
             return Err(StorageError::state("content output limit"));
         }
-        budget.charge_stored(packed.len())?;
+        // A length that does not fit refuses as an envelope over the stored ceiling.
+        budget.charge_stored(usize::try_from(*length).unwrap_or(usize::MAX))?;
+        let rows = self
+            .query_bound(PAYLOAD_ROW, vec![Value::Integer(rid)])
+            .await?;
+        let packed = payload(&rows)?;
+        same_length(packed, *length)?;
         let unpacked = budget.unpack(packed)?;
+        drop(rows);
         let bytes = match source {
             None => unpacked,
             Some(source) => {
@@ -1410,6 +1553,16 @@ impl WriteTransaction<'_> {
 mod tests {
     use super::*;
     use crate::{content_hash, storage::LocalStore};
+
+    /// A payload must have the length that the row of the proof gave.
+    #[test]
+    fn a_payload_of_another_length_is_refused() {
+        same_length(b"abc", 3).unwrap();
+        assert_eq!(
+            same_length(b"abc", 4).unwrap_err().operation,
+            "corrupt native content row"
+        );
+    }
     fn limits() -> Limits {
         Limits {
             max_stored_bytes: 1024,

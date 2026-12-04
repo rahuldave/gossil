@@ -494,3 +494,52 @@ fn open_refuses_each_fact_that_it_reads() {
 
 #[path = "support/closed_stdout.rs"]
 mod closed_stdout;
+
+#[test]
+/// `verify --issue` reads the artifact of the issue through its delta chain, and
+/// refuses a broken chain with exit 74, as the full proof does, and changes no byte.
+fn verify_of_one_issue_refuses_a_broken_chain() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fixture(home, 1, false);
+    let repo = home.join("repo");
+    let repo_text = repo.to_str().unwrap();
+    let id = task_ids(&repo).remove(0);
+    let ticket = ticket_of(&repo, &id);
+    let rid = match &sql(
+        &repo,
+        &format!(
+            "SELECT x.rid FROM tag t JOIN tagxref x ON x.tagid=t.tagid WHERE t.tagname='tkt-{ticket}'"
+        ),
+        false,
+    )[0][0]
+    {
+        Value::Integer(rid) => *rid,
+        other => panic!("{other:?}"),
+    };
+    sql(
+        &repo,
+        &format!("INSERT INTO delta(rid,srcid) VALUES({rid},999999)"),
+        true,
+    );
+    let before = std::fs::read(&repo).unwrap();
+    // The read of one issue meets the missing source; the full proof checks every
+    // delta row first, and names it.
+    for (args, message) in [
+        (
+            vec!["v", "verify", "--repository", repo_text, "--issue", &id],
+            "content unavailable",
+        ),
+        (
+            vec!["v", "verify", "--repository", repo_text],
+            "content delta source unavailable",
+        ),
+    ] {
+        let out = run(env!("CARGO_BIN_EXE_gos"), home, &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(74), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+}

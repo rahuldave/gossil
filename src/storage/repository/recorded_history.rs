@@ -5,7 +5,8 @@
 //!
 //! ## Recommendations
 //! Admit this family only together with the immutable catalog6 boundary.
-use super::issue_ticket::{AdmittedIssue, assign_tags};
+use super::history_proof::{Replay, SharedTables};
+use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
     ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents, build_private_manifest,
 };
@@ -45,8 +46,11 @@ pub(super) struct RecordedCommit {
 pub(super) struct RecordedHistory {
     /// Authenticated empty public S, independently admitted by the caller.
     pub(super) shared: RecordedCommit,
-    /// Private linear history, oldest first.
+    /// The newest check-ins that the reader kept, oldest first. The full proof keeps
+    /// only the newest check-in.
     pub(super) commits: Vec<RecordedCommit>,
+    /// The count of check-ins of the private chain that the reader read.
+    pub(super) checkins: usize,
     /// Exact branch derived from the authenticated replica server-code.
     pub(super) branch: String,
 }
@@ -74,6 +78,8 @@ pub(super) struct WalkedCommit {
     pub(super) user: Option<Vec<u8>>,
     /// The C card of the manifest, when it has one.
     pub(super) comment: Option<Vec<u8>>,
+    /// The receipt of each file, in the order of the files, when the walk checked them.
+    pub(super) receipts: Vec<i64>,
 }
 
 /// Hold what one walk of the private chain read.
@@ -94,8 +100,13 @@ pub(super) struct Walk {
     pub(super) generation: i64,
     /// The pending version of the checkout.
     pub(super) pending: i64,
-    /// The facts of each check-in kept, oldest first.
+    /// The facts of each check-in kept, oldest first. The full proof keeps only the
+    /// newest check-in, without its cards.
     pub(super) commits: Vec<WalkedCommit>,
+    /// The count of check-ins that the walk read.
+    pub(super) read: usize,
+    /// The replay of each check-in, which only the full proof makes.
+    pub(super) replay: Option<Replay>,
     /// The count of newest check-ins that the walk read and did not keep.
     pub(super) skipped: usize,
     /// True when the walk reached the shared root, so it read the whole chain.
@@ -114,6 +125,7 @@ impl Walk {
                 .into_iter()
                 .map(|walked| walked.commit)
                 .collect(),
+            checkins: self.read,
             branch: self.branch,
         }
     }
@@ -152,9 +164,13 @@ impl RecordedHistory {
 /// user, comment, date and branch. A file of the parent that the check-in leaves out
 /// is a removal, as after `fossil rm`. The full
 /// proof checks each check-in this way, and a commit checks its parent.
+///
+/// The manifest is canonical when the SHA3-256 of the manifest that replay builds is
+/// its name. Its bytes were checked against that name when they were read, so the
+/// check needs no copy of them.
 /// # Arguments
 /// * `first` - True when the parent is the shared root.
-/// * `read` - The facts of the check-in, and the bytes of its manifest.
+/// * `read` - The facts of the check-in, and the length of its manifest.
 /// * `previous` - The parent, or the shared root.
 /// * `shared` - The shared root.
 /// * `branch` - The private branch.
@@ -166,14 +182,14 @@ impl RecordedHistory {
 /// Refuses each difference, exhausted work and a manifest that cannot be built.
 pub(super) fn check_recorded_commit(
     first: bool,
-    read: (&WalkedCommit, &[u8]),
+    read: (&WalkedCommit, usize),
     previous: &RecordedCommit,
     shared: &RecordedCommit,
     branch: &str,
     work: &mut Budget,
     width: usize,
 ) -> Result<(), StorageError> {
-    let (walked, bytes) = read;
+    let (walked, length) = read;
     let commit = &walked.commit;
     // Issue receipts may fall between check-ins, so the chain only increases.
     let previous_receipt = previous.receipt;
@@ -181,8 +197,7 @@ pub(super) fn check_recorded_commit(
         return Err(StorageError::state("recording exact receipt sequence"));
     }
     work.charge_decoded(
-        bytes
-            .len()
+        length
             .checked_mul(4)
             .and_then(|n| n.checked_add(commit.files.len().checked_mul(512)?))
             .ok_or_else(|| StorageError::state("recording projection capacity overflow"))?,
@@ -250,10 +265,28 @@ pub(super) fn check_recorded_commit(
         work,
         width,
     )?;
-    if canonical != bytes {
+    if canonical.len() != length || native_name(&canonical, work)? != commit.hash {
         return Err(StorageError::state("recording noncanonical full manifest"));
     }
     Ok(())
+}
+
+/// Drop what the full proof no longer needs of the check-in that it just replayed.
+///
+/// The proof keeps the newest check-in, whose files the checks of the checkout need,
+/// and drops its cards. It drops each older check-in once its parent has been read,
+/// so the walk holds at most the newest check-in and one check-in that waits.
+/// # Arguments
+/// * `kept` - The check-ins kept, newest first, whose last one was just replayed.
+fn forget_checked(kept: &mut Vec<WalkedCommit>) {
+    if kept.len() > 1 {
+        kept.pop();
+        return;
+    }
+    for head in kept.iter_mut() {
+        head.user = None;
+        head.comment = None;
+    }
 }
 
 /// Decode one exact signed integer scalar without coercion.
@@ -306,7 +339,10 @@ fn charge_values(values: &[Value], work: &mut Budget) -> Result<(), StorageError
 /// Success after charging the exact retained variable-width bytes.
 /// # Errors
 /// Refuses arithmetic overflow and exhausted work.
-fn charge_retained_text(rows: &[Vec<Value>], work: &mut Budget) -> Result<(), StorageError> {
+pub(super) fn charge_retained_text(
+    rows: &[Vec<Value>],
+    work: &mut Budget,
+) -> Result<(), StorageError> {
     let mut size = 0usize;
     for value in rows.iter().flatten() {
         size = size
@@ -492,7 +528,7 @@ fn collect_pending_references<'a>(
 /// Success for exact cardinality and bounded native values.
 /// # Errors
 /// Rejects changed cardinality, width overflow and over-wide rows.
-fn validate_retained_rows(
+pub(super) fn validate_retained_rows(
     rows: &[Vec<Value>],
     count: usize,
     row_bytes: usize,
@@ -642,29 +678,6 @@ fn checkout_facts(rows: &[Vec<Value>]) -> Result<CheckoutFacts<'_>, StorageError
     })
 }
 
-/// Check a payload's immutable receipt against its first or later reference.
-/// # Arguments
-/// * `seen` - Whether this native RID already belongs to the replayed prefix.
-/// * `receipt` - Immutable receive ID retained on the payload.
-/// * `commit_receipt` - Current manifest's independently checked receive ID.
-/// # Returns
-/// Success for first use in this receipt or reuse of an earlier receipt.
-/// # Errors
-/// Rejects first-use mismatch before the separate future-receipt defense.
-fn validate_file_receipt(
-    seen: bool,
-    receipt: i64,
-    commit_receipt: i64,
-) -> Result<(), StorageError> {
-    if !seen && receipt != commit_receipt {
-        return Err(StorageError::state("recording first-use receipt mismatch"));
-    }
-    if receipt > commit_receipt {
-        return Err(StorageError::state("recording file future receipt"));
-    }
-    Ok(())
-}
-
 /// Check and hash exact native receipt conversions without replacing the witness.
 /// # Arguments
 /// * `rows` - Complete four-column quote/date conversion query output.
@@ -706,77 +719,6 @@ fn fingerprint_from_conversion(
         crate::content_hash::hex(&checksum.finish())
     ))
 }
-/// Validate the complete ordered receipt inventory after bounded retention.
-/// # Arguments
-/// * `receipts` - Full ordered receive rows, including native conversion validity.
-/// * `root_receipt` - Independently authenticated immutable root receipt.
-/// * `owners` - The receipt that each check-in and each issue owns, in any order.
-/// # Returns
-/// Success for the root witness and exactly one local-origin receipt per check-in or
-/// issue, which follow the root receipt with no gaps.
-/// # Errors
-/// Rejects extra or missing receipts, a wrong root witness and invalid local origins.
-fn validate_receipts(
-    receipts: &[Vec<Value>],
-    root_receipt: i64,
-    owners: &[i64],
-) -> Result<(), StorageError> {
-    let mut owned = owners.to_vec();
-    owned.sort_unstable();
-    if receipts.len() != owned.len() + 1
-        || owned
-            .iter()
-            .zip(root_receipt + 1..)
-            .any(|(owner, expected)| *owner != expected)
-    {
-        return Err(StorageError::state("recording unexplained receipt"));
-    }
-    for (index, row) in receipts.iter().enumerate() {
-        if index == 0 {
-            if !matches!(row.first(),Some(Value::Integer(id)) if *id==root_receipt) {
-                return Err(StorageError::state("recording root receipt"));
-            }
-            continue;
-        }
-        if !matches!(row.as_slice(),[Value::Integer(id),Value::Integer(0),Value::Text(kind),Value::Null,Value::Null,Value::Integer(1)] if *id==root_receipt+index as i64 && (kind=="real" || kind=="integer"))
-        {
-            return Err(StorageError::state("recording local receipt policy"));
-        }
-    }
-    Ok(())
-}
-
-/// The complete replay rows of the native tables that check-ins and issues share.
-///
-/// [`WriteTransaction::expect_shared_tables`] adds the rows of each admitted issue,
-/// so the check-in rows here are the only other rows that these tables may hold.
-pub(super) struct SharedTables {
-    /// The RID of the shared root, whose `event` and `tagxref` rows admission checks first.
-    pub(super) shared_rid: i64,
-    /// The receive record of the shared root.
-    pub(super) shared_receipt: i64,
-    /// Every `plink` row, in `cid,isprim DESC` order.
-    pub(super) plink: Vec<Vec<Value>>,
-    /// Every `mlink` row, in `mid,fnid,isaux` order.
-    pub(super) mlink: Vec<Vec<Value>>,
-    /// Each check-in `event` row with its `objid`.
-    pub(super) events: Vec<(i64, Vec<Value>)>,
-    /// Each check-in `tagxref` row with its `(rid, tagid)` key.
-    pub(super) tagxref: Vec<((i64, i64), Vec<Value>)>,
-    /// Every `tag` row above the built-in 12, in ID order.
-    pub(super) tags: Vec<Vec<Value>>,
-    /// Every `filename` row, in ID order.
-    pub(super) filenames: Vec<Vec<Value>>,
-    /// Every `leaf` row, in RID order.
-    pub(super) leaves: Vec<Vec<Value>>,
-    /// Each RID that `unsent` holds.
-    pub(super) unsent: BTreeSet<i64>,
-    /// The native name and receipt of each check-in blob, the shared root included.
-    pub(super) referenced: BTreeMap<i64, (String, i64)>,
-    /// The receipt that each check-in owns.
-    pub(super) owners: Vec<i64>,
-}
-
 /// Borrow exact tracked scalar fields after the caller's SQL preflight.
 struct TrackedFacts<'a> {
     /// Contiguous tracked inventory identity.
@@ -1032,13 +974,15 @@ impl WriteTransaction<'_> {
     /// Fossil.
     ///
     /// For each check-in, the walk keeps its identity, date, receipt, files, user and
-    /// comment. It drops each manifest and its parse once it has them. With
-    /// [`Reach::Proof`] it checks each check-in against its parent through
-    /// [`check_recorded_commit`] as soon as it has read the parent. With
-    /// [`Reach::Parent`] it checks only the selected check-in that way. So it holds
-    /// at most the bytes of two manifests and one parse at a time. With
-    /// [`Reach::Manifests`] it keeps only the hash of each check-in that the page skips, and
-    /// checks no check-in against its parent.
+    /// comment. It drops each manifest and its parse once it has them, and keeps only
+    /// the length of the manifest. With [`Reach::Proof`] it checks each check-in
+    /// against its parent through [`check_recorded_commit`] as soon as it has read the
+    /// parent, then replays it through [`WriteTransaction::replay_checkin`], and drops
+    /// it unless it is the newest check-in. So the proof holds one manifest and one
+    /// parse at a time, the files of at most three check-ins, and a few facts of each
+    /// other check-in. With [`Reach::Parent`] the walk checks only the selected
+    /// check-in against its parent. With [`Reach::Manifests`] it keeps only the hash of
+    /// each check-in that the page skips, and checks no check-in against its parent.
     ///
     /// The walk reads the identity of each file of a check-in that it checks, and no
     /// file content. The proof reads every stored artifact once, before the walk,
@@ -1054,8 +998,8 @@ impl WriteTransaction<'_> {
     /// * `reach` - How much of the chain to read.
     /// # Returns
     /// The shared root, the branch, the checkout facts, the facts of each check-in
-    /// kept, oldest first, the count of newest check-ins skipped, and whether the walk
-    /// reached the shared root.
+    /// kept, oldest first, the count of check-ins read, the replay of the proof, the
+    /// count of newest check-ins skipped, and whether the walk reached the shared root.
     /// # Errors
     /// Rejects a malformed manifest or parent, a cycle, a length that differs from the
     /// generation, a check-in that [`check_recorded_commit`] refuses, exhausted bounds
@@ -1130,8 +1074,9 @@ impl WriteTransaction<'_> {
         let mut kept: Vec<WalkedCommit> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut read = 0usize;
-        // The bytes of the newest kept manifest, while its check waits for its parent.
-        let mut waiting: Option<Vec<u8>> = None;
+        // The length of the newest kept manifest, while its check waits for its parent.
+        let mut waiting: Option<usize> = None;
+        let mut replay = (reach == Reach::Proof).then(|| Replay::new(&shared, &branch, width));
         while let Some(hash) = cursor {
             if !seen.insert(hash.clone()) || hash == shared_hash {
                 return Err(StorageError::state("recording history cycle"));
@@ -1146,8 +1091,9 @@ impl WriteTransaction<'_> {
             }
             charge_manifest_retention(&bytes, work)?;
             let artifact = parse_recording_budgeted(self, &bytes, parse, work).await?;
-            // Only a check needs the bytes after the parse.
-            let bytes = check.then_some(bytes);
+            // A check needs only the length of the manifest after the parse.
+            let length = check.then_some(bytes.len());
+            drop(bytes);
             let parents = artifact.parents();
             if parents.len() == 1 && parents[0].as_slice() == shared_hash.as_bytes() {
                 cursor = None;
@@ -1161,6 +1107,7 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state("recording exact paired parents"));
             }
             let mut files = Vec::new();
+            let mut receipts = Vec::new();
             // A timeline prints no file, so it reads no file content.
             let file_cards = if check { artifact.files() } else { &[][..] };
             for file in file_cards {
@@ -1191,7 +1138,8 @@ impl WriteTransaction<'_> {
                 .to_owned();
                 // The walk reads only the identity of each file. Its bytes are checked
                 // when stored, and by the proof of every stored artifact.
-                let fid = self.recorded_identity(&name, work).await?.0;
+                let (fid, file_receipt) = self.recorded_identity(&name, work).await?;
+                receipts.push(file_receipt);
                 files.push(RecordedFile {
                     path,
                     hash: name,
@@ -1227,40 +1175,51 @@ impl WriteTransaction<'_> {
                 },
                 user,
                 comment,
+                receipts,
             };
             // This check-in is the parent of the newer one, so the newer one can be
-            // checked now, and its bytes dropped.
-            if let (Some(newer), Some(child)) = (waiting.take(), kept.last()) {
+            // checked now.
+            if let (Some(newer), Some(child)) = (waiting.take(), kept.last_mut()) {
                 check_recorded_commit(
                     false,
-                    (child, &newer),
+                    (child, newer),
                     &walked.commit,
                     &shared,
                     &branch,
                     work,
                     width,
                 )?;
+                if let Some(replay) = replay.as_mut() {
+                    self.replay_checkin(replay, child, &walked.commit, false, work)
+                        .await?;
+                    forget_checked(&mut kept);
+                }
             }
             read += 1;
             if read > skip {
                 kept.push(walked);
-                waiting = bytes;
+                waiting = length;
             }
             // The parent of the oldest check-in is the shared root. A commit checks
             // only the selected check-in, so it checks the root only as its parent.
             if cursor.is_none()
                 && (reach == Reach::Proof || read == 1)
-                && let (Some(oldest), Some(child)) = (waiting.take(), kept.last())
+                && let (Some(oldest), Some(child)) = (waiting.take(), kept.last_mut())
             {
                 check_recorded_commit(
                     true,
-                    (child, &oldest),
+                    (child, oldest),
                     &shared,
                     &shared,
                     &branch,
                     work,
                     width,
                 )?;
+                if let Some(replay) = replay.as_mut() {
+                    self.replay_checkin(replay, child, &shared, true, work)
+                        .await?;
+                    forget_checked(&mut kept);
+                }
             }
             if read >= stop {
                 break;
@@ -1281,6 +1240,8 @@ impl WriteTransaction<'_> {
             generation,
             pending,
             commits: kept,
+            read,
+            replay,
             skipped: read.min(skip),
             complete,
         })
@@ -1289,7 +1250,11 @@ impl WriteTransaction<'_> {
     /// Validate that the history is exactly an initialized repository and its private recordings.
     ///
     /// It first proves every stored artifact and every delta chain through
-    /// [`WriteTransaction::prove_content_storage`].
+    /// [`WriteTransaction::prove_content_storage`]. The walk then checks and replays
+    /// each check-in, newest first, and the issues are admitted. A failure of the
+    /// replay and a difference that the walk found wait until then, so the phases of
+    /// the proof report in the order of the earlier proof, which read each table whole.
+    /// The tables are then counted and read in pages.
     /// # Arguments
     /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
@@ -1297,7 +1262,8 @@ impl WriteTransaction<'_> {
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
     /// * `parse` - Caller-owned cumulative parser compartments.
     /// # Returns
-    /// Private immutable chain facts after complete projection/provenance validation.
+    /// The shared root, the newest check-in, the count of check-ins and the branch,
+    /// after complete projection/provenance validation.
     /// # Errors
     /// Rejects every unsupported history, foreign row, stale receipt, malformed
     /// projection, tracking/scope mismatch, corrupt or looping content storage,
@@ -1312,219 +1278,55 @@ impl WriteTransaction<'_> {
     ) -> Result<RecordedHistory, StorageError> {
         self.recording_preflight(limits, work).await?;
         self.prove_content_storage(work).await?;
-        let n = limits.parser.entries;
         let width = limits.parser.input_bytes;
+        // The walk checks each check-in against its parent, and replays it. It keeps
+        // the newest check-in only.
         let Walk {
             shared,
-            shared_cards: _,
             branch,
             checkout_id,
             generation,
             pending,
-            commits: reversed,
-            skipped: _,
-            complete: _,
+            commits,
+            read,
+            replay,
+            ..
         } = self
             .walk_recorded_history(principal, shared_hash, limits, work, parse, Reach::Proof)
             .await?;
         let (checkout_id, generation, pending) = (&checkout_id, &generation, &pending);
+        let replay = replay.ok_or_else(|| StorageError::state("recording replay missing"))?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
         self.admit_project_binding(work).await?;
+        // A failure of the replay, then a difference that the walk found, comes after
+        // the checks of the issues, as in the order of the phases of the proof.
+        let facts = replay.finish()?;
         let (branch_tag, tags) = assign_tags(
-            reversed.first().map(|walked| walked.commit.receipt),
+            facts.checkins.last().map(|(_, receipt)| *receipt),
             &format!("sym-{branch}"),
-            &issues,
+            &issues.facts,
         );
-        let mut history = RecordedHistory {
+        let history = RecordedHistory {
             shared,
-            commits: Vec::new(),
+            commits: commits.into_iter().map(|walked| walked.commit).collect(),
+            checkins: read,
             branch,
         };
-        let mut expected_plink = Vec::new();
-        let mut expected_mlink = Vec::new();
-        let mut expected_events = Vec::new();
-        let mut expected_tags = Vec::new();
-        let mut names = BTreeMap::new();
-        let mut referenced = BTreeMap::new();
-        referenced.insert(
-            history.shared.rid,
-            (history.shared.hash.clone(), history.shared.receipt),
-        );
-        let mut unsent = BTreeSet::new();
-        // The walk checked each check-in against its parent, and kept only its facts.
-        for (index, walked) in reversed.into_iter().enumerate() {
-            let WalkedCommit {
-                commit,
-                user,
-                comment,
-            } = walked;
-            let previous = history.commits.last().unwrap_or(&history.shared);
-            let actor = user.ok_or_else(|| StorageError::state("recording actor missing"))?;
-            let comment =
-                comment.ok_or_else(|| StorageError::state("recording comment missing"))?;
-            expected_plink.push(vec![
-                Value::Integer(previous.rid),
-                Value::Integer(commit.rid),
-                Value::Integer(1),
-                super::native_stored_date(commit.julian),
-                Value::Null,
-            ]);
-            if index > 0 {
-                expected_plink.push(vec![
-                    Value::Integer(history.shared.rid),
-                    Value::Integer(commit.rid),
-                    Value::Integer(0),
-                    super::native_stored_date(commit.julian),
-                    Value::Null,
-                ]);
-            }
-            let before: BTreeMap<&str, &RecordedFile> = previous
-                .files
-                .iter()
-                .map(|f| (f.path.as_str(), f))
-                .collect();
-            for file in &commit.files {
-                if !names.contains_key(&file.path) {
-                    let id = names.len() as i64 + 1;
-                    names.insert(file.path.clone(), id);
-                }
-                let old = before.get(file.path.as_str()).copied();
-                if old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode) {
-                    expected_mlink.push([
-                        commit.rid,
-                        file.rid,
-                        previous.rid,
-                        old.map_or(0, |f| f.rid),
-                        names[&file.path],
-                        0,
-                        file.mode,
-                        0,
-                    ]);
-                    if index > 0 {
-                        expected_mlink.push([
-                            commit.rid,
-                            file.rid,
-                            history.shared.rid,
-                            0,
-                            names[&file.path],
-                            0,
-                            file.mode,
-                            1,
-                        ]);
-                    }
-                    unsent.insert(file.rid);
-                }
-                // The walk decoded and hashed each content once. Only its row is needed.
-                let (rid, receipt) = self.recorded_identity(&file.hash, work).await?;
-                validate_file_receipt(referenced.contains_key(&rid), receipt, commit.receipt)?;
-                referenced
-                    .entry(rid)
-                    .or_insert((file.hash.clone(), receipt));
-            }
-            // Fossil manifest.c add_mlink: a file of the primary parent that the child
-            // leaves out gets one row with fid=0 and mperm=0. The shared root has no
-            // file, so the second parent adds no removal row.
-            let kept: BTreeSet<&str> = commit.files.iter().map(|f| f.path.as_str()).collect();
-            for old in previous
-                .files
-                .iter()
-                .filter(|old| !kept.contains(old.path.as_str()))
-            {
-                expected_mlink.push([
-                    commit.rid,
-                    0,
-                    previous.rid,
-                    old.rid,
-                    names[&old.path],
-                    0,
-                    0,
-                    0,
-                ]);
-            }
-            unsent.insert(commit.rid);
-            referenced.insert(commit.rid, (commit.hash.clone(), commit.receipt));
-            expected_events.push(vec![
-                Value::Text("ci".into()),
-                super::native_stored_date(commit.julian),
-                Value::Integer(commit.rid),
-                Value::Null,
-                Value::Null,
-                Value::Null,
-                Value::Null,
-                Value::Text(
-                    String::from_utf8(actor)
-                        .map_err(|e| StorageError::caused("recording actor UTF-8", e))?,
-                ),
-                Value::Null,
-                Value::Text(
-                    String::from_utf8(comment)
-                        .map_err(|e| StorageError::caused("recording comment UTF-8", e))?,
-                ),
-                Value::Null,
-                super::native_stored_date(commit.julian),
-            ]);
-            for (tag, type_, value) in [
-                (8, 2, Value::Text(history.branch.clone())),
-                (12, 0, Value::Null),
-                (branch_tag, 2, Value::Null),
-            ] {
-                expected_tags.push((
-                    (commit.rid, tag),
-                    vec![
-                        Value::Integer(tag),
-                        Value::Integer(type_),
-                        Value::Integer(commit.rid),
-                        Value::Integer(commit.rid),
-                        value,
-                        super::native_stored_date(commit.julian),
-                        Value::Integer(commit.rid),
-                    ],
-                ));
-            }
-            history.commits.push(commit);
-        }
         let mut leaves = vec![vec![Value::Integer(history.shared.rid)]];
         if let Some(last) = history.commits.last() {
             leaves.push(vec![Value::Integer(last.rid)]);
         }
-        let mut filenames: Vec<_> = names
-            .iter()
-            .map(|(name, id)| (*id, vec![Value::Integer(*id), Value::Text(name.clone())]))
-            .collect();
-        filenames.sort_by_key(|(id, _)| *id);
-        // fnid is assigned on first appearance and need not follow pathname
-        // order after a later lexically earlier addition. Replay compares the
-        // same persistent native key order used by the complete SQL projection.
-        expected_mlink.sort_by_key(|row| (row[0], row[4], row[7]));
         self.expect_shared_tables(
             SharedTables {
                 shared_rid: history.shared.rid,
+                shared_hash: history.shared.hash.clone(),
                 shared_receipt: history.shared.receipt,
-                plink: expected_plink,
-                mlink: expected_mlink
-                    .into_iter()
-                    .map(|row| row.into_iter().map(Value::Integer).collect())
-                    .collect(),
-                events: history
-                    .commits
-                    .iter()
-                    .map(|commit| commit.rid)
-                    .zip(expected_events)
-                    .collect(),
-                tagxref: expected_tags,
+                replay: facts,
+                branch_tag,
                 tags,
-                filenames: filenames.into_iter().map(|(_, row)| row).collect(),
                 leaves,
-                unsent,
-                referenced,
-                owners: history
-                    .commits
-                    .iter()
-                    .map(|commit| commit.receipt)
-                    .collect(),
             },
             &issues,
-            n,
             width,
             work,
         )
@@ -1555,7 +1357,7 @@ impl WriteTransaction<'_> {
         // Registration takes the newest receipt, which an earlier issue may own, and
         // each check-in takes its own receipt.
         let witnessed = if history.commits.is_empty() {
-            witness == selected.receipt || issues.iter().any(|issue| issue.receipt == witness)
+            witness == selected.receipt || issues.facts.iter().any(|issue| issue.receipt == witness)
         } else {
             witness == selected.receipt
         };
@@ -1581,200 +1383,6 @@ impl WriteTransaction<'_> {
         self.validate_recorded_tracking(checkout_id, selected, *generation, *pending, limits, work)
             .await?;
         Ok(history)
-    }
-
-    /// Compare a complete exact native projection against canonical replay.
-    /// # Arguments
-    /// * `sql` - Fixed ordered projection query.
-    /// * `args` - Exact query bindings.
-    /// * `expected` - Complete replay output in the same native order.
-    /// * `count` - Finite maximum rows.
-    /// * `width` - Finite maximum retained row bytes.
-    /// * `work` - Shared operation allowance.
-    /// # Returns
-    /// Success only for exact values, NULLs, types, ordering and cardinality.
-    /// # Errors
-    /// Rejects foreign, missing, malformed or divergent rows and exhausted limits.
-    async fn recording_expect(
-        &mut self,
-        sql: &str,
-        args: Vec<Value>,
-        expected: Vec<Vec<Value>>,
-        count: usize,
-        width: usize,
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
-        for row in &expected {
-            charge_values(row, work)?;
-        }
-        if bounded_rows(self, sql, args, count.max(1), width, work).await? != expected {
-            return Err(StorageError::state("recording native projection differs"));
-        }
-        work.count_comparison();
-        Ok(())
-    }
-
-    /// Compare every shared native table with replay of the check-ins and the issues.
-    ///
-    /// Each table must hold exactly the replay rows, in native order, except `unsent`.
-    /// That table may hold any subset of its replay rows, because a stock `fossil push`
-    /// or `fossil sync` that sends nothing deletes them. Every receive
-    /// record after the shared root's must belong to one check-in or one issue.
-    /// # Arguments
-    /// * `tables` - The replay rows of the check-ins.
-    /// * `issues` - Every admitted issue, in receipt order.
-    /// * `n` - The parser entry ceiling, which bounds the check-ins.
-    /// * `width` - The parser input ceiling, which bounds each row.
-    /// * `work` - Shared operation allowance.
-    /// # Returns
-    /// Success only when every table equals replay.
-    /// # Errors
-    /// Rejects foreign, missing or divergent rows, unexplained receipts and exhausted limits.
-    pub(super) async fn expect_shared_tables(
-        &mut self,
-        mut tables: SharedTables,
-        issues: &[AdmittedIssue],
-        n: usize,
-        width: usize,
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
-        let extra = issues.len();
-        for issue in issues {
-            tables.events.push((issue.rid, issue.event.clone()));
-            tables
-                .tagxref
-                .push(((issue.rid, issue.tagid), issue.tagxref.clone()));
-            tables
-                .referenced
-                .insert(issue.rid, (issue.hash.clone(), issue.receipt));
-            tables.owners.push(issue.receipt);
-        }
-        tables.events.sort_by_key(|(rid, _)| *rid);
-        tables.tagxref.sort_by_key(|(key, _)| *key);
-        /// Drop the sort key of each row.
-        fn unkeyed<K>(rows: Vec<(K, Vec<Value>)>) -> Vec<Vec<Value>> {
-            rows.into_iter().map(|(_, row)| row).collect()
-        }
-        let shared = Value::Integer(tables.shared_rid);
-        let private = tables
-            .referenced
-            .keys()
-            .filter(|rid| **rid != tables.shared_rid)
-            .map(|rid| vec![Value::Integer(*rid)])
-            .collect();
-        let blobs = tables
-            .referenced
-            .iter()
-            .map(|(rid, (hash, receipt))| {
-                vec![
-                    Value::Integer(*rid),
-                    Value::Text(hash.clone()),
-                    Value::Integer(*receipt),
-                ]
-            })
-            .collect();
-        let unsent: Vec<Vec<Value>> = tables
-            .unsent
-            .iter()
-            .map(|rid| vec![Value::Integer(*rid)])
-            .collect();
-        let many = n.saturating_mul(n).saturating_add(extra);
-        for (sql, args, expected, count, row_bytes) in [
-            (
-                "SELECT pid,cid,isprim,mtime,baseid FROM plink ORDER BY cid,isprim DESC",
-                vec![],
-                tables.plink,
-                n.saturating_mul(2),
-                width,
-            ),
-            (
-                "SELECT mid,fid,pmid,pid,fnid,pfnid,mperm,isaux FROM mlink ORDER BY mid,fnid,isaux",
-                vec![],
-                tables.mlink,
-                n.saturating_mul(n).saturating_mul(2),
-                width,
-            ),
-            (
-                "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid<>?1 ORDER BY objid",
-                vec![shared.clone()],
-                unkeyed(tables.events),
-                n.saturating_add(extra),
-                width,
-            ),
-            // Tag rows 1..12 and the root's two xrefs are authenticated before this call.
-            (
-                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid IS NOT ?1 ORDER BY rid,tagid",
-                vec![shared.clone()],
-                unkeyed(tables.tagxref),
-                n.saturating_mul(3).saturating_add(extra),
-                width,
-            ),
-            (
-                "SELECT tagid,tagname FROM tag WHERE tagid>12 ORDER BY tagid",
-                vec![],
-                tables.tags,
-                extra.saturating_add(1),
-                width,
-            ),
-            (
-                "SELECT fnid,name FROM filename ORDER BY fnid",
-                vec![],
-                tables.filenames,
-                n,
-                width,
-            ),
-            (
-                "SELECT rid FROM leaf ORDER BY rid",
-                vec![],
-                tables.leaves,
-                2,
-                64,
-            ),
-            (
-                "SELECT rid FROM unclustered ORDER BY rid",
-                vec![],
-                vec![vec![shared]],
-                1,
-                64,
-            ),
-            (
-                "SELECT rid FROM private ORDER BY rid",
-                vec![],
-                private,
-                many,
-                64,
-            ),
-            (
-                "SELECT rid,uuid,rcvid FROM blob ORDER BY rid",
-                vec![],
-                blobs,
-                many,
-                width,
-            ),
-        ] {
-            self.recording_expect(sql, args, expected, count, row_bytes, work)
-                .await?;
-        }
-        // A stock `fossil push` or `fossil sync` that sends nothing deletes the rows of
-        // `unsent`, so the table may hold any subset of the replay rows.
-        let held = bounded_rows(
-            self,
-            "SELECT rid FROM unsent ORDER BY rid",
-            vec![],
-            many.max(1),
-            64,
-            work,
-        )
-        .await?;
-        for row in &unsent {
-            charge_values(row, work)?;
-        }
-        if !unsent_subset(&held, &tables.unsent) {
-            return Err(StorageError::state("recording native projection differs"));
-        }
-        work.count_comparison();
-        let receipts=bounded_rows(self,"SELECT rcvid,uid,typeof(mtime),nonce,ipaddr,datetime(mtime) IS NOT NULL FROM rcvfrom ORDER BY rcvid",vec![],n.saturating_add(extra).saturating_add(1),128,work).await?;
-        validate_receipts(&receipts, tables.shared_receipt, &tables.owners)
     }
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
@@ -2146,47 +1754,11 @@ impl WriteTransaction<'_> {
     }
 }
 
-/// Say whether the `unsent` rows that a repository holds are a subset of the replay rows.
-///
-/// A stock `fossil push` or `fossil sync` that sends nothing deletes the `unsent` rows
-/// that it considered. So the table may hold fewer rows than replay gives, but never
-/// a row that replay does not give. Each lookup is in a [`BTreeSet`], so the check is
-/// linear in the held rows.
-/// # Arguments
-/// * `held` - The rows of `unsent`, each one RID.
-/// * `expected` - The replay RIDs.
-/// # Returns
-/// True when each held row is one integer RID that replay gives.
-fn unsent_subset(held: &[Vec<Value>], expected: &BTreeSet<i64>) -> bool {
-    held.iter().all(|row| match row.as_slice() {
-        [Value::Integer(rid)] => expected.contains(rid),
-        _ => false,
-    })
-}
-
 #[cfg(test)]
 /// Check exact provider scalars and the historical fingerprint algorithm.
 mod controls {
     use super::*;
     use crate::storage::{InitializeOptions, Limits, LocalOwnerRepository};
-
-    /// The `unsent` check admits each subset of the replay RIDs, the empty table
-    /// included, and refuses a RID that replay does not give and a row that is not
-    /// one integer.
-    #[test]
-    fn unsent_subset_admits_only_replay_rids() {
-        let expected: BTreeSet<i64> = [2, 3, 5].into();
-        let rows = |rids: &[i64]| -> Vec<Vec<Value>> {
-            rids.iter().map(|rid| vec![Value::Integer(*rid)]).collect()
-        };
-        for held in [&[][..], &[3], &[2, 5], &[2, 3, 5]] {
-            assert!(unsent_subset(&rows(held), &expected), "{held:?}");
-        }
-        assert!(!unsent_subset(&rows(&[2, 4]), &expected));
-        assert!(!unsent_subset(&rows(&[1]), &BTreeSet::new()));
-        assert!(!unsent_subset(&[vec![Value::Text("2".into())]], &expected));
-        assert!(!unsent_subset(&[vec![]], &expected));
-    }
 
     /// Supply finite native and parser bounds for decoder and real-provider controls.
     /// # Arguments
@@ -3350,77 +2922,6 @@ mod controls {
             refuses(tracked_facts(&row), "recording tracked row type");
         }
         refuses(tracked_facts(&[]), "recording tracked row type");
-    }
-
-    #[test]
-    /// Immutable payload provenance and complete receipt sequence are independently checked.
-    /// # Arguments
-    /// No arguments.
-    /// # Returns
-    /// Unit after first/reused/future payload and ordered local-origin receipt controls.
-    /// # Panics
-    /// Panics if future references, missing receipts or changed origin policy are admitted.
-    fn receipt_policies_are_exact() {
-        for (seen, receipt, commit) in [(false, 2, 2), (true, 1, 2), (true, 2, 2)] {
-            validate_file_receipt(seen, receipt, commit).unwrap();
-        }
-        for receipt in [1, 3] {
-            refuses(
-                validate_file_receipt(false, receipt, 2),
-                "recording first-use receipt mismatch",
-            );
-        }
-        refuses(
-            validate_file_receipt(true, 3, 2),
-            "recording file future receipt",
-        );
-        let root = vec![Value::Integer(1)];
-        let local = vec![
-            Value::Integer(2),
-            Value::Integer(0),
-            Value::Text("real".into()),
-            Value::Null,
-            Value::Null,
-            Value::Integer(1),
-        ];
-        validate_receipts(&[root.clone(), local.clone()], 1, &[2]).unwrap();
-        validate_receipts(std::slice::from_ref(&root), 1, &[]).unwrap();
-        // Two owners of one receipt, or an owner past the last receipt, leave one unexplained.
-        let mut third = local.clone();
-        third[0] = Value::Integer(3);
-        for owners in [&[2, 2][..], &[2, 4], &[3]] {
-            let rows = [root.clone(), local.clone(), third.clone()];
-            refuses(
-                validate_receipts(&rows[..owners.len() + 1], 1, owners),
-                "recording unexplained receipt",
-            );
-        }
-        refuses(
-            validate_receipts(&[], 1, &[]),
-            "recording unexplained receipt",
-        );
-        refuses(
-            validate_receipts(&[vec![Value::Integer(2)]], 1, &[]),
-            "recording root receipt",
-        );
-        for (index, value) in [
-            (0, Value::Integer(3)),
-            (1, Value::Integer(1)),
-            (2, Value::Text("text".into())),
-            (3, Value::Text("nonce".into())),
-            (4, Value::Text("ip".into())),
-            (5, Value::Integer(0)),
-        ] {
-            let mut row = local.clone();
-            row[index] = value;
-            refuses(
-                validate_receipts(&[root.clone(), row], 1, &[2]),
-                "recording local receipt policy",
-            );
-        }
-        let mut integer_time = local;
-        integer_time[2] = Value::Text("integer".into());
-        validate_receipts(&[root, integer_time], 1, &[2]).unwrap();
     }
 
     #[test]

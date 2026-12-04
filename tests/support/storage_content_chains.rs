@@ -123,6 +123,74 @@ async fn chain(dir: &Path, count: usize) -> PathBuf {
     path
 }
 
+/// Make a repository that holds `count` versions as a tree of deltas.
+///
+/// Version 0 is full, and version `n` is a delta against version `source(n)`.
+/// # Arguments
+/// * `dir` - An empty folder.
+/// * `count` - The number of versions.
+/// * `source` - The source of each version after the first.
+/// # Returns
+/// The repository file.
+async fn tree(dir: &Path, count: usize, source: impl Fn(usize) -> usize) -> PathBuf {
+    let path = chain(dir, 1).await;
+    let mut store = LocalStore::open(&path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    // The chain of one version holds version 0 as a full artifact at FIRST.
+    for n in 1..count {
+        let bytes = version(n);
+        let from = source(n);
+        let rid = FIRST + n as i64;
+        tx.execute_bound(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(?1,1,?2,?3,?4)",
+            vec![
+                Value::Integer(rid),
+                Value::Integer(bytes.len() as i64),
+                Value::Text(name(&bytes)),
+                Value::Blob(
+                    compression::pack(&crate::delta::create(&version(from), &bytes).unwrap(), -1)
+                        .unwrap(),
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+        for sql in [
+            "INSERT INTO private(rid) VALUES(?1)",
+            "INSERT INTO delta(rid,srcid) VALUES(?1,?2)",
+        ] {
+            let mut args = vec![Value::Integer(rid)];
+            if sql.contains("delta") {
+                args.push(Value::Integer(FIRST + from as i64));
+            }
+            tx.execute_bound(sql, args).await.unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+    path
+}
+
+/// Prove a repository, and give the count of deltas or the refusal.
+/// # Arguments
+/// * `path` - The repository.
+/// * `change` - A change to make first, with its arguments, or `None`.
+/// # Returns
+/// The count of deltas that the proof proved, or its refusal.
+async fn prove(path: &Path, change: Option<(&'static str, Vec<Value>)>) -> Result<u64, String> {
+    let mut store = LocalStore::open(path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    if let Some((sql, args)) = change {
+        tx.execute_bound(sql, args).await.unwrap();
+    }
+    let mut budget = Budget::new(limits()).unwrap();
+    let result = tx
+        .prove_content_storage(&mut budget)
+        .await
+        .map_err(|error| error.operation);
+    let _ = tx.rollback().await;
+    result
+}
+
 /// The sum of the sizes of every version.
 fn total(count: usize) -> u64 {
     (0..count).map(|n| version(n).len() as u64).sum()
@@ -186,9 +254,10 @@ async fn the_proof_rebuilds_a_chain_of_300_once() {
         tx.prove_content_storage(&mut budget).await.unwrap(),
         VERSIONS as u64 - 1
     );
-    // Each version is unpacked and rebuilt once, besides the empty root.
+    // Each version is rebuilt once, besides the empty root. The work was 1.02 times
+    // the bytes of the versions.
     assert!(
-        budget.decoded < 3 * total(VERSIONS) + 4096,
+        budget.decoded < total(VERSIONS) * 9 / 8,
         "{}",
         budget.decoded
     );
@@ -456,4 +525,120 @@ fn the_availability_walk_refuses_only_a_repeat() {
         visit_availability(&mut seen, 500).unwrap_err().operation,
         "content delta cycle"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+/// The proof reads the deltas of one source in pages of 256. It proves each of 300
+/// deltas against one source, and refuses a broken one on the second page.
+async fn the_proof_reads_the_deltas_of_a_source_in_pages() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = tree(temp.path(), VERSIONS, |_| 0).await;
+    assert_eq!(prove(&path, None).await, Ok(VERSIONS as u64 - 1));
+    // The pages go from the highest RID down, so RID FIRST+1 is on the second page.
+    let wrong = compression::pack(b"not a delta", -1).unwrap();
+    assert!(
+        prove(
+            &path,
+            Some((
+                "UPDATE blob SET content=?1 WHERE rid=?2",
+                vec![Value::Blob(wrong), Value::Integer(FIRST + 1)],
+            )),
+        )
+        .await
+        .unwrap_err()
+        .starts_with("native content delta: ")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+/// The proof keeps at most `PROOF_HELD_BYTES` of the sources that wait, 16,384 in the
+/// unit tests, besides the source of the next delta. In a tree of deltas two deep it
+/// drops sources and reads them again, and still proves each delta and refuses a
+/// broken one under a dropped source.
+async fn the_proof_drops_and_reads_again_the_sources_of_a_deep_tree() {
+    let temp = tempfile::tempdir().unwrap();
+    // Each version has two deltas against it, so the stack holds one source of each
+    // level, and each version is about 6,600 bytes.
+    let count = 63;
+    let path = tree(temp.path(), count, |n| (n - 1) / 2).await;
+    assert_eq!(prove(&path, None).await, Ok(count as u64 - 1));
+    let mut bytes = version(1);
+    bytes[0] ^= 1;
+    let wrong = compression::pack(&crate::delta::create(&version(0), &bytes).unwrap(), -1).unwrap();
+    for rid in [FIRST + 1, FIRST + count as i64 - 1] {
+        let change = if rid == FIRST + 1 {
+            (
+                "UPDATE blob SET content=?1 WHERE rid=?2",
+                vec![Value::Blob(wrong.clone()), Value::Integer(rid)],
+            )
+        } else {
+            (
+                "UPDATE blob SET size=size+1 WHERE rid=?2 AND ?1",
+                vec![Value::Integer(1), Value::Integer(rid)],
+            )
+        };
+        let refused = prove(&path, Some(change)).await.unwrap_err();
+        assert!(
+            refused == "native content hash mismatch" || refused == "native content size mismatch",
+            "{rid}: {refused}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+/// The proof reads the full artifacts in pages of 256. It proves 300 of them, and
+/// refuses a broken one on the second page.
+async fn the_proof_reads_the_full_artifacts_in_pages() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = chain(temp.path(), 1).await;
+    let mut store = LocalStore::open(&path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    for n in 1..VERSIONS {
+        let bytes = version(n);
+        tx.execute_bound(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(?1,1,?2,?3,?4)",
+            vec![
+                Value::Integer(FIRST + n as i64),
+                Value::Integer(bytes.len() as i64),
+                Value::Text(name(&bytes)),
+                Value::Blob(compression::pack(&bytes, -1).unwrap()),
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    drop(store);
+    assert_eq!(prove(&path, None).await, Ok(0));
+    assert_eq!(
+        prove(
+            &path,
+            Some((
+                "UPDATE blob SET size=size+1 WHERE rid=?2 AND ?1",
+                vec![
+                    Value::Integer(1),
+                    Value::Integer(FIRST + VERSIONS as i64 - 1)
+                ],
+            )),
+        )
+        .await,
+        Err("native content size mismatch".into())
+    );
+    // Content that is absent or stored as text is not an envelope.
+    for kind in ["NULL", "'text'"] {
+        let sql = if kind == "NULL" {
+            "UPDATE blob SET content=NULL WHERE rid=?1"
+        } else {
+            "UPDATE blob SET content='text' WHERE rid=?1"
+        };
+        assert_eq!(
+            prove(
+                &path,
+                Some((sql, vec![Value::Integer(FIRST + VERSIONS as i64 - 1)])),
+            )
+            .await,
+            Err("corrupt native content row".into()),
+            "{kind}"
+        );
+    }
 }
