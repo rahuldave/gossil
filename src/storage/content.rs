@@ -94,8 +94,9 @@ const PROOF_HELD_BYTES: usize = 16_384;
 struct WaitingSource {
     /// The RID of the source.
     rid: i64,
-    /// The lowest RID of the deltas read so far; the next page reads below it.
-    before: i64,
+    /// The lowest RID of the deltas read so far, which the next page reads below, or
+    /// `None` before the first page.
+    before: Option<i64>,
     /// The RIDs of the current page that wait, the next one last.
     children: Vec<i64>,
     /// The verified bytes of the source, or `None` after the proof dropped them.
@@ -506,8 +507,12 @@ const DELTA_CHECKS: [(&str, &str); 4] = [
 ];
 /// The query reads one page of the full artifacts after a RID, in RID order.
 const FULL_ROOTS: &str = "SELECT rid FROM blob WHERE rid>?1 AND size>=0 AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=blob.rid) ORDER BY rid LIMIT 256";
-/// The query reads one page of the artifacts stored as a delta against one RID, below
-/// a RID, from the highest RID down.
+/// The query reads the first page of the artifacts stored as a delta against one RID,
+/// from the highest RID down.
+const DELTA_CHILDREN_FIRST: &str =
+    "SELECT rid FROM delta WHERE srcid=?1 ORDER BY rid DESC LIMIT 256";
+/// The query reads the next page of the artifacts stored as a delta against one RID,
+/// below a RID, from the highest RID down.
 const DELTA_CHILDREN: &str =
     "SELECT rid FROM delta WHERE srcid=?1 AND rid<?2 ORDER BY rid DESC LIMIT 256";
 /// The query says whether any artifact is stored as a delta against one RID.
@@ -1367,12 +1372,20 @@ impl WriteTransaction<'_> {
         while let Some(top) = stack.last_mut() {
             let Some(rid) = top.children.pop() else {
                 // The page is done; read the next page, or leave the source.
-                let page = self
-                    .query_bound(
-                        DELTA_CHILDREN,
-                        vec![Value::Integer(top.rid), Value::Integer(top.before)],
-                    )
-                    .await?;
+                // The first page has no bound, so a delta at the largest RID is read.
+                let page = match top.before {
+                    None => {
+                        self.query_bound(DELTA_CHILDREN_FIRST, vec![Value::Integer(top.rid)])
+                            .await?
+                    }
+                    Some(before) => {
+                        self.query_bound(
+                            DELTA_CHILDREN,
+                            vec![Value::Integer(top.rid), Value::Integer(before)],
+                        )
+                        .await?
+                    }
+                };
                 if page.is_empty() {
                     if let Some(source) = stack.pop().and_then(|source| source.bytes) {
                         held -= source.len();
@@ -1382,7 +1395,7 @@ impl WriteTransaction<'_> {
                 for row in page.iter().rev() {
                     top.children.push(proof_rid(row)?);
                 }
-                top.before = *top.children.first().unwrap_or(&top.before);
+                top.before = top.children.first().copied().or(top.before);
                 continue;
             };
             if top.bytes.is_none() {
@@ -1432,7 +1445,7 @@ impl WriteTransaction<'_> {
         *held += bytes.len();
         stack.push(WaitingSource {
             rid,
-            before: i64::MAX,
+            before: None,
             children: Vec::new(),
             bytes: Some(bytes),
         });

@@ -562,6 +562,21 @@ async fn the_proof_drops_and_reads_again_the_sources_of_a_deep_tree() {
     let count = 63;
     let path = tree(temp.path(), count, |n| (n - 1) / 2).await;
     assert_eq!(prove(&path, None).await, Ok(count as u64 - 1));
+    // Each source that the proof dropped is read again through its chain, so the proof
+    // decodes 1.29 times the bytes of the versions. A proof that dropped no source
+    // decoded 1.03 times those bytes.
+    let mut store = LocalStore::open(&path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    let mut budget = Budget::new(limits()).unwrap();
+    tx.prove_content_storage(&mut budget).await.unwrap();
+    tx.rollback().await.unwrap();
+    drop(store);
+    assert!(
+        budget.decoded > total(count) * 6 / 5,
+        "{} of {}",
+        budget.decoded,
+        total(count)
+    );
     let mut bytes = version(1);
     bytes[0] ^= 1;
     let wrong = compression::pack(&crate::delta::create(&version(0), &bytes).unwrap(), -1).unwrap();
@@ -583,6 +598,28 @@ async fn the_proof_drops_and_reads_again_the_sources_of_a_deep_tree() {
             "{rid}: {refused}"
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+/// The proof reads the deltas of a source from the highest RID down. A delta whose RID
+/// is the largest integer is read too, and the proof admits it.
+async fn the_proof_reads_a_delta_at_the_largest_rid() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = chain(temp.path(), 2).await;
+    let mut store = LocalStore::open(&path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    for sql in [
+        "UPDATE blob SET rid=?1 WHERE rid=?2",
+        "UPDATE private SET rid=?1 WHERE rid=?2",
+        "UPDATE delta SET rid=?1 WHERE rid=?2",
+    ] {
+        tx.execute_bound(sql, vec![Value::Integer(i64::MAX), Value::Integer(FIRST)])
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    drop(store);
+    assert_eq!(prove(&path, None).await, Ok(1));
 }
 
 #[tokio::test(flavor = "current_thread")]

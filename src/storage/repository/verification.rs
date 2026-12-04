@@ -93,20 +93,21 @@ pub(super) fn proof_ledgers(
 impl LocalOwnerRepository {
     /// Run the full proof of the repository and count what it checked.
     ///
-    /// After the checks of admission and of the checkout registration, the proof runs
-    /// the SQLite integrity check, to check that each index matches its table. It then
-    /// replays every check-in and every issue artifact, and compares every
-    /// native and typed table with that replay. `limits` bound each artifact and each
-    /// row. The proof has no ceiling on the whole repository. It changes nothing.
+    /// The proof first makes the checks of open, and checks the shared root, the
+    /// tables that stay empty and the checkout registration. Then it runs the SQLite
+    /// integrity check, to check that each index matches its table. It then replays
+    /// every check-in and every issue artifact, and compares every native and typed
+    /// table with that replay. `limits` bound each artifact and each row. The proof
+    /// has no ceiling on the whole repository. It changes nothing.
     /// # Arguments
     /// * `limits` - The ceilings of one artifact and one row. The total content
     ///   ceilings are not used.
     /// # Returns
     /// The counts of check-ins, issues and table comparisons.
     /// # Errors
-    /// Gives the fixed refusal of the first check that fails, such as `repository
-    /// index integrity failure` for a failed integrity check, the refusals of an
-    /// artifact or row over its ceiling, and SQL failures.
+    /// Gives the fixed refusal of the first check that fails, the refusals of an
+    /// artifact or row over its ceiling, and SQL failures. A failed integrity check
+    /// gives `repository index integrity failure`.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError, VerifySummary};

@@ -665,7 +665,8 @@ command and `gos v verify`.
    [recorded ancestry](#read-recorded-checkout-ancestry) give the checks of each
    command.
 3. **`gos v verify`** gives the full proof. It first checks the repository as
-   open does, and checks the registration. Then it runs `PRAGMA integrity_check`
+   open does. It also checks the shared root, the tables that must stay empty and,
+   when the repository has one, the registration. Then it runs `PRAGMA integrity_check`
    of SQLite, as [the memory of the proof](#the-memory-of-the-proof) says. Next
    it proves every stored artifact, as [delta storage](#delta-storage) says. Then
    it replays every check-in and every issue artifact and compares each table with that replay.
@@ -788,8 +789,13 @@ The proof walks the private chain from the newest check-in to the oldest. When
 the walk has read the parent of a check-in, it checks the check-in against its
 parent. Then it reads the `plink`, `mlink`, `event` and `tagxref` rows of the
 check-in by their key and compares them with the replay. The proof then drops the
-check-in, unless it is the newest check-in. So the walk holds at most two
-manifests, one parse and the files of at most three check-ins at a time.
+check-in, unless it is the newest check-in.
+
+The parse of a manifest keeps the bytes of the manifest with no copy. The check of
+a check-in builds the manifest that the replay gives, after the parse is dropped.
+So the walk holds one manifest at a time, in its parse or in the check, and the
+files of at most three check-ins. The content cache may keep one more copy of a
+manifest under 32,000,000 bytes.
 
 The proof keeps a few facts of each other check-in, which are its RID, its
 receipt and its hash. The receipt is the ID of the receive record of the
@@ -804,8 +810,15 @@ time, in pages of 256, and it counts the `ticket`, `ticketchng` and typed tables
 
 The proof keeps the content cache of the chain reader, which holds at most
 256,000,000 bytes. For a check-in, it compares the length and the SHA3-256 digest
-of the user and the comment in `event`. So it holds one copy of a long comment
-while it reads the row.
+of the user and the comment in `event`. So it keeps no copy of the comment while
+it reads the row.
+
+A check-in with a long comment needs the most memory. The parse holds the manifest and the decoded
+comment, and the check holds the comment and the manifest that it builds. So the
+proof holds about two copies of the comment at a time. For a check-in with a
+comment of 600,000,000 bytes, `gos v verify` took 1.16 GB, and
+`fossil test-integrity --parse` took 578 MB. Up to 0.28.5 the proof took 1.73 GB,
+because the parse copied the manifest and the check copied the comment once more.
 
 The earlier proof read each table whole and then compared the tables. The proof keeps a difference that the walk finds until that
 same point. So each phase of the proof still reports in the order of the earlier
@@ -824,12 +837,18 @@ In a repository with two defects in one phase, the proof can report a different
 one of them than the earlier proof did. Most refusals of phase 5 have the same message,
 `recording native projection differs`.
 
-The proof first runs the checks of open and of the checkout registration.
+The proof first runs the checks of open, and checks the shared root, the tables that must stay
+empty and the checkout registration.
 Then, before these phases, it runs `PRAGMA integrity_check` of SQLite. The proof
 reads rows through indexes that the earlier proof did not use, so an index that no
 longer matches its table could hide a row or show a row that is gone. If the check
 fails, the proof refuses the repository with `repository index integrity failure`, exit 74.
-The check reads every page of the file once, and keeps one bit for each page.
+
+The check reads every page of the file. It also looks up each row in each index of
+its table, and checks the `NOT NULL` constraints. So its time grows as the rows of
+each table times the indexes of the table, times the depth of an index. The unit of
+that time is a page read through the page cache. The check keeps one bit for each
+page, besides the page cache.
 
 ## Delta storage
 
@@ -966,8 +985,15 @@ source comes, the proof reads the source again through its chain.
 
 So a hostile tree of copy deltas costs time, because the proof reads sources
 again. It does not make the proof hold the depth of the tree times the size of a
-version. Fossil keeps each level in the recursion of
-`rebuild_step`, with no ceiling.
+version. Fossil keeps each level in the recursion of `rebuild_step`, with no
+ceiling.
+
+For each later delta of a dropped source, the proof reads the source again, once,
+through the content cache. When the versions are over the 32,000,000 bytes that
+the cache keeps, each such read applies each delta of the chain of the source. So
+in the worst case, the time of the proof grows as the count of deltas times the
+depth of the tree. The time of a read in an order that defeats the cache grows the
+same way.
 
 The proof reads the size and the stored length of an artifact before it loads
 the artifact. It refuses a size over the output ceiling, and a stored length over
@@ -1063,11 +1089,12 @@ work. It reads at most `offset + limit` manifests and `limit` event rows. The
 result capacity is charged before allocation.
 
 The walk drops each manifest and its parse once it has the facts of the check-in.
-For a check-in that the page skips, it keeps only the hash. For each entry of the
-page, it keeps the hash, the date, the user and the comment. It checks the user
-and the comment against the event row one entry at a time. So the memory of a
-page follows the largest manifest and the entries of the page, and not the
-offset. The content cache of the chain reader adds at most 256,000,000 bytes.
+For a check-in that the page skips, it keeps only the hash, about 100 bytes, to
+find a loop. For each entry of the page, it keeps the hash, the date, the user and
+the comment. It checks the user and the comment against the event row one entry
+at a time. So the memory of a page follows the largest manifest, the entries of
+the page and about 100 bytes for each check-in that it skips. The content cache
+of the chain reader adds at most 256,000,000 bytes.
 
 Versions up to 0.25.0 kept every manifest and parse of the page, and refused a
 page whose older check-ins held more than 1 GiB.
@@ -1123,12 +1150,14 @@ No proof sets a bound on the whole repository. The command
 
 The timeline sets no parser or content bound on the whole chain, and no bound on
 the memory of a page. The walk of a page, of a commit or of the full proof holds
-the facts of each check-in that it keeps, and not its manifest. A commit and the
-full proof check each check-in against its parent as soon as the walk reads the
-parent. So the walk holds at most two manifests and one parse at a time. The full
-proof also compares the rows of each check-in as it reads it, and then keeps only
-the newest check-in.
-[The memory of the proof](#the-memory-of-the-proof) gives what else it keeps.
+the facts of each check-in that it keeps, and not its manifest. The full proof
+checks each check-in against its parent as soon as the walk reads the parent. A
+commit checks only the selected check-in against its parent.
+
+The walk holds one manifest at a time, as
+[the memory of the proof](#the-memory-of-the-proof) says.
+The full proof also compares the rows of each check-in as it reads it, and then
+keeps only the newest check-in. The same section gives what else the proof keeps.
 
 The required object
 inventory and complete stored definitions are

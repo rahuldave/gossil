@@ -2557,6 +2557,42 @@ async fn the_proof_refuses_check_ins_on_two_branch_tags() {
 }
 
 #[tokio::test]
+/// The full proof refuses a newer check-in whose branch row names a tag that no `tag`
+/// row holds. The `tag` table and the count of `tagxref` stay as replay gives them,
+/// and the oldest check-in keeps the tag of the branch, so only the check that each
+/// check-in names the tag of the one before refuses it.
+/// # Panics
+/// Panics if the proof admits the repository or refuses it with another message.
+async fn the_proof_refuses_a_branch_row_that_names_no_tag() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
+    f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
+    let Fixture {
+        _temp, owner, repo, ..
+    } = f;
+    drop(owner);
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    db.connect()
+        .unwrap()
+        .execute_batch(
+            "UPDATE tagxref SET tagid=999
+               WHERE tagid=13 AND rid=(SELECT max(rid) FROM tagxref WHERE tagid=13)",
+        )
+        .await
+        .unwrap();
+    drop(db);
+    let corrupt = snapshot(&repo).await;
+    let (_, message) = proof::verify_refusal(&repo, limits()).await;
+    assert_eq!(
+        message.lines().next(),
+        Some("recording native projection differs")
+    );
+    assert_eq!(snapshot(&repo).await, corrupt);
+}
+
+#[tokio::test]
 /// The full proof refuses a repository whose index no longer matches its table. The
 /// proof reads rows through indexes that the earlier proof did not use, such as the
 /// file IDs and the names of `mlink`, so a stale entry there could make a foreign
@@ -2605,6 +2641,99 @@ async fn the_proof_refuses_an_index_that_differs_from_its_table() {
         );
         assert_eq!(snapshot(&repo).await, corrupt, "repaired {index}");
     }
+}
+
+#[tokio::test]
+/// Only the integrity check refuses a foreign file artifact that a stale entry of the
+/// `mlink` index on `fid` names. Every other check of the proof finds the artifact
+/// through that index, so without the integrity check the proof admits it.
+/// # Panics
+/// Panics if the proof admits the repository or refuses it with another message.
+async fn only_the_integrity_check_refuses_a_foreign_file_behind_a_stale_index() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    let Fixture {
+        _temp, owner, repo, ..
+    } = f;
+    drop(owner);
+    let bytes = b"a foreign file that no check-in names";
+    let uuid = gossil::content_hash::hex(&gossil::content_hash::sha3(bytes, 256).unwrap());
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    let c = db.connect().unwrap();
+    c.execute(
+        "INSERT INTO blob(rcvid,size,uuid,content) VALUES((SELECT max(rcvid) FROM blob),?1,?2,?3)",
+        vec![
+            Value::Integer(bytes.len() as i64),
+            Value::Text(uuid),
+            Value::Blob(gossil::compression::pack(bytes, -1).unwrap()),
+        ],
+    )
+    .await
+    .unwrap();
+    // The `mlink` row names the foreign artifact, and every index of `mlink` holds it.
+    c.execute_batch(
+        "INSERT INTO private VALUES((SELECT max(rid) FROM blob));
+         INSERT INTO mlink(rowid,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux)
+           SELECT 1000,mid,(SELECT max(rid) FROM blob),pmid,pid,fnid,pfnid,mperm,isaux
+           FROM mlink WHERE rowid=(SELECT max(rowid) FROM mlink)",
+    )
+    .await
+    .unwrap();
+    drop(c);
+    drop(db);
+    // The row goes, but the index on `fid` keeps its entry.
+    with_stale_index(&repo, "mlink_i3", "DELETE FROM mlink WHERE rowid=1000").await;
+    let corrupt = snapshot(&repo).await;
+    let (_, message) = proof::verify_refusal(&repo, limits()).await;
+    assert_eq!(
+        message.lines().next(),
+        Some("repository index integrity failure")
+    );
+    assert_eq!(snapshot(&repo).await, corrupt);
+}
+
+#[tokio::test]
+/// The full proof of a repository with no checkout also runs the integrity check. A
+/// stale entry of an index of an empty table changes no row, so only that check
+/// refuses it.
+/// # Panics
+/// Panics if the proof admits the repository or refuses it with another message.
+async fn the_proof_without_a_checkout_refuses_a_stale_index() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let b = limits();
+    let owner = LocalOwnerRepository::initialize(
+        &repo,
+        InitializeOptions {
+            repository_id: "0123456789abcdef0123456789abcdef01234567",
+            owner_id: "owner",
+            date: "2026-11-20T00:00:00",
+            user: b"Owner",
+            password: "secret",
+            sha1: false,
+            content_limits: b.content,
+            parse_limits: b.parser,
+        },
+    )
+    .await
+    .unwrap();
+    drop(owner);
+    let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+    db.connect()
+        .unwrap()
+        .execute_batch("INSERT INTO mlink(rowid,mid,fid,pmid,pid,fnid,pfnid,mperm,isaux) VALUES(1000,1,1,0,0,1,0,0,0)")
+        .await
+        .unwrap();
+    drop(db);
+    with_stale_index(&repo, "mlink_i1", "DELETE FROM mlink WHERE rowid=1000").await;
+    let corrupt = snapshot(&repo).await;
+    let (_, message) = proof::verify_refusal(&repo, b).await;
+    assert_eq!(
+        message.lines().next(),
+        Some("repository index integrity failure")
+    );
+    assert_eq!(snapshot(&repo).await, corrupt);
 }
 
 #[tokio::test]

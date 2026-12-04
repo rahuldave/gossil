@@ -938,7 +938,12 @@ mod tests {
                 .unwrap();
             for walked in &walk.commits {
                 assert!(walked.commit.files.is_empty());
-                assert!(walked.user.is_some() && walked.comment.is_some());
+                // The cards are the decoded U and C cards that the fixture wrote.
+                assert_eq!(walked.user.as_deref(), Some("User 雪".as_bytes()));
+                assert_eq!(
+                    walked.comment.as_deref(),
+                    Some("quote \" \\ newline\n".as_bytes())
+                );
             }
             let hashes: Vec<_> = walk
                 .commits

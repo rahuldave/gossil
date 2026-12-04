@@ -1,7 +1,9 @@
 # Artifact parser
 
-[API: `parse_artifact`](api/artifact.qmd#parse_artifact) and
-[`parse_artifact_with_usage`](api/artifact.qmd#parse_artifact_with_usage) give the exact contracts.
+[API: `parse_artifact`](api/artifact.qmd#parse_artifact),
+[`parse_artifact_with_usage`](api/artifact.qmd#parse_artifact_with_usage) and
+[`parse_owned_artifact_with_usage`](api/artifact.qmd#parse_owned_artifact_with_usage)
+give the exact contracts.
 
 The `artifact` module parses all eight Fossil structural artifact types with
 explicit resource limits. The types are manifest, cluster, control, wiki, ticket,
@@ -31,6 +33,12 @@ For several artifacts in one operation, call
 parsed result with a `ParseUsage` value on success. The original
 `parse_artifact` function delegates to this implementation and returns only the
 parsed result.
+
+`parse_owned_artifact_with_usage(input, limits, dates).await` takes the input as a
+`Vec<u8>` and keeps it in the result in place of a copy. It has the same grammar,
+checks and charges as `parse_artifact_with_usage`. A caller that drops its bytes
+after the parse then holds one copy of a large artifact during the parse, and not
+two. The proof of `gos v verify` parses each manifest with this function.
 
 `ParseUsage` reports charges against each limit. `input_bytes` counts the full
 raw input, including a recognized signature envelope. `cards` counts nonzero

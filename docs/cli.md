@@ -1295,7 +1295,7 @@ memory and disk size of each case. See [the capacity suite](capacity.md).
 | Tracked files and paths in one `add`, `rm` or `scope` | 1,073,709,054; a command that names more paths is refused with `add names more than the M paths that one command may name`, with `rm` or `scope` in place of `add` for those commands, and an add that makes the checkout track more is refused with `the checkout would track N files, more than the M files that one checkout may track` | No ceiling | No ceiling |
 | Size of one task | The artifact ceiling | No ceiling of its own; `fossil ticket add` with a comment of 1 MB stopped with a segmentation fault | No issue tracker |
 | `task list` | No ceiling on the count of tasks or on the whole list; each row has the artifact ceiling | No total | Not applicable |
-| Memory of one `timeline` page | No ceiling; the page holds one manifest at a time and the entries that it prints, so `--offset` adds only the content cache of at most 256,000,000 bytes | No memory ceiling | No memory ceiling |
+| Memory of one `timeline` page | No ceiling; the page holds one manifest at a time and the entries that it prints, so `--offset` adds the content cache of at most 256,000,000 bytes and about 100 bytes for each check-in that it skips | No memory ceiling | No memory ceiling |
 | Size of one check-in comment | 999,994,880 bytes, from `--comment` or `--message-file`, so that the comment and the actor fit one `event` row; a larger comment is refused before commit opens the repository | No ceiling of its own, but the `event` row has the same SQLite ceiling; `-M FILE` reads a file | No ceiling; `-F FILE` reads a file |
 | Wait for a held write lock | A write waits 15,000 ms, then one retry, about 30 s in all; a read command does not wait | Sets 15,000 ms; `fossil timeline` answers at once, but `fossil commit` behind a held lock fails at once | `git commit` fails at once on `index.lock`; a read takes no lock |
 
@@ -1588,10 +1588,13 @@ costs one step for each link, as in Fossil.
 
 A page reads one manifest at a time. It takes the facts of the check-in from the
 manifest, and then drops the manifest and its parse. For a check-in that the page
-skips, it keeps only the hash, which it uses to find a loop in the chain. For each entry of
-the page, it keeps the hash, the date, the user and the comment. So the memory of
-a page follows the largest manifest that it reads and the entries that it prints.
-No page refuses because an older check-in has a large comment or manifest.
+skips, it keeps only the hash, about 100 bytes, which it uses to find a loop in
+the chain. For each entry of the page, it keeps the hash, the date, the user and
+the comment. So the memory of a page follows the largest manifest that it reads,
+the entries that it prints and the count of check-ins that it skips.
+
+An offset of 1,000,000 adds about 100 MB. No page refuses because an older
+check-in has a large comment or manifest.
 
 The content cache of [delta storage](native-storage.md#delta-storage) keeps a
 copy of each manifest that the page reads, up to 256,000,000 bytes in all. It
@@ -1599,10 +1602,10 @@ keeps no artifact over 32,000,000 bytes. So a large `--offset` adds at most
 the memory of that cache to the memory of the page.
 
 Versions up to 0.25.0 kept each manifest that the page walked, and the parse of
-each. A page refused when its older check-ins held more than 1 GiB together, with
-`this page would hold more than 1 GiB of check-in records in memory; use a
-smaller --offset or --limit`. Each page that reached a check-in with a comment
-of more than about 400 MB refused.
+each. A page refused when its check-ins older than the newest one held more than
+1 GiB together, with `this page would hold more than 1 GiB of check-in records in
+memory; use a smaller --offset or --limit`. So a page refused when it reached an
+older check-in whose manifest had more than about 250 MB.
 
 Versions up to 0.17.0 parsed the whole chain under one ledger of 4,096 cards,
 and refused with `recording native artifact validation` at about 455 one-file
@@ -1646,8 +1649,9 @@ The four forms `gossil vcs verify`, `gossil v verify`, `gos vcs verify` and
 `Usage: gossil vcs verify --repository REPO [--issue ID]`. The command changes no byte
 of the repository.
 
-Without `--issue`, the command first checks the repository as `open` does, and
-checks its checkout registration. Then it runs `PRAGMA integrity_check` of SQLite,
+Without `--issue`, the command first checks the repository as `open` does. It also
+checks the shared root, the tables that must stay empty and, when the repository
+has one, the checkout registration. Then it runs `PRAGMA integrity_check` of SQLite,
 to check that each index matches its table. If the check fails, the command refuses
 the repository with `repository index integrity failure`, exit 74.
 

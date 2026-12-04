@@ -3,7 +3,10 @@
 //! A test binary that includes this file with `#[path]` gets a counting global
 //! allocator. [`measure`] gives the most live bytes that a piece of work added. Hold
 //! one test in such a binary, so that no other test allocates while it measures.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this module uses only some of its functions"
+)]
 use gossil::storage::{AdmissionLimits, Limits, TrackingLimits};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;

@@ -131,6 +131,33 @@ pub(crate) fn fossilized_size(input: &[u8], limit: usize) -> Result<usize, Token
 fn fossilize_with_limit(input: &[u8], limit: usize) -> Result<Vec<u8>, TokenError> {
     let size = fossilized_size(input, limit)?;
     let mut output = output_buffer(size)?;
+    encode_into(input, &mut output);
+    Ok(output)
+}
+
+/// Encode every supplied byte onto the end of a buffer, with no temporary copy.
+///
+/// A manifest of a long comment then holds the encoded comment once, in the manifest.
+/// # Arguments
+/// * `input` - Arbitrary bytes, without UTF-8 requirements.
+/// * `output` - The buffer that receives the encoded bytes.
+/// # Returns
+/// Unit after the encoded bytes are appended.
+/// # Errors
+/// Returns [`TokenError::Size`] on expansion overflow, or [`TokenError::Allocation`]
+/// when the buffer cannot grow.
+pub(crate) fn fossilize_into(input: &[u8], output: &mut Vec<u8>) -> Result<(), TokenError> {
+    let size = fossilized_size(input, isize::MAX as usize)?;
+    output.try_reserve(size).map_err(TokenError::Allocation)?;
+    encode_into(input, output);
+    Ok(())
+}
+
+/// Append the encoding of each byte to a buffer that has room for it.
+/// # Arguments
+/// * `input` - Arbitrary bytes.
+/// * `output` - The buffer that receives the encoded bytes.
+fn encode_into(input: &[u8], output: &mut Vec<u8>) {
     for &byte in input {
         if let Some(letter) = escape(byte) {
             output.extend_from_slice(&[b'\\', letter]);
@@ -138,7 +165,6 @@ fn fossilize_with_limit(input: &[u8], limit: usize) -> Result<Vec<u8>, TokenErro
             output.push(byte);
         }
     }
-    Ok(output)
 }
 
 /// Encode bytes preceding the first NUL, or the full slice when absent.
@@ -215,6 +241,16 @@ pub fn defossilize(input: &[u8]) -> Result<DecodedToken, TokenError> {
 /// Exercise resource boundaries without allocating enormous slices.
 mod tests {
     use super::*;
+
+    #[test]
+    /// Encoding onto the end of a buffer gives the bytes of `fossilize` after what the
+    /// buffer held.
+    fn encoding_into_a_buffer_appends_the_encoding() {
+        let input = b"a b\n\\\0c";
+        let mut out = b"C ".to_vec();
+        fossilize_into(input, &mut out).unwrap();
+        assert_eq!(out, [b"C ".as_slice(), &fossilize(input).unwrap()].concat());
+    }
 
     #[test]
     /// Reject expansion beyond the output bound before allocating or emitting.

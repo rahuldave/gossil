@@ -3,7 +3,8 @@
     python3 scripts/capacity-summary.py RUN_FOLDER [CASE ...]
 
 RUN_FOLDER holds the JSON records that tests/capacity.rs writes, one for each case. Each CASE names a
-case that must have a record, such as many-files, and a missing one counts as a failure. The script
+case that must have a record, such as many-files, or the test of the case, such as full_many_files,
+and a missing record counts as a failure. The script
 prints a row for each record. The row gives its result, and for gos, Fossil and Git the status, the time
 of all steps, the highest peak memory and the size of the main repository. A list of the conditions
 follows.
@@ -19,6 +20,22 @@ from pathlib import Path
 
 # The tools of each record, in the order of the table.
 TOOLS = ("gos", "fossil", "git")
+
+# The case that each ignored test of tests/capacity.rs writes, so that a run of named tests needs a
+# record of each.
+TEST_CASES = {
+    "full_own_source": "own-source",
+    "full_many_files": "many-files",
+    "full_large_file": "large-file",
+    "full_long_history": "long-history",
+    "full_deltas": "deltas",
+    "full_many_issues": "many-issues",
+    "full_large_issue": "large-issue",
+    "full_busy_writer": "busy-writer",
+    "full_file_over_the_ceiling": "file-over-ceiling",
+    "full_file_at_the_ceiling": "file-at-ceiling",
+    "by_hand_random_file_of_999_mb": "large-file-999mb",
+}
 
 
 def tool_cell(part):
@@ -43,6 +60,7 @@ def summary(folder, cases):
     conditions = ["", "| Case | Condition | Status | Missing feature or reason |", "|---|---|---|---|"]
     failed = False
     seen = set()
+    cases = [TEST_CASES.get(case, case) for case in cases]
     for path in sorted(Path(folder).glob("*.json")):
         try:
             record = json.loads(path.read_text())

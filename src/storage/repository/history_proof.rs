@@ -501,8 +501,9 @@ impl WriteTransaction<'_> {
                 replay.use_file(file.rid, *receipt, commit.receipt);
             }
         }
-        // The cards are dropped here, and only their digests compared, so the proof holds
-        // one copy of a long comment while it reads its `event` row.
+        // Only the digest of each card is compared. The block `{ comment }` moves the
+        // text into a temporary that the statement drops, so the proof keeps no copy of
+        // a long comment while it reads the `event` row.
         let actor = walked
             .user
             .take()
@@ -512,7 +513,7 @@ impl WriteTransaction<'_> {
             .take()
             .ok_or(StorageError::state("recording comment missing"))?;
         let actor = replay.card(commit.receipt, 1, &actor)?;
-        let comment = replay.card(commit.receipt, 2, &comment)?;
+        let comment = replay.card(commit.receipt, 2, &{ comment })?;
         // A difference or a failure of the replay is already certain.
         let (Some(actor), Some(comment), None, None) =
             (actor, comment, &replay.differs, &replay.replay_error)
@@ -949,8 +950,9 @@ impl WriteTransaction<'_> {
     /// receipt among the `mlink` rows of the name. So the IDs must run from 1 without a
     /// gap, and the receipt and the name of each must come after those of the one
     /// before. Every name of the history has a row, because each expected `mlink` row
-    /// names one. A scan with no index checks that each name has one row only, so a
-    /// stale unique index of `filename` cannot hide a second row of a name.
+    /// names one. The unique index of `filename` keeps each name to one row, and the
+    /// integrity check before the proof refuses that index when it no longer matches
+    /// its table.
     /// # Arguments
     /// * `width` - The ceiling of the bytes of one row.
     /// * `work` - The ledger of the operation.

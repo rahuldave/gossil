@@ -80,6 +80,10 @@ impl Scratch {
     /// Run `git` in `cwd` with the fixed environment, and return its whole output.
     fn run_git(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
         Command::new("git")
+            // No automatic maintenance: `git commit` starts a detached `git maintenance run
+            // --auto`, which can write in the repository after the commit returns, between a
+            // test's two hashes of the tree, or hold a lock that the next command meets.
+            .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
             .args(args)
             .current_dir(cwd)
             .env_clear()

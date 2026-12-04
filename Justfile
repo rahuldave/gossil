@@ -116,7 +116,7 @@ issue-demo:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_demo stock_fossil_reads_the_demo_repository -- --ignored --exact
 
-# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default ~/.cache/gossil-capacity, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
+# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas; each test that the names select must write its record. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default ~/.cache/gossil-capacity, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
 capacity *tests:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -137,6 +137,13 @@ capacity *tests:
     if [ "$#" -eq 0 ]; then
         set -- full_
         cases=(own-source many-files large-file long-history deltas many-issues large-issue busy-writer file-over-ceiling file-at-ceiling)
+    else
+        # Each test that the names select must write a record; the summary maps a test to its case.
+        mapfile -t cases < <(cargo test --locked --release --test capacity -q -- --ignored --list --format terse "$@" | sed -n 's/: test$//p')
+        if [ "${#cases[@]}" -eq 0 ]; then
+            echo "capacity: no ignored test matches $*" >&2
+            exit 1
+        fi
     fi
     status=0
     jlog run cargo test --locked --release --test capacity -- --ignored --test-threads 1 --nocapture "$@" || status=$?
