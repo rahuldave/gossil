@@ -24,7 +24,7 @@ scratch folder. To run only some cases, name their tests:</p>
 <tr>
 <td><code>GOSSIL_CAPACITY_SCRATCH</code></td>
 <td>The folder where the cases build their trees and repositories</td>
-<td><code>~/.cache/gossil-capacity</code></td>
+<td><code>gossil-capacity</code> in <code>XDG_CACHE_HOME</code>, else <code>~/.cache/gossil-capacity</code></td>
 </tr>
 <tr>
 <td><code>GOSSIL_CAPACITY_EVIDENCE</code></td>
@@ -40,8 +40,9 @@ scratch folder. To run only some cases, name their tests:</p>
 </table>
 </div>
 <p>Do not put the scratch folder on a memory disk, such as <code>/tmp</code> on many Linux systems. The full cases
-refuse one, because the sizes and times on it differ from those on a disk. If the pinned Fossil is absent, the recipe
-says so, and each record gives Fossil as <code>not-run</code>.</p>
+refuse one, because the sizes and times on it differ from those on a disk. A direct <code>cargo test</code> of a
+full case uses the same default as the recipe. The small tier uses the temporary folder. If the pinned
+Fossil is absent, the recipe says so, and each record gives Fossil as <code>not-run</code>.</p>
 <p>The suite calls the Fossil binary itself, and not through <code>jlog run</code>, so that each measurement covers
 Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to record the binary in the run log.</p>
 </section>
@@ -61,12 +62,12 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 <tr>
 <td>own-source</td>
 <td>The tree of Gossil at <code>0d6e897</code>, then 5 commits of one changed line each</td>
-<td>The median of those commits takes at most 2 times the median of Fossil</td>
+<td>The median of those commits takes at most 2 times the median of Fossil. <code>status</code> lists each file as recorded, and <code>verify</code> counts 6 check-ins</td>
 </tr>
 <tr>
 <td>many-files</td>
 <td>20,000 files of 1 KB, then 5 commits of one changed line each</td>
-<td>The median of those commits takes at most 2 times the median of Fossil</td>
+<td>As in own-source</td>
 </tr>
 <tr>
 <td>large-file</td>
@@ -96,12 +97,12 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 <tr>
 <td>busy-writer</td>
 <td>Another connection holds the write lock for 20 s during <code>commit</code>, and until <code>task list</code> ends</td>
-<td><code>commit</code> waits, then succeeds, and <code>task list</code> succeeds while the lock is still held</td>
+<td><code>commit</code> waits, then succeeds and records a check-in, and <code>task list</code> succeeds while the lock is still held</td>
 </tr>
 <tr>
 <td>file-over-ceiling</td>
 <td>A file one byte over 2,147,418,109 bytes</td>
-<td><code>add</code> refuses the file and changes nothing</td>
+<td><code>add</code> refuses the file, and changes no byte of the repository, its write-ahead log or its journal</td>
 </tr>
 <tr>
 <td>file-at-ceiling</td>
@@ -112,8 +113,8 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 </table>
 </div>
 <p>Each case also checks that every <code>gos</code> command succeeds, and that every Fossil and Git command gives its
-expected status. Most cases give the <code>gos</code> repository to Fossil with <code>fossil test-integrity</code>, which must
-report no error.</p>
+expected status. Five cases give the <code>gos</code> repository to Fossil with <code>fossil test-integrity --parse</code>,
+which must report no error. They are own-source, deltas, many-issues, large-issue and file-at-ceiling.</p>
 <p>A by-hand test, <code>by_hand_random_file_of_999_mb</code>, stores a random file of 999,000,000 bytes. It needs
 several gigabytes of memory, so <code>just capacity</code> skips it. Run it with
 <code>cargo test --release --test capacity -- --ignored by_hand</code>.</p>
@@ -154,15 +155,21 @@ fails, so that someone removes the line.</li>
 <li><strong><code>not-run</code></strong> means that the condition was not checked, for example because Fossil is absent.</li>
 <li><strong><code>not-in-tier</code></strong> means that the small tier does not check the condition.</li>
 </ul>
-<p>The result of a case is <code>fail</code> when a condition or a <code>gos</code> command failed, or an expected failure
-passed. It is <code>fail-expected</code> when only expected failures failed. It is <code>incomplete</code> when a condition did
-not run, for example because Fossil is absent or blocked. Otherwise it is <code>pass</code>.</p>
+<p>The result of a case is the first of these that applies:</p>
+<ol>
+<li><strong><code>fail</code></strong> when a condition or a <code>gos</code> command failed, an expected failure passed, or the case
+stopped before its end.</li>
+<li><strong><code>incomplete</code></strong> when a condition did not run, for example because Fossil is absent or blocked.
+It ranks above <code>fail-expected</code>, because a condition that did not run may hide a failure.</li>
+<li><strong><code>fail-expected</code></strong> when an expected failure failed.</li>
+<li><strong><code>pass</code></strong> otherwise.</li>
+</ol>
 <p>At the end, <code>scripts/capacity-summary.py</code> prints one table of the run. The recipe exits with a status other than 0 in each of
 these cases:</p>
 <ul>
 <li>A case failed.</li>
 <li>A record cannot be read.</li>
-<li>A case has no record.</li>
+<li>A case has no record. A run of named tests needs the record of each test that the names select.</li>
 <li>The run wrote no record.</li>
 </ul>
 <p>An expected failure and an incomplete case do not change the exit status.</p>
@@ -221,12 +228,27 @@ many-issues. To keep the tier short, it writes most check-ins and tasks through 
 CLI. It runs the last one of each series through the CLI.</p>
 <p>The small tier sets no upper limit of time that a loaded machine can reach, because load makes every
 time longer. The lock during <code>task list</code> ends after 60 s at most, and that cap is there only to stop a
-hang. The one other condition of time is a lower limit. A commit behind the lock of 3 s must take at
-least 2.5 s, and load only makes the commit slower.</p>
-<p>The memory condition of the small tier subtracts a baseline from the peak of each step. The baseline is
-the larger of two values. One is the peak of <code>gos v open</code>, about 11 MB in the debug build. The other is
-the memory of the test process when it started the step. On Linux the peak of a command is never lower than that memory, which
-grows when other tests run in the same process. The full tier compares the raw peak.</p>
+hang. A commit behind the lock must start while the lock is held and end after it goes. The test takes
+both times from the commit and from the thread that holds the lock. So load fails the condition only
+when it stalls the test for longer than the lock.</p>
+<p>The memory condition of large-file in the small tier subtracts the peak of <code>gos v open</code> from the peak of
+each step. That peak is about 11 MB in the debug build. The full tier compares the whole peak.</p>
+<p>On Linux the peak of a command is never lower than the memory of the test process that starts it. That
+memory grows when other tests run in the same process. A peak within 1 MiB of it may belong to the test
+process. If the peak of <code>open</code> may belong to it, the condition is <code>not-run</code>, because the subtraction
+would hide memory of the step. A step whose peak may belong to the test process can pass the condition,
+but not fail it.</p>
+<p>Plain <code>cargo test</code> runs the tests in one process, so there the condition is often <code>not-run</code>. Other
+tests can also raise the peak of that process before a step starts. So trust the condition only when
+each test runs in a process of its own. With <code>JNPROFILE_RUST_NEXTEST=1</code>, <code>just check</code> runs each test so.</p>
+<p>In the debug build, the commit of the file of 10,000,000 bytes takes about 33 MB more than <code>open</code>, 3.3
+times the file. In the release build of the full tier, the commit took 3.1 times the largest file. So
+<code>gos</code> itself, and not the test, brings the commit close to the limit of 4.</p>
+<p>In the small tier, the two memory conditions of long-history do not tell the walk of <code>verify</code> before
+version 0.28.2 from the walk after it. At 200 check-ins in the debug build, the first page of the
+timeline took 13 MB. <code>verify</code> took 17 MB with the old walk and 14 MB with the new one. Both are far
+under the limit, 64 MB more than the first page. In the small tier these conditions only catch a large
+growth of memory. Only the full tier tests the walk.</p>
 </section>
 <section id="results-of-2-december-2026" class="level2">
 <h2 class="anchored" data-anchor-id="results-of-2-december-2026">Results of 2 December 2026</h2>
@@ -352,8 +374,14 @@ so its records name the parent commit <code>36c9630</code> and the version <code
 5,000 check-ins took 50 MB and 5.2 s, where <code>fossil test-integrity</code> and <code>git fsck</code> took at most 19 MB.
 <code>verify</code> of 10,001 tasks took 31 MB and 6.6 s. Both cases passed every condition, and Fossil was still
 blocked in many-issues.</p>
-<p>Each peak of a command is at least the memory of the test process that starts it, about 22 MB in the
-long cases. A record gives that memory as <code>spawner_rss_bytes</code>, beside the peak.</p>
+<p>The peak of each command is at least about the memory of the test process that starts it. The reason
+is that <code>wait4</code> counts the pages that the new process shares with the test process before it starts the
+command. A record gives that memory as <code>spawner_rss_bytes</code>, beside the peak. The test reads it a moment
+before the command starts, so a peak can be a little below it.</p>
+<p>That memory depends on the run. When <code>verify</code> started, it was 22 MB in long-history and 44 MB in
+many-issues in the run at <code>91b03af</code>. In the run of 4 December, it was 6 MB and 32 MB. So in that run,
+the 31 MB of <code>verify</code> of 10,001 tasks is the memory of the test process, which read 32 MB a moment
+before. <code>verify</code> itself took no more.</p>
 <p>At <code>91b03af</code>, <code>task list</code> still took the write lock. So the busy-writer record of this run holds the old
 condition <code>task-list-waits-and-succeeds</code>. In that record, <code>task list</code> waited 20.1 s, then succeeded. Since <code>3eea605</code>, read
 commands take no write lock, and the case checks <code>task-list-reads-without-waiting</code> instead.</p>

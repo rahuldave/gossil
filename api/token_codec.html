@@ -95,7 +95,7 @@
 </section>
 <section id="fossilize_c_string" class="level2">
 <h2 class="anchored" data-anchor-id="fossilize_c_string">fn fossilize_c_string</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/token_codec.rs#L156" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/token_codec.rs#L182" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">fossilize_c_string</span>(input: <span class="kw">&amp;</span>[<span class="dt">u8</span>]) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Vec</span><span class="op">&lt;</span><span class="dt">u8</span><span class="op">&gt;</span>, TokenError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Encode bytes preceding the first NUL, or the full slice when absent.</p>
 <section id="errors-1" class="level4">
@@ -133,7 +133,7 @@
 </section>
 <section id="defossilize" class="level2">
 <h2 class="anchored" data-anchor-id="defossilize">fn defossilize</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/token_codec.rs#L180" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/token_codec.rs#L206" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">defossilize</span>(input: <span class="kw">&amp;</span>[<span class="dt">u8</span>]) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>DecodedToken, TokenError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Decode bytes before the first source NUL or the slice end.
 Preserve all emitted bytes, including bytes after a decoded NUL.

@@ -1604,7 +1604,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.create_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create_private_issue">LocalOwnerRepository::create_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1075" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1078" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb48"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PrivateIssueRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -1666,7 +1666,7 @@ nothing.</p>
 </section>
 <section id="LocalOwnerRepository.init_private_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.init_private_project">LocalOwnerRepository::init_private_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1115" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1118" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb50"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">init_private_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ProjectInitRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -1725,7 +1725,7 @@ holds a project, and each refusal of
 </section>
 <section id="LocalOwnerRepository.bound_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.bound_project">LocalOwnerRepository::bound_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1144" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1147" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">bound_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1777,7 +1777,7 @@ SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.list_private_issues" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.list_private_issues">LocalOwnerRepository::list_private_issues</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1278" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1281" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb54"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">list_private_issues</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: IssueLimits,
@@ -1826,7 +1826,7 @@ no valid task or project, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.read_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_private_issue">LocalOwnerRepository::read_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1319" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1322" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb56"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     ticket_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1934,18 +1934,20 @@ work and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.verify" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.verify">LocalOwnerRepository::verify</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L118" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L119" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb60"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">verify</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, limits: AdmissionLimits) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>VerifySummary, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Run the full proof of the repository and count what it checked.</p>
-<p>After the checks of admission and of the checkout registration, the proof runs
-the SQLite integrity check, to check that each index matches its table. It then
-replays every check-in and every issue artifact, and compares every
-native and typed table with that replay. <code>limits</code> bound each artifact and each
-row. The proof has no ceiling on the whole repository. It changes nothing.</p>
+<p>The proof first makes the checks of open, and checks the shared root, the
+tables that stay empty and the checkout registration. Then it runs the SQLite
+integrity check, to check that each index matches its table. It then replays
+every check-in and every issue artifact, and compares every native and typed
+table with that replay. <code>limits</code> bound each artifact and each row. The proof
+has no ceiling on the whole repository. It changes nothing.</p>
 <section id="errors-23" class="level5">
 <h5 class="anchored" data-anchor-id="errors-23">Errors</h5>
-<p>Gives the fixed refusal of the first check that fails, such as <code>repository index integrity failure</code> for a failed integrity check, the refusals of an
-artifact or row over its ceiling, and SQL failures.</p>
+<p>Gives the fixed refusal of the first check that fails, the refusals of an
+artifact or row over its ceiling, and SQL failures. A failed integrity check
+gives <code>repository index integrity failure</code>.</p>
 </section>
 <section id="examples-23" class="level5">
 <h5 class="anchored" data-anchor-id="examples-23">Examples</h5>
@@ -1981,7 +1983,7 @@ artifact or row over its ceiling, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.find_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.find_issue">LocalOwnerRepository::find_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L175" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L176" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb62"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">find_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     prefix: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2034,7 +2036,7 @@ It changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.verify_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.verify_issue">LocalOwnerRepository::verify_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L246" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/verification.rs#L247" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">verify_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     id: <span class="kw">&amp;</span><span class="dt">str</span>,
