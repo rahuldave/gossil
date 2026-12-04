@@ -307,10 +307,12 @@ output path. Compare the restored bytes before replacing a file.</p>
 </section>
 <section id="current-source-recording" class="level2">
 <h2 class="anchored" data-anchor-id="current-source-recording">Current source recording</h2>
-<p>The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add and status commands</a>
-track exact paths and show pending additions, recorded paths, pending removals
-and missing files with their actual scope. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
-stops tracking a file at the next commit. Add stores no file bytes. New paths
+<p>The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add command</a>
+tracks named files and the files under named directories. The
+<a href="cli.html#add-explicit-paths-and-inspect-pending-additions">status command</a> shows
+pending additions, recorded paths, pending removals and missing files with their
+actual scope. <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next
+commit. Add stores no file bytes. New paths
 remain unselected until <code>vcs scope</code> or a library caller makes an explicit scope choice.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording API</a> requires
 immutable private scope for every tracked path. Supply the complete tracked set

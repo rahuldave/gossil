@@ -119,7 +119,7 @@ whatever they say.</p>
 <tr>
 <td><code>skipped</code></td>
 <td>Vec&lt;SkippedPath&gt;</td>
-<td>The entries that a walk left out with a reason to tell, in path order.</td>
+<td>The entries that a walk left out with a reason to tell, in path order, each once, even when two named directories overlap.</td>
 </tr>
 </tbody>
 </table>
@@ -1034,7 +1034,7 @@ drift, exhausted bounds and SQL failures. Each refusal changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.add_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.add_files">LocalOwnerRepository::add_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L134" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L135" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">add_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1104,7 +1104,7 @@ returns only the new view.</p>
 </section>
 <section id="LocalOwnerRepository.add_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.add_paths">LocalOwnerRepository::add_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L201" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L210" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">add_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1117,12 +1117,16 @@ returns only the new view.</p>
 <p>Track files, and every file under a directory, as <code>fossil add</code> does, without
 changing working bytes or creating a check-in.</p>
 <p>A path that names a regular file is tracked as named, even when it begins with
-<code>.</code> or an ignore pattern matches it, as <code>fossil add --force</code> does. A named
-path with a name of Fossil’s checkout database, such as <code>d/_FOSSIL_</code> or
-<code>x.fslckout-wal</code>, is refused, because Fossil’s manifest drops it. A path that
-names a directory, or <code>.</code> for the root, is walked as <code>fossil add DIR</code> walks
-it. The CLI guide gives the rules of the walk. The walk skips a path that is
-already tracked, including one that <code>rm</code> marked, as Fossil does.</p>
+<code>.</code> or an ignore pattern matches it, as <code>fossil add --force</code> does. Add refuses
+a named file whose name is a name of Fossil’s checkout database, such as
+<code>d/_FOSSIL_</code>, <code>x.fslckout-wal</code> or <code>.fos</code> at the root. Fossil’s manifest
+drops such a name, and Fossil’s add also skips <code>.fos</code> at the root.</p>
+<p>A path that names a directory, or <code>.</code> for the root, is walked as
+<code>fossil add DIR</code> walks it, even when the name of the directory is a name of
+Fossil’s checkout database. Add reads the settings of the walk only when a
+path names a directory. The CLI guide
+gives the rules of the walk. The walk skips a path that is already tracked,
+including one that <code>rm</code> marked, as Fossil does.</p>
 <p>Repeated calls retain earlier paths. A batch of only tracked paths is a
 checked no-op. It keeps the native rows and the pending version, even after
 edits to working files. A batch with new paths advances the pending version
@@ -1150,9 +1154,12 @@ Add creates no frozen staging snapshot and selects no shared or private scope.</
 <h5 class="anchored" data-anchor-id="errors-9">Errors</h5>
 <p>Refuses stale views, unsupported state, invalid paths, aliases and nonregular
 named files. Refuses a named file whose last name is a name of the Fossil
-checkout database, and a file over the file ceiling. Refuses invalid
-patterns, changed descriptors, exhausted bounds and SQL failures. Each
-refusal is atomic.</p>
+checkout database, the named file <code>.fos</code> at the root, and a file over the file
+ceiling.
+The refusal names the path for an alias, and for a failed filesystem call in
+the walk or in the read of the facts of a file. Refuses changed descriptors,
+exhausted bounds and SQL failures, and invalid patterns when a path names a
+directory. Each refusal is atomic.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -1205,7 +1212,7 @@ refusal is atomic.</p>
 </section>
 <section id="LocalOwnerRepository.remove_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.remove_files">LocalOwnerRepository::remove_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L411" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L432" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">remove_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1283,7 +1290,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.removed_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.removed_paths">LocalOwnerRepository::removed_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L518" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L539" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">removed_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1338,7 +1345,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.missing_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.missing_paths">LocalOwnerRepository::missing_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L571" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L592" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">missing_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1398,7 +1405,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.path_scopes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.path_scopes">LocalOwnerRepository::path_scopes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L625" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L646" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">path_scopes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1454,7 +1461,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.tracked_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tracked_paths">LocalOwnerRepository::tracked_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L671" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L692" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tracked_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1512,7 +1519,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.pending_adds" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.pending_adds">LocalOwnerRepository::pending_adds</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L714" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L735" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">pending_adds</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2506,7 +2513,7 @@ Private writes are unsupported for the empty-root catalog6 scope.</p>
 </section>
 <section id="PendingAdd" class="level2">
 <h2 class="anchored" data-anchor-id="PendingAdd">struct PendingAdd</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L84" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L85" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb82"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PendingAdd</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A native addition awaiting its first recording commit.
 Its bytes remain live on disk.</p>
