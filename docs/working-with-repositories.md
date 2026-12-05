@@ -21,7 +21,7 @@ Catalog1 private content operations follow their separate
 [native storage contract](native-storage.md).
 
 The private recording library saves the complete tracked tree within the
-[resource limits](native-storage.md#private-recording-library) in its storage contract. A repository with no private check-in can record shared check-ins on `trunk` instead, as
+[resource limits](native-storage.md#private-recording-library) in its storage contract. A commit with `--scope shared` records shared check-ins on `trunk` beside the private ones, as
 [shared recording](native-storage.md#shared-recording) says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.
 
@@ -323,11 +323,12 @@ commit. Add stores no file bytes. New paths
 remain unselected until `vcs scope` or a library caller makes an explicit scope choice.
 
 The [private recording API](native-storage.md#private-recording-library) requires
-immutable private scope for every tracked path. Supply the complete tracked set
+an immutable scope for every tracked path, and records the paths of the scope of
+the request. Supply the complete tracked set
 and the latest checkout view. It reads each file whose size or time differs from
-its checkout record, as Fossil does. So it finds changes made since add, and it
-records one complete private snapshot.
-The shared empty root stays unchanged. An identical tree is a checked no-op,
+its checkout record, as Fossil does. So it finds changes made since add. A private
+commit records one complete private snapshot, which also holds the files of the
+tip of the shared line. An identical tree is a checked no-op,
 and recording never modifies working files.
 
 Use the [source walkthrough](getting-started.md#record-private-files-from-source)
@@ -338,7 +339,7 @@ assuming that a source feature is installed or released.
 
 For a stored history view, library callers can use
 [`recorded_timeline`](native-storage.md#read-recorded-checkout-ancestry).
-It returns the complete ancestry from the tip of the line, private or shared, with the shared root last.
+It returns the check-ins of both lines, newest first, with the shared root last.
 Pending additions and dirty or deleted working files do not alter these records.
 
 The source [timeline and log commands](cli.md#read-recorded-ancestry)

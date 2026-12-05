@@ -201,23 +201,25 @@ fn measure<'a, 'f>(
     }
     let date = crate::native_date::NativeDate::parse(spec.date)
         .map_err(|e| StorageError::caused(format!("{what} native date"), e))?;
+    // A private check-in may have the date of its included S, since one shared commit
+    // writes both, but not an earlier one. It follows each other parent.
     let (primary, secondary) = match spec.parents {
-        PrivateParents::Trunk { parent } => (parent, None),
-        PrivateParents::First { shared } => (shared, None),
+        PrivateParents::Trunk { parent } => ((parent, true), None),
+        PrivateParents::First { shared } => ((shared, false), None),
         PrivateParents::Later { previous, shared } => {
             if previous.hash == shared.hash {
                 return Err(StorageError::state("duplicate private manifest parents"));
             }
-            (previous, Some(shared))
+            ((previous, true), Some((shared, false)))
         }
     };
-    for parent in std::iter::once(primary).chain(secondary) {
+    for (parent, strict) in std::iter::once(primary).chain(secondary) {
         if !canonical_name(parent.hash) || parent.date.len() > 30 {
             return Err(StorageError::state(format!("invalid {what} parent")));
         }
         let parent_date = crate::native_date::NativeDate::parse(parent.date)
             .map_err(|e| StorageError::caused(format!("{what} parent native date"), e))?;
-        if date <= parent_date {
+        if date < parent_date || (strict && date == parent_date) {
             return Err(StorageError::state(format!(
                 "{what} date must follow all parents"
             )));
@@ -232,8 +234,8 @@ fn measure<'a, 'f>(
     };
     add(&mut total, 33)?; // 32 checksum digits and final newline.
     add(&mut total, spec.date.len())?;
-    add(&mut total, primary.hash.len())?;
-    if let Some(parent) = secondary {
+    add(&mut total, primary.0.hash.len())?;
+    if let Some((parent, _)) = secondary {
         add(&mut total, 1)?;
         add(&mut total, parent.hash.len())?;
     }
@@ -275,8 +277,8 @@ fn measure<'a, 'f>(
     Ok(Plan {
         total,
         temporary,
-        primary,
-        secondary,
+        primary: primary.0,
+        secondary: secondary.map(|(parent, _)| parent),
     })
 }
 
@@ -665,7 +667,10 @@ mod tests {
             };
             let cases: [(PrivateManifestSpec<'_>, &str); 6] = [
                 (
-                    PrivateManifestSpec { date: OLD, ..base },
+                    PrivateManifestSpec {
+                        date: b"2026-11-19T00:00:00",
+                        ..base
+                    },
                     "manifest date must follow all parents",
                 ),
                 (
@@ -843,9 +848,35 @@ mod tests {
             changed.actor = actor;
             assert!(build_private_manifest(&changed, &mut budget(10000), 4096).is_err());
         }
+        // A private check-in may have the date of its included S, since one shared
+        // commit writes both, but it follows the private check-in before it.
+        let mut same = base;
+        same.date = OLD;
+        assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_ok());
+        same.parents = PrivateParents::Later {
+            previous: ManifestParent {
+                hash: "1111111111111111111111111111111111111111",
+                date: OLD,
+            },
+            shared: ManifestParent {
+                hash: SHARED,
+                date: OLD,
+            },
+        };
+        assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_err());
+        same.parents = PrivateParents::Later {
+            previous: ManifestParent {
+                hash: "1111111111111111111111111111111111111111",
+                date: b"2026-11-19T00:00:00",
+            },
+            shared: ManifestParent {
+                hash: SHARED,
+                date: OLD,
+            },
+        };
+        assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_ok());
         for date in [
-            OLD,
-            b"2026-11-19T00:00:00",
+            b"2026-11-19T00:00:00".as_slice(),
             b"bad date",
             b"2026-02-30T00:00:00",
         ] {
@@ -870,7 +901,7 @@ mod tests {
             },
             shared: ManifestParent {
                 hash: SHARED,
-                date: NEW,
+                date: b"2026-11-20T00:00:02",
             },
         };
         assert!(build_private_manifest(&changed, &mut budget(10000), 4096).is_err());

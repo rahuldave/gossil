@@ -560,7 +560,7 @@ Other initialization failures also return status 1. Initialization help returns 
 The command creates an empty native root without a checkout. Templates, project
 display fields and global preference options are unsupported and rejected before
 creation. Use the separate open command below to register or reopen one
-empty-root checkout. The scope and commit commands below record private history.
+empty-root checkout. The scope and commit commands below record private and shared history.
 The bounded `timeline` and `log` commands below expose the
 [`recorded_timeline` API](native-storage.md#read-recorded-checkout-ancestry).
 Revision selection and broader history commands remain deferred.
@@ -1090,10 +1090,10 @@ the pinned Fossil and compares the file list of each check-in.
 
 ## Update or check out a version
 
-`vcs update` moves the checkout to another version of its line and writes the
-working files of that version, as `fossil update` does. The line is the private
-line, or the shared line on `trunk`. With no VERSION it moves to the tip, the
-newest check-in.
+`vcs update` moves the checkout to another version and writes the working files
+of that version, as `fossil update` does. A repository has a private line and a
+shared line on `trunk`. With no VERSION it moves to the tip. The tip is the newest
+check-in of the private line, or of the shared line when the private line has none.
 
 ```sh
 /path/to/gos v update 4f2a --repository /absolute/history.gossil --checkout work
@@ -1111,19 +1111,21 @@ exactly once.
 A VERSION is one of these names:
 
 - a full hash, or a unique prefix of at least 4 hexadecimal digits
-- `tip` or `latest`, the newest check-in
-- `trunk`, the tip of the shared line, or the shared root when the repository
-  has a private line
+- `tip` or `latest`, the tip of the private line, or of the shared line when
+  the private line has no check-in
+- `trunk`, the tip of the shared line, or the shared root when it has none
 - `current`, which `update` takes as no VERSION, as Fossil does
 - `prev` or `previous`, the parent of the current version
 - `next`, the child of the current version on its line
 
-A hash must name the shared root or a check-in of the line. Gossil has no tags,
+A hash must name the shared root or a check-in of either line. Gossil has no tags,
 branches or dates yet, so it refuses any other name.
 
 A move to a check-in of the shared line sets the shared head to that check-in,
 with no private head. It gives each file the shared scope. A move to a private
-check-in gives each file the private scope.
+check-in sets the private head to it, and the shared head to the shared check-in
+that it includes. It gives each file of that shared check-in the shared scope,
+and each other file the private scope.
 
 `--nosync` changes nothing, because Gossil does not sync. `update` refuses a
 FILES argument after VERSION with status 69. Each other Fossil option of the
@@ -1474,10 +1476,11 @@ first, and give each agent file the private scope. After that,
 Name the directories and files to share instead.
 
 A checkout can reopen with some scopes unselected or with both shared and private
-choices. Those states grant no recording or synchronization authority.
-A shared scope prevents a private commit, and a private scope prevents a shared
-commit. See [record shared check-ins on trunk](#record-shared-check-ins-on-trunk).
-Changing a stored scope is not supported.
+choices. A checkout with both scopes records each of them in its own commit. See
+[record shared check-ins beside private files](#record-shared-check-ins-beside-private-files).
+Changing a stored scope is not supported. The refusal of a change of the scope of
+a recorded file ends with
+`a change of the scope of a recorded file is not supported yet`.
 
 Success prints `Selected scopes: N` followed by a newline. `N` is the number of
 tracked paths that the command selected, including choices already stored
@@ -1497,7 +1500,6 @@ the root date. These examples assume a repository made with
 
 | Required option | Meaning |
 |---|---|
-| `--scope private` | Explicit request for owner-local private recording |
 | `--all-tracked` | Include the complete tracked set; no path subset is accepted |
 | `--user ACTOR` | Explicit nonempty actor text, at most 4096 UTF-8 bytes |
 | `-m`/`--comment TEXT` or `-M`/`--message-file FILE` | Explicit nonempty comment, at most 999,994,880 UTF-8 bytes; give one of the two |
@@ -1505,6 +1507,8 @@ the root date. These examples assume a repository made with
 
 | Optional option | Meaning |
 |---|---|
+| `--scope private` | Record the files of the private scope. This is the default |
+| `--scope shared` | Record the files of the shared scope on trunk, as the next sections say |
 | `--hash` | Read and hash every tracked file, as `fossil commit --hash` does |
 | `-n` or `--dry-run` | Run the whole commit, print what it would record, and roll it back |
 | `--nosync` | Changes nothing, because Gossil does not sync |
@@ -1563,14 +1567,18 @@ A commit with a comment of 600,000,000 bytes took 2.52 GB of memory, and
 `fossil commit -M` took 5.32 GB. See the
 [private recording library](native-storage.md#private-recording-library).
 
-Commit requires at least one tracked path, and the stored scope of `--scope` for
-every path, including a path that `rm` marked. An unselected path, a path of the
-other scope and a mixed set are refused before mutation. The command reads the complete tracked inventory and current checkout view. The library
+Commit requires at least one tracked path, and a stored scope for every path,
+including a path that `rm` marked. An unselected path is refused before mutation.
+A commit records the paths of its own scope. An edit, an addition or a removal of
+a path of the other scope stays pending, and a later commit of that scope records
+it.
+
+The command reads the complete tracked inventory and current checkout view. The library
 checks all seven view fields and reauthenticates owner, root, provider and scope.
 No caller-supplied replacement authority is accepted.
 
-A tracked file that is missing from disk stops the commit before it reads any
-file, as in Fossil. The refusal names each missing path and the remedy:
+If a tracked file of the scope of the commit is missing from disk, the commit
+stops before it reads any file, as in Fossil. The refusal names each missing path and the remedy:
 
 ```text
 the tracked file "notes/review.md" is missing from the checkout; restore it, or run gos v rm to stop tracking it
@@ -1605,6 +1613,10 @@ which it began. A revert, an undo or a redo that writes a file stores one too.
 The racy stamp is the row `racy-stamp` of `g_vvar`. A file is
 racy when its recorded time is not at least two seconds before the racy stamp. A
 checkout with no stamp row counts from the receipt of its head.
+
+A commit reads only the files of its own scope. So before it stores its stamp,
+it sets the time 0 on each racy record of the other scope. An edit of the other
+scope that kept the size and the time of its file then stays pending.
 
 An update, a revert, an undo or a redo does not read each racy file that it
 leaves alone. So before it stores its stamp, it sets the time 0 on each racy
@@ -1643,12 +1655,15 @@ Two differences from Fossil remain:
 - Fossil's `status` also writes the new time of a touched file. Gossil's status
   writes nothing, so only a commit stores that time.
 
-The first private
-check-in names the empty shared root as its parent. Later check-ins name both
-the previous private check-in and that shared root. The shared head stays unchanged.
+The first private check-in names the tip of the shared line as its parent. That
+tip is the last shared check-in, or the empty shared root. A later private check-in names the
+previous private check-in, then the tip of the shared line. It holds the files of
+that shared check-in and the private files. The shared head stays unchanged.
 
 Dates must satisfy the [native date grammar](task-ticket.md#date-domain) and be
-strictly later than every parent under native SQL date conversion. Actor, comment
+strictly later than the first parent under native SQL date conversion. The date
+may equal the date of the shared check-in that a private check-in names second,
+as for the private check-in that a shared commit writes. It is never earlier. Actor, comment
 and date text must be UTF-8 without NUL. A comment may hold `[`, and the
 command stores it as written, as Fossil does. Gossil builds no backlinks yet,
 so the command writes no `backlink` row for a link in the comment.
@@ -1660,7 +1675,9 @@ Recorded private check-in: HASH
 No changes
 ```
 
-`HASH` is the new native check-in hash. An unchanged tree returns `No changes`
+`HASH` is the new native check-in hash. A private commit with no change of a
+private file returns `No changes`, even when a shared file has an edit. An
+unchanged tree returns `No changes`
 without a new receipt or any changed head, counter, content or classification.
 It changes only the times of the files that it read and the racy stamp. Fossil
 refuses a commit with no change, with status 1. Gossil exits with status 0.
@@ -1670,8 +1687,8 @@ recording the expanded tree.
 
 ### Record shared check-ins on trunk
 
-A checkout with no private line records public check-ins with `--scope shared`.
-Each one is a check-in on `trunk`, as `fossil commit` makes it. Stock Fossil reads
+A commit with `--scope shared` records public check-ins. Each one is a check-in
+on `trunk`, as `fossil commit` makes it. Stock Fossil reads
 it, rebuilds it and sends it in a clone or a push.
 
 Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the
@@ -1737,30 +1754,99 @@ A shared file whose bytes are those of a cluster reuses the cluster artifact as
 its version, as `fossil commit` does. The file version then keeps the receive
 record of the cluster, and `verify` admits it.
 
-This release records one line beside the root, private or shared. These commits
-are refused, and change nothing:
+These commits are refused, and change nothing:
 
 | Case | Status | Message starts |
 |---|---|---|
-| A shared commit while a tracked path has the private scope | 69 | `recording requires explicit shared scope for every tracked path:` |
-| A private commit while a tracked path has the shared scope | 69 | `recording requires explicit private scope for every tracked path:` |
-| A shared commit from a check-in of the private line | 69 | `a shared commit beside private check-ins is not supported yet` |
-| A private commit in a repository with shared check-ins | 69 | `a private commit beside shared check-ins is not supported yet` |
-| A shared commit at the root of a repository with a private line | 1 | `would fork` |
-| A commit from a version that is not the tip of its line | 1 | `would fork` |
+| A commit from a version behind the tip of the private line | 1 | `would fork` |
+| A commit from a version behind the tip of trunk, with no private line | 1 | `would fork` |
 | A tracked path with no scope | 1 | `recording requires explicit shared scope for every tracked path` |
 
-A shared commit at the root would leave the private tip behind, so it would fork,
-as Fossil says. Each file at the root is a pending addition, and `update` refuses
-a pending addition. So to commit on the private line instead, follow the steps
-that the message of the refusal gives:
+A shared commit behind the private tip would leave that tip behind, so it would
+fork, as Fossil says. Its message says
+`behind the tip of the private line` and names the tip. `update` refuses a
+pending edit or addition, so the message gives these steps:
 
-1. Run `gos v revert`, which stops the tracking of each added file and keeps it on disk.
-2. Move each of those files out of the checkout.
+1. Move each file that you edited or added out of the checkout.
+2. Run `gos v revert`, which drops each edit and stops the tracking of each added
+   file.
 3. Run `gos v update tip`.
-4. Move the files back. Add each file that the tip lacks, and give it the private
-   scope with `gos v scope --scope private`.
-5. Commit with `--scope private`.
+4. Move the files back. Add each file that the tip lacks, and give it its scope
+   with `gos v scope`.
+5. Commit.
+
+### Record shared check-ins beside private files
+
+A checkout can track files of both scopes. Each commit records the files of one
+scope. A commit without `--scope` records the private files.
+
+```sh
+/path/to/gos v commit --repository /absolute/history.gossil --checkout work --all-tracked --user alice -m 'Save notes' --date-override '2026-11-21T12:00:00'
+/path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m 'Publish the guide' --date-override '2026-11-21T12:05:00.000'
+```
+
+The history then has two lines:
+
+- The shared line, on `trunk`, holds the shared files only. Each shared check-in
+  names the previous shared check-in, or the root.
+- The private line, on the branch `gossil-private/SERVER-CODE`, holds the
+  private files and the shared files. Each private check-in names the previous
+  private check-in, then the tip of the shared line, as a merge in Fossil does.
+
+A shared commit from the tip of the private line writes two check-ins in one
+transaction. The first is the shared check-in. The second is a private check-in
+that names the private tip and the new shared check-in. It holds the files of the
+shared check-in and the private files of the private tip. Both check-ins have the
+date and the receipt of the commit. The commit prints two lines:
+
+```text
+Recorded shared check-in: HASH
+Recorded private check-in: HASH
+```
+
+A dry run names both check-ins in its last line:
+
+```text
+Dry run, nothing recorded: the commit would record the shared check-in HASH and the private check-in HASH
+```
+
+An edit of a private file stays pending through a shared commit. So the private
+check-in of a shared commit holds the private files of the tip, and not the
+edited ones. A later private commit records the edit. In the same way, an edit of
+a shared file stays pending through a private commit.
+
+A commit must start from the tip of the private line, or from the tip of trunk
+when the private line has no check-in. A commit from an older version would fork,
+and the table above gives its refusal.
+
+A file of the shared scope is public from the shared check-in that records it.
+Its version goes into `unclustered` and `unsent`, as `fossil commit` writes it.
+No public artifact is a delta of a private one. The private check-ins and the
+private files stay in `private`, so a stock clone or push carries none of them.
+
+`update` with no version, and `update tip`, go to the tip of the private line
+when it exists. `update trunk` goes to the tip of the shared line. `prev` follows
+the first parent, so from a private check-in it stays on the private line. `next`
+follows the line of the current version. See
+[update or check out a version](#update-or-check-out-a-version).
+
+`timeline` lists the check-ins of both lines, newest first. The private check-in of
+a shared commit comes before its shared check-in, because both have one date.
+
+`just shared-oracle` also records two lines beside each other and checks them with
+the pinned Fossil:
+
+- `fossil rebuild` of a copy gives the same native rows. A rebuild moves the
+  `event` time of a shared check-in 25 ms earlier when its private check-in has
+  the same date, as `fossil rebuild` does for any parent and child of one date.
+  The recipe allows that one difference.
+- `fossil open` gives the tree of `gos v checkout` at each check-in of both lines.
+- A stock clone in each of the forms `fossil clone FILE` and
+  `fossil clone file://FILE` holds each shared check-in. It holds no private hash,
+  path, branch name or comment, no `private` row and no `g_` table.
+- A `fossil push --once` to such a clone after a later shared commit sends the new
+  shared check-in, and still nothing private.
+- `verify`, a commit of each scope and an update still pass after the push.
 
 Each refusal of a manifest that a commit can meet says whether the manifest is
 shared or private. For example, a shared commit gives
@@ -1791,8 +1877,8 @@ flag of the list above also exits with status 69 in that form, and names the
 flag.
 
 `timeline`, `log`, `info`, `verify`, `update`, `checkout`, `revert`, `undo` and
-`redo` work across shared check-ins. The `private` field of a timeline entry is
-`false` for each shared check-in.
+`redo` work across the check-ins of both lines. The `private` field of a timeline
+entry is `false` for each shared check-in.
 
 ### Grammar, limits and failures
 
@@ -2091,8 +2177,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, info, timeline/log and
-verify. Shared commits beside private check-ins, changing scopes, rename, sync and
-Gest record associations remain unsupported.
+verify. Changing the scope of a recorded file, rename, sync and Gest record
+associations remain unsupported.
 
 ## Read recorded ancestry
 
@@ -2147,22 +2233,25 @@ identities. Strict UTF-8 conversion and standard JSON escaping preserve the exac
 native date and decoded actor and comment, without normalization or date
 reformatting.
 
-The tip of the line of check-ins, private or shared, comes first, even when an
-update moved the checkout to an older version. The immutable shared root is the
-last entry of the chain. It has `private: false`, as each shared check-in does. A page prints the root only
+The output lists the check-ins of both lines, newest first by date. The newest
+check-in comes first, even when an update moved the checkout to an older version.
+On a tie of dates, the private check-in comes before the shared check-in that it
+includes.
+
+The immutable shared root is the last entry. It has `private: false`, as each shared check-in does. A page prints the root only
 when the page reaches it. Before the first commit, the root is the sole entry.
 
 Opening uses existing-locator admission and publishes or repairs no locator.
-The API then walks the manifests from the tip to the end of the
+The API then walks the manifests from the tips of both lines to the end of the
 page, in its own transaction. It reads the skipped manifests too, because each
 manifest names its parent. It refuses an event of the page whose user or comment
 is not the U or C card of its manifest.
 
-The API refuses a walk that passes the generation of the checkout. Each commit
-and each update adds 1 to the generation, so a chain can be shorter than the
-generation. When the walk reaches the shared root, the API also refuses a
-generation above 0 with no check-in, and a checkout whose version is not on the
-chain.
+The API refuses a walk that passes the generation of the checkout. Each update
+adds 1 to the generation, and each commit adds the count of check-ins that it
+writes, so the history can be shorter than the generation. When the walk reaches
+the shared root, the API also refuses a generation above 0 with no check-in, and
+a checkout whose version is on neither line.
 
 A manifest or event row past the end of the page is not read, so only
 [`gos v verify`](#verify-a-repository) refuses one that is bad. Neither operation

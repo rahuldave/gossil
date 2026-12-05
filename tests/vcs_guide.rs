@@ -188,6 +188,10 @@ fn the_vcs_guide_runs_end_to_end() {
         std::fs::read_to_string(home.join("demo/work/notes.txt")).unwrap(),
         "Buy milk\nBuy bread\n"
     );
+    assert_eq!(
+        std::fs::read_to_string(home.join("demo/work/README.md")).unwrap(),
+        "# Demo\n"
+    );
 }
 
 #[test]

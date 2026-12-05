@@ -1,6 +1,6 @@
 //! Read the ancestry of the checkout, whole or one page at a time.
 //!
-//! The reader walks the manifests from the current check-in to the end of the page
+//! The reader walks the manifests from the tips of both lines to the end of the page
 //! and reads the event row of each check-in that it prints. Dates and hashes come
 //! from the manifests, never from display projections or working files. `gos v
 //! verify` compares the event rows with the manifests.
@@ -27,7 +27,8 @@ pub struct RecordedCheckin {
     pub actor: Vec<u8>,
     /// Exact decoded original native C-card bytes.
     pub comment: Vec<u8>,
-    /// True for a private ancestor; false only for the immutable shared root.
+    /// True for a check-in of the private line; false for a check-in of the shared
+    /// line on `trunk` and for the immutable shared root.
     pub private: bool,
 }
 
@@ -60,15 +61,17 @@ impl LocalOwnerRepository {
 
     /// Read one page of the native ancestry of an explicitly selected checkout.
     ///
-    /// The ancestry starts with the current private check-in, follows its first
-    /// parents, and ends with the immutable shared empty root. Before the first
-    /// private recording, that root is the only entry. The page skips the first
+    /// The ancestry holds the check-ins of the private line and of the shared line,
+    /// newest first by date, and ends with the immutable shared empty root. Each line
+    /// is read from its tip by its first parents. On a tie of dates, a private
+    /// check-in comes before the shared check-in that it includes. Before the first
+    /// recording, that root is the only entry. The page skips the first
     /// `offset` entries and then holds at most `limit` entries, or every remaining
     /// entry when `limit` is 0, as the `--offset` and `--limit` options of
     /// `fossil timeline` do.
     ///
     /// One transaction runs the checks of each command, then walks the manifests from
-    /// the current check-in to the end of the page, and reads the event row of each
+    /// the tips of both lines to the end of the page, and reads the event row of each
     /// entry of the page. Each manifest has the ceilings of one artifact, and each row
     /// the ceilings of one row. The read has no parser or content ceiling on the whole
     /// chain.
@@ -86,8 +89,8 @@ impl LocalOwnerRepository {
     /// 256,000,000 bytes.
     ///
     /// The read refuses an event whose user or comment is not the U or C card of its
-    /// manifest. When the walk reaches the shared root, it also refuses a chain whose
-    /// length is not the generation of the checkout. It reads no file content, makes
+    /// manifest. It also refuses a history with more check-ins than the generation of
+    /// the checkout. It reads no file content, makes
     /// no durable mutation and publishes no locator. Pending paths and working files
     /// do not change the result.
     /// # Arguments
@@ -173,12 +176,11 @@ impl LocalOwnerRepository {
                 .complete
                 .then_some((walk.shared, false, walk.shared_cards));
             // Each check-in of the shared line is public.
-            let private = walk.kind == super::recorded_history::LineKind::Private;
             let entries = walk
                 .commits
                 .into_iter()
                 .rev()
-                .map(|walked| (walked.commit, private, (walked.user, walked.comment)));
+                .map(|walked| (walked.commit, walked.private, (walked.user, walked.comment)));
             let page: Vec<_> = entries
                 .chain(root)
                 .skip(offset - walk.skipped)
@@ -1055,6 +1057,7 @@ mod tests {
             julian: 0.0,
             receipt: 1,
             files: vec![],
+            parents: vec![],
         };
         let first = project_commit(&mut tx, commit, false, bounds(), &mut work)
             .await

@@ -11,9 +11,9 @@ The source [`vcs open` command](cli.md#open-a-native-checkout) registers or reop
 one native checkout and publishes its lookup locator without selecting files.
 
 The CLI and library also select explicit path scopes and record a complete private
-tracked tree while the shared root stays empty. Scope assigns a tracked path
-to shared or owner-local private history. A repository with no private check-in
-can record shared check-ins on `trunk` instead.
+tracked tree. Scope assigns a tracked path to shared or owner-local private
+history. A shared commit records a public check-in on `trunk`, beside the private
+check-ins.
 
 Start with a [file round trip](getting-started.md), browse the
 [CLI reference](cli.md), or use the [Rust API reference](api/index.qmd).
@@ -79,8 +79,8 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 
 The [concepts guide](concepts.md) explains how these modules fit together.
 Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-out-a-version)
-move a checkout between versions of its line, private or shared. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
-drop edits and take the last revert or update back. Shared commits beside private check-ins, sync, diff, branches, merge, the other Gest
+move a checkout between the versions of the private and the shared line. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
+drop edits and take the last revert or update back. A change of the scope of a recorded file, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
@@ -99,8 +99,8 @@ removal or a missing file. Status writes nothing, and it reads a file only with
 Add alone chooses neither shared nor private scope and stores no file bytes.
 
 The [private recording library](native-storage.md#private-recording-library)
-requires explicit private scope for every tracked path and captures all current
-bytes and executable modes. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
+requires an explicit scope for every tracked path. A commit captures the current
+bytes and executable modes of the files of its scope. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
 require explicit repository, checkout, scope and recording metadata. Try the
 [private recording walkthrough](getting-started.md#record-private-files-from-source).
 Scope and commit were first released in `v0.6.0`.

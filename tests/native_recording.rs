@@ -780,32 +780,53 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
         )
         .await
         .unwrap();
-    let before = snapshot(&f.repo).await;
-    assert!(
-        f.record(&["a", "b"], b"2026-11-20T00:00:01", b"mixed")
-            .await
-            .is_err()
-    );
-    assert!(
-        f.owner
-            .commit_private_tracked_files(
-                "work",
-                PrivateRecordingRequest {
-                    hash_every_file: false,
-                    expected: &f.view,
-                    paths: &["a", "b"],
-                    scope: PathScope::Shared,
-                    actor: b"Owner",
-                    comment: b"shared",
-                    date: b"2026-11-20T00:00:01"
-                },
-                limits(),
-                tracking()
-            )
-            .await
-            .is_err()
-    );
-    assert_eq!(snapshot(&f.repo).await, before);
+    // A request over a mixed set records the files of its scope. The private commit
+    // records `a`, and the shared commit after it records `b` and the private check-in
+    // that includes it.
+    let PrivateRecordingOutcome::Recorded {
+        view,
+        changed,
+        paired,
+        ..
+    } = f
+        .record(&["a", "b"], b"2026-11-20T00:00:01", b"mixed")
+        .await
+        .unwrap()
+    else {
+        panic!("the private commit recorded nothing");
+    };
+    assert_eq!((changed.as_slice(), paired), (&["a".to_owned()][..], None));
+    f.view = view;
+    let PrivateRecordingOutcome::Recorded {
+        view,
+        changed,
+        paired,
+        native_name,
+    } = f
+        .owner
+        .commit_private_tracked_files(
+            "work",
+            PrivateRecordingRequest {
+                hash_every_file: false,
+                expected: &f.view,
+                paths: &["a", "b"],
+                scope: PathScope::Shared,
+                actor: b"Owner",
+                comment: b"shared",
+                date: b"2026-11-20T00:00:02",
+            },
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the shared commit recorded nothing");
+    };
+    assert_eq!(changed, ["b"]);
+    assert_eq!(view.shared_head, native_name);
+    assert_eq!(view.combined_head, paired);
+    f.owner.verify(limits()).await.unwrap();
 }
 
 #[tokio::test]

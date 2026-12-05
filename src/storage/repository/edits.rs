@@ -17,7 +17,8 @@
 //! Every command that writes `g_vfile.mtime` must also write the racy stamp, with the
 //! second at which it began, through `store_racy_stamp`. A command that does not read
 //! each racy file first calls `forget_racy_times`, so that the new stamp trusts no
-//! record that nobody read.
+//! record that nobody read. A commit reads only the files of its own scope, so it
+//! first calls `forget_racy_times_of` for the other scope.
 use super::recorded_history::{bounded_rows, native_name};
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
@@ -321,11 +322,38 @@ impl WriteTransaction<'_> {
         checkout: &str,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
+        self.forget_racy_times_of(checkout, None, work).await
+    }
+
+    /// Set the time 0 on each record of one scope that is racy under the stamp.
+    ///
+    /// A commit reads each racy file of its own scope, and not those of the other
+    /// scope. So before it stores its stamp, it calls this for the other scope. The next
+    /// status or commit then still finds an edit of the other scope that kept the size
+    /// and the time of the file.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `scope` - The scope whose records it sets, or `None` for every record.
+    /// * `work` - Shared operation ledger.
+    /// # Returns
+    /// Success after the rows are written.
+    /// # Errors
+    /// Refuses a malformed stamp, SQL failures and exhausted work.
+    pub(super) async fn forget_racy_times_of(
+        &mut self,
+        checkout: &str,
+        scope: Option<super::path_scope::PathScope>,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
         let stamp = self.racy_stamp(checkout, work).await?;
         // A record is trusted only when its time is at least 2 seconds before the stamp.
         self.recording_execute(
-            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2)",
-            vec![Value::Text(checkout.into()), stamp.map_or(Value::Null, Value::Integer)],
+            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2) AND (?3 IS NULL OR pathname IN (SELECT path FROM g_path_scope WHERE checkout_id=?1 AND scope=?3))",
+            vec![
+                Value::Text(checkout.into()),
+                stamp.map_or(Value::Null, Value::Integer),
+                scope.map_or(Value::Null, |scope| Value::Text(scope.token().into())),
+            ],
             work,
         )
         .await?;

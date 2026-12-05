@@ -4,12 +4,12 @@ Gossil aims to keep agent work, issues and file history together alongside Git.
 Fossil is a version-control system. This build exposes a Rust library for Fossil's delta bytes, artifact records
 and local storage. Its `gossil` CLI creates, applies and checks deltas between files.
 It also initializes empty repositories, opens one native checkout,
-adds files and directories, lists the tracked files, selects their scopes, records private history
+adds files and directories, lists the tracked files, selects their scopes, records private and shared history
 and reads recorded ancestry one page at a time.
 
 The CLI and library can select immutable
-path scopes and record the complete private tracked tree. A scope assigns a path
-to shared or owner-local private history; recording shared history remains planned.
+path scopes and record the files of each scope. A scope assigns a path to shared
+history on `trunk` or to owner-local private history.
 
 The library includes bounded compression, content hashes, token escaping,
 artifact checksums, [lexical filename simplification](docs/file-path.md),
@@ -121,10 +121,10 @@ supports bounded private content operations. Catalog6 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
-between versions of its line, private or shared. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
+between the versions of the private and the shared line. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
 take the last revert or update back. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
-public check-ins on `trunk` in a repository with no private check-in. Shared commits beside private
-check-ins, sync, diff, branches, merge, the other Gest
+public check-ins on `trunk`, beside the private check-ins of the same checkout. A change of the scope
+of a recorded file, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

@@ -24,7 +24,7 @@ use super::ParseWork;
 use super::StorageError;
 use super::issue_ticket::AdmittedIssues;
 use super::recorded_history::{
-    LineKind, RecordedCommit, RecordedFile, WalkedCommit, bounded_rows, charge_retained_text,
+    Parents, RecordedCommit, RecordedFile, WalkedCommit, bounded_rows, charge_retained_text,
     parse_owned_recording_budgeted, scalar_i64, validate_retained_rows,
 };
 use crate::artifact::ArtifactType;
@@ -67,14 +67,14 @@ pub(super) struct Replay {
     /// The stored date of the shared root, which each check-in of the shared line
     /// inherits in its tag rows.
     shared_date: Value,
-    /// The line of the check-ins.
-    kind: LineKind,
     /// The private branch, the value of each `branch` tag row.
     branch: String,
     /// The ceiling of the bytes of one row.
     width: usize,
     /// The RID and receipt of each check-in, newest first.
     checkins: Vec<(i64, i64)>,
+    /// The RID and receipt of each private check-in, newest first.
+    private: Vec<(i64, i64)>,
     /// The file artifacts whose first use waits for an older check-in.
     first_use: BTreeMap<i64, FirstUse>,
     /// The first failure of the replay in the order of the earlier proof, as the
@@ -96,19 +96,18 @@ impl Replay {
     /// Start the replay of a history.
     /// # Arguments
     /// * `shared` - The shared root.
-    /// * `kind` - The line of the check-ins.
     /// * `branch` - The private branch.
     /// * `width` - The ceiling of the bytes of one row.
     /// # Returns
     /// The empty replay.
-    pub(super) fn new(shared: &RecordedCommit, kind: LineKind, branch: &str, width: usize) -> Self {
+    pub(super) fn new(shared: &RecordedCommit, branch: &str, width: usize) -> Self {
         Self {
             shared_rid: shared.rid,
             shared_date: super::native_stored_date(shared.julian),
-            kind,
             branch: branch.to_owned(),
             width,
             checkins: Vec::new(),
+            private: Vec::new(),
             first_use: BTreeMap::new(),
             replay_error: None,
             differs: None,
@@ -234,7 +233,11 @@ impl Replay {
         if let Some(error) = self.differs {
             return Err(error);
         }
+        let mut private: Vec<i64> = self.private.iter().map(|(rid, _)| *rid).collect();
+        private.sort_unstable();
         Ok(ReplayFacts {
+            first_private: self.private.last().map(|(_, receipt)| *receipt),
+            private,
             checkins: self.checkins,
             plink: self.plink,
             mlink: self.mlink,
@@ -249,6 +252,10 @@ impl Replay {
 pub(super) struct ReplayFacts {
     /// The RID and receipt of each check-in, newest first.
     pub(super) checkins: Vec<(i64, i64)>,
+    /// The RID of each private check-in, sorted.
+    pub(super) private: Vec<i64>,
+    /// The receipt of the oldest private check-in, which made the tag of the branch.
+    pub(super) first_private: Option<i64>,
     /// The `plink` rows of the check-ins.
     pub(super) plink: usize,
     /// The `mlink` rows of the check-ins.
@@ -264,9 +271,6 @@ pub(super) struct ReplayFacts {
 pub(super) struct SharedTables {
     /// The RID of the shared root, whose `event` and `tagxref` rows admission checks first.
     pub(super) shared_rid: i64,
-    /// The line of the check-ins. Each check-in of the shared line and each of its files
-    /// is public. Each private check-in and each of its files is private.
-    pub(super) kind: LineKind,
     /// The native name of the shared root.
     pub(super) shared_hash: String,
     /// The receive record of the shared root.
@@ -369,32 +373,33 @@ fn event_matches(row: &[Value], rid: i64, date: &Value, actor: &Card, comment: &
 }
 
 /// One `mlink` row that the replay of a check-in gives, keyed by its path.
-struct ExpectedLink<'a> {
+pub(super) struct ExpectedLink<'a> {
     /// The path, whose `filename` row the `fnid` of the row must name.
-    path: &'a str,
+    pub(super) path: &'a str,
     /// The `isaux` value.
-    isaux: i64,
+    pub(super) isaux: i64,
     /// The values mid, fid, pmid, pid, pfnid and mperm.
-    values: [i64; 6],
+    pub(super) values: [i64; 6],
 }
 
 /// Give the `mlink` rows that replay of one check-in gives, in path order.
 ///
-/// A file that is new or changed against the parent gives one row, and a second row
-/// against the shared root after the first check-in. A file of the parent that the
-/// check-in leaves out gives one row with `fid` 0, as `add_mlink` of Fossil does.
+/// A file that is new or changed against the first parent gives one row. A file of the
+/// first parent that the check-in leaves out gives one row with `fid` 0. Against a
+/// second parent, a file with a row of the first parent that is new or changed against
+/// the second parent gives an auxiliary row. A new file with no auxiliary row came from
+/// the second parent, so its row has `pid` -1. So `add_mlink` and `manifest_add_checkin_linkages`
+/// of Fossil give the rows.
 /// # Arguments
 /// * `commit` - The check-in.
-/// * `parent` - Its parent, or the shared root.
-/// * `first` - True when the parent is the shared root.
-/// * `shared` - The RID of the shared root.
+/// * `primary` - Its first parent.
+/// * `merge` - Its second parent, when it has one.
 /// # Returns
 /// The rows, sorted by path and `isaux`.
-fn expected_links<'a>(
+pub(super) fn expected_links<'a>(
     commit: &'a RecordedCommit,
-    parent: &'a RecordedCommit,
-    first: bool,
-    shared: i64,
+    primary: &'a RecordedCommit,
+    merge: Option<&'a RecordedCommit>,
 ) -> Vec<ExpectedLink<'a>> {
     let find = |files: &'a [RecordedFile], path: &str| {
         files
@@ -402,32 +407,58 @@ fn expected_links<'a>(
             .ok()
             .map(|index| &files[index])
     };
+    let changed = |old: Option<&RecordedFile>, file: &RecordedFile| {
+        old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode)
+    };
     let mut links = Vec::new();
     for file in &commit.files {
-        let old = find(&parent.files, &file.path);
-        if old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode) {
-            let pid = old.map_or(0, |old| old.rid);
+        let old = find(&primary.files, &file.path);
+        if changed(old, file) {
+            let mut pid = old.map_or(0, |old| old.rid);
+            let aux = merge.and_then(|merge| {
+                let other = find(&merge.files, &file.path);
+                changed(other, file).then(|| ExpectedLink {
+                    path: &file.path,
+                    isaux: 1,
+                    values: [
+                        commit.rid,
+                        file.rid,
+                        merge.rid,
+                        other.map_or(0, |o| o.rid),
+                        0,
+                        file.mode,
+                    ],
+                })
+            });
+            // A file that the merge brought has no auxiliary row.
+            if merge.is_some() && aux.is_none() && pid == 0 {
+                pid = -1;
+            }
             links.push(ExpectedLink {
                 path: &file.path,
                 isaux: 0,
-                values: [commit.rid, file.rid, parent.rid, pid, 0, file.mode],
+                values: [commit.rid, file.rid, primary.rid, pid, 0, file.mode],
             });
-            if !first {
-                links.push(ExpectedLink {
-                    path: &file.path,
-                    isaux: 1,
-                    values: [commit.rid, file.rid, shared, 0, 0, file.mode],
-                });
-            }
+            links.extend(aux);
         }
     }
-    for old in &parent.files {
+    for old in &primary.files {
         if find(&commit.files, &old.path).is_none() {
             links.push(ExpectedLink {
                 path: &old.path,
                 isaux: 0,
-                values: [commit.rid, 0, parent.rid, old.rid, 0, 0],
+                values: [commit.rid, 0, primary.rid, old.rid, 0, 0],
             });
+            // A file of the second parent that the check-in leaves out.
+            if let Some(merge) = merge
+                && let Some(other) = find(&merge.files, &old.path)
+            {
+                links.push(ExpectedLink {
+                    path: &old.path,
+                    isaux: 1,
+                    values: [commit.rid, 0, merge.rid, other.rid, 0, 0],
+                });
+            }
         }
     }
     links.sort_by(|a, b| (a.path, a.isaux).cmp(&(b.path, b.isaux)));
@@ -525,8 +556,7 @@ impl WriteTransaction<'_> {
     /// * `replay` - The replay.
     /// * `walked` - The check-in, with its user, comment and the receipt of each file.
     ///   The replay takes the user and the comment.
-    /// * `parent` - Its parent, or the shared root.
-    /// * `first` - True when the parent is the shared root.
+    /// * `parents` - Its parents.
     /// * `work` - The ledger of the operation.
     /// # Returns
     /// Success, also when a difference waits.
@@ -536,12 +566,15 @@ impl WriteTransaction<'_> {
         &mut self,
         replay: &mut Replay,
         walked: &mut WalkedCommit,
-        parent: &RecordedCommit,
-        first: bool,
+        parents: Parents<'_>,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         let commit = &walked.commit;
+        let parent = parents.primary;
         replay.checkins.push((commit.rid, commit.receipt));
+        if parents.private {
+            replay.private.push((commit.rid, commit.receipt));
+        }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
             if named.insert(file.rid) {
@@ -572,8 +605,8 @@ impl WriteTransaction<'_> {
         let width = replay.width;
         let date = super::native_stored_date(commit.julian);
         let rid = Value::Integer(commit.rid);
-        // Only a later private check-in names the root as a second parent.
-        let merge = !first && replay.kind == LineKind::Private;
+        // Only a later private check-in names its included S as a second parent.
+        let merge = parents.included;
         let mut plink = vec![vec![
             Value::Integer(parent.rid),
             rid.clone(),
@@ -581,9 +614,9 @@ impl WriteTransaction<'_> {
             date.clone(),
             Value::Null,
         ]];
-        if merge {
+        if let Some(merge) = merge {
             plink.push(vec![
-                Value::Integer(replay.shared_rid),
+                Value::Integer(merge.rid),
                 rid.clone(),
                 Value::Integer(0),
                 date.clone(),
@@ -602,7 +635,7 @@ impl WriteTransaction<'_> {
             .await
             .map(|held| held.is_some_and(|held| held == plink));
         self.defer(replay, result)?;
-        let links = expected_links(commit, parent, !merge, replay.shared_rid);
+        let links = expected_links(commit, parent, merge);
         replay.mlink += links.len();
         let result = self
             .keyed(
@@ -628,7 +661,7 @@ impl WriteTransaction<'_> {
                 matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment))
             });
         self.defer(replay, result)?;
-        if replay.kind == LineKind::Shared {
+        if !parents.private {
             // A check-in of the shared line inherits the two tags of the root.
             replay.tagxref += 2;
             let inherited = |tag: i64, value: Value| {
@@ -1008,10 +1041,13 @@ impl WriteTransaction<'_> {
         // a receipt, and no private one is or has.
         let clusters = &tables.clusters;
         let cluster = |rid: i64| clusters.rids.binary_search(&rid).is_ok();
-        let expect_private = |rid: i64| {
+        let private_checkins = &tables.replay.private;
+        let expect_private = |rid: i64, public_file: bool| {
             rid != tables.shared_rid
                 && !cluster(rid)
-                && (tables.kind == LineKind::Private || issue_rids.binary_search(&rid).is_ok())
+                && (issue_rids.binary_search(&rid).is_ok()
+                    || private_checkins.binary_search(&rid).is_ok()
+                    || (checkins.binary_search(&rid).is_err() && !public_file))
         };
         let mut after = None;
         let mut unclustered_blobs = 0_usize;
@@ -1020,7 +1056,7 @@ impl WriteTransaction<'_> {
         loop {
             let (rows, last) = self
                 .page(
-                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) FROM blob b",
+                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid)),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) FROM blob b",
                     "b.rid",
                     after,
                     width,
@@ -1033,6 +1069,7 @@ impl WriteTransaction<'_> {
                     Value::Text(uuid),
                     Value::Integer(rcvid),
                     file,
+                    Value::Integer(public_file),
                     Value::Integer(private),
                     Value::Integer(unclustered),
                     Value::Integer(receipt),
@@ -1045,7 +1082,7 @@ impl WriteTransaction<'_> {
                 // A cluster takes the artifacts that it names out of `unclustered`. It
                 // names no private artifact, and it has no receipt of publication.
                 let in_cluster = clusters.names.contains(uuid);
-                if private != expect_private(*rid)
+                if private != expect_private(*rid, *public_file == 1)
                     || (private && (unclustered || in_cluster))
                     || (!private && !unclustered && !in_cluster)
                     || (*receipt == 1) == (private || cluster(*rid))
@@ -1140,11 +1177,16 @@ impl WriteTransaction<'_> {
             after = last;
         }
         work.count_comparison();
-        let owners: Vec<i64> = tables
+        // A private check-in shares the receipt of its included S when one shared commit
+        // wrote both, and the walk checked each such pair.
+        let paired: BTreeSet<i64> = tables
             .replay
             .checkins
             .iter()
             .map(|(_, receipt)| *receipt)
+            .collect();
+        let owners: Vec<i64> = paired
+            .into_iter()
             .chain(issues.iter().map(|issue| issue.receipt))
             .chain(clusters.receipts.iter().copied())
             .collect();
@@ -1417,8 +1459,9 @@ mod controls {
             julian: 0.0,
             receipt: 1,
             files: vec![],
+            parents: vec![],
         };
-        Replay::new(&shared, LineKind::Private, "branch", 1024)
+        Replay::new(&shared, "branch", 1024)
     }
 
     /// A check-in of a test, with its RID, its receipt and the RID and receipt of each
@@ -1604,10 +1647,12 @@ mod controls {
             julian: 0.0,
             receipt: rid,
             files,
+            parents: vec![],
         };
+        let root = commit(1, vec![]);
         let parent = commit(2, vec![file("a", 10), file("b", 11)]);
         let child = commit(3, vec![file("a", 12), file("c", 11)]);
-        let links = expected_links(&child, &parent, false, 1);
+        let links = expected_links(&child, &parent, Some(&root));
         let row = |values: [i64; 8], name: &str| {
             let mut row: Vec<Value> = values.into_iter().map(Value::Integer).collect();
             row.push(Value::Text(name.into()));
@@ -1631,5 +1676,23 @@ mod controls {
         nameless[0][8] = Value::Null;
         assert!(!links_match(&nameless, &links));
         assert!(!links_match(&rows[1..], &links));
+        // A file of the merge parent that the check-in removes against its primary
+        // parent gets an aux row with no version, as `add_mlink` of Fossil gives it.
+        let merge = commit(4, vec![file("b", 13)]);
+        let links = expected_links(&child, &parent, Some(&merge));
+        let removed: Vec<[i64; 6]> = links
+            .iter()
+            .filter(|link| link.path == "b")
+            .map(|link| link.values)
+            .collect();
+        assert_eq!(removed, [[3, 0, 2, 11, 0, 0], [3, 0, 4, 13, 0, 0]]);
+        assert_eq!(
+            links
+                .iter()
+                .filter(|l| l.path == "b")
+                .map(|l| l.isaux)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
     }
 }

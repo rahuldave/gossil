@@ -29,8 +29,8 @@ use super::recorded_history::{RecordedCommit, RecordedFile, bounded_rows, native
 use super::tracking::capture::write::{LeafKind, OnDisk};
 use super::tracking::{TrackingLimits, capture};
 use super::update::{
-    Hints, Line, State, Step, VersionStamp, at_most_one, columns, ensure, exactly_one,
-    integer_value, stamp, text_value, write_journal,
+    Hints, Line, State, Step, VersionStamp, at_most_one, checkout_pair, columns, ensure,
+    exactly_one, integer_value, stamp, text_value, write_journal, write_scopes,
 };
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackedState};
 use crate::storage::{WriteTransaction, content::Budget};
@@ -358,7 +358,8 @@ impl LocalOwnerRepository {
             tx.require_ready_checkout(checkout).await?;
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
-            tx.validate_recorded_tracking(checkout, &current, line.walk.generation, line.walk.pending, limits, &mut work).await?;
+            let current_part = line.shared_part(&mut tx, &self.principal, &current, limits, &mut work, &mut parse).await?;
+            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let target = match request.revision {
                 Some(name) => {
                     let index = line.select(Some(name))?;
@@ -491,11 +492,11 @@ impl LocalOwnerRepository {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("revert:{}", generation + 1);
-                write_journal(&mut tx, checkout, &before, (&current.hash, &current.hash), &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before, checkout_pair(&current, current_part.as_ref()), &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
-            tx.validate_recorded_tracking(checkout, &current, generation, pending, limits, &mut work).await?;
+            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), generation, pending, limits, &mut work).await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             let view = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
             Ok(Ok((RevertOutcome { changes, saved: true, view }, !steps.is_empty(), hints)))
@@ -583,9 +584,11 @@ impl LocalOwnerRepository {
             tx.require_ready_checkout(checkout).await?;
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
-            tx.validate_recorded_tracking(checkout, &current, line.walk.generation, line.walk.pending, limits, &mut work).await?;
-            let index = line.versions.iter().position(|(rid, _)| *rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
+            let current_part = line.shared_part(&mut tx, &self.principal, &current, limits, &mut work, &mut parse).await?;
+            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
+            let index = line.versions.iter().position(|version| version.rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
             let target = line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?;
+            let target_part = line.shared_part(&mut tx, &self.principal, &target, limits, &mut work, &mut parse).await?;
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let began = began.as_real().copied().and_then(super::signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
             let redo_of_revert = request.direction == UndoDirection::Redo && keys.command.starts_with("revert");
@@ -701,9 +704,6 @@ impl LocalOwnerRepository {
             }
             pass.finish()?;
             let id = || vec![Value::Text(checkout.into())];
-            // Each file of a private version is private, and each file of a version of
-            // the shared line is shared.
-            let scope = if tx.artifact_is_private(&target.hash, &mut work).await? { "private" } else { "shared" };
             // The swap stores a new stamp, so no row may keep a racy time.
             tx.forget_racy_times(checkout, &mut work).await?;
             // Fossil's undo_all swaps vfile and undo_vfile. The rows of the checkout go
@@ -715,18 +715,14 @@ impl LocalOwnerRepository {
                 "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
-                // Each file of a version takes the scope of its line. A restored pending
-                // addition has no scope, because the revert dropped it with its row.
+                // A restored pending addition has no scope, because the revert dropped
+                // it with its row.
                 "DELETE FROM g_path_scope WHERE checkout_id=?1 AND path NOT IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1)",
-                "UPDATE g_path_scope SET scope=?2 WHERE checkout_id=?1 AND scope<>?2 AND path IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1 AND rid>0)",
-                "INSERT INTO g_path_scope(checkout_id,path,scope) SELECT checkout_id,pathname,?2 FROM g_vfile v WHERE checkout_id=?1 AND rid>0 AND NOT EXISTS(SELECT 1 FROM g_path_scope s WHERE s.checkout_id=v.checkout_id AND s.path=v.pathname)",
             ] {
-                let mut args = id();
-                if sql.contains("?2") {
-                    args.push(Value::Text(scope.into()));
-                }
-                tx.recording_execute(sql, args, &mut work).await?;
+                tx.recording_execute(sql, id(), &mut work).await?;
             }
+            // Each file of the version takes the scope that the version gives it.
+            write_scopes(&mut tx, checkout, &current, (&target, target_part.as_ref()), &mut work).await?;
             tx.set_undo_keys(checkout, 3 - keys.available, current.rid, &mut work).await?;
             let moved = target.hash != current.hash;
             if moved {
@@ -737,11 +733,11 @@ impl LocalOwnerRepository {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("{}:{}", request.direction.name(), generation + 1);
-                write_journal(&mut tx, checkout, &before, (&current.hash, &target.hash), &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before, checkout_pair(&target, target_part.as_ref()), &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
-            tx.validate_recorded_tracking(checkout, &target, generation, pending, limits, &mut work).await?;
+            tx.validate_recorded_tracking(checkout, (&target, target_part.as_ref()), generation, pending, limits, &mut work).await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             let moved = if moved { Some(stamp(&mut tx, &target, &mut work).await?) } else { None };
             let journal = generation != i64::try_from(before.generation).map_err(super::update::because("undo generation"))?;

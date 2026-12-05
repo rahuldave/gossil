@@ -1,9 +1,11 @@
 //! Check shared commits on `trunk` through fresh processes.
 //!
-//! A checkout with no private line records public check-ins with
-//! `gos v commit --scope shared`. The tests check the output, the dry run, the moves of
-//! `update`, `checkout` and `revert` across trunk check-ins, the name `trunk`, and each
-//! refusal with its exit status.
+//! `gos v commit --scope shared` records public check-ins on `trunk`. Beside a private
+//! line, the same commit also writes the private check-in that includes the shared one.
+//! The tests check the output, the dry run, the moves of `update`, `checkout` and
+//! `revert` across the check-ins of both lines, and the name `trunk`. They also check the
+//! refusals of `verify` for each broken rule, and each refusal of a commit with its exit
+//! status.
 //!
 //! The ignored test `stock_fossil_matches_shared_commits` runs the same history in the
 //! pinned Fossil 2.29, from a copy of the same root. It checks five results:
@@ -19,7 +21,12 @@
 //!    repository also verifies after an update that stores the receive record of
 //!    the cluster, and after a later commit.
 //!
-//! Run it with `just shared-oracle`.
+//! The ignored test `stock_fossil_reads_shared_commits_beside_private_files` records
+//! shared check-ins beside private files. It checks that `fossil rebuild` gives the
+//! same rows, that `fossil open` gives each tree of both lines, and that both forms of
+//! a stock clone and a push hold nothing private.
+//!
+//! Run both with `just shared-oracle`.
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::PermissionsExt,
@@ -185,8 +192,12 @@ impl Checkout {
 
     /// Commit with a scope at a second of 2026-11-20, and give the output.
     fn commit(&self, scope: &str, second: u32, extra: &[&str]) -> Output {
+        self.commit_saying(scope, second, &format!("change {second}"), extra)
+    }
+
+    /// Commit with a scope and a comment at a second of 2026-11-20, and give the output.
+    fn commit_saying(&self, scope: &str, second: u32, comment: &str, extra: &[&str]) -> Output {
         let date = format!("2026-11-20T00:00:{second:02}.000");
-        let comment = format!("change {second}");
         let mut flags = vec![
             "--scope",
             scope,
@@ -194,7 +205,7 @@ impl Checkout {
             "--user",
             "tester",
             "-m",
-            &comment,
+            comment,
             "--date-override",
             &date,
         ];
@@ -220,6 +231,63 @@ impl Checkout {
             previous = files;
         }
         hashes
+    }
+
+    /// Record two lines: private check-ins beside shared ones. Give each check-in in
+    /// commit order, with whether it is private and the tree that it holds.
+    ///
+    /// The private file `secret/plan` and the private comments hold the word SECRET,
+    /// which no public artifact may hold. The shared files follow [`versions`].
+    #[allow(clippy::type_complexity, reason = "each check-in comes with its tree")]
+    fn two_lines(&self) -> Vec<(String, bool, BTreeMap<String, (Vec<u8>, bool)>)> {
+        let [v1, v2, v3] = versions();
+        let secret = |text: &str| {
+            vec![(
+                "secret/plan".to_owned(),
+                format!("SECRET {text}\n").into_bytes(),
+                false,
+            )]
+        };
+        let tree_of = |shared: &[(String, Vec<u8>, bool)], private: &[(String, Vec<u8>, bool)]| {
+            let mut all = expected(shared);
+            all.extend(expected(private));
+            all
+        };
+        let mut log = Vec::new();
+        let mut record = |output: String, trees: [BTreeMap<String, (Vec<u8>, bool)>; 2]| {
+            let [shared, private] = trees;
+            for line in output.lines() {
+                if let Some(hash) = line.strip_prefix("Recorded shared check-in: ") {
+                    log.push((hash.to_owned(), false, shared.clone()));
+                } else if let Some(hash) = line.strip_prefix("Recorded private check-in: ") {
+                    log.push((hash.to_owned(), true, private.clone()));
+                } else {
+                    panic!("{output}");
+                }
+            }
+        };
+        // L1: the private file alone, on the private line from the root.
+        self.stage(&[], &secret("one"), "private");
+        let out = ok(self.commit_saying("private", 1, "SECRET first plan", &[]));
+        record(out, [BTreeMap::new(), tree_of(&[], &secret("one"))]);
+        // S1 and L2: the shared files of v1, and the private check-in that includes them.
+        self.stage(&[], &v1, "shared");
+        let out = ok(self.commit("shared", 2, &[]));
+        record(out, [expected(&v1), tree_of(&v1, &secret("one"))]);
+        // S2 and L3: the shared files of v2. The edit of the private file stays pending,
+        // so L3 holds the private file of L2.
+        write_files(&self.root, &secret("two"));
+        self.stage(&v1, &v2, "shared");
+        let out = ok(self.commit("shared", 3, &[]));
+        record(out, [expected(&v2), tree_of(&v2, &secret("one"))]);
+        // L4: the pending edit of the private file.
+        let out = ok(self.commit_saying("private", 4, "SECRET second plan", &[]));
+        record(out, [expected(&v2), tree_of(&v2, &secret("two"))]);
+        // S3 and L5: the shared files of v3, with a removal and a new file.
+        self.stage(&v2, &v3, "shared");
+        let out = ok(self.commit("shared", 5, &[]));
+        record(out, [expected(&v3), tree_of(&v3, &secret("two"))]);
+        log
     }
 
     /// Run verify and require success.
@@ -531,28 +599,19 @@ fn refusals_name_the_cause_and_change_nothing() {
         );
         assert_eq!(snapshot(&c.repo), before, "{named}");
     }
-    // A private file stops a shared commit, and a shared file a private one.
-    std::fs::write(c.root.join("p"), b"private notes\n").unwrap();
-    ok(c.verb("add", &["--path", "p"]));
-    ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
-    let before = snapshot(&c.repo);
-    let error = refused(c.commit("shared", 1, &[]), 69);
-    assert!(error.contains("\"p\" has the private scope"), "{error}");
-    let error = refused(c.commit("private", 1, &[]), 69);
-    assert!(error.contains("has the shared scope"), "{error}");
-    assert_eq!(snapshot(&c.repo), before);
     // A path with no scope stops the commit with status 1, as before.
-    ok(c.verb("rm", &["--path", "p"]));
     std::fs::write(c.root.join("u"), b"unscoped\n").unwrap();
     ok(c.verb("add", &["--path", "u"]));
+    let before = snapshot(&c.repo);
     let error = refused(c.commit("shared", 1, &[]), 1);
     assert!(
         error.contains("recording requires explicit shared scope for every tracked path"),
         "{error}"
     );
+    assert_eq!(snapshot(&c.repo), before);
     ok(c.verb("rm", &["--path", "u"]));
-    // With a shared line, a private commit is refused.
-    ok(c.commit("shared", 1, &[]));
+    let first = ok(c.commit("shared", 1, &[]));
+    let first = first.trim_end().rsplit(' ').next().unwrap().to_owned();
     // A refusal of a shared manifest names a shared manifest.
     std::fs::write(c.root.join("x"), b"later\n").unwrap();
     let before = snapshot(&c.repo);
@@ -563,35 +622,34 @@ fn refusals_name_the_cause_and_change_nothing() {
     let empty = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let error = refused(empty.commit("shared", 1, &[]), 1);
     assert_eq!(error, "unsupported shared recording request\n");
-    std::fs::write(c.root.join("x"), b"edit\n").unwrap();
+    // A private commit from an older version of the shared line would fork.
+    ok(c.verb("revert", &[]));
+    ok(c.verb("update", &["prev"]));
+    std::fs::write(c.root.join("q"), b"private at the root\n").unwrap();
+    ok(c.verb("add", &["--path", "q"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "q"]));
     let before = snapshot(&c.repo);
-    let error = refused(c.commit("private", 2, &[]), 69);
-    assert!(
-        error.contains("private commit beside shared check-ins"),
-        "{error}"
-    );
+    let error = refused(c.commit("private", 2, &[]), 1);
+    assert!(error.starts_with("would fork"), "{error}");
+    assert!(error.contains(&first), "{error}");
     assert_eq!(snapshot(&c.repo), before);
-
-    // With a private line, a shared commit from the private tip is refused with 69,
-    // and from the root, which would leave the private tip behind, with 1.
+    // A scope of a recorded file is immutable: a change of scope is not built yet.
     let p = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     p.stage(&[], &v1, "private");
     let tip = ok(p.commit("private", 1, &[]));
     let tip = tip.trim_end().rsplit(' ').next().unwrap().to_owned();
-    std::fs::write(p.root.join("x"), b"edit\n").unwrap();
     let before = snapshot(&p.repo);
-    let error = refused(p.commit("shared", 2, &[]), 69);
+    let error = refused(p.verb("scope", &["--scope", "shared", "--path", "a"]), 1);
+    assert!(error.contains("scope selection is immutable"), "{error}");
     assert!(
-        error.contains("shared commit beside private check-ins"),
+        error.contains("a change of the scope of a recorded file is not supported yet"),
         "{error}"
     );
     assert_eq!(snapshot(&p.repo), before);
-    ok(p.verb("revert", &[]));
+    // A shared commit from a version behind the tip of the private line would fork,
+    // and so would a private one.
     ok(p.verb("update", &["trunk"]));
     assert_eq!(tree(&p.root), BTreeMap::new());
-    p.stage(&[], &v1, "shared");
-    // An edit of a file of the tip, and a file that the tip lacks.
-    std::fs::write(p.root.join("x"), b"root edit\n").unwrap();
     std::fs::write(p.root.join("n"), b"new at the root\n").unwrap();
     ok(p.verb("add", &["--path", "n"]));
     ok(p.verb("scope", &["--scope", "shared", "--path", "n"]));
@@ -599,42 +657,438 @@ fn refusals_name_the_cause_and_change_nothing() {
     let error = refused(p.commit("shared", 2, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
     assert!(error.contains(&tip), "{error}");
+    assert!(
+        error.contains("behind the tip of the private line"),
+        "{error}"
+    );
     // The refusal names the way out, and each step of it works.
     assert!(
-        error.contains(
-            "To commit on the private line instead, run gos v revert, move each file added here aside, run gos v update tip,"
-        ),
+        error.contains("copy the file aside, drop the edit with gos v revert --path PATH, run gos v update tip,"),
         "{error}"
     );
-    assert!(
-        error.contains("then commit with --scope private."),
-        "{error}"
-    );
+    let error = refused(p.commit("private", 2, &[]), 1);
+    assert!(error.starts_with("would fork"), "{error}");
+    assert!(error.contains(&tip), "{error}");
     assert_eq!(snapshot(&p.repo), before);
-    // An update alone refuses the pending additions, so the message starts with revert.
+    // An update alone refuses the pending addition, so the way out starts with revert.
     let error = refused(p.verb("update", &["tip"]), 1);
     assert!(error.contains("unsaved changes"), "{error}");
     assert_eq!(snapshot(&p.repo), before);
-    let kept = tree(&p.root);
-    ok(p.verb("revert", &[]));
-    assert_eq!(tree(&p.root), kept);
     let aside = p.home.join("aside");
-    for path in kept.keys() {
-        let target = aside.join(path);
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::rename(p.root.join(path), target).unwrap();
-    }
+    std::fs::rename(p.root.join("n"), &aside).unwrap();
+    ok(p.verb("revert", &[]));
     ok(p.verb("update", &["tip"]));
-    for path in kept.keys() {
-        std::fs::rename(aside.join(path), p.root.join(path)).unwrap();
-    }
+    std::fs::rename(&aside, p.root.join("n")).unwrap();
     ok(p.verb("add", &["--path", "n"]));
-    ok(p.verb("scope", &["--scope", "private", "--path", "n"]));
-    assert!(ok(p.commit("private", 3, &[])).starts_with("Recorded private check-in: "));
-    ok(p.verb("update", &["prev"]));
-    ok(p.verb("update", &["tip"]));
-    assert_eq!(tree(&p.root), kept);
+    ok(p.verb("scope", &["--scope", "shared", "--path", "n"]));
+    // From the private tip, the shared commit records the shared check-in and the
+    // private check-in that includes it.
+    let out = ok(p.commit("shared", 3, &[]));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(lines[0].starts_with("Recorded shared check-in: "), "{out}");
+    assert!(lines[1].starts_with("Recorded private check-in: "), "{out}");
     p.verify();
+    ok(p.verb("update", &["trunk"]));
+    assert_eq!(
+        tree(&p.root).keys().map(String::as_str).collect::<Vec<_>>(),
+        ["n"]
+    );
+    ok(p.verb("update", &["tip"]));
+    let mut expected: Vec<String> = v1.iter().map(|f| f.0.clone()).collect();
+    expected.push("n".into());
+    expected.sort();
+    assert_eq!(tree(&p.root).keys().cloned().collect::<Vec<_>>(), expected);
+    p.verify();
+}
+
+/// Give the hash and the line of each check-in of the timeline, newest first.
+fn timeline(c: &Checkout) -> Vec<(String, bool)> {
+    ok(c.verb("timeline", &["-n", "100"]))
+        .lines()
+        .map(|line| {
+            let hash = line
+                .split("\"hash\":\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap()
+                .to_owned();
+            (hash, line.contains("\"private\":true"))
+        })
+        .collect()
+}
+
+#[test]
+/// A shared commit beside private files writes the shared check-in and then the
+/// private check-in that includes it, in one transaction, with one receipt and one
+/// date. A private commit records the private files beside the tip of the shared line.
+/// An edit of a file of the other scope stays pending. `verify`, `timeline`, `info`,
+/// `checkout`, `update` with each name, and `undo` work across both lines.
+fn shared_commits_beside_private_files_keep_both_lines() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let log = c.two_lines();
+    let hashes: Vec<&str> = log.iter().map(|entry| entry.0.as_str()).collect();
+    let [l1, s1, l2, s2, l3, l4, s3, l5] = hashes[..] else {
+        panic!("{log:?}");
+    };
+    assert_eq!(
+        c.verify(),
+        "verified: 8 check-ins, 0 issues, 15 tables compared\n"
+    );
+    assert_eq!(c.info("shared-head: "), s3);
+    assert_eq!(c.info("private-head: "), l5);
+    assert_eq!(c.info("checkout: "), l5);
+    // Each shared check-in and the private check-in that includes it share the receipt
+    // and the date of the commit.
+    let facts = |hash: &str| {
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT b.rcvid,e.mtime FROM blob b JOIN event e ON e.objid=b.rid WHERE b.uuid='{hash}'"
+            ),
+        )
+    };
+    for (shared, private) in [(s1, l2), (s2, l3), (s3, l5)] {
+        assert_eq!(facts(shared), facts(private), "{shared} {private}");
+    }
+    assert_ne!(facts(l3), facts(l4));
+    // The private check-in names the private check-in before it, then its included S.
+    let parents = |hash: &str| {
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT p.uuid FROM plink l JOIN blob c ON c.rid=l.cid JOIN blob p ON p.rid=l.pid WHERE c.uuid='{hash}' ORDER BY l.isprim DESC"
+            ),
+        )
+    };
+    assert_eq!(parents(l2), [l1, s1]);
+    assert_eq!(parents(l4), [l3, s2]);
+    assert_eq!(parents(s2), [s1]);
+    // A file that L3 takes from S2 is added by the merge, so its row has pid -1, as the
+    // crosslink of Fossil gives it.
+    assert_eq!(
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT m.pid,m.isaux FROM mlink m JOIN blob b ON b.rid=m.mid JOIN filename f ON f.fnid=m.fnid WHERE b.uuid='{l3}' AND f.name='c'"
+            ),
+        ),
+        ["-1|0"]
+    );
+    // No public artifact is a delta of a private one, and no private file is public.
+    assert_eq!(
+        rows(
+            &c.repo,
+            "SELECT count(*) FROM delta d WHERE NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=d.rid) AND EXISTS(SELECT 1 FROM private p WHERE p.rid=d.srcid)",
+        ),
+        ["0"]
+    );
+    assert_eq!(
+        rows(
+            &c.repo,
+            "SELECT count(*) FROM blob b JOIN mlink m ON m.fid=b.rid JOIN filename f ON f.fnid=m.fnid WHERE f.name='secret/plan' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",
+        ),
+        ["0"]
+    );
+    // The timeline gives both lines newest first, and the private check-in of a shared
+    // commit before its shared check-in.
+    let root = c.info("shared-head: ");
+    let lines = timeline(&c);
+    let order: Vec<(&str, bool)> = lines
+        .iter()
+        .map(|(hash, private)| (hash.as_str(), *private))
+        .collect();
+    assert_eq!(
+        order[..8],
+        [
+            (l5, true),
+            (s3, false),
+            (l4, true),
+            (l3, true),
+            (s2, false),
+            (l2, true),
+            (s1, false),
+            (l1, true),
+        ]
+    );
+    assert_eq!(order.len(), 9, "{root}");
+    // Each check-in of both lines checks out with its tree.
+    for (hash, _, files) in log.iter().rev() {
+        ok(c.verb("checkout", &[hash]));
+        assert_eq!(tree(&c.root), *files, "{hash}");
+        c.verify();
+    }
+    // `prev` follows the first parent, and `next` the line of the version.
+    ok(c.verb("update", &["tip"]));
+    assert_eq!(c.info("checkout: "), l5);
+    for expected in [l4, l3, l2, l1] {
+        ok(c.verb("update", &["prev"]));
+        assert_eq!(c.info("checkout: "), expected);
+    }
+    ok(c.verb("update", &["prev"]));
+    assert_eq!(tree(&c.root), BTreeMap::new());
+    ok(c.verb("update", &["next"]));
+    assert_eq!(c.info("checkout: "), s1);
+    ok(c.verb("update", &["next"]));
+    assert_eq!(c.info("checkout: "), s2);
+    ok(c.verb("update", &["trunk"]));
+    assert_eq!(c.info("checkout: "), s3);
+    assert_eq!(c.info("private-head: "), "none");
+    let refused_next = refused(c.verb("update", &["next"]), 1);
+    assert!(refused_next.contains("no next version"), "{refused_next}");
+    // Undo of a move from the private tip to trunk brings the private file back.
+    ok(c.verb("update", &["tip"]));
+    ok(c.verb("update", &["trunk"]));
+    assert!(!c.root.join("secret/plan").exists());
+    ok(c.verb("undo", &[]));
+    assert_eq!(tree(&c.root), log[7].2);
+    assert_eq!(c.info("checkout: "), l5);
+    c.verify();
+    // A later shared commit from the tip carries the private file of the tip.
+    std::fs::write(c.root.join("c"), b"sea change\n").unwrap();
+    let out = ok(c.commit("shared", 6, &[]));
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(c.root.join("secret/plan").exists());
+    c.verify();
+    // A removal of a shared file stays pending through a private commit, and the next
+    // shared commit records it.
+    ok(c.verb("rm", &["--path", "c"]));
+    std::fs::write(c.root.join("secret/plan"), b"SECRET three\n").unwrap();
+    let out = ok(c.commit("private", 7, &[]));
+    assert!(out.starts_with("Recorded private check-in: "), "{out}");
+    assert!(ok(c.verb("status", &[])).contains("D\tshared\t\"c\""));
+    c.verify();
+    let out = ok(c.commit("shared", 8, &[]));
+    let shared = out
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("Recorded shared check-in: ")
+        .unwrap();
+    let files = ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
+    assert!(files.starts_with("verified: 13 check-ins"), "{files}");
+    assert_eq!(
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT count(*) FROM mlink m JOIN blob b ON b.rid=m.mid JOIN filename f ON f.fnid=m.fnid WHERE b.uuid='{shared}' AND f.name='c' AND m.fid=0"
+            ),
+        ),
+        ["1"]
+    );
+}
+
+#[test]
+/// The first private check-in may follow a shared check-in. It names that check-in as
+/// its only parent, and `update prev` from it goes to that check-in.
+fn the_first_private_check_in_follows_a_shared_one() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let [v1, ..] = versions();
+    c.stage(&[], &v1, "shared");
+    let s1 = ok(c.commit("shared", 1, &[]));
+    let s1 = s1.trim_end().rsplit(' ').next().unwrap().to_owned();
+    std::fs::write(c.root.join("p"), b"private\n").unwrap();
+    ok(c.verb("add", &["--path", "p"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
+    let out = ok(c.commit("private", 2, &[]));
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let l1 = out.trim_end().rsplit(' ').next().unwrap().to_owned();
+    assert_eq!(c.info("private-head: "), l1);
+    assert_eq!(c.info("shared-head: "), s1);
+    c.verify();
+    ok(c.verb("update", &["prev"]));
+    assert_eq!(c.info("checkout: "), s1);
+    assert!(!c.root.join("p").exists());
+    c.verify();
+    // `next` follows the line of the version, and the tip of trunk has no next one.
+    let error = refused(c.verb("update", &["next"]), 1);
+    assert!(error.contains("no next version"), "{error}");
+    ok(c.verb("update", &[]));
+    assert_eq!(c.info("checkout: "), l1);
+    assert!(c.root.join("p").exists());
+    c.verify();
+}
+
+#[test]
+/// Revert, undo and redo at a private check-in that holds files of both scopes keep
+/// the scope of each file and the heads of the checkout. A later shared commit then
+/// publishes no private file.
+fn revert_undo_and_redo_keep_both_scopes_at_a_private_check_in() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let log = c.two_lines();
+    let tip = &log[7];
+    let shared_head = c.info("shared-head: ");
+    let edited_a = b"edited shared\n".to_vec();
+    let edited_plan = b"SECRET edited\n".to_vec();
+    std::fs::write(c.root.join("a"), &edited_a).unwrap();
+    std::fs::write(c.root.join("secret/plan"), &edited_plan).unwrap();
+    let check = |edited: bool| {
+        let status = ok(c.verb("status", &[]));
+        let state = if edited { "E" } else { "R" };
+        assert!(
+            status.contains(&format!("{state}\tshared\t\"a\"")),
+            "{status}"
+        );
+        assert!(
+            status.contains(&format!("{state}\tprivate\t\"secret/plan\"")),
+            "{status}"
+        );
+        let (a, plan) = if edited {
+            (edited_a.clone(), edited_plan.clone())
+        } else {
+            (tip.2["a"].0.clone(), tip.2["secret/plan"].0.clone())
+        };
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), a);
+        assert_eq!(std::fs::read(c.root.join("secret/plan")).unwrap(), plan);
+        assert_eq!(c.info("checkout: "), tip.0);
+        assert_eq!(c.info("private-head: "), tip.0);
+        assert_eq!(c.info("shared-head: "), shared_head);
+        c.verify();
+    };
+    check(true);
+    ok(c.verb("revert", &[]));
+    check(false);
+    ok(c.verb("undo", &[]));
+    check(true);
+    ok(c.verb("redo", &[]));
+    check(false);
+    ok(c.verb("undo", &[]));
+    check(true);
+    // A shared commit records the shared edit, and the private one stays private.
+    let out = ok(c.commit("shared", 6, &[]));
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert_eq!(
+        rows(
+            &c.repo,
+            "SELECT count(*) FROM blob b JOIN mlink m ON m.fid=b.rid JOIN filename f ON f.fnid=m.fnid WHERE f.name='secret/plan' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",
+        ),
+        ["0"]
+    );
+    assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"secret/plan\""));
+    c.verify();
+}
+
+/// Set the modification time of a file, as `touch -d` does.
+fn set_mtime(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+/// Wait until the system clock is at least `seconds` past `time`.
+fn wait_past(time: std::time::SystemTime, seconds: u64) {
+    let until = time + std::time::Duration::from_secs(seconds);
+    while std::time::SystemTime::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+/// A commit of one scope does not read the files of the other scope. So before it
+/// stores its racy stamp, it sets the time 0 on each racy record of the other scope.
+/// An edit of the other scope that kept the size and the time of its file then stays
+/// pending, and the next commit of that scope records it.
+fn a_commit_keeps_a_racy_edit_of_the_other_scope_pending() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"pub1\n").unwrap();
+    ok(c.verb("add", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    ok(c.commit("shared", 1, &[]));
+    // The private file has a time 3 seconds after the start of the commit, so its
+    // record is racy however slow the commit is to start.
+    std::fs::write(c.root.join("p"), b"aaaa\n").unwrap();
+    ok(c.verb("add", &["--path", "p"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
+    let before = std::time::SystemTime::now() + std::time::Duration::from_secs(3);
+    set_mtime(&c.root.join("p"), before);
+    ok(c.commit("private", 2, &[]));
+    // An edit of the same size, with the time of the record.
+    std::fs::write(c.root.join("p"), b"bbbb\n").unwrap();
+    set_mtime(&c.root.join("p"), before);
+    assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"p\""));
+    // A shared commit whose stamp is far past the time of the private record.
+    wait_past(before, 3);
+    std::fs::write(c.root.join("s"), b"pub2\n").unwrap();
+    let shared_time = std::time::SystemTime::now() + std::time::Duration::from_secs(3);
+    set_mtime(&c.root.join("s"), shared_time);
+    ok(c.commit("shared", 3, &[]));
+    assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"p\""));
+    c.verify();
+    // The mirror: a racy edit of the shared file stays pending through a private
+    // commit, which records the private edit.
+    std::fs::write(c.root.join("s"), b"pub3\n").unwrap();
+    set_mtime(&c.root.join("s"), shared_time);
+    wait_past(shared_time, 3);
+    let out = ok(c.commit("private", 4, &[]));
+    assert!(out.starts_with("Recorded private check-in: "), "{out}");
+    let status = ok(c.verb("status", &[]));
+    assert!(status.contains("E\tshared\t\"s\""), "{status}");
+    assert!(status.contains("R\tprivate\t\"p\""), "{status}");
+    c.verify();
+    let out = ok(c.commit("shared", 5, &[]));
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(ok(c.verb("status", &[])).contains("R\tshared\t\"s\""));
+    // The tips hold both edits.
+    ok(c.verb("update", &["trunk"]));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"pub3\n");
+    ok(c.verb("update", &[]));
+    assert_eq!(std::fs::read(c.root.join("p")).unwrap(), b"bbbb\n");
+    c.verify();
+}
+
+#[test]
+/// A timeline page of `-n` entries after `--offset` entries is the same slice of the
+/// whole timeline of both lines, at each offset.
+fn timeline_pages_across_both_lines_are_slices_of_the_whole() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.two_lines();
+    let whole = timeline(&c);
+    assert_eq!(whole.len(), 9);
+    for offset in 0..=whole.len() {
+        let page: Vec<(String, bool)> =
+            ok(c.verb("timeline", &["-n", "2", "--offset", &offset.to_string()]))
+                .lines()
+                .map(|line| {
+                    let hash = line
+                        .split("\"hash\":\"")
+                        .nth(1)
+                        .and_then(|rest| rest.split('"').next())
+                        .unwrap()
+                        .to_owned();
+                    (hash, line.contains("\"private\":true"))
+                })
+                .collect();
+        let end = (offset + 2).min(whole.len());
+        assert_eq!(page, whole[offset..end], "offset {offset}");
+    }
+}
+
+#[test]
+/// A dry run of a shared commit from the private tip names the shared check-in and the
+/// private check-in that includes it, and writes no byte. The commit then records
+/// those two check-ins.
+fn a_dry_run_of_a_paired_commit_names_both_check_ins_and_writes_nothing() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.two_lines();
+    std::fs::write(c.root.join("c"), b"sea change\n").unwrap();
+    let before = std::fs::read(&c.repo).unwrap();
+    let dry = ok(c.commit("shared", 6, &["--dry-run"]));
+    assert_eq!(std::fs::read(&c.repo).unwrap(), before);
+    let last = dry.lines().last().unwrap();
+    let names = last
+        .strip_prefix("Dry run, nothing recorded: the commit would record the shared check-in ")
+        .unwrap();
+    let (shared, private) = names.split_once(" and the private check-in ").unwrap();
+    assert!(dry.starts_with("PUBLISH c\n"), "{dry}");
+    let out = ok(c.commit("shared", 6, &[]));
+    assert_eq!(
+        out,
+        format!("Recorded shared check-in: {shared}\nRecorded private check-in: {private}\n")
+    );
+    c.verify();
 }
 
 /// Run SQL on a repository with the library engine of the test.
@@ -753,6 +1207,158 @@ fn verify_refuses_each_broken_rule_of_shared_history() {
         let output = c.run(&["v", "verify", "--repository", copy.to_str().unwrap()]);
         assert!(!output.status.success(), "{case}: {output:?}");
         assert!(output.stdout.is_empty(), "{case}");
+        assert_eq!(std::fs::read(&copy).unwrap(), before, "{case}");
+        std::fs::remove_file(&copy).unwrap();
+    }
+    c.verify();
+}
+
+#[test]
+/// `verify` proves the rules of two lines, and each of its refusals changes no byte.
+///
+/// It refuses each of these:
+///
+/// - a private check-in of a shared commit with another receipt
+/// - a missing or extra merge link
+/// - a changed or missing aux file link
+/// - a file link of a merge whose parent is no longer -1
+/// - a lost leaf of either line, or an extra leaf
+/// - a private check-in out of `private`
+/// - a shared file of a private check-in in `private`
+/// - a private file out of `private`
+/// - a changed branch tag
+/// - a public check-in as the private head
+/// - a scope that differs from the line
+fn verify_refuses_each_broken_rule_of_two_lines() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let log = c.two_lines();
+    let rid = |index: usize| format!("(SELECT rid FROM blob WHERE uuid='{}')", log[index].0);
+    // The order of the log: L1, S1, L2, S2, L3, L4, S3, L5.
+    let (l1, s1, l2, s2, l3, l4, l5) = (rid(0), rid(1), rid(2), rid(3), rid(4), rid(5), rid(7));
+    let secret = "(SELECT fid FROM mlink m JOIN filename f ON f.fnid=m.fnid WHERE f.name='secret/plan' LIMIT 1)";
+    let shared_file =
+        "(SELECT fid FROM mlink m JOIN filename f ON f.fnid=m.fnid WHERE f.name='a' LIMIT 1)";
+    for (case, message, statements) in [
+        (
+            "a paired private check-in with a later receipt",
+            "recording exact receipt sequence",
+            format!("UPDATE blob SET rcvid=rcvid+1 WHERE rid={l2}"),
+        ),
+        (
+            "a paired private check-in with no merge link",
+            "recording native projection differs",
+            format!("DELETE FROM plink WHERE cid={l2} AND isprim=0"),
+        ),
+        (
+            "a merge link to another shared check-in",
+            "recording native projection differs",
+            format!("UPDATE plink SET pid={s1} WHERE cid={l4} AND isprim=0"),
+        ),
+        (
+            "an extra merge link",
+            "recording native projection differs",
+            format!(
+                "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES({s1},{l4},0,(SELECT mtime FROM event WHERE objid={l4}),NULL)"
+            ),
+        ),
+        (
+            "an aux file link deleted",
+            "recording native projection differs",
+            "DELETE FROM mlink WHERE isaux=1".to_owned(),
+        ),
+        (
+            "an aux file link made primary",
+            "recording native projection differs",
+            "UPDATE mlink SET isaux=0 WHERE isaux=1".to_owned(),
+        ),
+        (
+            "a file link of a merge with parent 0",
+            "recording native projection differs",
+            format!("UPDATE mlink SET pid=0 WHERE mid={l3} AND pid=-1"),
+        ),
+        (
+            "the shared tip out of leaf",
+            "recording exact paired parents",
+            format!(
+                "DELETE FROM leaf WHERE rid=(SELECT rid FROM blob WHERE uuid='{}')",
+                log[6].0
+            ),
+        ),
+        (
+            "the private tip out of leaf",
+            "recording checkout version is not on the private line",
+            format!("DELETE FROM leaf WHERE rid={l5}"),
+        ),
+        (
+            "an older private check-in as a leaf",
+            "recording private line has two tips",
+            format!("INSERT INTO leaf(rid) VALUES({l4})"),
+        ),
+        (
+            "a private check-in out of private",
+            "public content has a private delta source",
+            format!("DELETE FROM private WHERE rid={l1}"),
+        ),
+        (
+            "a private file out of private",
+            "recording native projection differs",
+            format!("DELETE FROM private WHERE rid={secret}"),
+        ),
+        (
+            "a shared file in private",
+            "recording native projection differs",
+            format!("INSERT INTO private(rid) VALUES({shared_file})"),
+        ),
+        (
+            "a shared check-in in private",
+            "public content has a private delta source",
+            format!("INSERT INTO private(rid) VALUES({s2})"),
+        ),
+        (
+            "another value of the private branch tag",
+            "recording native projection differs",
+            format!("UPDATE tagxref SET value='other' WHERE tagid=8 AND rid={l3}"),
+        ),
+        (
+            "a shared check-in as the private head",
+            "unsupported recording checkout state",
+            format!("UPDATE g_checkout SET combined_head='{}'", log[6].0),
+        ),
+        (
+            "a private file with the shared scope",
+            "recording historical private scope missing",
+            "UPDATE g_path_scope SET scope='shared' WHERE path='secret/plan'".to_owned(),
+        ),
+        (
+            "a shared file with the private scope",
+            "recording historical private scope missing",
+            "UPDATE g_path_scope SET scope='private' WHERE path='a'".to_owned(),
+        ),
+        (
+            "a first private check-in with the receipt of a later shared one",
+            "recording exact receipt sequence",
+            format!("UPDATE blob SET rcvid=(SELECT rcvid FROM blob WHERE rid={s1}) WHERE rid={l1}"),
+        ),
+        (
+            "an older shared head beside the private head",
+            "recording checkout heads differ from the selected version",
+            format!("UPDATE g_checkout SET shared_head='{}'", log[3].0),
+        ),
+        (
+            "a shared check-in with the date of its child",
+            "recording native projection differs",
+            format!("UPDATE event SET mtime=mtime+1.0/86400 WHERE objid={s2}"),
+        ),
+    ] {
+        let copy = c.home.join("tampered.fossil");
+        std::fs::copy(&c.repo, &copy).unwrap();
+        sql(&copy, &statements);
+        let before = std::fs::read(&copy).unwrap();
+        let output = c.run(&["v", "verify", "--repository", copy.to_str().unwrap()]);
+        assert!(!output.status.success(), "{case}: {output:?}");
+        assert!(output.stdout.is_empty(), "{case}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{case}: {stderr}");
         assert_eq!(std::fs::read(&copy).unwrap(), before, "{case}");
         std::fs::remove_file(&copy).unwrap();
     }
@@ -1163,4 +1769,258 @@ fn stock_fossil_matches_shared_commits() {
     std::fs::write(big.root.join("f0"), b"changed\n").unwrap();
     ok(big.commit("shared", 2, &[]));
     big.verify();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// Stock Fossil reads two lines that `gos` recorded, with shared check-ins beside
+/// private files. The test checks five results:
+///
+/// 1. `fossil rebuild` of a copy gives the same native rows. The one difference is the
+///    time fudge of a rebuild, which moves the `event` time of each shared check-in whose
+///    private check-in has its date 25 ms earlier, as `fossil rebuild` does with any
+///    parent and child of one date. `fossil test-integrity` finds no error.
+/// 2. `fossil open` of a copy at each check-in of both lines gives the tree of
+///    `gos v checkout`.
+/// 3. Each form of a stock clone, `fossil clone FILE` and `fossil clone file://FILE`,
+///    holds each shared check-in, and no private hash, path, branch name or comment,
+///    no `private` row and no `g_` table.
+/// 4. A `fossil push --once` from the Gossil repository file to such a clone, after a
+///    later shared commit, sends the new shared check-in and nothing private.
+/// 5. `verify`, a commit of each scope and an update still pass after the push.
+fn stock_fossil_reads_shared_commits_beside_private_files() {
+    let fossil = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let home = c.home.clone();
+    let log = c.two_lines();
+    c.verify();
+    let repo_text = c.repo.to_str().unwrap().to_owned();
+    let private: Vec<&str> = log.iter().filter(|e| e.1).map(|e| e.0.as_str()).collect();
+    let shared: Vec<&str> = log.iter().filter(|e| !e.1).map(|e| e.0.as_str()).collect();
+    // Result 1: a rebuild gives the same rows, apart from its time fudge.
+    let rebuilt = home.join("rebuilt.fossil");
+    std::fs::copy(&c.repo, &rebuilt).unwrap();
+    let rebuilt_text = rebuilt.to_str().unwrap().to_owned();
+    fossil_ok(&fossil, &home, &home, &["rebuild", &rebuilt_text]);
+    let fudged = rows(
+        &rebuilt,
+        "SELECT b.uuid,(e.omtime-e.mtime)*86400000.0 FROM event e JOIN blob b ON b.rid=e.objid WHERE e.mtime<>e.omtime ORDER BY b.uuid",
+    );
+    let mut paired: Vec<&str> = shared.clone();
+    paired.sort_unstable();
+    assert_eq!(
+        fudged
+            .iter()
+            .map(|row| row.split('|').next().unwrap())
+            .collect::<Vec<_>>(),
+        paired
+    );
+    for row in &fudged {
+        let shift: f64 = row.split('|').nth(1).unwrap().parse().unwrap();
+        assert!((20.0..=30.0).contains(&shift), "{row}");
+    }
+    fossil_ok(
+        &fossil,
+        &home,
+        &home,
+        &["sql", "-R", &rebuilt_text, "UPDATE event SET mtime=omtime"],
+    );
+    assert_eq!(native(&c.repo, &[]), native(&rebuilt, &[]));
+    for repo in [&repo_text, &rebuilt_text] {
+        let integrity = fossil_ok(&fossil, &home, &home, &["test-integrity", "-R", repo]);
+        assert!(integrity.contains(" 0 errors"), "{integrity}");
+    }
+    // Result 2: stock Fossil opens a copy at each check-in of both lines.
+    let copy = home.join("copy.fossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    let copy_text = copy.to_str().unwrap().to_owned();
+    for (index, (hash, _, files)) in log.iter().enumerate() {
+        let opened = home.join(format!("opened-{index}"));
+        std::fs::create_dir(&opened).unwrap();
+        fossil_ok(
+            &fossil,
+            &home,
+            &opened,
+            &["open", &copy_text, hash, "--force"],
+        );
+        ok(c.verb("checkout", &[hash]));
+        assert_eq!(tree(&opened), tree(&c.root), "{hash}");
+        assert_eq!(tree(&c.root), *files, "{hash}");
+        fossil_ok(&fossil, &home, &opened, &["close", "--force"]);
+    }
+    ok(c.verb("update", &["tip"]));
+    // Result 3: both forms of a stock clone hold the shared check-ins and nothing
+    // private.
+    let private_names: Vec<String> = rows(
+        &c.repo,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid ORDER BY b.uuid",
+    );
+    assert!(private_names.len() >= private.len());
+    let branch = rows(
+        &c.repo,
+        "SELECT value FROM tagxref WHERE tagid=8 AND value<>'trunk' LIMIT 1",
+    );
+    assert!(branch[0].starts_with("gossil-private/"), "{branch:?}");
+    let leaks = |clone: &Path| {
+        let clone_text = clone.to_str().unwrap().to_owned();
+        let timeline = fossil_ok(
+            &fossil,
+            &home,
+            &home,
+            &["timeline", "-R", &clone_text, "-n", "100", "-F", "%H %c"],
+        );
+        for hash in &shared {
+            assert!(timeline.contains(hash), "{timeline}");
+        }
+        let names = rows(clone, "SELECT uuid FROM blob");
+        for name in &private_names {
+            assert!(!names.contains(name), "{name}");
+        }
+        assert!(!timeline.contains("SECRET"), "{timeline}");
+        assert_eq!(rows(clone, "SELECT count(*) FROM private"), ["0"]);
+        assert_eq!(
+            rows(
+                clone,
+                "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'g\\_%' ESCAPE '\\'"
+            ),
+            ["0"]
+        );
+        assert_eq!(
+            rows(
+                clone,
+                "SELECT count(*) FROM filename WHERE name LIKE 'secret%'"
+            ),
+            ["0"]
+        );
+        assert_eq!(
+            rows(
+                clone,
+                "SELECT count(*) FROM tag WHERE tagname LIKE '%gossil-private%'"
+            ),
+            ["0"]
+        );
+        assert_eq!(
+            rows(
+                clone,
+                "SELECT count(*) FROM event WHERE comment LIKE '%SECRET%'"
+            ),
+            ["0"]
+        );
+        // No artifact of the clone holds a private hash, path, branch or comment.
+        let held = fossil_ok(
+            &fossil,
+            &home,
+            &home,
+            &[
+                "sql",
+                "-R",
+                &clone_text,
+                "SELECT count(*) FROM blob WHERE CAST(content(uuid) AS TEXT) LIKE '%SECRET%' OR CAST(content(uuid) AS TEXT) LIKE '%secret/%' OR CAST(content(uuid) AS TEXT) LIKE '%gossil-private%'",
+            ],
+        );
+        assert_eq!(held.trim(), "0", "{held}");
+        for name in &private_names {
+            let held = fossil_ok(
+                &fossil,
+                &home,
+                &home,
+                &[
+                    "sql",
+                    "-R",
+                    &clone_text,
+                    &format!(
+                        "SELECT count(*) FROM blob WHERE instr(CAST(content(uuid) AS TEXT),'{name}')>0"
+                    ),
+                ],
+            );
+            assert_eq!(held.trim(), "0", "{name}");
+        }
+        let integrity = fossil_ok(
+            &fossil,
+            &home,
+            &home,
+            &["test-integrity", "-R", &clone_text],
+        );
+        assert!(integrity.contains(" 0 errors"), "{integrity}");
+    };
+    let plain = home.join("plain.fossil");
+    fossil_ok(
+        &fossil,
+        &home,
+        &home,
+        &["clone", &repo_text, plain.to_str().unwrap()],
+    );
+    leaks(&plain);
+    let url = home.join("url.fossil");
+    fossil_ok(
+        &fossil,
+        &home,
+        &home,
+        &[
+            "clone",
+            &format!("file://{repo_text}"),
+            url.to_str().unwrap(),
+        ],
+    );
+    leaks(&url);
+    let cloned = home.join("cloned");
+    std::fs::create_dir(&cloned).unwrap();
+    fossil_ok(
+        &fossil,
+        &home,
+        &cloned,
+        &["open", url.to_str().unwrap(), "trunk", "--force"],
+    );
+    assert_eq!(tree(&cloned), expected(&versions()[2]));
+    fossil_ok(&fossil, &home, &cloned, &["close", "--force"]);
+    // Result 4: a push to the stock clone sends a later shared check-in and nothing
+    // private.
+    fossil_ok(
+        &fossil,
+        &home,
+        &home,
+        &["remote", "off", "-R", plain.to_str().unwrap()],
+    );
+    std::fs::write(c.root.join("c"), b"sea change\n").unwrap();
+    std::fs::write(c.root.join("secret/plan"), b"SECRET three\n").unwrap();
+    let out = ok(c.commit("shared", 6, &[]));
+    let later = out
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("Recorded shared check-in: "))
+        .unwrap()
+        .to_owned();
+    fossil_ok(
+        &fossil,
+        &home,
+        &home,
+        &["push", plain.to_str().unwrap(), "-R", &repo_text, "--once"],
+    );
+    let mut all_shared = shared.clone();
+    all_shared.push(&later);
+    let private_names = rows(
+        &c.repo,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid ORDER BY b.uuid",
+    );
+    let names = rows(&plain, "SELECT uuid FROM blob");
+    assert!(names.contains(&later));
+    for name in &private_names {
+        assert!(!names.contains(name), "{name}");
+    }
+    leaks(&plain);
+    // Result 5: the Gossil repository still verifies, commits and updates.
+    c.verify();
+    let out = ok(c.commit("private", 7, &[]));
+    assert!(out.starts_with("Recorded private check-in: "), "{out}");
+    c.verify();
+    ok(c.verb("update", &["trunk"]));
+    c.verify();
+    ok(c.verb("update", &["tip"]));
+    assert_eq!(
+        std::fs::read(c.root.join("secret/plan")).unwrap(),
+        b"SECRET three\n"
+    );
+    c.verify();
 }

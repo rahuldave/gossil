@@ -3,7 +3,7 @@ DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
-DELETE FROM leaf WHERE rid<>1	recording generation/history mismatch
+DELETE FROM leaf WHERE rid<>1	recording checkout version is not on the private line
 DELETE FROM mlink	recording native projection differs
 DELETE FROM private	unsupported recording checkout state
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes

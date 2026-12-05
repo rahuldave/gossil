@@ -1380,6 +1380,7 @@ fn target_paths_are_checked() {
         date: Vec::new(),
         julian: 0.0,
         receipt: 1,
+        parents: Vec::new(),
         files: paths
             .iter()
             .map(|path| RecordedFile {

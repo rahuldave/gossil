@@ -743,27 +743,32 @@ async fn real_recorded_and_pending_paths_share_complete_scope_inventory() {
     drop(owner);
     let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
     assert_eq!(owner.checkout_view("work", limits()).await.unwrap(), mixed);
-    let expected = snapshot(&path).await;
-    assert!(
-        owner
-            .commit_private_tracked_files(
-                "work",
-                PrivateRecordingRequest {
-                    hash_every_file: false,
-                    expected: &mixed,
-                    paths: &["alpha", "beta", "gamma"],
-                    scope: PathScope::Private,
-                    actor: b"Owner",
-                    comment: b"mixed scope is not private ready",
-                    date: b"2026-11-20T00:00:02",
-                },
-                limits(),
-                tracking()
-            )
-            .await
-            .is_err()
-    );
-    assert_eq!(snapshot(&path).await, expected);
+    // A private commit records the private files, and the new shared file stays a
+    // pending addition.
+    let outcome = owner
+        .commit_private_tracked_files(
+            "work",
+            PrivateRecordingRequest {
+                hash_every_file: false,
+                expected: &mixed,
+                paths: &["alpha", "beta", "gamma"],
+                scope: PathScope::Private,
+                actor: b"Owner",
+                comment: b"a private commit beside a new shared file",
+                date: b"2026-11-20T00:00:02",
+            },
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(outcome, PrivateRecordingOutcome::NoChange { .. }));
+    owner.verify(limits()).await.unwrap();
+    let tracked = owner
+        .tracked_paths("work", limits(), tracking())
+        .await
+        .unwrap();
+    assert!(tracked.iter().any(|path| path == "gamma"));
     assert_eq!(std::fs::read(root.join("alpha")).unwrap(), b"live alpha");
     assert_eq!(std::fs::read(root.join("beta")).unwrap(), b"live beta");
     assert_eq!(

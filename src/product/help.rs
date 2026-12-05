@@ -69,8 +69,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit --repository REPO --checkout ID --scope shared|private --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [--hash] [-n|--dry-run] [--nosync]",
-        summary: "Record the tracked files in private history, or publicly on trunk, less each file that rm marked",
+        usage: "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [--hash] [-n|--dry-run] [--nosync]",
+        summary: "Record the tracked files of one scope: private by default, or publicly on trunk with --scope shared",
         own_help: false,
     },
     VcsCommand {
