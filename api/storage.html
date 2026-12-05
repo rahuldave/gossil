@@ -284,7 +284,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="FileAction" class="level2">
 <h2 class="anchored" data-anchor-id="FileAction">enum FileAction</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L72" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L73" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> FileAction</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What a move does to one path, with the line that Fossil prints for it.</p>
 <div class="sd-table">
@@ -318,7 +318,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 <p>Implements <a href="https://doc.rust-lang.org/nightly/core/clone/trait.Clone.html"><code>Clone</code></a>, <a href="https://doc.rust-lang.org/nightly/core/marker/trait.Copy.html"><code>Copy</code></a>, <a href="https://doc.rust-lang.org/nightly/core/fmt/trait.Debug.html"><code>Debug</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.PartialEq.html"><code>PartialEq</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.Eq.html"><code>Eq</code></a>.</p>
 <section id="FileAction.word" class="level3">
 <h3 class="anchored" data-anchor-id="FileAction.word">FileAction::word</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L88" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L89" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">word</span>(<span class="va">self</span>) -&gt; <span class="kw">&amp;</span><span class="op">&#x27;</span><span class="bu">static</span> <span class="dt">str</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Give the word that Fossil prints.</p>
 <div class="sd-table">
@@ -343,7 +343,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="FileChange" class="level2">
 <h2 class="anchored" data-anchor-id="FileChange">struct FileChange</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L100" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L101" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> FileChange</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One path of a move.</p>
 <div class="sd-table">
@@ -727,7 +727,7 @@ root replacement, unsupported state, invalid input, resource limits and provider
 </section>
 <section id="LocalOwnerRepository.select_path_scopes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.select_path_scopes">LocalOwnerRepository::select_path_scopes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L82" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L92" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">select_path_scopes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -802,7 +802,7 @@ paths, conflicting choices, corrupt inventories, counter overflow and SQL failur
 </section>
 <section id="LocalOwnerRepository.select_scopes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.select_scopes">LocalOwnerRepository::select_scopes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L137" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L147" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">select_scopes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -895,7 +895,7 @@ path.</p>
 </section>
 <section id="LocalOwnerRepository.recorded_timeline" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline">LocalOwnerRepository::recorded_timeline</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L53" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L54" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -945,7 +945,7 @@ path.</p>
 </section>
 <section id="LocalOwnerRepository.recorded_timeline_page" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline_page">LocalOwnerRepository::recorded_timeline_page</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L114" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L117" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline_page</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -954,14 +954,16 @@ path.</p>
     limits: AdmissionLimits,
 ) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Vec</span><span class="op">&lt;</span>RecordedCheckin<span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Read one page of the native ancestry of an explicitly selected checkout.</p>
-<p>The ancestry starts with the current private check-in, follows its first
-parents, and ends with the immutable shared empty root. Before the first
-private recording, that root is the only entry. The page skips the first
+<p>The ancestry holds the check-ins of the private line and of the shared line,
+newest first by date, and ends with the immutable shared empty root. Each line
+is read from its tip by its first parents. On a tie of dates, a private
+check-in comes before the shared check-in that it includes. Before the first
+recording, that root is the only entry. The page skips the first
 <code>offset</code> entries and then holds at most <code>limit</code> entries, or every remaining
 entry when <code>limit</code> is 0, as the <code>--offset</code> and <code>--limit</code> options of
 <code>fossil timeline</code> do.</p>
 <p>One transaction runs the checks of each command, then walks the manifests from
-the current check-in to the end of the page, and reads the event row of each
+the tips of both lines to the end of the page, and reads the event row of each
 entry of the page. Each manifest has the ceilings of one artifact, and each row
 the ceilings of one row. The read has no parser or content ceiling on the whole
 chain.</p>
@@ -976,8 +978,8 @@ manifest and the entries that it prints, and not <code>offset</code> or the size
 older manifests. The content cache of the chain reader adds at most
 256,000,000 bytes.</p>
 <p>The read refuses an event whose user or comment is not the U or C card of its
-manifest. When the walk reaches the shared root, it also refuses a chain whose
-length is not the generation of the checkout. It reads no file content, makes
+manifest. It also refuses a history with more check-ins than the generation of
+the checkout. It reads no file content, makes
 no durable mutation and publishes no locator. Pending paths and working files
 do not change the result.</p>
 <section id="errors-6" class="level5">
@@ -1035,7 +1037,7 @@ separate cleanup failures are preserved.</p>
 </section>
 <section id="LocalOwnerRepository.commit_private_tracked_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.commit_private_tracked_files">LocalOwnerRepository::commit_private_tracked_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L133" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L141" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_private_tracked_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1043,7 +1045,7 @@ separate cleanup failures are preserved.</p>
     limits: AdmissionLimits,
     tracking: TrackingLimits,
 ) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>PrivateRecordingOutcome, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Record all explicitly private tracked files in one checked transaction.</p>
+<p>Record the tracked files of the scope of the request in one checked transaction.</p>
 <p>The manifest leaves out each path that <a href="storage.html#LocalOwnerRepository.remove_files"><code>LocalOwnerRepository::remove_files</code></a>
 marked, and the commit writes Fossil’s removal <code>mlink</code> row for it and drops its
 tracked row and scope.</p>
@@ -1059,7 +1061,8 @@ found unchanged. When it read a file, it also stores the racy stamp in the row
 <code>racy-stamp</code> of <code>g_vvar</code>. The racy stamp is the second at which the commit began.
 Before it ends, it checks again each file that it read.</p>
 <p>A commit that records a check-in stores the stamp too, and checks every file
-again before it commits.</p>
+again before it commits. Before either kind of commit stores the stamp, it sets
+the time 0 on each racy record of the other scope, whose files it did not read.</p>
 <p>The commit stores each new version in full. Then it stores the old version of
 each changed file, and the parent manifest, as a Fossil delta against the new
 one, as <code>fossil commit</code> does. It reads each rewritten artifact back before the
@@ -1132,7 +1135,7 @@ hold. Each refusal changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.dry_run_tracked_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.dry_run_tracked_files">LocalOwnerRepository::dry_run_tracked_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L160" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L168" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">dry_run_tracked_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1190,7 +1193,7 @@ receipt, and not the time of a file that the commit read.</p>
 </section>
 <section id="LocalOwnerRepository.checkout_changes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.checkout_changes">LocalOwnerRepository::checkout_changes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L107" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L108" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">checkout_changes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1874,7 +1877,7 @@ and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.undo_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.undo_checkout">LocalOwnerRepository::undo_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L544" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L545" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">undo_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1937,7 +1940,7 @@ during the writes stops the swap, and so do failed system calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.update_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.update_checkout">LocalOwnerRepository::update_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L491" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L510" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb54"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">update_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1945,7 +1948,8 @@ during the writes stops the swap, and so do failed system calls and SQL.</p>
     limits: AdmissionLimits,
     tracking: TrackingLimits,
 ) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>UpdateOutcome, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Move the checkout to a version of its private line and write its files.</p>
+<p>Move the checkout to a version of the private or the shared line and write its
+files.</p>
 <p>The checkout must have no changed file or executable bit, and no pending
 addition or removal. A pending addition whose file is missing counts as an
 addition. A missing recorded file is not an edit, and the move writes it
@@ -2002,7 +2006,7 @@ failed system calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.finish_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.finish_update">LocalOwnerRepository::finish_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L715" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L740" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb55"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">finish_update</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2054,7 +2058,7 @@ SQL. The checkout then stays <code>recovering</code> or <code>blocked</code>.</p
 </section>
 <section id="LocalOwnerRepository.unfinished_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unfinished_update">LocalOwnerRepository::unfinished_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L731" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L756" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb56"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unfinished_update</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, checkout: <span class="kw">&amp;</span><span class="dt">str</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="bu">String</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the checkout holds the journal of an unfinished update.</p>
 <section id="errors-22" class="level5">
@@ -2968,7 +2972,7 @@ Private writes are unsupported for the empty-root catalog6 scope.</p>
 </section>
 <section id="MaterializeKind" class="level2">
 <h2 class="anchored" data-anchor-id="MaterializeKind">enum MaterializeKind</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L42" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L43" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb91"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> MaterializeKind</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Which command runs the engine.</p>
 <div class="sd-table">
@@ -3022,7 +3026,7 @@ Private writes are unsupported for the empty-root catalog6 scope.</p>
 </section>
 <section id="PathScopeSelection" class="level2">
 <h2 class="anchored" data-anchor-id="PathScopeSelection">struct PathScopeSelection</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L36" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L46" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb93"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PathScopeSelection</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Select an explicit scope for one exact tracked relative pathname.</p>
 <div class="sd-table">
@@ -3112,7 +3116,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PrivateRecordingOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="PrivateRecordingOutcome">enum PrivateRecordingOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L51" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L53" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb96"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> PrivateRecordingOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Report the durable recording result. <code>NoChange</code> creates no receipt or check-in. It
 stores only the new time of each file that it read and found unchanged, and the racy
@@ -3167,7 +3171,7 @@ stamp.</p>
 <tr>
 <td><code>scope</code></td>
 <td>PathScope</td>
-<td>Explicit intent. <a href="storage.html#PathScope"><code>PathScope::Private</code></a> records a check-in of the private line, and <a href="storage.html#PathScope"><code>PathScope::Shared</code></a> a public check-in of the shared line on <code>trunk</code>. Every tracked path must have this scope. A commit beside files of the other scope, or beside check-ins of the other line, is refused as unsupported.</td>
+<td>Explicit intent. <a href="storage.html#PathScope"><code>PathScope::Private</code></a> records a check-in of the private line with the private files, and <a href="storage.html#PathScope"><code>PathScope::Shared</code></a> a public check-in of the shared line on <code>trunk</code> with the shared files. Every tracked path must have a scope. An edit, addition or removal of a file of the other scope stays pending. A shared commit in a repository with a private line also writes the private check-in that includes the new shared one.</td>
 </tr>
 <tr>
 <td><code>actor</code></td>
@@ -3264,7 +3268,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 <tr>
 <td><code>private</code></td>
 <td>bool</td>
-<td>True for a private ancestor; false only for the immutable shared root.</td>
+<td>True for a check-in of the private line; false for a check-in of the shared line on <code>trunk</code> and for the immutable shared root.</td>
 </tr>
 </tbody>
 </table>
@@ -3433,7 +3437,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 </section>
 <section id="ScopeOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="ScopeOutcome">struct ScopeOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L45" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/path_scope.rs#L55" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb105"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> ScopeOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Holds the result of one call of <a href="storage.html#LocalOwnerRepository.select_scopes"><code>LocalOwnerRepository::select_scopes</code></a>.</p>
 <div class="sd-table">
@@ -3555,7 +3559,7 @@ Unsupported required public graphs, corruption and limits reject the operation.<
 </section>
 <section id="TrackedChange" class="level2">
 <h2 class="anchored" data-anchor-id="TrackedChange">struct TrackedChange</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L53" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L54" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb110"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> TrackedChange</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One tracked path and its state.</p>
 <div class="sd-table">
@@ -3585,7 +3589,7 @@ Unsupported required public graphs, corruption and limits reject the operation.<
 </section>
 <section id="TrackedState" class="level2">
 <h2 class="anchored" data-anchor-id="TrackedState">enum TrackedState</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L37" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L38" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb111"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> TrackedState</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The state of one tracked path against its checkout record.</p>
 <p>A path has one state. A pending removal comes first, then a missing file, then a
@@ -3898,7 +3902,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UpdateOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="UpdateOutcome">struct UpdateOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L118" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L119" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb120"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> UpdateOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The result of a move.</p>
 <div class="sd-table">
@@ -3958,7 +3962,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UpdateRequest" class="level2">
 <h2 class="anchored" data-anchor-id="UpdateRequest">struct UpdateRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L52" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L53" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb121"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> UpdateRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request to move the checkout.</p>
 <div class="sd-table">
@@ -4042,7 +4046,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="VersionStamp" class="level2">
 <h2 class="anchored" data-anchor-id="VersionStamp">struct VersionStamp</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L109" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L110" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb123"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> VersionStamp</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A version, as the summary of a move names it.</p>
 <div class="sd-table">

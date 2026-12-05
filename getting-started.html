@@ -3,7 +3,7 @@ A delta encodes target bytes as new bytes and copies from an origin file.
 This exercise needs no repository and does not change Git history.</p>
 <p>Gossil is intended to keep agent files, issues and their history alongside
 Git. Its command line initializes and opens repositories, tracks files and directories,
-selects their scopes, records private history and has three delta diagnostics.
+selects their scopes, records private and shared history and has three delta diagnostics.
 The Rust library also supports artifact parsing, local storage and task, project
 and author conversion. Try the delta commands below. To keep versions of your own
 files, read <a href="vcs.html">Keep versions of your files</a>, which starts from an empty folder.
@@ -72,7 +72,7 @@ names. It runs <a href="cli.html#create-the-gest-project-of-a-checkout"><code>in
 Gest project of an open checkout. It also runs <a href="cli.html#create-a-task"><code>task create</code></a>, which adds a
 private task to that project. <a href="cli.html#list-the-tasks-of-the-project"><code>task list</code> and <code>task show</code></a>
 read its tasks. It refuses each other command with status 69. The
-other issue commands, shared commits beside private check-ins and sync remain planned.</p>
+other issue commands, a change of the scope of a recorded file and sync remain planned.</p>
 <p>The <a href="issues.html">issue guide</a> walks through these commands beside check-ins, and reads the
 result with stock Fossil.</p>
 </section>

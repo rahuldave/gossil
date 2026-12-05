@@ -6,9 +6,9 @@ repository through <a href="cli.html#initialize-a-repository"><code>vcs init</co
 The source <a href="cli.html#open-a-native-checkout"><code>vcs open</code> command</a> registers or reopens
 one native checkout and publishes its lookup locator without selecting files.</p>
 <p>The CLI and library also select explicit path scopes and record a complete private
-tracked tree while the shared root stays empty. Scope assigns a tracked path
-to shared or owner-local private history. A repository with no private check-in
-can record shared check-ins on <code>trunk</code> instead.</p>
+tracked tree. Scope assigns a tracked path to shared or owner-local private
+history. A shared commit records a public check-in on <code>trunk</code>, beside the private
+check-ins.</p>
 <p>Start with a <a href="getting-started.html">file round trip</a>, browse the
 <a href="cli.html">CLI reference</a>, or use the <a href="api/index.html">Rust API reference</a>.
 Use <a href="working-with-repositories.html">working with repositories</a> to plan agent
@@ -167,8 +167,8 @@ through <code>recorded_timeline</code>, with native metadata bytes and the share
 </div>
 <p>The <a href="concepts.html">concepts guide</a> explains how these modules fit together.
 Gossil is under development. <a href="cli.html#update-or-check-out-a-version"><code>update</code> and <code>checkout</code></a>
-move a checkout between versions of its line, private or shared. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
-drop edits and take the last revert or update back. Shared commits beside private check-ins, sync, diff, branches, merge, the other Gest
+move a checkout between the versions of the private and the shared line. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
+drop edits and take the last revert or update back. A change of the scope of a recorded file, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.</p>
 <p><a href="vcs.html">Keep versions of your files</a> walks through the <code>vcs</code> commands from an empty folder.
 See <a href="development-plan.html">development</a> for current limits and contribution steps.</p>
@@ -185,8 +185,8 @@ removal or a missing file. Status writes nothing, and it reads a file only with
 <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>
-requires explicit private scope for every tracked path and captures all current
-bytes and executable modes. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
+requires an explicit scope for every tracked path. A commit captures the current
+bytes and executable modes of the files of its scope. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 require explicit repository, checkout, scope and recording metadata. Try the
 <a href="getting-started.html#record-private-files-from-source">private recording walkthrough</a>.
 Scope and commit were first released in <code>v0.6.0</code>.

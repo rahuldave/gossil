@@ -190,20 +190,20 @@ a new receipt or changed head or counter. It stores only the new time of each
 file that it read and found unchanged, and the second at which it began, so that
 the next status or commit does not read the file again. Working files remain unchanged.
 Read <a href="native-storage.html#private-recording-library">native storage</a> for request
-metadata and limits. Shared commits beside private check-ins, synchronization, the
-other issue commands and links between issues and code remain planned.</p>
+metadata and limits. A change of the scope of a recorded file, synchronization,
+the other issue commands and links between issues and code remain planned.</p>
 <p>The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 use these library contracts. They require the complete locator binding and explicit
 repository, checkout and scope selections. Commit also requires all-tracked consent
 and explicit actor, comment and date. <a href="development-plan.html#private-recording-qualification">Final CLI qualification</a>
 is still pending.</p>
-<p><code>update_checkout</code> moves the checkout to another version of its line, private or
-shared, and writes the working files of that version. A journal in the repository lets
+<p><code>update_checkout</code> moves the checkout to any version of the private or the shared
+line, and writes the working files of that version. A journal in the repository lets
 <code>finish_update</code> complete an update that stopped. See the
 <a href="native-storage.html#update-journal">update journal</a>.</p>
-<p>The library reader <code>recorded_timeline</code> returns the complete ancestry, from the
-tip of the line of check-ins, private or shared, through the shared empty root. It walks every manifest
-of the chain. In the same transaction, it checks the user and comment of each
+<p>The library reader <code>recorded_timeline</code> returns the complete ancestry. It lists the
+check-ins of the private and the shared line, newest first, and ends with the shared
+empty root. It walks every manifest of both lines. In the same transaction, it checks the user and comment of each
 event against the U and C cards of its manifest. It reads no working-file contents and
 returns no partial result when a bound fails. See the
 <a href="native-storage.html#read-recorded-checkout-ancestry">recorded ancestry contract</a>.</p>

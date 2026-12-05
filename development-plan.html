@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.33.1:</p>
+<p>Done in 0.34.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -42,18 +42,23 @@ a path for removal. <code>status</code> prints each tracked path, its state and 
 and finds an edited file by its size and time, or by its hash with <code>--hash</code>.
 <code>scope</code> selects the scope of a path or of each path below a directory.</li>
 <li><strong>Private commits.</strong> <code>commit</code> takes <code>--comment</code> or <code>--message-file</code> and records
-every tracked file in a private check-in. It stores the old version of each
+every tracked file of the private scope in a private check-in, beside the files
+of the tip of the shared line. A commit without <code>--scope</code> is private. It stores the old version of each
 changed file and the parent manifest as deltas, as <code>fossil commit</code> does. A
 commit with no change stores the new time of each touched file, so the next
 status or commit does not read it again.</li>
 <li><strong>Shared commits.</strong> <code>commit --scope shared</code> records a public check-in on
-<code>trunk</code> in a repository with no private line, with the same bytes and native
-rows as <code>fossil commit</code>. <code>-n</code>/<code>--dry-run</code> prints what it would publish and
-records nothing. <code>just shared-oracle</code> checks it against the pinned Fossil.
-A shared commit beside private check-ins waits for the next slice.</li>
+<code>trunk</code>, with the same bytes and native rows as <code>fossil commit</code>. Beside a
+private line, it also writes the private check-in that includes the shared
+one, in the same transaction. An edit of a file of the other scope stays
+pending. <code>-n</code>/<code>--dry-run</code> prints what it would publish and records nothing.
+<code>just shared-oracle</code> checks both lines against the pinned Fossil, a
+<code>fossil rebuild</code>, both forms of a stock clone and a push. A change of the
+scope of a recorded file waits for the next slice.</li>
 <li><strong>Update and checkout.</strong> <code>update</code> and <code>checkout</code>, or <code>co</code>, move the checkout
-to another version of its line, private or shared, and write its files, as
-Fossil does. The name <code>trunk</code> selects the tip of the shared line.
+to any version of either line, and write its files, as Fossil does. <code>update</code>
+with no version goes to the tip of the private line when it exists. The name
+<code>trunk</code> selects the tip of the shared line.
 Each refuses an edit or an untracked file in the way before any write. A
 journal lets the next write command finish an update that stopped.</li>
 <li><strong>Revert, undo and redo.</strong> <code>revert</code> drops edits, and <code>undo</code> and <code>redo</code> take
@@ -80,8 +85,8 @@ read-only Git reader have no command yet.</li>
 </ul>
 <p>Remains:</p>
 <ul>
-<li><strong>Shared commits.</strong> Commit takes only <code>--scope private</code>. The shared head stays
-the empty root.</li>
+<li><strong>Scope changes.</strong> A file keeps the scope of its first commit. A change of the
+scope of a recorded file is refused.</li>
 <li><strong>Speed of update, revert and the commit with no change.</strong> Across 20,000 files,
 an update and a commit with no change after a touch take more than 2 times as
 long as in Fossil, because each parses the manifests in full. A revert of
@@ -496,7 +501,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.33.1, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.34.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

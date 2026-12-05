@@ -68,8 +68,8 @@ This helper propagates <a href="api/storage.html#StorageError"><code>StorageErro
     owner.recorded_timeline(<span class="st">&quot;</span><span class="st">work</span><span class="st">&quot;</span>, limits).<span class="cf">await</span>
 }</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Replace <code>work</code> with an existing checkout ID. Rows preserve native date, actor
-and comment bytes, and full verified hashes. The tip of the line of check-ins
-comes first, and the shared empty root comes last. The shared empty root alone is a
+and comment bytes, and full verified hashes. The check-ins of both lines come
+newest first, and the shared empty root comes last. The shared empty root alone is a
 valid result before the first commit. A missing checkout or an artifact over its ceiling returns an error
 rather than an empty or truncated history.</p>
 <p>To read one page, call <code>recorded_timeline_page</code> with an offset and a limit.

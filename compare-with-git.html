@@ -158,10 +158,11 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.</p>
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs an explicit immutable private scope choice before recording.</p>
-<p>This operation creates owner-local file history and leaves the shared empty root
-unchanged. A repository with no private check-in can record public check-ins on
-<code>trunk</code> instead, as <a href="native-storage.html#shared-recording">shared recording</a> says.
+Each path needs an explicit immutable scope choice before recording, and a commit
+records the paths of one scope.</p>
+<p>A private commit creates owner-local file history. A commit with <code>--scope shared</code>
+records public check-ins on <code>trunk</code> beside the private ones, as
+<a href="native-storage.html#shared-recording">shared recording</a> says.
 Synchronization remains unsupported. Scope selection and private recording were
 first released in <code>v0.6.0</code>.</p>
 <p>The source library also reads <a href="native-storage.html#read-recorded-checkout-ancestry">complete recorded ancestry</a>
