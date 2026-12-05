@@ -776,6 +776,40 @@ impl WriteTransaction<'_> {
             .map_err(Into::into);
         self.record(result)
     }
+    /// Execute one fixed statement once for each list of bound values, through one
+    /// prepared statement, and latch every failure.
+    ///
+    /// It prepares the statement once, so many rows cost one parse, as Fossil's own
+    /// prepared statements do.
+    /// # Arguments
+    /// * `sql` - Fixed internal parameterized SQL statement.
+    /// * `rows` - The values of each execution, in order.
+    /// # Returns
+    /// The count of changed rows of each execution, in order.
+    /// # Errors
+    /// Returns the prior latched failure or the first SQL preparation or execution
+    /// error; the executions before it have run.
+    async fn execute_each(
+        &mut self,
+        sql: &'static str,
+        rows: Vec<Vec<Value>>,
+    ) -> Result<Vec<u64>, StorageError> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        let result = async {
+            let statement = self.connection().prepare(sql).await?;
+            let mut counts = Vec::with_capacity(rows.len());
+            for values in rows {
+                let count = statement.execute(values).await;
+                statement.reset();
+                counts.push(count? as u64);
+            }
+            Ok(counts)
+        }
+        .await;
+        self.record(result)
+    }
     /// Step a private parameterized query completely before releasing owned values.
     /// # Arguments
     /// * `sql` - Internal SQL, either fixed or assembled from private schema names.
@@ -1220,6 +1254,13 @@ mod tests {
         );
         assert_eq!(
             tx.query_bound("SELECT 1", vec![])
+                .await
+                .unwrap_err()
+                .operation,
+            error.operation
+        );
+        assert_eq!(
+            tx.execute_each("CREATE TABLE forbidden(id)", vec![vec![]])
                 .await
                 .unwrap_err()
                 .operation,

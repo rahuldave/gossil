@@ -192,7 +192,7 @@ impl WriteTransaction<'_> {
             capture::checked_path(&path, tracking)?;
             let state = if row.deleted != 0 {
                 TrackedState::Removed
-            } else if !capture::present(&root, &path, tracking)? {
+            } else if !pass.present(&path, tracking)? {
                 TrackedState::Missing
             } else if row.rid == 0 {
                 TrackedState::Added

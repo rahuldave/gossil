@@ -529,6 +529,11 @@ pub(in crate::storage::repository) struct Pass<'a> {
     protected: std::cell::RefCell<Vec<(u64, u64)>>,
     /// The guard of the command, when it has one.
     guard: Option<&'a Guard>,
+    /// The directory of the last path that [`Pass::open`] or [`Pass::observe_and_read`]
+    /// walked, with its edges. A command takes its paths in path order, so the next
+    /// path is often in the same directory, and the pass walks to it once. A pass that
+    /// writes forgets it, in [`Pass::forget_directory`].
+    last: std::cell::RefCell<Option<(String, std::sync::Arc<unix::Parent>)>>,
 }
 
 impl<'a> Pass<'a> {
@@ -598,7 +603,64 @@ impl<'a> Pass<'a> {
             root,
             protected: std::cell::RefCell::new(identities),
             guard,
+            last: std::cell::RefCell::new(None),
         })
+    }
+
+    /// Give the open directory that holds a path, and the edges that reached it.
+    ///
+    /// It walks from the held root, as [`unix::OpenedRoot::parent_within`] does, unless
+    /// the last path of the pass was in the same directory. Then it gives the directory
+    /// of that walk again. The final recheck of a command runs in a new pass, which
+    /// walks again and compares each directory with the one that the pass saw.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path, already checked.
+    /// # Returns
+    /// The directory and its edges.
+    /// # Errors
+    /// Refuses the errors of the walk.
+    fn parent_of(&self, path: &str) -> Result<std::sync::Arc<unix::Parent>, StorageError> {
+        let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+        if let Some((key, parent)) = self.last.borrow().as_ref()
+            && key == directory
+        {
+            return Ok(parent.clone());
+        }
+        let parent = std::sync::Arc::new(self.root.parent_within(path)?);
+        *self.last.borrow_mut() = Some((directory.to_owned(), parent.clone()));
+        Ok(parent)
+    }
+
+    /// Say whether an entry of any kind is at a tracked path, with no symlink followed.
+    ///
+    /// It looks in the directory of the path through [`Pass::parent_of`]. When that
+    /// walk fails, as for an absent directory, it gives the answer of
+    /// [`unix::OpenedRoot::holds`], which walks from the root and tells an absent
+    /// directory from a failure.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path.
+    /// * `limits` - Finite path bounds.
+    /// # Returns
+    /// Whether an entry is there.
+    /// # Errors
+    /// Refuses an invalid path, a symlink or file in place of a directory and other
+    /// filesystem failures, as [`present`] does.
+    pub(in crate::storage::repository) fn present(
+        &self,
+        path: &str,
+        limits: TrackingLimits,
+    ) -> Result<bool, StorageError> {
+        checked_path(path, limits)?;
+        let Ok(parent) = self.parent_of(path) else {
+            return self.root.holds(path);
+        };
+        let leaf = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
+        Ok(unix::entry_stat_if_present(&parent.directory, &leaf)?.is_some())
+    }
+
+    /// Forget the directory of the last path, before the pass changes the tree.
+    pub(in crate::storage::repository) fn forget_directory(&self) {
+        self.last.borrow_mut().take();
     }
 
     /// Say whether a device and inode are those of a protected file.
@@ -677,8 +739,8 @@ impl<'a> Pass<'a> {
     /// The directory edges of the path and the facts of the leaf.
     /// # Errors
     /// Refuses a nonregular or protected leaf and filesystem failures.
-    fn open(&self, path: &str) -> Result<(unix::Parent, Facts), StorageError> {
-        let parent = self.root.parent_within(path)?;
+    fn open(&self, path: &str) -> Result<(std::sync::Arc<unix::Parent>, Facts), StorageError> {
+        let parent = self.parent_of(path)?;
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
         let file = parent.regular(&name, |seen| {
             self.refuse_reserved(seen, parent.identity(self.root))
@@ -802,7 +864,7 @@ impl<'a> Pass<'a> {
         checked_path(path, limits)?;
         let lookups = self.protected.borrow().len().saturating_add(self.lookups());
         work.charge_decoded(self.root.capture_work_bytes(path, lookups)?)?;
-        let parent = self.root.parent_within(path)?;
+        let parent = self.parent_of(path)?;
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
         let mut file = parent.regular(&name, |seen| {
             self.refuse_reserved(seen, parent.identity(self.root))
@@ -1483,6 +1545,91 @@ mod tests {
                 b"outside replacement"
             );
         }
+    }
+
+    /// A pass walks to a directory once for the paths in it, and keeps that directory
+    /// when it is replaced in the middle of the pass. The final recheck runs in a new
+    /// pass, which walks again and refuses the replaced directory. A pass that writes
+    /// walks again after the write.
+    /// # Panics
+    /// Panics if fixture setup fails, or if a replaced directory passes the recheck.
+    #[test]
+    fn a_pass_walks_to_each_directory_once_and_the_recheck_walks_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/a"), b"a").unwrap();
+        std::fs::write(root.join("dir/b"), b"b").unwrap();
+        let opened = opened(&root);
+        let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap();
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        let first = pass.observe("dir/a", limits(), &mut work).unwrap();
+        // The directory moves away, and another takes its name.
+        std::fs::rename(root.join("dir"), root.join("old")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/b"), b"new b").unwrap();
+        // The pass reads b through the directory that it walked for a.
+        let second = pass.observe("dir/b", limits(), &mut work).unwrap();
+        assert_eq!(second.size, 1);
+        assert_eq!(first.observed.edges, second.observed.edges);
+        pass.finish().unwrap();
+        // The recheck walks again, and refuses the directory that changed.
+        let recheck = Pass::begin(&opened, &[]).unwrap();
+        assert_eq!(
+            recheck
+                .recheck("dir/b", &second.observed)
+                .unwrap_err()
+                .operation,
+            "checkout parent replaced"
+        );
+        // A write forgets the directory, so the next read walks to the new one.
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        std::fs::write(root.join("dir/a"), b"new a").unwrap();
+        assert_eq!(pass.observe("dir/a", limits(), &mut work).unwrap().size, 5);
+        std::fs::rename(root.join("dir"), root.join("newer")).unwrap();
+        std::fs::rename(root.join("old"), root.join("dir")).unwrap();
+        assert_eq!(pass.observe("dir/b", limits(), &mut work).unwrap().size, 5);
+        pass.parent_for_write("dir/b", false).unwrap().unwrap();
+        assert_eq!(pass.observe("dir/b", limits(), &mut work).unwrap().size, 1);
+    }
+
+    /// [`Pass::present`] gives the answer of [`present`]: an entry, no entry, no
+    /// directory, and a refusal of a file in the place of a directory.
+    /// # Panics
+    /// Panics if fixture setup fails, or if the two answers differ.
+    #[test]
+    fn a_pass_finds_present_paths_as_the_root_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/a"), b"a").unwrap();
+        std::fs::write(root.join("top"), b"t").unwrap();
+        std::fs::create_dir(root.join("dir/sub")).unwrap();
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        for (path, found) in [
+            ("dir/a", true),
+            ("dir/b", false),
+            ("dir/sub", true),
+            ("top", true),
+            ("gone", false),
+            ("none/a", false),
+            ("top/a", false),
+            ("dir/a", true),
+        ] {
+            assert_eq!(pass.present(path, limits()).unwrap(), found, "{path}");
+            assert_eq!(present(&opened, path, limits()).unwrap(), found, "{path}");
+        }
+        std::os::unix::fs::symlink("dir", root.join("link")).unwrap();
+        assert!(pass.present("link/a", limits()).is_err());
+        assert!(present(&opened, "link/a", limits()).is_err());
+        assert!(pass.present("../a", limits()).is_err());
     }
 
     /// The final recheck rejects a replaced parent even when a pre-existing hard link preserves the leaf.

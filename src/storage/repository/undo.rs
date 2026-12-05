@@ -52,8 +52,10 @@ pub enum UndoNote {
     None,
     /// Undo takes the move back. Fossil prints that `undo` is available.
     Saved,
-    /// No undo is saved, because a file that the move replaces is larger than
-    /// the room that `undo_payload` gives at its path. The field holds that path.
+    /// No undo is saved, because a file that the move replaces or writes is larger
+    /// than the room that `undo_payload` gives at its path. Undo saves the file that
+    /// it replaces, so it could not take back a move that writes such a file. The
+    /// field holds that path.
     TooLarge(String),
 }
 
@@ -932,15 +934,17 @@ impl WriteTransaction<'_> {
     /// Save the state that an update replaces, so that undo can take the update back.
     ///
     /// The paths that the update changes hold files of the current version, or
-    /// nothing, so the saved bytes come from the repository. When one such file is
-    /// larger than the room that `undo_payload` gives at its path, the update goes on
-    /// without undo.
+    /// nothing, so the saved bytes come from the repository. When one such file, or
+    /// one file that the update writes, is larger than the room that `undo_payload`
+    /// gives at its path, the update goes on without undo. Undo would have to save the
+    /// written file before it brings the old one back, and it refuses a file that
+    /// large.
     /// # Arguments
     /// * `principal` - The owner, for the reads of content.
     /// * `checkout` - The checkout.
     /// * `version` - The RID of the version that the checkout is at.
     /// * `command` - The command line.
-    /// * `saves` - Each path that the update changes, with its state before.
+    /// * `saves` - Each path that the update changes, with its state before and after.
     /// * `largest` - The most bytes of one row, of which `undo_payload` gives the
     ///   part left for a file.
     /// * `work` - The operation ledger.
@@ -958,23 +962,25 @@ impl WriteTransaction<'_> {
         checkout: &str,
         version: i64,
         command: &str,
-        saves: &[(&str, &State)],
+        saves: &[(&str, &State, &State)],
         largest: u64,
         work: &mut Budget,
     ) -> Result<UndoNote, StorageError> {
-        for (path, state) in saves {
-            if let State::Regular(hash, _) = state
-                && self
-                    .repository_size(hash, work)
-                    .await?
-                    .is_none_or(|size| size > undo_payload(largest, checkout, path))
-            {
-                self.reset_undo(checkout, work).await?;
-                return Ok(UndoNote::TooLarge((*path).to_owned()));
+        for (path, before, after) in saves {
+            for state in [before, after] {
+                if let State::Regular(hash, _) = state
+                    && self
+                        .repository_size(hash, work)
+                        .await?
+                        .is_none_or(|size| size > undo_payload(largest, checkout, path))
+                {
+                    self.reset_undo(checkout, work).await?;
+                    return Ok(UndoNote::TooLarge((*path).to_owned()));
+                }
             }
         }
         self.begin_undo(checkout, version, command, work).await?;
-        for (path, state) in saves {
+        for (path, state, _) in saves {
             let file = match state {
                 State::Regular(hash, mode) => Some((
                     self.read_recording_content_budget(principal, hash, work)

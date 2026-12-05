@@ -237,18 +237,19 @@ impl LocalOwnerRepository {
             let [Value::Text(device),Value::Text(inode)] = row.as_slice() else { return Err(StorageError::state("recording root binding invalid")); };
             let number = |s:&str|s.parse::<u64>().map_err(|e|StorageError::caused("recording root identity",e));
             let root = capture::open_root_budget(&before.registered_root,number(device)?,number(inode)?,&mut work)?;
-            // Fossil checkin.c refuses a commit while a tracked file is missing. Look at
-            // every path before the first read, and name each missing one.
-            let mut missing = Vec::new();
-            for path in &paths {
-                if !capture::present(&root, path, tracking)? { missing.push(path.as_str()); }
-            }
-            if !missing.is_empty() { return Err(StorageError::state(missing_files(&missing))); }
             let protected = tx.tracking_protected_paths()?;
             let protected:Vec<&Path> = protected.iter().map(|p|p.as_path()).collect();
             // The guard identifies the database, its sidecars and the locator of the
             // checkout by device and inode.
             let guard = tx.tracking_guard(&root)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+            // Fossil checkin.c refuses a commit while a tracked file is missing. Look at
+            // every path before the first read, and name each missing one.
+            let mut missing = Vec::new();
+            for path in &paths {
+                if !pass.present(path, tracking)? { missing.push(path.as_str()); }
+            }
+            if !missing.is_empty() { return Err(StorageError::state(missing_files(&missing))); }
             work.charge_decoded(paths.len().checked_mul(tracking.path_bytes.saturating_add(512)).ok_or_else(||StorageError::state("recording capture capacity overflow"))?)?;
             // Read, hash and store one file at a time, so memory follows the largest file.
             // A file whose hash is that of the same path in the parent keeps its row and
@@ -269,7 +270,6 @@ impl LocalOwnerRepository {
             // SQLite's julianday('now') is a real number of a recent day, so the second
             // exists. Any other value refuses the commit before a file is observed.
             let began_second = began.as_real().copied().and_then(signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
-            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for path in &paths {
                 // Fossil's vfile_check_signature: a file whose size and time equal its
                 // record is not read. Its version and hash are those of the parent.
@@ -343,13 +343,16 @@ impl LocalOwnerRepository {
                 // it. A rename into place can keep the time, so the final recheck below
                 // refuses the commit when a file that it read changed in any fact.
                 let mut read = false;
+                let mut times = Vec::new();
                 for (path,(mtime,_,captured)) in paths.iter().zip(&observed) {
                     read |= *captured;
                     let row = &rows[path];
                     if !*captured || row.mtime == *mtime { continue; }
-                    let count = tx.recording_execute("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",vec![Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(path.clone())],&mut work).await?;
-                    if count != 1 { return Err(StorageError::state("recording tracked row changed")); }
+                    times.push(vec![Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(path.clone())]);
                 }
+                // One prepared statement stores every time, as Fossil's does.
+                let counts = tx.recording_execute_each("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",times,&mut work).await?;
+                if counts.iter().any(|count| *count != 1) { return Err(StorageError::state("recording tracked row changed")); }
                 if read {
                     tx.store_racy_stamp(checkout, began_second, &mut work).await?;
                 }

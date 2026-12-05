@@ -8,8 +8,9 @@ Gossil is intended to keep agent files, issues and their history alongside
 Git. Its command line initializes and opens repositories, tracks files and directories,
 selects their scopes, records private history and has three delta diagnostics.
 The Rust library also supports artifact parsing, local storage and task, project
-and author conversion. Try the delta commands below. Read
-[working with repositories](working-with-repositories.md) for the intended
+and author conversion. Try the delta commands below. To keep versions of your own
+files, read [Keep versions of your files](vcs.md), which starts from an empty folder.
+Read [working with repositories](working-with-repositories.md) for the intended
 file and issue workflows.
 
 ## Prepare a source checkout

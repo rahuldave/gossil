@@ -613,8 +613,11 @@ impl LocalOwnerRepository {
             // state, as Fossil's undo_reset does.
             let undo = match request.kind {
                 MaterializeKind::Update => {
-                    let saves: Vec<(&str, &State)> =
-                        plan.steps.iter().map(|step| (step.path.as_str(), &step.before)).collect();
+                    let saves: Vec<(&str, &State, &State)> = plan
+                        .steps
+                        .iter()
+                        .map(|step| (step.path.as_str(), &step.before, &step.after))
+                        .collect();
                     tx.save_update_undo(
                         &self.principal,
                         checkout,

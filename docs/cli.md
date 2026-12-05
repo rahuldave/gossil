@@ -7,6 +7,8 @@ and has three delta file diagnostics and a
 [`rm` to stop tracking files](#stop-tracking-files), [scope selection and private recording](#select-scopes-and-record-private-files)
 and [recorded ancestry in pages](#read-recorded-ancestry).
 `gos` is an alias for `gossil`, and `v` is an alias for `vcs`.
+[Keep versions of your files](vcs.md) walks through the `vcs` commands from an
+empty folder, and this page gives every flag of each command.
 The [`issue` group](#issue-commands), or `i`, recognises each Gest command.
 This build runs [`issue init`](#create-the-gest-project-of-a-checkout),
 [`issue task create`](#create-a-task), [`issue task list`](#list-the-tasks-of-the-project)
@@ -1353,8 +1355,12 @@ an edit. The exception is a redo of a revert. It drops the edits at its paths
 again, as the revert did, and saves them for undo.
 
 An update saves the state that it replaces too. When a file that the update
-replaces is larger than the room of a saved row at its path, the update goes
-on without a saved state. It then says on stderr that `gos v undo` cannot take the update back.
+replaces or writes is larger than the room of a saved row at its path, the
+update goes on without a saved state. It then says on stderr that `gos v undo`
+cannot take the update back. A file that the update writes counts too. An undo
+saves that file before it writes the old one back, and it refuses a file that is
+too large to save.
+
 Fossil's update changes an executable bit without a saved row, so its undo
 leaves the bit. Gossil saves the bit, and undo takes it back.
 
@@ -1369,6 +1375,25 @@ until undo writes it back or a later command clears the saved state.
 
 `just update-oracle` also runs revert, undo and redo in `gos` and in the pinned
 Fossil, and compares the lines and the trees.
+
+### Fossil's tests of update and revert
+
+`tests/fossil_update_revert_cases.rs` ports the cases of `test/update.test` and
+`test/revert.test` of the pinned Fossil source. A table at the top of the file
+maps each Fossil case to its test, when it has one, and gives its result. Each
+test runs `gos`. The table holds the cases of both files:
+
+- **update.test.** Of its 14 cases, 3 merge an edit into the target and are not
+  mapped. Six of the others are ported. Five are deviations, and each has a test
+  of what Gossil does instead. In three of them, an update refuses an edit. In
+  one, it refuses an untracked file in the way, where Fossil copies the file to
+  `NAME-original`. In the last one, a tracked file is missing and the target
+  removes it. Fossil reports a conflict, and Gossil removes the row, because a
+  missing file is not an edit.
+- **revert.test.** Of its 18 cases, 11 are ported. Two of them leave out the
+  rename of a file. The other 7 rename a file or a folder, and Gossil has no
+  rename. Each ported case runs `gos v undo` after the revert and checks that it
+  brings back the files and the status, as the Fossil test does.
 
 ## Select scopes and record private files
 

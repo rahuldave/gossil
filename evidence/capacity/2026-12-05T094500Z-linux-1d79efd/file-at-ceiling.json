@@ -1,0 +1,247 @@
+{
+  "case": "file-at-ceiling",
+  "conditions": [
+    {
+      "id": "stock-fossil-reads-gos",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "stock Fossil checks the gos repository with the file at the ceiling with no error",
+      "values": {
+        "integrity": true,
+        "output": "all 3 blobs checked: 0 errors\n0 control artifacts failed to parse\n2 total control artifacts\n  2 manifests\nlow-level database integrity-check: ok"
+      }
+    },
+    {
+      "id": "gos-commands-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every gos command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "fossil-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every fossil command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    }
+  ],
+  "finished": true,
+  "gossil": {
+    "build": "release",
+    "commit": "1d79efde803bd78f325df5b23d05ef879b47bc9d",
+    "product_source_changed_since_commit": true
+  },
+  "machine": {
+    "cpu_model": "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "load_after": [
+      5.6123046875,
+      6.42431640625,
+      4.728515625
+    ],
+    "load_before": [
+      7.10986328125,
+      6.751953125,
+      4.775390625
+    ],
+    "memory_bytes": 29172404224,
+    "os": "Linux 7.2.15-4-omarchy x86_64",
+    "scratch_filesystem": "btrfs"
+  },
+  "notes": [],
+  "result": "pass",
+  "schema": "gossil.capacity.v1",
+  "size": {
+    "file_bytes": 2147418109
+  },
+  "started_at": "2026-12-05T09:46:05Z",
+  "tier": "full",
+  "title": "a sparse file of 2,147,418,109 bytes: add, scope, commit, verify, and fossil test-integrity",
+  "tools": {
+    "fossil": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "test-integrity",
+            "--parse",
+            "-R",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "test-integrity of the gos repository",
+          "peak_rss_bytes": 2155159552,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 7.783
+        }
+      ],
+      "version": "This is fossil version 2.29 [7e8ecf0ce4] 2026-11-16 11:41:54 UTC"
+    },
+    "git": {
+      "reason": "Git has no ceiling on the size of a file",
+      "series": [],
+      "sizes": {},
+      "status": "not-applicable",
+      "steps": [],
+      "version": "git version 2.56.0"
+    },
+    "gos": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "gos",
+            "v",
+            "init",
+            "--date-override",
+            "2026-11-20T00:00:00",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 9355264,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 0.05
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "open",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--root",
+            "$SCRATCH/run/gos/root"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 8122368,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 0.03
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "add",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--dotfiles",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 8716288,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 0.025
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "scope",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "scope",
+          "peak_rss_bytes": 8683520,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 0.023
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:01"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit",
+          "peak_rss_bytes": 2158559232,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 15.454
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "verify",
+            "--repository",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "verify",
+          "peak_rss_bytes": 2159792128,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8499200,
+          "wall_s": 6.492
+        }
+      ],
+      "version": "gossil 0.32.0"
+    }
+  },
+  "wall_s": 29.857
+}

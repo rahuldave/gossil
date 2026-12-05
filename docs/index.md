@@ -81,6 +81,8 @@ Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-ou
 move a checkout between versions of its private line. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
 drop edits and take the last revert or update back. Shared recording, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
+
+[Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
 See [development](development-plan.md) for current limits and contribution steps.
 
 ## Tracking and private recording

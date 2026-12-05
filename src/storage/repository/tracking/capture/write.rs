@@ -456,6 +456,8 @@ impl Pass<'_> {
         path: &str,
         create: bool,
     ) -> Result<Result<WriteParent, String>, StorageError> {
+        // A write may make or remove a directory, so the pass walks again after it.
+        self.forget_directory();
         let (directories, _) = split(path);
         let mut current = self.root.descriptor().try_clone().map_err(unix::io)?;
         let mut edges = Vec::new();
