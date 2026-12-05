@@ -2,8 +2,8 @@
 //!
 //! A commit records a private check-in with `--scope private`, or a public check-in
 //! on `trunk` with `--scope shared`. `-n`/`--dry-run` runs the commit and rolls it
-//! back. A flag of `fossil commit` that this build lacks, and a positional FILE, exit
-//! 69 and name what is refused.
+//! back. A positional FILE and each flag of `fossil commit` that this build lacks
+//! exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
 //! ## Recommendations
 //! Open the exact checkout, add files and select their scopes explicitly. Next,
@@ -115,8 +115,8 @@ struct Options {
 /// # Errors
 /// Refuses duplicate/unknown options, missing values, implicit scope, missing
 /// all-tracked consent, non-UTF-8 metadata, both `--comment` and `--message-file`,
-/// an unreadable message file and exhausted bounds. Refuses a flag of
-/// `fossil commit` that this build lacks, and a positional FILE, as
+/// an unreadable message file and exhausted bounds. Refuses a positional FILE, and a
+/// flag of `fossil commit` that this build lacks, also in the form `--name=value`, as
 /// [`crate::storage::Unsupported`].
 fn options(
     args: &[OsString],
@@ -137,8 +137,13 @@ fn options(
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if commit && let Some(text) = arg.to_str() {
-            if COMMIT_REFUSED.contains(&text) || text == "--private" {
-                return Err(unsupported(text));
+            // Fossil also takes a flag as `--name=value`, so refuse that form by its name.
+            let name = match text.split_once('=') {
+                Some((name, _)) if text.starts_with('-') => name,
+                _ => text,
+            };
+            if COMMIT_REFUSED.contains(&name) || name == "--private" {
+                return Err(unsupported(name));
             }
             if !text.starts_with('-') {
                 // Each commit records every tracked path of its scope.
@@ -378,8 +383,9 @@ fn dry_run_report(
 /// # Errors
 /// Propagates grammar, message file, locator, authority, capture, SQL, transaction
 /// and output errors. A bad `--message-file`, from a file or standard input, is
-/// refused before the repository opens. Output failure after COMMIT cannot undo a
-/// durable operation.
+/// refused before the repository opens. A dry run of a commit does not finish an
+/// interrupted update, and it refuses the checkout. Output failure after COMMIT cannot
+/// undo a durable operation.
 /// # Panics
 /// Panics if called from an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
@@ -393,8 +399,13 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
     let attempt = || {
         let options = options.clone();
         async move {
-            let (mut owner, view) =
-                crate::vcs_open::admit_existing(options.repository, options.checkout).await?;
+            // A dry run writes nothing, so it finishes no interrupted update. It notes
+            // the update, as a read does, and the commit then refuses the checkout.
+            let (mut owner, view) = if commit && options.dry_run {
+                crate::vcs_open::admit_existing_dry(options.repository, options.checkout).await?
+            } else {
+                crate::vcs_open::admit_existing(options.repository, options.checkout).await?
+            };
             if commit {
                 let tracked = owner
                     .tracked_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
@@ -1069,7 +1080,29 @@ mod tests {
                     .contains(&format!("does not support {named} ")),
                 "{error}"
             );
+            // Fossil also takes `--name=value`, and that form is refused by its name.
+            if flag != "FILE.txt" {
+                let mut values = base.clone();
+                let joined = format!("{flag}=x");
+                values.push(&joined);
+                let error = options(&args(&values), true).err().unwrap();
+                assert!(crate::storage::unsupported(&*error), "{joined}");
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("does not support {flag} ")),
+                    "{error}"
+                );
+            }
         }
+        // A positional argument with `=` is still a FILE.
+        let mut values = base.clone();
+        values.push("a=b");
+        let error = options(&args(&values), true).err().unwrap();
+        assert!(
+            error.to_string().contains("does not support FILE "),
+            "{error}"
+        );
         let mut private = base.clone();
         private.push("--private");
         assert!(

@@ -731,12 +731,13 @@ public target sets the shared head with no combined head. A private target keeps
 the shared head and sets the combined head. Each gives every file the scope
 of the line of its target.
 
-In this release a repository holds one line beside the root, private or shared.
-The library takes the kind of the line from its tip. With no line, it counts the
+In this release a repository holds one line beside the root, private or shared,
+and the library takes the kind of the line from its tip. With no line, it counts the
 repository as private until a shared commit. It refuses a shared commit beside
 private check-ins, and a private commit beside shared ones, as
 `StorageError::unsupported`. It refuses a shared commit at the root of a
-repository with a private line as a fork. The CLI maps the first two to status
+repository with a private line as a fork. The message of that refusal gives the
+steps to commit on the private line instead. The CLI maps the first two to status
 69 and the fork to 1.
 
 Open finds the root as the one artifact with rid 1, no parent in `plink`, no
@@ -876,6 +877,15 @@ replay gives. A pull or sync that receives a public artifact adds rows to `blob`
 `unclustered` and other tables, and `verify` refuses the repository. By default, a
 commit in a checkout of a clone has the same effect, because autosync pushes the
 commit back into the Gossil file. Gossil does not support receiving artifacts yet.
+So run `fossil remote off -R CLONE` on each clone of the Gossil file, and push to
+the clone with `fossil push CLONE -R REPOSITORY --once`.
+
+Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the
+Gossil file. Stock Fossil serves each private artifact through `/raw` to a reader
+who names its hash, and a private clone copies each private artifact. Serve a
+stock clone instead, as the user guide section
+[share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
+says.
 
 A stock clone pulls from the Gossil file when it opens, and with autosync before
 each command. Fossil then serves the pull from the Gossil file. When `unclustered`
@@ -886,7 +896,10 @@ the cluster a new receive record and a `tagxref` row of the tag `cluster`.
 
 `verify` admits each such cluster. The cluster must be public, must have no receipt
 of publication, and must parse as a cluster. Its `tagxref` row must be as Fossil
-writes it. Each name in it must be a public artifact of the repository.
+writes it. Each name in it must be a public artifact of the repository. A shared
+file whose bytes are those of a cluster reuses the cluster artifact as its version,
+as `fossil commit` does. That file version keeps the receive record of the
+cluster, so the proof admits a first use whose receipt is that of a cluster.
 
 A public artifact may leave `unclustered` only when a cluster names it. The receive record of
 a cluster need not be a local record. A later commit takes the next receive record,

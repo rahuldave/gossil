@@ -1226,7 +1226,8 @@ When it has written the last file, update deletes the journal and marks the
 checkout ready. If the process stops before that, the journal stays. Each read
 command then says on stderr that an update was interrupted. The next write
 command, such as `update`, `add` or `commit`, finishes the journal first and
-prints `gossil: finished an update that was interrupted`.
+prints `gossil: finished an update that was interrupted`. A dry run of `update`,
+`checkout`, `revert` or `commit` writes nothing, so it does not finish the journal.
 
 The finish of an interrupted update only moves forward. It stops at a path that
 holds neither its old nor its new content, or that has a changed executable
@@ -1509,7 +1510,9 @@ the root date. These examples assume a repository made with
 | `--nosync` | Changes nothing, because Gossil does not sync |
 
 `-m` and `-M` are the short names that Fossil uses. A dry run writes nothing, not even
-the times of the files that it read. It prints one line:
+the times of the files that it read. If an update was interrupted, a dry run does not
+finish it. It prints the note of a read command and refuses with status 1, as
+`update -n` does. Otherwise it prints one line:
 
 ```text
 Dry run, nothing recorded: the commit would record the private check-in HASH
@@ -1671,6 +1674,23 @@ A checkout with no private line records public check-ins with `--scope shared`.
 Each one is a check-in on `trunk`, as `fossil commit` makes it. Stock Fossil reads
 it, rebuilds it and sends it in a clone or a push.
 
+Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the
+Gossil repository file. A stock Fossil server gives each private artifact to a
+reader who asks for it by hash through `/raw`. A private clone copies each private
+artifact too. Instead, make a stock clone, run `fossil remote off -R CLONE` on it,
+and serve that clone. Push each later shared check-in to it with
+`fossil push CLONE -R REPOSITORY --once`. The user guide section
+[share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
+gives the steps.
+
+Do not commit in a checkout of a clone that still names the Gossil repository file
+as its remote. Fossil has autosync on by default, so `fossil commit` there pushes
+the check-in back into the Gossil repository file. `gos v commit` then refuses the
+repository, and `gos v verify` exits with status 74. Then restore the repository from a
+backup. `fossil remote off -R CLONE` prevents the push.
+`fossil settings autosync off -R CLONE` also prevents it, but only until the next
+`fossil sync`.
+
 ```sh
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m 'Publish the guide' --date-override '2026-11-21T12:00:00.000' --dry-run
@@ -1713,6 +1733,10 @@ it updates the checkout to `prev` and back to `trunk`, which stores the receive
 record of the cluster in the checkout. `verify` passes after the update, and
 again after one more commit.
 
+A shared file whose bytes are those of a cluster reuses the cluster artifact as
+its version, as `fossil commit` does. The file version then keeps the receive
+record of the cluster, and `verify` admits it.
+
 This release records one line beside the root, private or shared. These commits
 are refused, and change nothing:
 
@@ -1727,7 +1751,23 @@ are refused, and change nothing:
 | A tracked path with no scope | 1 | `recording requires explicit shared scope for every tracked path` |
 
 A shared commit at the root would leave the private tip behind, so it would fork,
-as Fossil says.
+as Fossil says. Each file at the root is a pending addition, and `update` refuses
+a pending addition. So to commit on the private line instead, follow the steps
+that the message of the refusal gives:
+
+1. Run `gos v revert`, which stops the tracking of each added file and keeps it on disk.
+2. Move each of those files out of the checkout.
+3. Run `gos v update tip`.
+4. Move the files back. Add each file that the tip lacks, and give it the private
+   scope with `gos v scope --scope private`.
+5. Commit with `--scope private`.
+
+Each refusal of a manifest that a commit can meet says whether the manifest is
+shared or private. For example, a shared commit gives
+`shared manifest date must follow all parents`, and a private one gives
+`private manifest date must follow all parents`. A commit with
+no tracked file exits with status 1 and names its scope too, as in
+`unsupported shared recording request`.
 
 A shared commit never publishes a private issue. If a shared file has the bytes
 of a private artifact that is not a file version, such as an issue, the commit
@@ -1746,6 +1786,10 @@ These flags of `fossil commit` exit with status 69 and name the flag:
   `--override-lock`, `--ignore-clock-skew`, `--ignore-oversize`, `--proxy`,
   `--trace`, `-v`/`--verbose`, `-w`/`--wiki` and `--wm`/`--wiki-mimetype`
 
+Fossil also takes a flag in the form `--name=value`, such as `--branch=b`. Each
+flag of the list above also exits with status 69 in that form, and names the
+flag.
+
 `timeline`, `log`, `info`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across shared check-ins. The `private` field of a timeline entry is
 `false` for each shared check-in.
@@ -1754,7 +1798,9 @@ These flags of `fossil commit` exit with status 69 and name the flag:
 
 Both commands accept separate option values only. They reject positional
 arguments, unknown or duplicate options, `--name=value`, `--root` and
-`--json`. Commit refuses a positional FILE with status 69. A lone `--help` or `-h` prints the usage of the command. Both
+`--json`. Commit refuses a positional FILE with status 69. Commit also refuses
+with status 69 each flag of `fossil commit` in the list above that is written as
+`--name=value`. A lone `--help` or `-h` prints the usage of the command. Both
 executable names and both group names use the same grammar.
 
 Only `--path` may repeat, and only for scope selection. Commit accepts no

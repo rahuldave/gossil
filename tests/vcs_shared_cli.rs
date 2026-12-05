@@ -518,6 +518,11 @@ fn refusals_name_the_cause_and_change_nothing() {
         (vec!["--user-override", "u"], "--user-override"),
         (vec!["-w", "page"], "-w"),
         (vec!["a"], "FILE"),
+        // Fossil also takes `--name=value`, and that form exits 69 too.
+        (vec!["--branch=b"], "--branch"),
+        (vec!["--tag=t"], "--tag"),
+        (vec!["--private=x"], "--private"),
+        (vec!["--user-override=u"], "--user-override"),
     ] {
         let error = refused(c.commit("shared", 1, &flags), 69);
         assert!(
@@ -548,6 +553,16 @@ fn refusals_name_the_cause_and_change_nothing() {
     ok(c.verb("rm", &["--path", "u"]));
     // With a shared line, a private commit is refused.
     ok(c.commit("shared", 1, &[]));
+    // A refusal of a shared manifest names a shared manifest.
+    std::fs::write(c.root.join("x"), b"later\n").unwrap();
+    let before = snapshot(&c.repo);
+    let error = refused(c.commit("shared", 1, &[]), 1);
+    assert_eq!(error, "shared manifest date must follow all parents\n");
+    assert_eq!(snapshot(&c.repo), before);
+    // So does the refusal of a shared commit with no tracked file.
+    let empty = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let error = refused(empty.commit("shared", 1, &[]), 1);
+    assert_eq!(error, "unsupported shared recording request\n");
     std::fs::write(c.root.join("x"), b"edit\n").unwrap();
     let before = snapshot(&c.repo);
     let error = refused(c.commit("private", 2, &[]), 69);
@@ -575,11 +590,51 @@ fn refusals_name_the_cause_and_change_nothing() {
     ok(p.verb("update", &["trunk"]));
     assert_eq!(tree(&p.root), BTreeMap::new());
     p.stage(&[], &v1, "shared");
+    // An edit of a file of the tip, and a file that the tip lacks.
+    std::fs::write(p.root.join("x"), b"root edit\n").unwrap();
+    std::fs::write(p.root.join("n"), b"new at the root\n").unwrap();
+    ok(p.verb("add", &["--path", "n"]));
+    ok(p.verb("scope", &["--scope", "shared", "--path", "n"]));
     let before = snapshot(&p.repo);
     let error = refused(p.commit("shared", 2, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
     assert!(error.contains(&tip), "{error}");
+    // The refusal names the way out, and each step of it works.
+    assert!(
+        error.contains(
+            "To commit on the private line instead, run gos v revert, move each file added here aside, run gos v update tip,"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.contains("then commit with --scope private."),
+        "{error}"
+    );
     assert_eq!(snapshot(&p.repo), before);
+    // An update alone refuses the pending additions, so the message starts with revert.
+    let error = refused(p.verb("update", &["tip"]), 1);
+    assert!(error.contains("unsaved changes"), "{error}");
+    assert_eq!(snapshot(&p.repo), before);
+    let kept = tree(&p.root);
+    ok(p.verb("revert", &[]));
+    assert_eq!(tree(&p.root), kept);
+    let aside = p.home.join("aside");
+    for path in kept.keys() {
+        let target = aside.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::rename(p.root.join(path), target).unwrap();
+    }
+    ok(p.verb("update", &["tip"]));
+    for path in kept.keys() {
+        std::fs::rename(aside.join(path), p.root.join(path)).unwrap();
+    }
+    ok(p.verb("add", &["--path", "n"]));
+    ok(p.verb("scope", &["--scope", "private", "--path", "n"]));
+    assert!(ok(p.commit("private", 3, &[])).starts_with("Recorded private check-in: "));
+    ok(p.verb("update", &["prev"]));
+    ok(p.verb("update", &["tip"]));
+    assert_eq!(tree(&p.root), kept);
+    p.verify();
 }
 
 /// Run SQL on a repository with the library engine of the test.
@@ -709,12 +764,7 @@ fn verify_refuses_each_broken_rule_of_shared_history() {
 /// `unclustered`. It gets a new receive record and a `tagxref` row of the tag
 /// `cluster`.
 fn cluster_sql(names: &[String]) -> String {
-    let mut text = String::new();
-    for name in names {
-        text.push_str(&format!("M {name}\n"));
-    }
-    let sum = gossil::content_hash::hex(&gossil::artifact_checksum::md5(text.as_bytes()));
-    text.push_str(&format!("Z {sum}\n"));
+    let text = cluster_text(names);
     let hash =
         gossil::content_hash::hex(&gossil::content_hash::sha3(text.as_bytes(), 256).unwrap());
     let packed =
@@ -727,6 +777,17 @@ fn cluster_sql(names: &[String]) -> String {
          INSERT INTO unclustered(rid) SELECT rid FROM blob WHERE uuid='{hash}';",
         text.len()
     )
+}
+
+/// The bytes of the cluster artifact that names `names`, with its M and Z cards.
+fn cluster_text(names: &[String]) -> String {
+    let mut text = String::new();
+    for name in names {
+        text.push_str(&format!("M {name}\n"));
+    }
+    let sum = gossil::content_hash::hex(&gossil::artifact_checksum::md5(text.as_bytes()));
+    text.push_str(&format!("Z {sum}\n"));
+    text
 }
 
 /// The names of the artifacts of `unclustered`, in the order of a cluster.
@@ -824,6 +885,28 @@ fn verify_admits_the_cluster_of_a_stock_pull() {
     std::fs::write(c.root.join("c"), b"sea again\n").unwrap();
     ok(c.commit("shared", 9, &[]));
     assert_eq!(unclustered(&c.repo).len(), 3);
+    c.verify();
+    // A shared file whose bytes are those of the cluster reuses the cluster artifact as
+    // its version, as `fossil commit` does. `verify` admits it, and again after a
+    // later commit stores the old version, the cluster, as a delta of the new one.
+    let cluster_hash = rows(
+        &c.repo,
+        "SELECT b.uuid FROM tagxref t JOIN blob b ON b.rid=t.rid WHERE t.tagid=7",
+    );
+    std::fs::write(c.root.join("k"), cluster_text(&names)).unwrap();
+    ok(c.verb("add", &["--path", "k"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "k"]));
+    ok(c.commit("shared", 10, &[]));
+    assert_eq!(
+        rows(
+            &c.repo,
+            "SELECT b.uuid FROM mlink m JOIN blob b ON b.rid=m.fid JOIN filename f ON f.fnid=m.fnid WHERE f.name='k'",
+        ),
+        cluster_hash
+    );
+    c.verify();
+    std::fs::write(c.root.join("k"), b"no longer a cluster\n").unwrap();
+    ok(c.commit("shared", 11, &[]));
     c.verify();
 }
 

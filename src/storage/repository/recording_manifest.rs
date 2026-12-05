@@ -110,16 +110,30 @@ fn add(total: &mut usize, count: usize) -> Result<(), StorageError> {
 /// # Arguments
 /// * `bytes` - Decoded UTF-8 token bytes to validate and measure.
 /// * `max` - Maximum decoded and encoded token size in bytes.
+/// * `what` - The name of the manifest in a refusal, such as `shared manifest`.
 /// # Returns
 /// The encoded token size, without allocating its bytes.
 /// # Errors
 /// Refuses oversized, NUL-containing or invalid UTF-8 input and token-size overflow.
-fn token_size(bytes: &[u8], max: usize) -> Result<usize, StorageError> {
+fn token_size(bytes: &[u8], max: usize, what: &str) -> Result<usize, StorageError> {
     if bytes.len() > max || bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
-        return Err(StorageError::state("private manifest UTF-8 token limit"));
+        return Err(StorageError::state(format!("{what} UTF-8 token limit")));
     }
     crate::token_codec::fossilized_size(bytes, max)
-        .map_err(|e| StorageError::caused("private manifest token size", e))
+        .map_err(|e| StorageError::caused(format!("{what} token size"), e))
+}
+
+/// Name the kind of a manifest in a refusal.
+/// # Arguments
+/// * `parents` - The parents of the manifest, which give its line.
+/// # Returns
+/// `shared manifest` for a check-in of the shared line, `private manifest` otherwise.
+fn manifest_kind(parents: &PrivateParents<'_>) -> &'static str {
+    if matches!(parents, PrivateParents::Trunk { .. }) {
+        "shared manifest"
+    } else {
+        "private manifest"
+    }
 }
 
 /// Emit one measured token straight into the manifest buffer.
@@ -170,9 +184,10 @@ fn measure<'a, 'f>(
     files: impl Iterator<Item = ManifestFile<'f>>,
     max: usize,
 ) -> Result<Plan<'a>, StorageError> {
+    let what = manifest_kind(&spec.parents);
     // Explicit grammar validation precedes all output allocation and budget mutation.
     if spec.comment.len() > max || spec.actor.is_empty() || spec.date.len() > 30 {
-        return Err(StorageError::state("unsupported private manifest grammar"));
+        return Err(StorageError::state(format!("unsupported {what} grammar")));
     }
     let trunk = matches!(spec.parents, PrivateParents::Trunk { .. });
     if !trunk {
@@ -185,7 +200,7 @@ fn measure<'a, 'f>(
         }
     }
     let date = crate::native_date::NativeDate::parse(spec.date)
-        .map_err(|e| StorageError::caused("private manifest native date", e))?;
+        .map_err(|e| StorageError::caused(format!("{what} native date"), e))?;
     let (primary, secondary) = match spec.parents {
         PrivateParents::Trunk { parent } => (parent, None),
         PrivateParents::First { shared } => (shared, None),
@@ -198,14 +213,14 @@ fn measure<'a, 'f>(
     };
     for parent in std::iter::once(primary).chain(secondary) {
         if !canonical_name(parent.hash) || parent.date.len() > 30 {
-            return Err(StorageError::state("invalid private manifest parent"));
+            return Err(StorageError::state(format!("invalid {what} parent")));
         }
         let parent_date = crate::native_date::NativeDate::parse(parent.date)
-            .map_err(|e| StorageError::caused("private parent native date", e))?;
+            .map_err(|e| StorageError::caused(format!("{what} parent native date"), e))?;
         if date <= parent_date {
-            return Err(StorageError::state(
-                "private manifest date must follow all parents",
-            ));
+            return Err(StorageError::state(format!(
+                "{what} date must follow all parents"
+            )));
         }
     }
     // Fixed C/D/P/T/U/Z card delimiters plus checksum digits are exact, not slack. A
@@ -232,7 +247,7 @@ fn measure<'a, 'f>(
         .into_iter()
         .chain(branch.iter().copied())
     {
-        let n = token_size(bytes, max)?;
+        let n = token_size(bytes, max, what)?;
         add(&mut total, n)?;
         add(&mut temporary, n)?;
     }
@@ -243,12 +258,12 @@ fn measure<'a, 'f>(
             || !canonical_name(file.hash)
             || !matches!(file.mode, 0 | 1)
         {
-            return Err(StorageError::state(
-                "invalid private manifest file order/name/mode",
-            ));
+            return Err(StorageError::state(format!(
+                "invalid {what} file order/name/mode"
+            )));
         }
         prior = Some(file.path);
-        let n = token_size(file.path.as_bytes(), max)?;
+        let n = token_size(file.path.as_bytes(), max, what)?;
         add(&mut total, n)?;
         add(&mut temporary, n)?;
         add(&mut total, b"F  \n".len())?;
@@ -616,6 +631,105 @@ mod tests {
         // The date must still follow the parent.
         spec.date = OLD;
         assert!(build_private_manifest(&spec, &mut budget(10000), 4096).is_err());
+    }
+
+    #[test]
+    /// Each refusal of the grammar names the line of the manifest. A check-in of the
+    /// shared line is a shared manifest, and every other is a private manifest.
+    /// # Panics
+    /// Panics if a refusal names the other line.
+    fn refusals_name_the_line_of_the_manifest() {
+        let files = files();
+        let unordered = [files[0], files[0]];
+        let private = spec(&files);
+        let mut shared = private;
+        shared.parents = PrivateParents::Trunk {
+            parent: ManifestParent {
+                hash: SHARED,
+                date: OLD,
+            },
+        };
+        let refusal = |spec: PrivateManifestSpec<'_>| {
+            build_private_manifest(&spec, &mut budget(10000), 4096)
+                .unwrap_err()
+                .operation
+        };
+        let bad_parent = ManifestParent {
+            hash: "bad",
+            date: OLD,
+        };
+        for (kind, base) in [("shared", shared), ("private", private)] {
+            let parents = match base.parents {
+                PrivateParents::Trunk { .. } => PrivateParents::Trunk { parent: bad_parent },
+                _ => PrivateParents::First { shared: bad_parent },
+            };
+            let cases: [(PrivateManifestSpec<'_>, &str); 6] = [
+                (
+                    PrivateManifestSpec { date: OLD, ..base },
+                    "manifest date must follow all parents",
+                ),
+                (
+                    PrivateManifestSpec {
+                        date: b"bad date",
+                        ..base
+                    },
+                    "manifest native date",
+                ),
+                (
+                    PrivateManifestSpec { actor: b"", ..base },
+                    "manifest grammar",
+                ),
+                (
+                    PrivateManifestSpec {
+                        comment: b"\xff",
+                        ..base
+                    },
+                    "manifest UTF-8 token limit",
+                ),
+                (
+                    PrivateManifestSpec {
+                        files: &unordered,
+                        ..base
+                    },
+                    "manifest file order/name/mode",
+                ),
+                (PrivateManifestSpec { parents, ..base }, "manifest parent"),
+            ];
+            let other = if kind == "shared" {
+                "private"
+            } else {
+                "shared"
+            };
+            for (case, ending) in cases {
+                let message = refusal(case);
+                assert!(message.contains(&format!("{kind} {ending}")), "{message}");
+                assert!(!message.contains(other), "{message}");
+            }
+            // A parent whose date does not parse, and a comment whose encoded token
+            // is longer than the ceiling, though its bytes fit.
+            let late = ManifestParent {
+                hash: SHARED,
+                date: b"bad date",
+            };
+            let parents = match base.parents {
+                PrivateParents::Trunk { .. } => PrivateParents::Trunk { parent: late },
+                _ => PrivateParents::First { shared: late },
+            };
+            let message = refusal(PrivateManifestSpec { parents, ..base });
+            assert_eq!(message, format!("{kind} manifest parent native date"));
+            let spaces = [b' '; 60];
+            let message = build_private_manifest(
+                &PrivateManifestSpec {
+                    comment: &spaces,
+                    ..base
+                },
+                &mut budget(10000),
+                100,
+            )
+            .unwrap_err()
+            .operation;
+            assert_eq!(message, format!("{kind} manifest token size"));
+        }
     }
 
     #[test]
