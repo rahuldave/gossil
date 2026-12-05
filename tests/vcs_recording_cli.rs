@@ -611,12 +611,12 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
         String::from_utf8(status.stdout).unwrap(),
         "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\tshared\t\"shared-note\"\n"
     );
-    let refused = invoke(binary, home, &root, &repo, "commit", &complete);
-    assert!(!refused.status.success());
-    assert!(
-        String::from_utf8_lossy(&refused.stderr)
-            .contains("recording requires explicit private scope for every tracked path")
-    );
+    // A private commit records the private files only, so a new shared file stays a
+    // pending addition and the commit has nothing to record.
+    let private = invoke(binary, home, &root, &repo, "commit", &complete);
+    assert!(private.status.success());
+    assert_eq!(String::from_utf8_lossy(&private.stdout), "No changes\n");
+    assert_eq!(state(&repo), shared_state);
     let refused = invoke(
         binary,
         home,

@@ -6,7 +6,7 @@ This exercise needs no repository and does not change Git history.
 
 Gossil is intended to keep agent files, issues and their history alongside
 Git. Its command line initializes and opens repositories, tracks files and directories,
-selects their scopes, records private history and has three delta diagnostics.
+selects their scopes, records private and shared history and has three delta diagnostics.
 The Rust library also supports artifact parsing, local storage and task, project
 and author conversion. Try the delta commands below. To keep versions of your own
 files, read [Keep versions of your files](vcs.md), which starts from an empty folder.
@@ -98,7 +98,7 @@ names. It runs [`init`](cli.md#create-the-gest-project-of-a-checkout), which cre
 Gest project of an open checkout. It also runs [`task create`](cli.md#create-a-task), which adds a
 private task to that project. [`task list` and `task show`](cli.md#list-the-tasks-of-the-project)
 read its tasks. It refuses each other command with status 69. The
-other issue commands, shared commits beside private check-ins and sync remain planned.
+other issue commands, a change of the scope of a recorded file and sync remain planned.
 
 The [issue guide](issues.md) walks through these commands beside check-ins, and reads the
 result with stock Fossil.

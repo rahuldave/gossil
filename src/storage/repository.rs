@@ -1161,7 +1161,6 @@ impl super::WriteTransaction<'_> {
         self.expect_shared_tables(
             history_proof::SharedTables {
                 shared_rid: 1,
-                kind: recorded_history::LineKind::Private,
                 shared_hash: root.to_owned(),
                 shared_receipt: 1,
                 replay: history_proof::ReplayFacts::default(),

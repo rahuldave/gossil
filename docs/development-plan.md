@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.33.1:
+Done in 0.34.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -52,18 +52,23 @@ Done in 0.33.1:
   and finds an edited file by its size and time, or by its hash with `--hash`.
   `scope` selects the scope of a path or of each path below a directory.
 - **Private commits.** `commit` takes `--comment` or `--message-file` and records
-  every tracked file in a private check-in. It stores the old version of each
+  every tracked file of the private scope in a private check-in, beside the files
+  of the tip of the shared line. A commit without `--scope` is private. It stores the old version of each
   changed file and the parent manifest as deltas, as `fossil commit` does. A
   commit with no change stores the new time of each touched file, so the next
   status or commit does not read it again.
 - **Shared commits.** `commit --scope shared` records a public check-in on
-  `trunk` in a repository with no private line, with the same bytes and native
-  rows as `fossil commit`. `-n`/`--dry-run` prints what it would publish and
-  records nothing. `just shared-oracle` checks it against the pinned Fossil.
-  A shared commit beside private check-ins waits for the next slice.
+  `trunk`, with the same bytes and native rows as `fossil commit`. Beside a
+  private line, it also writes the private check-in that includes the shared
+  one, in the same transaction. An edit of a file of the other scope stays
+  pending. `-n`/`--dry-run` prints what it would publish and records nothing.
+  `just shared-oracle` checks both lines against the pinned Fossil, a
+  `fossil rebuild`, both forms of a stock clone and a push. A change of the
+  scope of a recorded file waits for the next slice.
 - **Update and checkout.** `update` and `checkout`, or `co`, move the checkout
-  to another version of its line, private or shared, and write its files, as
-  Fossil does. The name `trunk` selects the tip of the shared line.
+  to any version of either line, and write its files, as Fossil does. `update`
+  with no version goes to the tip of the private line when it exists. The name
+  `trunk` selects the tip of the shared line.
   Each refuses an edit or an untracked file in the way before any write. A
   journal lets the next write command finish an update that stopped.
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
@@ -90,8 +95,8 @@ Done in 0.33.1:
 
 Remains:
 
-- **Shared commits.** Commit takes only `--scope private`. The shared head stays
-  the empty root.
+- **Scope changes.** A file keeps the scope of its first commit. A change of the
+  scope of a recorded file is refused.
 - **Speed of update, revert and the commit with no change.** Across 20,000 files,
   an update and a commit with no change after a touch take more than 2 times as
   long as in Fossil, because each parses the manifests in full. A revert of
@@ -575,7 +580,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.33.1, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.34.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

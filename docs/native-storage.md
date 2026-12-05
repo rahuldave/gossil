@@ -421,11 +421,15 @@ request of more than `paths` paths with `the checkout tracks N files, more than
 the C files that one checkout may track`.
 
 Private recording saves the current bytes and executable modes of every tracked
-file that is not marked, as one complete private history snapshot. Scope is each
-path's explicit shared or private choice. Private means owner-local history.
+file of the private scope that is not marked. The private check-in also holds the
+files of the tip of the shared line, so it is a complete snapshot.
+
+Scope is each path's explicit shared or private choice. Private means owner-local history.
 Shared means public history on `trunk`, which the section
-[shared recording](#shared-recording) describes. Every tracked path must have the
-scope of the request before the recorder can run.
+[shared recording](#shared-recording) describes. Every tracked path must have a
+scope before the recorder can run. A commit records the paths of the scope of the
+request. An edit, an addition or a removal of a path of the other scope stays
+pending.
 
 The library checkpoint has passed its recorded checks; the CLI checkpoint still
 needs final qualification. The examples describe source contracts and establish
@@ -523,6 +527,11 @@ of that time as the racy stamp. It does so when it records a check-in and when i
 finds no change. An update stores a stamp too, as the section
 [update journal](#update-journal) says. The stamp is the row `racy-stamp` of
 `g_vvar`, and its value is the decimal text of the second.
+
+A commit reads only the files of its own scope. So before it stores the stamp, it
+calls `forget_racy_times_of` for the other scope. That call sets `g_vfile.mtime`
+to 0 on each record of the other scope that is racy under the old stamp. An edit
+of the other scope that kept the size and the time of its file then stays pending.
 
 An update, a revert, an undo or a redo stores a new stamp, but it does not read
 each racy file. So before it stores the stamp, it calls `forget_racy_times`,
@@ -642,13 +651,15 @@ the manifest twice, each parse copied it, and the event row copied the comment
 once more.
 
 Call the initial shared empty root S and private recordings L1, L2 and so on.
-For example, recording edited notes creates L2 while S stays the shared view.
-The shared empty root S remains immutable. The first private manifest L1 has
-parent S; later manifests have parents Lprev then S. Every private manifest
-contains the complete tree.
+For example, recording edited notes creates L2. The shared empty root S remains
+immutable. The first private manifest L1 has the tip of the shared line as its
+parent, which is S before any shared commit. Later manifests have parents Lprev,
+then the tip of the shared line. Every private manifest contains the complete
+tree, with the files of that shared check-in.
 
-Keeping S as a parent preserves the explicit shared base while the first parent
-follows private history. A commit reads only its parent and the parent of that
+The second parent keeps the shared base explicit, while the first parent
+follows private history. The section [two lines](#two-lines) gives the rules of a
+private line beside shared check-ins. A commit reads only its parent and the parent of that
 parent, so its cost does not grow with the history. It checks every field of
 the tracked rows and the tables that must stay empty.
 
@@ -686,7 +697,8 @@ and changes no head or counter. It writes only the times of the files that it re
 and the racy stamp.
 
 Changed recording writes one local receipt, payloads, manifest and projections
-atomically. It advances both generation and pending version once. Working files remain unchanged.
+atomically. It advances both generation and pending version once for each
+check-in that it writes. Working files remain unchanged.
 The section [shared recording](#shared-recording) describes a shared request.
 Synchronization remains unsupported.
 
@@ -725,39 +737,87 @@ source, the commit stores it in full first and reads it back. Fossil leaves such
 a delta, and its own `test-integrity` then refuses the repository. The commit
 refuses to publish any other private artifact, such as an issue.
 
-After the commit, `shared_head` of `g_checkout` is the new check-in and
-`combined_head` is null. Update, checkout, revert, undo and redo move that pair. A
-public target sets the shared head with no combined head. A private target keeps
-the shared head and sets the combined head. Each gives every file the scope
-of the line of its target.
+After a commit with no private line, `shared_head` of `g_checkout` is the new
+check-in and `combined_head` is null.
 
-In this release a repository holds one line beside the root, private or shared,
-and the library takes the kind of the line from its tip. With no line, it counts the
-repository as private until a shared commit. It refuses a shared commit beside
-private check-ins, and a private commit beside shared ones, as
-`StorageError::unsupported`. It refuses a shared commit at the root of a
-repository with a private line as a fork. The message of that refusal gives the
-steps to commit on the private line instead. The CLI maps the first two to status
-69 and the fork to 1.
+### Two lines
+
+A repository can hold a shared line and a private line beside each other:
+
+- S, the shared line on `trunk`, holds the shared files. Each S names the previous
+  S, or the root.
+- L, the private line on the branch `gossil-private/SERVER-CODE`, holds the
+  private files and the files of one S. The first L names the tip of the shared
+  line when it was written. A later L names the previous L, then the tip of the
+  shared line, as a merge in Fossil does.
+
+A commit must start from the tip of the private line, or from the tip of the
+shared line when the private line has no check-in. A commit from any other
+version would fork. A shared commit behind the private tip gives a message that
+names `gos v update tip` and the steps to keep an edit.
+
+A shared commit from the private tip writes S and then L in one transaction:
+
+1. It writes S as a commit with no private line does.
+2. It writes L, which names the private tip and S. L holds the files of S and
+   the private files of the private tip. A pending edit of a private file stays
+   out of L.
+3. It stores the old versions of L as deltas of the new ones. No public artifact
+   is a delta of a private one.
+
+S and L have the date and the receipt of the commit. The checks of dates allow
+an L with the date of the S that it names second, and never an earlier date.
+A failure at any phase rolls back both check-ins.
+
+The native rows of L are those of `fossil rebuild`. Its `plink` rows name the
+previous L as primary and S as the merge parent. Its `mlink` rows follow
+`add_mlink` of Fossil. It writes a row against the primary parent for each file
+that changed, and an auxiliary row against S for each such file that is new or
+changed against S. A file that the merge adds gets the parent -1.
+
+L has the three
+tag rows of the private branch. S replaces its parent in `leaf`. L replaces the
+private tip in `leaf`.
+
+`fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
+a child of one date get that fudge in a rebuild. `fossil commit` writes no fudge,
+and Gossil writes none either.
+
+After a shared commit, `shared_head` is S and `combined_head` is L. After a
+private commit, `combined_head` is the new L, and `shared_head` stays. Update,
+checkout, revert, undo and redo move that pair. A public target sets the shared
+head with no combined head. A private target sets the combined head, and the
+shared head to the S that it names second, or to the root. Each gives a file of
+that S the shared scope, and each other file the private scope.
+
+A change of the scope of a recorded file is refused with
+`a change of the scope of a recorded file is not supported yet`.
 
 Open finds the root as the one artifact with rid 1, no parent in `plink`, no
 `private` row and a receipt of itself. So open checks no shared check-in, and its
 cost does not grow with the history. The shared head must be the root, or a public
-check-in with a receipt of itself. A combined head must be private, and open
-admits it only when the shared head is the root. Open admits several receipts.
+check-in with a receipt of itself. A combined head must be private. Open admits
+several receipts.
 
 `verify` replays the shared line as it replays the private one. It also proves
 these rules of a shared commit:
 
 - Each shared check-in is public and has a receipt. It names one parent, the
   previous shared check-in or the root.
+- Each private check-in names the previous private check-in, then a shared
+  check-in, and holds the tree of that shared check-in. The shared check-ins
+  that the private line names never go back. A private check-in has a later
+  receipt than its primary parent, and no earlier receipt than its merge parent.
+- The heads of the checkout are the pair of the version that it is at, and each
+  file has the scope of its line.
 - The `private` table holds exactly each private check-in, each private file
   version and each private ticket.
 - Each public artifact has a receipt. Each receipt names a public artifact that is
   the check-in of the receipt or a file of its tree.
 - `unclustered` holds each public artifact that no cluster names, and no private
   artifact.
-- `leaf` holds exactly the tip, or the root and the private tip on a private line.
+- `leaf` holds exactly the tip of each line, and the root when the shared line has
+  no check-in.
 
 ## Local owner and shared view
 
@@ -1037,8 +1097,8 @@ same point. So each phase of the proof still reports in the order of the earlier
 proof:
 
 1. a defect of a manifest or of the chain, newest first
-2. a chain longer than the generation of the checkout, a generation above 0
-   with no check-in, or a checkout version that is not on the chain
+2. a history longer than the generation of the checkout, a generation above 0
+   with no check-in, or a checkout version that is on neither line
 3. a defect of an issue or of the project binding
 4. a first use of a file artifact under another receipt, or a user or comment
    that is not UTF-8, of the oldest check-in first
@@ -1266,8 +1326,8 @@ returns the whole chain, as the page with offset 0 and limit 0. Each row has
 `hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>` and
 `private: bool`. The generated [Rust API](api/index.qmd) gives the exact signatures.
 
-The ancestry starts with the tip of the line of check-ins, private or shared, and
-follows its ancestors to the immutable shared empty root S.
+The ancestry holds the check-ins of both lines, newest first, and ends with the
+immutable shared empty root S. On a tie of dates, the private check-in comes first.
 
 The tip is the newest check-in, and the
 checkout can be at an older version after an [update](#update-journal). The root
@@ -1276,10 +1336,11 @@ is the last entry, with `private == false`. Every private row has
 when the page reaches it. Before any recording, S is the sole entry. An
 offset past S gives an empty page.
 
-The reader follows ancestry rather than
-sorting rows by date. Accepted recordings have strictly increasing dates. A
-commit checks the date of its parent, and the full proof refuses equal or
-backward dates anywhere in the history.
+The reader follows each line from its tip by its first parents, and merges the two
+lines by date. Each line has strictly increasing dates. A private check-in may have
+the date of the shared check-in that it names second, and never an earlier one. A
+commit checks the dates of its parents, and the full proof refuses an equal or
+backward date anywhere else in the history.
 
 Hashes are full verified native identities. Dates preserve native D-card bytes;
 actor and comment preserve the decoded native U-card and C-card bytes exactly.
@@ -1287,14 +1348,15 @@ The supported metadata is UTF-8 without NUL, but these public fields remain byte
 vectors. The reader does not normalize dates, abbreviate hashes or use edited
 display metadata.
 
-The reader walks the manifests from the tip to the end of the page.
+The reader walks the manifests from the tips of both lines to the end of the page.
 It reads the manifests of the skipped entries too, because each manifest names
 its parent. It reads the event row of each entry of the page, and refuses an
 event whose user or comment is not the U or C card of its manifest. The reader
-refuses a walk that passes the generation of the checkout. Each commit and each
-update adds 1 to the generation, so a chain can be shorter than the generation.
-When the walk reaches S, the reader also refuses a generation above 0 with no
-check-in, and a checkout whose version is not on the chain.
+refuses a walk that passes the generation of the checkout. Each update adds 1 to
+the generation, and each commit adds the count of check-ins that it writes, so the
+history can be shorter than the generation. When the walk reaches S, the reader
+also refuses a generation above 0 with no check-in, and a checkout whose version
+is on neither line.
 
 It reads no file content,
 and nothing past the end of the page. The full proof of `gos v verify` checks
@@ -1342,12 +1404,15 @@ broader Fossil timeline behavior remain deferred.
 ## Update journal
 
 `LocalOwnerRepository::update_checkout` moves a checkout to another version of
-its line, private or shared. On the private line, the `combined_head` of
-`g_checkout` names the current version, which need not be the tip. On the shared
+the private or the shared line. On the private line, the `combined_head` of
+`g_checkout` names the current version, which need not be the tip, and the
+`shared_head` names the shared check-in that it includes. On the shared
 line, the `shared_head` names it and `combined_head` is NULL. At the shared root,
-`combined_head` is NULL. Each move
-adds 1 to `generation` and to `pending_version`, as a commit does. The tip is
-the one leaf of the `leaf` table that is not the shared root.
+`combined_head` is NULL.
+
+Each move
+adds 1 to `generation` and to `pending_version`. A commit adds the count of
+check-ins that it writes. The tip of each line is a leaf of the `leaf` table.
 
 The update writes in two transactions:
 

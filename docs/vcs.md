@@ -213,19 +213,48 @@ $ gos v verify --repository ~/demo/demo.gossil
 verified: 2 check-ins, 0 issues, 15 tables compared
 ```
 
-## Record public check-ins
+## Record public check-ins beside private files
 
-A repository with no private check-in can record public check-ins instead. Give each file the shared
-scope with `gos v scope --scope shared`, and commit with `--scope shared`. Each check-in is then a
-check-in on `trunk`, the same as one that `fossil commit` makes, and a stock Fossil clone gets it. Run the
-commit with `--dry-run` first. It lists each file and the comment that the check-in would make public,
-and records nothing. The section [record shared check-ins on trunk](cli.md#record-shared-check-ins-on-trunk)
-of the command reference gives the rules.
+A checkout can hold shared files beside private ones. Gossil publishes each shared file, and keeps each
+private file in this repository. Give a new file the shared scope with `gos v scope --scope shared`, and commit
+with `--scope shared`. A commit without `--scope` records the private files.
 
-One repository holds private check-ins or public ones, not both. Gossil refuses a shared commit beside
-private check-ins, and a private commit beside public ones. If Gossil refuses a shared commit in a
-repository with private check-ins, its message says how to commit the files on the private line
-instead.
+Run a shared commit with `--dry-run` first, because a public check-in cannot be taken back. The dry run
+lists each file and the comment that the check-in would make public, and records nothing:
+
+```text
+$ printf '# Demo\n' > README.md
+$ gos v add --repository ~/demo/demo.gossil --checkout work --path README.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	unselected	"README.md"
+R	private	"notes.txt"
+R	private	"plans/summer.txt"
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope shared --path README.md
+Selected scopes: 1
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the readme" --date-override 2026-12-01T09:03:00.000 --dry-run
+PUBLISH README.md
+Public comment: "Publish the readme"
+Dry run, nothing recorded: the commit would record the shared check-in af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4 and the private check-in c28ab35aca85d8b2b08a9dcf39cb81daff2f0048719469a593e3b66631983c66
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the readme" --date-override 2026-12-01T09:03:00.000
+Recorded shared check-in: af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4
+Recorded private check-in: c28ab35aca85d8b2b08a9dcf39cb81daff2f0048719469a593e3b66631983c66
+```
+
+The shared commit records two check-ins:
+
+- The shared check-in is on `trunk`, the same as one that `fossil commit` makes. It holds the shared
+  files only, and a stock Fossil clone gets it.
+- The private check-in follows the last private check-in. It holds the shared files and the private
+  files, and stays in this repository.
+
+The private files of the private check-in are those of the last private check-in. An edit of a private
+file stays pending through a shared commit, and the next private commit records it. In the same way, an
+edit of a shared file stays pending through a private commit.
+
+`gos v update` with no version goes to the newest private check-in. `gos v update trunk` goes to the
+newest shared check-in, which holds the shared files only. The section
+[record shared check-ins beside private files](cli.md#record-shared-check-ins-beside-private-files) of
+the command reference gives the rules.
 
 ## Share public check-ins through a stock clone
 

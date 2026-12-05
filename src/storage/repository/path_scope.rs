@@ -29,6 +29,16 @@ impl PathScope {
             Self::Private => "private",
         }
     }
+
+    /// Give the scope that is not this one.
+    /// # Returns
+    /// Private for shared, and shared for private.
+    pub(super) fn other(self) -> Self {
+        match self {
+            Self::Shared => Self::Private,
+            Self::Private => Self::Shared,
+        }
+    }
 }
 
 /// Select an explicit scope for one exact tracked relative pathname.
@@ -219,9 +229,15 @@ impl LocalOwnerRepository {
             new.try_reserve_exact(chosen.len()).map_err(|e| StorageError::caused("scope batch allocation", e))?;
             for (path, scope) in &chosen {
                 match existing.get(path) {
-                    Some(stored) if stored != scope => return Err(StorageError::state(format!(
-                        "scope selection is immutable: {path:?} already has the {} scope", stored.token()
-                    ))),
+                    Some(stored) if stored != scope => {
+                        // A recorded file keeps the scope of its version, and a change of
+                        // it, which moves the file to the other line, is not built yet.
+                        let recorded = tx.query_bound("SELECT count(*) FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND rid>0", vec![Value::Text(checkout.into()), Value::Text((*path).into())]).await?;
+                        let note = if recorded == vec![vec![Value::Integer(1)]] { "; a change of the scope of a recorded file is not supported yet" } else { "" };
+                        return Err(StorageError::state(format!(
+                            "scope selection is immutable: {path:?} already has the {} scope{note}", stored.token()
+                        )));
+                    }
                     Some(_) => {},
                     None => new.push((*path, *scope)),
                 }

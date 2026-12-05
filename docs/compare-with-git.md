@@ -141,11 +141,12 @@ The [private recorder](native-storage.md#private-recording-library) saves a
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs an explicit immutable private scope choice before recording.
+Each path needs an explicit immutable scope choice before recording, and a commit
+records the paths of one scope.
 
-This operation creates owner-local file history and leaves the shared empty root
-unchanged. A repository with no private check-in can record public check-ins on
-`trunk` instead, as [shared recording](native-storage.md#shared-recording) says.
+A private commit creates owner-local file history. A commit with `--scope shared`
+records public check-ins on `trunk` beside the private ones, as
+[shared recording](native-storage.md#shared-recording) says.
 Synchronization remains unsupported. Scope selection and private recording were
 first released in `v0.6.0`.
 

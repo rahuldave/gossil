@@ -1,7 +1,8 @@
 //! Adapt explicit scope selection and the recording of all tracked files for the CLI.
 //!
-//! A commit records a private check-in with `--scope private`, or a public check-in
-//! on `trunk` with `--scope shared`. `-n`/`--dry-run` runs the commit and rolls it
+//! A commit records a private check-in with `--scope private`, which is the default,
+//! or a public check-in on `trunk` with `--scope shared`. A shared commit in a
+//! repository with a private line also records the private check-in that includes it. `-n`/`--dry-run` runs the commit and rolls it
 //! back. A positional FILE and each flag of `fossil commit` that this build lacks
 //! exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
@@ -259,7 +260,12 @@ fn options(
     Ok(Options {
         repository: repository.ok_or("recording requires --repository REPO")?,
         checkout: checkout.ok_or("recording requires --checkout ID")?,
-        scope: scope.ok_or("recording requires --scope shared|private")?,
+        // A commit without --scope records the private scope. Scope selection names it.
+        scope: match (scope, commit) {
+            (Some(scope), _) => scope,
+            (None, true) => PathScope::Private,
+            (None, false) => return Err("scope requires --scope shared|private".into()),
+        },
         paths,
         actor,
         comment,
@@ -345,6 +351,8 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// * `scope` - The scope of the commit.
 /// * `kind` - The name of the scope.
 /// * `name` - The hash of the check-in that the commit would record.
+/// * `paired` - The hash of the private check-in that a shared commit would record
+///   beside it.
 /// * `changed` - The paths that the check-in would store.
 /// * `comment` - The comment.
 /// # Returns
@@ -355,6 +363,7 @@ fn dry_run_report(
     scope: PathScope,
     kind: &str,
     name: &str,
+    paired: Option<&str>,
     changed: &[String],
     comment: &str,
 ) -> Result<String, Error> {
@@ -371,6 +380,9 @@ fn dry_run_report(
     report.push_str(&format!(
         "Dry run, nothing recorded: the commit would record the {kind} check-in {name}"
     ));
+    if let Some(paired) = paired {
+        report.push_str(&format!(" and the private check-in {paired}"));
+    }
     Ok(report)
 }
 
@@ -464,6 +476,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                 Ok::<_, Error>(match outcome {
                     PrivateRecordingOutcome::Recorded {
                         native_name,
+                        paired,
                         changed,
                         ..
                     } => {
@@ -478,6 +491,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                                     options.scope,
                                     kind,
                                     &native_name,
+                                    paired.as_deref(),
                                     &changed,
                                     comment,
                                 )?,
@@ -486,8 +500,12 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         } else {
                             // Warn only for the files that this check-in stored, as Fossil does.
                             let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+                            let mut message = format!("Recorded {kind} check-in: {native_name}");
+                            if let Some(paired) = &paired {
+                                message.push_str(&format!("\nRecorded private check-in: {paired}"));
+                            }
                             (
-                                format!("Recorded {kind} check-in: {native_name}"),
+                                message,
                                 crate::vcs_open::large_file_warnings(
                                     &view.registered_root,
                                     &changed,
@@ -925,11 +943,27 @@ mod tests {
         let mut scope_hash = base.to_vec();
         scope_hash.extend(["--path", "a", "--hash"]);
         assert!(options(&args(&scope_hash), false).is_err());
+        // A commit without --scope records the private scope; scope selection names it.
+        let mut unscoped = valid.clone();
+        let start = unscoped
+            .iter()
+            .position(|value| *value == "--scope")
+            .unwrap();
+        drop(unscoped.drain(start..start + 2));
+        assert_eq!(
+            options(&args(&unscoped), true).unwrap().scope,
+            PathScope::Private
+        );
+        let mut selection = unscoped[..start].to_vec();
+        selection.extend(["--path", "a"]);
+        assert_eq!(
+            options(&args(&selection), false).err().unwrap().to_string(),
+            "scope requires --scope shared|private"
+        );
         let metadata_required = MISSING_METADATA;
         for (flag, width, diagnostic) in [
             ("--repository", 2, "recording requires --repository REPO"),
             ("--checkout", 2, "recording requires --checkout ID"),
-            ("--scope", 2, "recording requires --scope shared|private"),
             ("--all-tracked", 1, metadata_required),
             ("--user", 2, metadata_required),
             ("--comment", 2, metadata_required),
@@ -1137,12 +1171,32 @@ mod tests {
     fn dry_run_report_names_what_would_become_public() {
         let changed = vec!["a.txt".to_owned(), "dir/b".to_owned()];
         assert_eq!(
-            dry_run_report(PathScope::Shared, "shared", "abc", &changed, "say \"hi\"\n").unwrap(),
+            dry_run_report(
+                PathScope::Shared,
+                "shared",
+                "abc",
+                None,
+                &changed,
+                "say \"hi\"\n"
+            )
+            .unwrap(),
             "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
         assert_eq!(
-            dry_run_report(PathScope::Private, "private", "abc", &changed, "x").unwrap(),
+            dry_run_report(PathScope::Private, "private", "abc", None, &changed, "x").unwrap(),
             "Dry run, nothing recorded: the commit would record the private check-in abc"
+        );
+        assert_eq!(
+            dry_run_report(
+                PathScope::Shared,
+                "shared",
+                "abc",
+                Some("def"),
+                &changed[..1],
+                "x"
+            )
+            .unwrap(),
+            "PUBLISH a.txt\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc and the private check-in def"
         );
     }
 }

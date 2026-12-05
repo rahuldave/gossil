@@ -183,7 +183,7 @@ update-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_update_cli stock_fossil_matches_updates -- --ignored --exact
 
-# Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes; exit 5 means not-run.
+# Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes. Then record shared check-ins beside private files, and check that a fossil rebuild gives the same rows, that fossil open gives each tree of both lines, that both forms of a stock clone and a push hold nothing private, and that gos still verifies; exit 5 means not-run.
 shared-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -193,6 +193,7 @@ shared-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_matches_shared_commits -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_reads_shared_commits_beside_private_files -- --ignored --exact
 
 # Add the same tree with fossil add DIR and gos v add --path DIR in the pinned Fossil reference, compare the tracked paths, their row order and the file list of each check-in, and check the gos repository with stock Fossil; exit 5 means not-run.
 add-oracle:
