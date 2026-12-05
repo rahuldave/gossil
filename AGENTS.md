@@ -52,7 +52,7 @@ Read and follow @.agents/instructions/prose.md
   `docs/delta-decoder.md`, `docs/blob-primitives.md`, `docs/token-codec.md`,
   `docs/local-storage.md`, `docs/native-storage.md`, `docs/artifact-parser.md`,
   `docs/glob.md`, `docs/file-path.md`, `docs/history.md`, `docs/git-reader.md`,
-  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, `docs/vcs.md`, the ten Gest value guides
+  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, `docs/vcs.md`, `docs/tutorial.md`, the ten Gest value guides
   `docs/gest-*-values.md`, `docs/gest-model.md`, `docs/local-records.md` and
   `docs/development-plan.md`.
 - Product specification: `~/Projects/AIProjectInfra/docs/gossil/README.md` and its linked pages.
@@ -230,6 +230,17 @@ undo and redo with the pinned Fossil.
 VCS guide: `tests/vcs_guide.rs` runs each command of the user guide
 `docs/vcs.md` on the real binaries and compares the output, with each hash named
 in the order of its first use. Change the guide and the test together.
+
+Tutorial: `docs/tutorial.md` takes a new user through each command for files and
+tasks that this build runs. `tests/tutorial.rs` runs each of its commands on the
+real binaries and compares the output. It shares the helpers of
+`tests/support/guide_transcript.rs` with `tests/vcs_guide.rs`. `just tutorial-fossil`
+also runs the stock Fossil steps of its sharing section. Each PR that adds or
+changes a user-visible command updates the tutorial and its test in the same PR.
+It also moves the feature out of the section "Not yet in Gossil".
+
+Keep the detail in `docs/vcs.md`, `docs/issues.md` and `docs/cli.md`, and link to
+them from the tutorial.
 
 Broader crosslinks, a change of the scope of a recorded file, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.

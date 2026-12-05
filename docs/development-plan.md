@@ -79,6 +79,10 @@ Done in 0.34.0:
   an undo. `tests/vcs_guide.rs` runs each of its commands on the real programs.
   `tests/fossil_update_revert_cases.rs` ports the cases of Fossil's
   `update.test` and `revert.test`.
+- **Tutorial.** The [tutorial](tutorial.md) takes a new user through each
+  command for files and tasks of this build, and through a share with a stock
+  Fossil clone. `tests/tutorial.rs` runs each of its commands, and
+  `just tutorial-fossil` also runs its stock Fossil steps.
 - **Capacity.** `just capacity` measures an update across 20,000 files, an
   update to the shared root and back with a file of 100,000,000 bytes, and a
   revert of 1,000 edited files, beside Fossil and Git. The
@@ -278,6 +282,13 @@ just docs-check
 just docs-build
 just docs
 ```
+
+The [tutorial](tutorial.md) takes a new user through each command for files and
+tasks that this build runs. `tests/tutorial.rs` runs each of its commands on the
+real programs, and `just tutorial-fossil` also runs its stock Fossil steps. Each
+pull request that adds or changes a user-visible command updates the tutorial and
+its test. It also moves the feature out of the section "Not yet in Gossil" of the
+tutorial.
 
 Generated `docs/api/` pages and `docs/_site/` output are ignored by Git.
 Edit source comments to change API content. The site has generated API navigation

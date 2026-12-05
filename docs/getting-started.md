@@ -13,6 +13,9 @@ files, read [Keep versions of your files](vcs.md), which starts from an empty fo
 Read [working with repositories](working-with-repositories.md) for the intended
 file and issue workflows.
 
+The [tutorial](tutorial.md) takes you through each command for files and tasks in
+one working day.
+
 ## Prepare a source checkout
 
 Install Git, Rust with Cargo, Just, uv and the

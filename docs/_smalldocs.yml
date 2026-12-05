@@ -14,6 +14,8 @@ website:
   page-navigation: true
   navbar:
     left:
+      - href: tutorial.md
+        text: Tutorial
       - href: getting-started.md
         text: Start
       - href: concepts.md
@@ -31,6 +33,7 @@ website:
     search: true
     contents:
       - index.md
+      - tutorial.md
       - getting-started.md
       - cli.md
       - section: Guides
