@@ -161,9 +161,11 @@ read the tasks. The other commands for these records remain separate work.</p>
 <h2 class="anchored" data-anchor-id="explicit-scope-and-private-recording">Explicit scope and private recording</h2>
 <p>Tracking and scope are separate choices. <code>add_files</code> enrolls paths without
 staging their bytes. An absent scope row means unselected, not shared or private.
-<code>select_path_scopes</code> persists an immutable <code>PathScope::Shared</code> or
+<code>select_path_scopes</code> persists a <code>PathScope::Shared</code> or
 <code>PathScope::Private</code> choice for an already tracked path. Repeating an equal
-choice is a checked no-op; changing a choice is unsupported.
+choice is a checked no-op.</p>
+<p>Only the exact path of a file changes a stored choice, and the next shared commit
+records the <a href="native-storage.html#change-of-scope">change of scope</a>.
 <code>select_scopes</code> gives one scope to tracked files and to each tracked path below
 a named directory, with the same rules.</p>
 <p><code>commit_private_tracked_files</code> requires every tracked path to have the scope of
@@ -190,7 +192,7 @@ a new receipt or changed head or counter. It stores only the new time of each
 file that it read and found unchanged, and the second at which it began, so that
 the next status or commit does not read the file again. Working files remain unchanged.
 Read <a href="native-storage.html#private-recording-library">native storage</a> for request
-metadata and limits. A change of the scope of a recorded file, synchronization,
+metadata and limits. Synchronization,
 the other issue commands and links between issues and code remain planned.</p>
 <p>The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 use these library contracts. They require the complete locator binding and explicit
