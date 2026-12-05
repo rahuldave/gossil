@@ -104,7 +104,9 @@ Several of them in a row count as one. So <code>gossil help help</code> prints t
 <p><code>init</code>, <code>new</code>, <code>info</code>, <code>timeline</code>, <code>log</code> and <code>verify</code> print their own help, which the
 sections below describe. So do <code>issue init</code>, <code>issue task create</code>, <code>issue task list</code> and
 <code>issue task show</code>. Every other command prints its usage line and one
-sentence about what it does.</p>
+sentence about what it does. When a group holds a command that runs, as <code>issue task</code>
+does, its help names each command below it that runs. It also says that every other
+command below it is not available.</p>
 <p>After a <code>vcs</code> command, only a lone <code>--help</code> or <code>-h</code>
 asks for help. The <a href="#issue-commands">issue section</a> gives the rule after an issue command. With more arguments, the command parses <code>--help</code> by its own
 grammar, so <code>vcs init -- --help</code> creates a file named <code>--help</code>. The word <code>help</code>
@@ -998,8 +1000,8 @@ filesystem/database commit or protection against hostile concurrent replacement.
 After all durable locator pins are lost, recovery cannot prove historical
 identity against malicious database substitution.</p>
 <p>Success prints <code>Opened checkout ID at ROOT (repository REPOSITORY_ID, head HEAD)</code>
-and returns status 0. <code>HEAD</code> is the shared head, which stays at the empty root
-when the library records private history. Failures return status 1 with a diagnostic on stderr.
+and returns status 0. <code>HEAD</code> is the shared head of the checkout, which a private commit
+does not move. Failures return status 1 with a diagnostic on stderr.
 Locator diagnostics name their publication phase. Internal error categories do
 not change this process exit status. The one exception is a repository at an
 older Gossil catalog, which returns status 78, as
@@ -2056,7 +2058,7 @@ reader who asks for it by hash through <code>/raw</code>. A private clone copies
 artifact too. Instead, make a stock clone, run <code>fossil remote off -R CLONE</code> on it,
 and serve that clone. Push each later shared check-in to it with
 <code>fossil push CLONE -R REPOSITORY --once</code>. The user guide section
-<a href="vcs.html#share-public-check-ins-through-a-stock-clone">share public check-ins through a stock clone</a>
+<a href="vcs.html#share-files-with-a-team">share files with a team</a>
 gives the steps.</p>
 <p>Do not commit in a checkout of a clone that still names the Gossil repository file
 as its remote. Fossil has autosync on by default, so <code>fossil commit</code> there pushes
@@ -2080,8 +2082,10 @@ D, F, P, U and Z, and no T card. It inherits the branch <code>trunk</code> from 
 <p>The commit writes the native rows that <code>fossil commit</code> writes. Each new artifact
 goes into <code>unclustered</code> and <code>unsent</code>, and none into <code>private</code>. The new check-in
 replaces its parent in <code>leaf</code>. Each artifact that the check-in makes public gets
-one row in <code>g_public_receipt</code> that names the check-in. After the commit, the
-shared head of the checkout is the new check-in, and it has no private head.</p>
+one row in <code>g_public_receipt</code> that names the check-in.</p>
+<p>After the commit, the shared head of the checkout is the new check-in. A checkout
+with no private line still has no private head. Beside a private line, the commit
+also writes a private check-in, as the next section says.</p>
 <p>Fossil writes the date of the D card with milliseconds. Gossil writes the date as
 given. So give the date as <code>2026-11-21T12:00:00.000</code> to get the bytes, and the
 hash, of the same check-in in Fossil.</p>
@@ -2273,8 +2277,9 @@ edit. So do <code>undo</code> and <code>redo</code> when they move to another ve
 and the undo and redo of a revert, keep it.</li>
 <li>A commit refuses a file that <code>rm</code> marked and whose scope changed. Run
 <code>gos v revert --path PATH</code>, which keeps the file and its change of scope. To
-remove the file instead, run <code>gos v scope</code> with its old scope, then
-<code>gos v rm --path PATH</code>.</li>
+remove the file instead, run <code>gos v revert --path PATH</code>, then <code>gos v scope</code>
+with its old scope, then <code>gos v rm --path PATH</code>. <code>gos v scope</code> refuses a file
+that is still marked.</li>
 </ul>
 <p><code>just shared-oracle</code> makes the same moves in the pinned Fossil. It commits bytes
 equal to a private version on trunk, and it runs <code>fossil rm</code>. Each shared manifest is the
@@ -2569,8 +2574,9 @@ is rejected without lossy conversion. <code>local-root</code> is the authenticat
 registered root.</p>
 <p>All heads are complete native IDs. <code>checkout</code> is the private combined head when
 present, otherwise the shared head. Before the first private recording,
-<code>private-head</code> is the literal <code>none</code>. The shared head stays at the initial public
-check-in after private recordings. Uncommitted edits do not change these recorded identities.</p>
+<code>private-head</code> is the literal <code>none</code>. A private commit leaves the shared head as
+it is, and a shared commit moves it to the new shared check-in. Uncommitted edits
+do not change these recorded identities.</p>
 <p><code>checkout</code> and <code>private-head</code> name the version that the checkout is at. After
 <a href="#update-or-check-out-a-version"><code>update</code></a>, that version need not be the tip.
 After an update to the shared root, <code>private-head</code> is <code>none</code> again.</p>
@@ -2762,7 +2768,8 @@ facts of each check-in and issue, such as its hash.
 details, and the order in which the proof reports a defect.</p>
 <p>On success the command prints one line and exits 0:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The first count gives the private check-ins and the second the task and project
+<p>The first count gives the check-ins of both lines, private and shared. It leaves out
+the empty check-in of <code>vcs init</code>. The second count gives the task and project
 creations. The third count gives the table comparisons that passed. Each
 comparison covers a whole table, so the third count does not grow with each new issue
 or check-in.</p>

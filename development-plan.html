@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.35.0:</p>
+<p>Done in 0.36.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -71,7 +71,10 @@ the last revert or update back, with one saved state, as in Fossil. They
 write through the journal of update.</li>
 <li><strong>User guide.</strong> <a href="vcs.html">Keep versions of your files</a> walks from an empty
 folder through a commit, an update to an older version and back, a revert and
-an undo. <code>tests/vcs_guide.rs</code> runs each of its commands on the real programs.
+an undo. It then records shared files beside private ones, and shares them
+with a team through a stock Fossil clone and a push.
+<code>tests/vcs_guide.rs</code> runs each of its commands on the real programs, and
+<code>just tutorial-fossil</code> also runs its stock Fossil steps.
 <code>tests/fossil_update_revert_cases.rs</code> ports the cases of Fossil’s
 <code>update.test</code> and <code>revert.test</code>.</li>
 <li><strong>Tutorial.</strong> The <a href="tutorial.html">tutorial</a> takes a new user through each
@@ -80,8 +83,11 @@ Fossil clone. <code>tests/tutorial.rs</code> runs each of its commands, and
 <code>just tutorial-fossil</code> also runs its stock Fossil steps.</li>
 <li><strong>Capacity.</strong> <code>just capacity</code> measures an update across 20,000 files, an
 update to the shared root and back with a file of 100,000,000 bytes, and a
-revert of 1,000 edited files, beside Fossil and Git. The
-<a href="capacity.html">capacity page</a> gives the results.</li>
+revert of 1,000 edited files, beside Fossil and Git. It also measures a
+shared commit of one of 20,000 shared files beside 1,000 private ones. It
+measures the publication of a private file of 100,000,000 bytes stored as a
+delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
+clone. The <a href="capacity.html">capacity page</a> gives the results.</li>
 <li><strong>Reads and proof.</strong> <code>info</code>, <code>timeline</code> and <code>log</code> read the checkout and its
 history. <code>verify</code> replays every check-in and issue and compares each table,
 after <code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
@@ -227,7 +233,7 @@ change may break, with no coverage. Run the full <code>just check</code> once, o
 staged tree. After a release, <code>just install-bin</code> builds the release binaries
 into <code>~/.cargo/bin</code>.</p>
 <p><code>just capacity</code> compares <code>gos</code> with the pinned Fossil and with Git on large
-trees, long histories and many tasks, in about 20 minutes. It writes one record of
+trees, long histories, shared commits and many tasks, in about 25 minutes. It writes one record of
 each case under <code>evidence/capacity/</code>. Its small tier runs in <code>just integration</code>.
 See <a href="capacity.html">the capacity suite</a>.</p>
 <p>Keep failed, blocked, skipped and disabled-feature observations distinct from
@@ -514,7 +520,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.35.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.36.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree
