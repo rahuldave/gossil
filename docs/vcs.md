@@ -256,6 +256,37 @@ newest shared check-in, which holds the shared files only. The section
 [record shared check-ins beside private files](cli.md#record-shared-check-ins-beside-private-files) of
 the command reference gives the rules.
 
+## Move a file between the scopes
+
+A recorded file keeps its scope until you name it in `gos v scope`. Give the exact path of the file. A
+directory or `.` never changes a stored scope, so a directory cannot publish a private file by mistake.
+`gos v status` then shows the scope of the version and the new scope, and the next shared commit records
+the change:
+
+```text
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope shared --path plans/summer.txt
+Selected scopes: 1
+$ gos v status --repository ~/demo/demo.gossil --checkout work
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	shared	"README.md"
+R	private	"notes.txt"
+R	private>shared	"plans/summer.txt"
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the summer plan" --date-override 2026-12-01T09:04:00.000 --dry-run
+PUBLISH plans/summer.txt
+Public comment: "Publish the summer plan"
+Dry run, nothing recorded: the commit would record the shared check-in 444464dfcac45c9c0ed19726307a52979cba4a41cf0f381a0f17b21bf8c52c9b and the private check-in d822bf3864c511871a50c5687fa2a855d8b8b1f8d3b0d4b1cc5b875e33d0e4a4
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the summer plan" --date-override 2026-12-01T09:04:00.000
+Recorded shared check-in: 444464dfcac45c9c0ed19726307a52979cba4a41cf0f381a0f17b21bf8c52c9b
+Recorded private check-in: d822bf3864c511871a50c5687fa2a855d8b8b1f8d3b0d4b1cc5b875e33d0e4a4
+```
+
+The shared check-in publishes the bytes of `plans/summer.txt` on disk. Its older versions stay private.
+
+A move to the private scope works the same way. The next shared commit leaves the file out of `trunk`,
+and the private check-in keeps it. Each earlier shared check-in, and each clone of it, still holds the
+file. Until the shared commit, `gos v update` refuses the change as unsaved. To drop the change, run
+`gos v scope` again with the old scope.
+
 ## Share public check-ins through a stock clone
 
 Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the Gossil repository file.

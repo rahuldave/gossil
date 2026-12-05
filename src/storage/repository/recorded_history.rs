@@ -229,7 +229,8 @@ impl Parents<'_> {
 /// A check-in must take a later receipt and a later date than the check-in before it
 /// on its line. A private check-in may share the receipt of its included S, when one
 /// shared commit wrote both, and may have the date of its included S, but not an
-/// earlier one. A check-in must change a file against its first parent, and must be the
+/// earlier one. A check-in must change a file against its first parent, unless it is a
+/// private check-in whose included S differs from that of its first parent. It must be the
 /// canonical manifest of its own parents, files, user, comment, date and branch. A
 /// file of the first parent that the check-in leaves out is a removal, as after
 /// `fossil rm`. The shared part of a private check-in is the tree of its included S:
@@ -262,12 +263,17 @@ fn check_recorded_commit(
     let commit = &walked.commit;
     let primary = parents.primary;
     let shared_part = parents.shared_part();
-    // Issue receipts may fall between check-ins, so the chain only increases. A later
-    // private check-in may share the receipt of its included S, when one shared commit
-    // wrote both. A shared commit writes no first private check-in.
+    // Issue receipts may fall between check-ins, so the chain only increases. A private
+    // check-in may share the receipt of its included S, when one shared commit wrote
+    // both. For the first private check-in, that S is its only parent: a shared commit
+    // writes it when it moves a file of the shared line to the private scope. The root
+    // is no such S.
     let first_private = parents.private && parents.included.is_none();
-    let receipt_ordered = commit.receipt > primary.receipt
-        && parents.included.is_none_or(|s| commit.receipt >= s.receipt);
+    let receipt_ordered = if first_private && primary.hash != parents.root.hash {
+        commit.receipt >= primary.receipt
+    } else {
+        commit.receipt > primary.receipt
+    } && parents.included.is_none_or(|s| commit.receipt >= s.receipt);
     if !receipt_ordered {
         return Err(StorageError::state("recording exact receipt sequence"));
     }
@@ -290,7 +296,14 @@ fn check_recorded_commit(
     if !dated {
         return Err(StorageError::state("recording SQL parent date ordering"));
     }
-    if commit.files.len() == primary.files.len()
+    // A later private check-in that includes a new S may keep the tree of the one
+    // before it: a shared commit that moves files between the scopes writes one, as
+    // Fossil commits a merge that changes no file.
+    let merges_new_shared = parents
+        .included
+        .is_some_and(|shared| primary.last_parent() != Some(shared.hash.as_str()));
+    if !merges_new_shared
+        && commit.files.len() == primary.files.len()
         && commit
             .files
             .iter()
@@ -2352,9 +2365,10 @@ impl WriteTransaction<'_> {
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
     ///
-    /// Each file of a check-in of the shared line must have the shared scope. Each file
-    /// of a private check-in must have the shared scope when it is a file of its
-    /// included S, and the private scope otherwise.
+    /// Each recorded file must have a chosen scope. Its recorded scope is shared for a
+    /// file of a check-in of the shared line, and for a file of the included S of a
+    /// private check-in, and private otherwise. A chosen scope that differs is a move
+    /// that the next shared commit records.
     /// # Arguments
     /// * `checkout` - Sole independently authenticated checkout identity.
     /// * `selected` - Exact S or current L manifest, and the included S of an L.
@@ -2363,11 +2377,13 @@ impl WriteTransaction<'_> {
     /// * `limits` - Complete finite inventory/path ceilings.
     /// * `work` - Shared operation allowance.
     /// # Returns
-    /// Success for all recorded rows, some of them marked removed, plus zero-RID new
-    /// additions and partial scopes.
+    /// Each recorded file whose chosen scope differs from its recorded scope. The
+    /// method returns them after it accepts all recorded rows, some of them marked
+    /// removed, and the zero-RID new additions and partial scopes.
     /// # Errors
-    /// Rejects unsupported scalar/null fields, missing tree entries, orphan scopes,
-    /// aliases, foreign rows, duplicate IDs, pending paths and exhausted bounds.
+    /// Rejects unsupported scalar/null fields, missing tree entries, a recorded file
+    /// with no scope, orphan scopes, aliases, foreign rows, duplicate IDs, pending paths
+    /// and exhausted bounds.
     pub(super) async fn validate_recorded_tracking(
         &mut self,
         checkout: &str,
@@ -2376,7 +2392,7 @@ impl WriteTransaction<'_> {
         pending: i64,
         limits: AdmissionLimits,
         work: &mut Budget,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Vec<super::path_scope::ScopeMove>, StorageError> {
         let (selected, shared_part) = selected;
         // The heads of the checkout are the pair that the selected version gives: a
         // private check-in beside its included S, or a public version alone.
@@ -2484,35 +2500,25 @@ impl WriteTransaction<'_> {
         if pending < minimum || (generation == 0 && rows.is_empty() && pending != 0) {
             return Err(StorageError::state("recording pending counter unreachable"));
         }
-        // Each file of the shared part is shared, and each other file of a private
-        // check-in is private. The root has no file.
+        // Each file of the shared part is recorded shared, and each other file of a
+        // private check-in is recorded private. The root has no file. Each recorded file
+        // has a chosen scope, which may differ: the next shared commit records the move.
         let public =
             !selected.files.is_empty() && !self.artifact_is_private(&selected.hash, work).await?;
         let shared_paths: BTreeSet<&str> = shared_part
             .map(|part| part.files.iter().map(|f| f.path.as_str()).collect())
             .unwrap_or_default();
-        let scope_of = |path: &str| {
-            if public || shared_paths.contains(path) {
-                super::path_scope::PathScope::Shared
-            } else {
-                super::path_scope::PathScope::Private
-            }
-        };
-        if selected
-            .files
-            .iter()
-            .any(|file| scoped.get(file.path.as_str()) != Some(&scope_of(&file.path)))
-        {
-            return Err(StorageError::state(
-                "recording historical private scope missing",
-            ));
-        }
+        let moves = super::path_scope::scope_moves(
+            selected.files.iter().map(|file| file.path.as_str()),
+            |path| public || shared_paths.contains(path),
+            &scoped,
+        )?;
         if bounded_scalar(self, "SELECT count(*) FROM g_pending_path", vec![], work).await? != 0 {
             return Err(StorageError::state(
                 "recording pending-path authority unsupported",
             ));
         }
-        Ok(())
+        Ok(moves)
     }
 
     /// Compute the version-one native checksum using one exact retained witness.
@@ -2963,6 +2969,95 @@ mod controls {
         assert_eq!(
             error.operation,
             "recording private check-in differs from its included shared tree"
+        );
+    }
+
+    /// A first private check-in may share the receipt of its only parent, the S that
+    /// the same shared commit wrote, but not that of the root. A later private
+    /// check-in may keep the tree of the one before it only when it includes a new S.
+    /// # Panics
+    /// Panics if a rule refuses an allowed check-in or admits a refused one.
+    #[test]
+    fn a_scope_move_may_share_a_receipt_and_keep_a_private_tree() {
+        let file = |path: &str, rid| RecordedFile {
+            path: path.into(),
+            hash: format!("{rid:064x}"),
+            rid,
+            mode: 0,
+        };
+        let commit = |rid: i64, receipt, files, parents: &[&RecordedCommit]| RecordedCommit {
+            rid,
+            hash: format!("{rid:064x}"),
+            date: vec![],
+            julian: rid as f64,
+            receipt,
+            files,
+            parents: parents.iter().map(|parent| parent.hash.clone()).collect(),
+        };
+        let check = |walked: RecordedCommit, parents: Parents<'_>| {
+            let walked = WalkedCommit {
+                commit: walked,
+                private: true,
+                user: None,
+                comment: None,
+                receipts: Vec::new(),
+            };
+            check_recorded_commit(
+                (&walked, 0),
+                parents,
+                "gossil-private/x",
+                &mut Budget::new(bounds().content).unwrap(),
+                bounds().parser.input_bytes,
+            )
+            .unwrap_err()
+            .operation
+        };
+        let root = RecordedCommit {
+            julian: 1.0,
+            ..commit(1, 1, vec![], &[])
+        };
+        let shared = commit(2, 5, vec![file("s", 20)], &[&root]);
+        let first = |receipt, primary| {
+            check(
+                // It keeps the withdrawn file w beside the tree of its S.
+                commit(3, receipt, vec![file("s", 20), file("w", 40)], &[primary]),
+                Parents {
+                    root: &root,
+                    primary,
+                    included: None,
+                    private: true,
+                },
+            )
+        };
+        // The receipt of a non-root S passes, and the check goes on to the cards.
+        assert_eq!(first(5, &shared), "recording actor missing");
+        assert_eq!(first(4, &shared), "recording exact receipt sequence");
+        assert_eq!(first(1, &root), "recording exact receipt sequence");
+        // The private tree is kept, and the included S is new.
+        let previous = commit(3, 5, vec![file("p", 30), file("s", 20)], &[&shared]);
+        let swapped = commit(4, 6, vec![file("p", 30)], &[&shared]);
+        let later = |included: &RecordedCommit| {
+            check(
+                commit(
+                    5,
+                    6,
+                    vec![file("p", 30), file("s", 20)],
+                    &[&previous, included],
+                ),
+                Parents {
+                    root: &root,
+                    primary: &previous,
+                    included: Some(included),
+                    private: true,
+                },
+            )
+        };
+        // Two files swap scopes: the new S holds p, and the private tree is the same.
+        assert_eq!(later(&swapped), "recording actor missing");
+        // The same included S with the same tree is no change.
+        assert_eq!(
+            later(&shared),
+            "recording unchanged historical commit unsupported"
         );
     }
 

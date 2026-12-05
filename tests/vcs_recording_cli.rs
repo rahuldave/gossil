@@ -436,8 +436,9 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
                 .success()
         );
         assert_eq!(state(&repo), mixed);
+        // A named file, a pending addition too, changes its stored scope.
         assert!(
-            !invoke(
+            invoke(
                 binary,
                 home,
                 &root,
@@ -448,7 +449,12 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
             .status
             .success()
         );
-        assert_eq!(state(&repo), mixed);
+        let status = invoke(binary, home, &root, &repo, "status", &[]);
+        assert_eq!(
+            String::from_utf8(status.stdout).unwrap(),
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\tprivate\t\"first\"\nA\tprivate\t\"second\"\n"
+        );
+        let mixed = state(&repo);
         assert!(
             invoke(binary, home, &root, &repo, "open", &[])
                 .status
@@ -617,7 +623,19 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
     assert!(private.status.success());
     assert_eq!(String::from_utf8_lossy(&private.stdout), "No changes\n");
     assert_eq!(state(&repo), shared_state);
+    // `.` does not change the stored scope; the named file does.
     let refused = invoke(
+        binary,
+        home,
+        &root,
+        &repo,
+        "scope",
+        &["--scope", "private", "--path", "."],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("scope selection is immutable"));
+    assert_eq!(state(&repo), shared_state);
+    let moved = invoke(
         binary,
         home,
         &root,
@@ -625,9 +643,8 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
         "scope",
         &["--scope", "private", "--path", "shared-note"],
     );
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("scope selection is immutable"));
-    assert_eq!(state(&repo), shared_state);
+    assert!(moved.status.success());
+    assert_ne!(state(&repo), shared_state);
     assert_eq!(
         std::fs::read(root.join("shared-note")).unwrap(),
         b"keep shared bytes"
@@ -994,12 +1011,7 @@ fn scope_of_a_directory_selects_the_tracked_paths_below_it() {
     // the first path that the command names.
     refused(
         &[
-            "--scope",
-            "shared",
-            "--path",
-            "src/x.rs",
-            "--path",
-            "src/sub/y.rs",
+            "--scope", "shared", "--path", "src/x.rs", "--path", "src/sub",
         ],
         "scope selection is immutable: \"src/sub/y.rs\" already has the private scope",
     );

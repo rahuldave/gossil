@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.34.0:
+Done in 0.35.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -63,8 +63,13 @@ Done in 0.34.0:
   one, in the same transaction. An edit of a file of the other scope stays
   pending. `-n`/`--dry-run` prints what it would publish and records nothing.
   `just shared-oracle` checks both lines against the pinned Fossil, a
-  `fossil rebuild`, both forms of a stock clone and a push. A change of the
-  scope of a recorded file waits for the next slice.
+  `fossil rebuild`, both forms of a stock clone and a push.
+- **Scope changes.** `scope` with the exact path of a file changes its stored
+  scope, and `status` shows the move, such as `private>shared`. The next shared
+  commit publishes the bytes of the file on disk, or leaves the file out of
+  `trunk` and keeps it on the private line. A directory never changes a stored
+  scope. `update` and `checkout` refuse a pending move as an unsaved change, and
+  so do `undo` and `redo` to another version.
 - **Update and checkout.** `update` and `checkout`, or `co`, move the checkout
   to any version of either line, and write its files, as Fossil does. `update`
   with no version goes to the tip of the private line when it exists. The name
@@ -99,8 +104,6 @@ Done in 0.34.0:
 
 Remains:
 
-- **Scope changes.** A file keeps the scope of its first commit. A change of the
-  scope of a recorded file is refused.
 - **Speed of update, revert and the commit with no change.** Across 20,000 files,
   an update and a commit with no change after a touch take more than 2 times as
   long as in Fossil, because each parses the manifests in full. A revert of
@@ -591,7 +594,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.34.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.35.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

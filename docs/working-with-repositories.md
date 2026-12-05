@@ -323,7 +323,7 @@ commit. Add stores no file bytes. New paths
 remain unselected until `vcs scope` or a library caller makes an explicit scope choice.
 
 The [private recording API](native-storage.md#private-recording-library) requires
-an immutable scope for every tracked path, and records the paths of the scope of
+an explicit scope for every tracked path, and records the paths of the scope of
 the request. Supply the complete tracked set
 and the latest checkout view. It reads each file whose size or time differs from
 its checkout record, as Fossil does. So it finds changes made since add. A private

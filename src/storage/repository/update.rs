@@ -337,6 +337,39 @@ const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hex
 /// The way out of a checkout with an edit.
 const EDITS: &str = "Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.";
 
+/// The way out of a checkout with a change of the scope of a recorded file.
+pub(super) const MOVES: &str = "Record each change of scope with gos v commit --scope shared, or drop it with gos v scope and the scope before the arrow, then run the command again.";
+
+/// Give the refusal of a command that would lose an edit or a change of scope.
+/// # Arguments
+/// * `edits` - One line for each edit, which may be none.
+/// * `moves` - Each change of the scope of a recorded file, which may be none.
+/// # Returns
+/// The message: one line for each edit, then one `SCOPE` line for each change of
+/// scope, then the way out of each kind.
+pub(super) fn unsaved(edits: &[String], moves: &[super::path_scope::ScopeMove]) -> String {
+    let mut lines: Vec<String> = edits.to_vec();
+    lines.extend(moves.iter().map(|change| {
+        format!(
+            "  SCOPE    {} ({}>{})",
+            change.path,
+            change.recorded.token(),
+            change.chosen.token()
+        )
+    }));
+    let mut message = format!(
+        "there are unsaved changes in the current check-out:\n{}",
+        lines.join("\n")
+    );
+    if !edits.is_empty() {
+        message.push_str(&format!("\n{EDITS}"));
+    }
+    if !moves.is_empty() {
+        message.push_str(&format!("\n{MOVES}"));
+    }
+    message
+}
+
 /// One version of the two lines of check-ins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LineVersion {
@@ -486,9 +519,10 @@ impl LocalOwnerRepository {
     /// Move the checkout to a version of the private or the shared line and write its
     /// files.
     ///
-    /// The checkout must have no changed file or executable bit, and no pending
-    /// addition or removal. A pending addition whose file is missing counts as an
-    /// addition. A missing recorded file is not an edit, and the move writes it
+    /// The checkout must have no changed file or executable bit, no pending
+    /// addition or removal, and no recorded file whose stored scope differs from
+    /// the scope of its version. A pending addition whose file is missing counts as
+    /// an addition. A missing recorded file is not an edit, and the move writes it
     /// again when the target has it. No untracked entry may be where the target
     /// puts a file. The one exception is a regular file with the same bytes and
     /// executable bit, which the move adopts. Each refusal comes before any write.
@@ -503,7 +537,8 @@ impl LocalOwnerRepository {
     /// The plan and the checkout after the move.
     /// # Errors
     /// Refuses an unfinished earlier update, a changed checkout, an unknown version,
-    /// an edit, an untracked entry in the way and a reserved path. A symlink in the
+    /// an edit, a pending change of scope, an untracked entry in the way and a
+    /// reserved path. A symlink in the
     /// target gives an unsupported refusal, for which the CLI exits 69. A path that
     /// holds bytes of neither state during the writes stops the update, and so do
     /// failed system calls and SQL.
@@ -553,15 +588,18 @@ impl LocalOwnerRepository {
             let target_part = line
                 .shared_part(&mut tx, &self.principal, &target, limits, &mut work, &mut parse)
                 .await?;
-            tx.validate_recorded_tracking(
-                checkout,
-                (&current, current_part.as_ref()),
-                line.walk.generation,
-                line.walk.pending,
-                limits,
-                &mut work,
-            )
-            .await?;
+            // A change of the scope of a recorded file counts as an edit: the move writes
+            // the scope of each file from its target, which would lose it.
+            let moves = tx
+                .validate_recorded_tracking(
+                    checkout,
+                    (&current, current_part.as_ref()),
+                    line.walk.generation,
+                    line.walk.pending,
+                    limits,
+                    &mut work,
+                )
+                .await?;
             let from = stamp(&mut tx, &current, &mut work).await?;
             let to = stamp(&mut tx, &target, &mut work).await?;
             let tree: Vec<String> = target.files.iter().map(|file| file.path.clone()).collect();
@@ -598,7 +636,7 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let plan = build_plan(&pass, &current, &target, &states, tracking)?;
+            let plan = build_plan(&pass, &current, &target, (&states, &moves), tracking)?;
             // When the repository is inside the checkout, a file that the move writes
             // must not take the name of the database or of a sidecar. The writer
             // refuses such a name too, but only after the plan, and a refusal there
@@ -1350,20 +1388,22 @@ struct Plan {
 /// * `pass` - The pass over the checkout.
 /// * `current` - The version that the checkout is at.
 /// * `target` - The target version.
-/// * `states` - The state of each tracked path, from status's rule.
+/// * `edits` - The state of each tracked path, from status's rule, and each change of
+///   the scope of a recorded file.
 /// * `tracking` - The path ceilings.
 /// # Returns
 /// The plan.
 /// # Errors
-/// Refuses an edit, an entry in the way and failed system calls, with every path
-/// named.
+/// Refuses an edit, a change of scope, an entry in the way and failed system calls,
+/// with every path named.
 fn build_plan(
     pass: &capture::Pass<'_>,
     current: &RecordedCommit,
     target: &RecordedCommit,
-    states: &[TrackedChange],
+    edits: (&[TrackedChange], &[super::path_scope::ScopeMove]),
     tracking: TrackingLimits,
 ) -> Result<Plan, StorageError> {
+    let (states, moves) = edits;
     let current_files: BTreeMap<&str, &RecordedFile> =
         current.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let target_files: BTreeMap<&str, &RecordedFile> =
@@ -1394,11 +1434,8 @@ fn build_plan(
             }),
         }
     }
-    if !edits.is_empty() {
-        return Err(StorageError::state(format!(
-            "there are unsaved changes in the current check-out:\n{}\n{EDITS}",
-            edits.join("\n")
-        )));
+    if !edits.is_empty() || !moves.is_empty() {
+        return Err(StorageError::state(unsaved(&edits, moves)));
     }
     // The files that the move removes, and that are on disk now.
     let removed: BTreeSet<String> = current_files

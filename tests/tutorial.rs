@@ -40,8 +40,8 @@ fn is_fossil(step: &Step) -> bool {
 /// # Arguments
 /// * `steps` - The steps of the page.
 /// # Panics
-/// Panics when the page runs no command of one of the verbs, no shared commit, or no
-/// refused command.
+/// Panics when the page runs no command of one of the verbs, no shared commit, no
+/// refused command, or no publication of a recorded private file.
 fn covers_every_feature(steps: &[Step]) {
     let verbs = [
         "gos v init ",
@@ -80,6 +80,36 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.contains("--scope shared") && step.command.contains("commit"))
     );
     assert!(steps.iter().any(|step| step.status == 1));
+    // The page publishes a recorded private file by its exact path, after a folder
+    // fails to change its scope, and the shared commit names the file.
+    let publish = steps
+        .iter()
+        .position(|step| {
+            step.command.starts_with("gos v scope ")
+                && step
+                    .command
+                    .ends_with("--scope shared --path agent-notes/plan.md")
+        })
+        .expect("the tutorial publishes no private file");
+    assert!(steps[..publish].iter().any(
+        |step| step.status == 1 && step.command.ends_with("--scope shared --path agent-notes")
+    ));
+    assert!(
+        steps[publish..]
+            .iter()
+            .any(|step| step.output.contains("private>shared"))
+    );
+    assert!(
+        steps[publish..]
+            .iter()
+            .any(|step| step.output.starts_with("PUBLISH agent-notes/plan.md\n"))
+    );
+    assert!(
+        steps[publish..]
+            .iter()
+            .any(|step| step.command.starts_with("fossil ls ")
+                && step.output.contains("agent-notes/plan.md"))
+    );
 }
 
 /// Make a fixture home, and run the steps there.

@@ -32,6 +32,12 @@ pub struct PrivateRecordingRequest<'a> {
     /// edit, addition or removal of a file of the other scope stays pending. A shared
     /// commit in a repository with a private line also writes the private check-in that
     /// includes the new shared one.
+    ///
+    /// A shared commit also records each change of the scope of a recorded file. It
+    /// publishes the bytes on disk of a file that moves to the shared scope. It leaves
+    /// a file that moves to the private scope out of the shared check-in, and the
+    /// private check-in keeps that file at its version. A private commit records
+    /// neither move, and keeps such a file at its version.
     pub scope: PathScope,
     /// Nonempty decoded UTF-8 native actor without NUL.
     pub actor: &'a [u8],
@@ -69,8 +75,14 @@ pub enum PrivateRecordingOutcome {
         paired: Option<String>,
         /// The tracked paths whose content differs from the same path in the parent,
         /// in pathname order. They are the files that this check-in stored. A path that
-        /// the check-in removes is not in the list.
+        /// the check-in removes is not in the list. For a shared commit they are the
+        /// paths whose bytes it publishes, a file that moves to the shared scope
+        /// included.
         changed: Vec<String>,
+        /// For a shared commit, each file of the shared line that moves to the private
+        /// scope, in pathname order. The new shared check-in leaves it out, and the
+        /// private check-in keeps it. Each earlier shared check-in still holds it.
+        withdrawn: Vec<String>,
     },
 }
 
@@ -302,9 +314,26 @@ impl LocalOwnerRepository {
                 return Err(StorageError::state(format!("recording requires explicit {wanted} scope for every tracked path")));
             }
             // The commit records the paths of its scope. An edit, an addition or a
-            // removal of a path of the other scope stays pending.
-            let paths: Vec<String> = kept.iter().filter(|path| chosen[path.as_str()] == request.scope).cloned().collect();
-            let removed: Vec<String> = marked.iter().filter(|path| chosen[path.as_str()] == request.scope).cloned().collect();
+            // removal of a path of the other scope stays pending. A private commit does
+            // not record a file of the shared line that moves to the private scope: the
+            // next shared commit records that move, and the file keeps its version.
+            let in_shared = |path: &str| shared_tip.files.binary_search_by(|s| s.path.as_str().cmp(path)).is_ok();
+            // `scope` refuses to move a file that `rm` marked. A file that `rm` marked
+            // after its move would leave the line that does not hold it, so the commit
+            // refuses it before any read.
+            if let Some(path) = marked.iter().find(|path| (chosen[path.as_str()] == PathScope::Shared) != in_shared(path)) {
+                let recorded = chosen[path.as_str()].other();
+                return Err(StorageError::state(marked_move(path, recorded)));
+            }
+            let records = |path: &str| chosen[path] == request.scope && (public || !in_shared(path));
+            let paths: Vec<String> = kept.iter().filter(|path| records(path)).cloned().collect();
+            let removed: Vec<String> = marked.iter().filter(|path| records(path)).cloned().collect();
+            // The files of the scope that the commit does not read, so that it trusts no
+            // racy record of theirs when it stores its stamp.
+            let unread: Vec<String> = kept.iter().filter(|path| chosen[path.as_str()] == request.scope && !records(path)).cloned().collect();
+            // Each file of the shared line that moves to the private scope. A shared
+            // commit leaves it out of the new shared check-in.
+            let withdrawn: Vec<String> = if public { shared_tip.files.iter().filter(|f| chosen.get(f.path.as_str()) == Some(&PathScope::Private)).map(|f| f.path.clone()).collect() } else { Vec::new() };
             // The first parent of the new check-in: the tip of the shared line for a
             // shared commit, and the tip of the private line, or the tip of the shared
             // line for the first private check-in.
@@ -320,9 +349,12 @@ impl LocalOwnerRepository {
                 (false, None) => PrivateParents::First{shared:parent(&shared_tip)},
                 (false, Some(previous)) => PrivateParents::Later{previous:parent(previous),shared:parent(&shared_tip)},
             };
-            // The files that the new check-in carries from the other line: for a private
-            // commit the tree of the tip of the shared line.
-            let carried: Vec<&RecordedFile> = if public { Vec::new() } else { shared_tip.files.iter().collect() };
+            // The files that the new check-in carries at their version: for a private
+            // commit the tree of the tip of the shared line, and each private file that
+            // moves to the shared scope, which the next shared commit publishes.
+            let carried: Vec<&RecordedFile> = if public { Vec::new() } else {
+                shared_tip.files.iter().chain(primary.files.iter().filter(|f| !in_shared(&f.path) && chosen.get(f.path.as_str()) == Some(&PathScope::Shared))).collect()
+            };
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
             check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).chain(carried.iter().map(|f|(f.path.as_str(),Some(f.hash.as_str())))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
@@ -457,8 +489,10 @@ impl LocalOwnerRepository {
                 let counts = tx.recording_execute_each("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",times,&mut work).await?;
                 if counts.iter().any(|count| *count != 1) { return Err(StorageError::state("recording tracked row changed")); }
                 if read {
-                    // The commit did not read the racy files of the other scope.
+                    // The commit did not read the racy files of the other scope, nor a
+                    // file that moves to its scope from the shared line.
                     tx.forget_racy_times_of(checkout, Some(request.scope.other()), &mut work).await?;
+                    tx.forget_racy_times_at(checkout, &unread, &mut work).await?;
                     tx.store_racy_stamp(checkout, began_second, &mut work).await?;
                 }
                 // Recheck each file whose time the commit stores, so that a file replaced
@@ -494,21 +528,38 @@ impl LocalOwnerRepository {
             }
             // A shared commit beside a private line writes the private check-in that
             // includes the new S, in the same transaction and with the same receipt and
-            // date: the new S and each private file of the tip of the private line, at
-            // its recorded version. An edit of a private file stays pending.
+            // date: the new S and each file of the current check-in whose chosen scope is
+            // private, at its recorded version. An edit of a private file stays pending.
+            // A file of the shared line that moves to the private scope is such a file,
+            // so a commit that withdraws one writes the first private check-in when the
+            // private line has none.
             let mut paired = None;
-            if public && let Some(previous) = &private_tip {
+            let current_check_in = private_tip.as_ref().unwrap_or(&shared_tip);
+            let kept_private: Vec<RecordedFile> = if public { current_check_in.files.iter().filter(|f| chosen.get(f.path.as_str()) == Some(&PathScope::Private)).cloned().collect() } else { Vec::new() };
+            if public && (private_tip.is_some() || !kept_private.is_empty()) {
                 let shared_new = RecordedCommit{rid,hash:name.clone(),date:request.date.to_vec(),julian,receipt,files:files.clone(),parents:vec![shared_tip.hash.clone()]};
-                let mut private_files: Vec<RecordedFile> = previous.files.iter()
-                    .filter(|f| shared_tip.files.binary_search_by(|s| s.path.as_str().cmp(&f.path)).is_err())
-                    .cloned().collect();
+                let mut private_files = kept_private;
                 private_files.extend(files.iter().cloned());
                 private_files.sort_by(|a, b| a.path.cmp(&b.path));
+                // The first private check-in names the new S alone, and may have its
+                // date. A later one follows the tip of the private line.
+                let (spec_parents, parents, after) = match &private_tip {
+                    Some(previous) => (
+                        PrivateParents::Later{previous:parent(previous),shared:parent(&shared_new)},
+                        Parents{root:&shared_root,primary:previous,included:Some(&shared_new),private:true},
+                        previous.julian,
+                    ),
+                    None => (
+                        PrivateParents::First{shared:parent(&shared_new)},
+                        Parents{root:&shared_root,primary:&shared_new,included:None,private:true},
+                        shared_tip.julian,
+                    ),
+                };
                 let commit = NewCheckIn {
-                    spec: PrivateManifestSpec{parents:PrivateParents::Later{previous:parent(previous),shared:parent(&shared_new)},files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},
+                    spec: PrivateManifestSpec{parents:spec_parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},
                     files: &private_files,
-                    parents: Parents{root:&shared_root,primary:previous,included:Some(&shared_new),private:true},
-                    after: previous.julian,
+                    parents,
+                    after,
                     receipt,
                 };
                 let (rid, name, _) = tx.write_check_in(&self.principal, commit, None, DeltaPlan::default(), limits, &mut work, &mut parse, PAIRED_PHASES).await?;
@@ -558,8 +609,10 @@ impl LocalOwnerRepository {
                 if tx.recording_execute("UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",vec![value,Value::Text(checkout.into()),Value::Text(key.into())],&mut work).await?!=1 { return Err(StorageError::state("recording native vvar missing")); }
             }
             // The racy stamp names the second at which this commit began, as its receipt
-            // does. The commit did not read the racy files of the other scope.
+            // does. The commit did not read the racy files of the other scope, nor a file
+            // that moves to its scope from the shared line.
             tx.forget_racy_times_of(checkout, Some(request.scope.other()), &mut work).await?;
+            tx.forget_racy_times_at(checkout, &unread, &mut work).await?;
             tx.store_racy_stamp(checkout, began_second, &mut work).await?;
             // Fossil's commit clears the undo stack.
             tx.reset_undo(checkout, &mut work).await?;
@@ -572,7 +625,7 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Poststate)?;
             // A dry run rolls back, so its view is the view before the commit.
             let view = if dry_run { request.expected.clone() } else { tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await? };
-            Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,paired:paired.map(|(_, name)| name),changed:stored})
+            Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,paired:paired.map(|(_, name)| name),changed:stored,withdrawn})
         }.await;
         let result = tx.record(result);
         if dry_run {
@@ -794,10 +847,11 @@ impl WriteTransaction<'_> {
                     != 0
             {
                 // Only the version of a file may become public. A shared file whose
-                // bytes are those of an issue or of a private manifest would publish it.
+                // bytes are those of an issue, a tag or a private manifest would publish
+                // it, also when a private file of the same bytes made it a file version.
                 if bounded_scalar(
                     self,
-                    "SELECT EXISTS(SELECT 1 FROM mlink WHERE fid=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM mlink WHERE fid=?1) AND NOT EXISTS(SELECT 1 FROM event WHERE objid=?1) AND NOT EXISTS(SELECT 1 FROM plink WHERE cid=?1) AND NOT EXISTS(SELECT 1 FROM ticketchng WHERE tkt_rid=?1) AND NOT EXISTS(SELECT 1 FROM tagxref WHERE srcid=?1)",
                     vec![Value::Integer(rid)],
                     work,
                 )
@@ -805,7 +859,7 @@ impl WriteTransaction<'_> {
                     == 0
                 {
                     return Err(StorageError::state(format!(
-                        "a shared file has the bytes of the private artifact {name}, which is not the version of a file, such as an issue; Gossil does not make it public. Change the file, then commit again"
+                        "a shared file has the bytes of the private artifact {name}, which is not the version of a file alone but also, or only, an issue, a tag or a private check-in; Gossil does not make it public. Change the file, then commit again"
                     )));
                 }
                 self.make_public(rid, work).await?;
@@ -927,6 +981,22 @@ fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
         hash: &commit.hash,
         date: &commit.date,
     }
+}
+
+/// Refuse a commit while a file that `rm` marked also moves to the other scope.
+/// # Arguments
+/// * `path` - The file.
+/// * `recorded` - The scope of the line that holds it.
+/// # Returns
+/// The message, which names both ways out.
+pub(super) fn marked_move(path: &str, recorded: PathScope) -> String {
+    format!(
+        "{path:?} is marked for removal and moves to the {} scope, so no commit can record both. \
+         Run gos v revert --path {path}, which keeps the file and its move. \
+         To remove the file instead, then run gos v scope --scope {} --path {path} and gos v rm --path {path}",
+        recorded.other().token(),
+        recorded.token()
+    )
 }
 
 /// Refuse a shared commit from a version behind the tip of the private line.
@@ -1956,6 +2026,226 @@ mod rollback_controls {
         // The edit of the private file stays pending, on disk.
         assert_eq!(std::fs::read(root.join("p")).unwrap(), new);
         owner.verify(b).await.unwrap();
+    }
+
+    #[tokio::test]
+    /// A shared commit that publishes a private file and withdraws a shared one rolls
+    /// back both moves, the full rewrite of the published version and the private
+    /// check-in, when it fails after any phase. This holds beside a private tip, and
+    /// for the first private check-in that a withdrawal writes when there is none.
+    /// Without a failure the published version is public and stored in full, its later
+    /// private version stays private, and the withdrawn file stays in the private
+    /// check-in.
+    /// # Panics
+    /// Panics if a failed commit changes any table, or if a clean one publishes the
+    /// wrong bytes or leaves a public delta of a private source.
+    async fn a_publication_and_a_withdrawal_roll_back_together_at_each_phase() {
+        use super::super::path_scope::PathScopeSelection;
+        let long = |tail: &str| -> Vec<u8> {
+            let mut text: Vec<u8> = (0..400)
+                .flat_map(|line| format!("line {line} of a long file\n").into_bytes())
+                .collect();
+            text.extend_from_slice(tail.as_bytes());
+            text
+        };
+        for beside_private in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("repo");
+            let root = temp.path().join("root");
+            std::fs::create_dir(&root).unwrap();
+            let root = std::fs::canonicalize(root).unwrap();
+            std::fs::write(root.join("p"), long("one")).unwrap();
+            std::fs::write(root.join("s"), long("shared")).unwrap();
+            let b = bounds();
+            let mut owner = LocalOwnerRepository::initialize(
+                &repo,
+                InitializeOptions {
+                    repository_id: "0123456789abcdef0123456789abcdef01234567",
+                    owner_id: "owner",
+                    date: "2026-11-20T00:00:00",
+                    user: b"Owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: b.content,
+                    parse_limits: b.parser,
+                },
+            )
+            .await
+            .unwrap();
+            let view = owner.register_checkout("work", &root, b).await.unwrap();
+            let paths: &[&str] = if beside_private { &["p", "s"] } else { &["s"] };
+            let mut view = owner
+                .add_files("work", paths, &view, b, tracking())
+                .await
+                .unwrap();
+            let select = |path: &str, scope| PathScopeSelection {
+                path: path.into(),
+                scope,
+            };
+            let mut choices = vec![select("s", PathScope::Shared)];
+            if beside_private {
+                choices.push(select("p", PathScope::Private));
+            }
+            view = owner
+                .select_path_scopes("work", &view, &choices, b, tracking())
+                .await
+                .unwrap();
+            fn request<'a>(
+                view: &'a CheckoutView,
+                paths: &'a [&'a str],
+                scope: PathScope,
+                date: &'a [u8],
+            ) -> PrivateRecordingRequest<'a> {
+                PrivateRecordingRequest {
+                    hash_every_file: false,
+                    expected: view,
+                    paths,
+                    scope,
+                    actor: b"Owner",
+                    comment: b"move",
+                    date,
+                }
+            }
+            owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:01"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap();
+            view = owner.checkout_view("work", b).await.unwrap();
+            if beside_private {
+                // Two private versions: the first is then a delta of the second.
+                for (date, text) in [
+                    (&b"2026-11-20T00:00:02"[..], "one"),
+                    (b"2026-11-20T00:00:03", "two"),
+                ] {
+                    std::fs::write(root.join("p"), long(text)).unwrap();
+                    owner
+                        .commit_private_tracked_files(
+                            "work",
+                            request(&view, paths, PathScope::Private, date),
+                            b,
+                            tracking(),
+                        )
+                        .await
+                        .unwrap();
+                    view = owner.checkout_view("work", b).await.unwrap();
+                }
+                // The first version is now a delta of the private second one.
+                let mut tx = owner.store.begin_write().await.unwrap();
+                let mut work = Budget::new(b.content).unwrap();
+                let one = native_name(&long("one"), &mut work).unwrap();
+                assert_eq!(
+                    tx.query(&format!("SELECT count(*) FROM delta d JOIN blob b ON b.rid=d.rid JOIN private p ON p.rid=d.srcid WHERE b.uuid='{one}'"))
+                        .await
+                        .unwrap(),
+                    vec![vec![Value::Integer(1)]]
+                );
+                tx.rollback().await.unwrap();
+                // The file goes back to its first bytes and moves to the shared scope.
+                std::fs::write(root.join("p"), long("one")).unwrap();
+                choices = vec![
+                    select("p", PathScope::Shared),
+                    select("s", PathScope::Private),
+                ];
+            } else {
+                choices = vec![select("s", PathScope::Private)];
+            }
+            view = owner
+                .select_path_scopes("work", &view, &choices, b, tracking())
+                .await
+                .unwrap();
+            let before = snapshot(&mut owner).await;
+            for phase in [
+                RecordingPhase::Receipt,
+                RecordingPhase::Payloads,
+                RecordingPhase::Manifest,
+                RecordingPhase::Projections,
+                RecordingPhase::Deltas,
+                RecordingPhase::PairedManifest,
+                RecordingPhase::PairedProjections,
+                RecordingPhase::PairedDeltas,
+                RecordingPhase::Inventory,
+                RecordingPhase::Heads,
+                RecordingPhase::Fingerprint,
+                RecordingPhase::Poststate,
+            ] {
+                let _reset = Reset;
+                RECORDING_FAILURE.with(|slot| slot.set(Some(phase)));
+                let error = owner
+                    .commit_private_tracked_files(
+                        "work",
+                        request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:04"),
+                        b,
+                        tracking(),
+                    )
+                    .await
+                    .unwrap_err();
+                RECORDING_FAILURE.with(|slot| slot.set(None));
+                assert_eq!(error.operation, "injected recording failure", "{phase:?}");
+                assert_eq!(snapshot(&mut owner).await, before, "{phase:?}");
+            }
+            drop(owner);
+            let mut owner = LocalOwnerRepository::open(&repo, b).await.unwrap();
+            assert_eq!(owner.checkout_view("work", b).await.unwrap(), view);
+            RECORDING_PHASES.with(|phases| phases.set(0));
+            let outcome = owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:04"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(RECORDING_PHASES.with(|visited| visited.get()), 4095);
+            let PrivateRecordingOutcome::Recorded {
+                changed,
+                withdrawn,
+                paired,
+                ..
+            } = outcome
+            else {
+                panic!("the shared commit recorded nothing");
+            };
+            assert_eq!(withdrawn, ["s"]);
+            assert!(paired.is_some());
+            let mut tx = owner.store.begin_write().await.unwrap();
+            let mut work = Budget::new(b.content).unwrap();
+            let class = |name: &str| {
+                format!(
+                    "SELECT (SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid='{name}'),(SELECT count(*) FROM delta d JOIN blob b ON b.rid=d.rid WHERE b.uuid='{name}')"
+                )
+            };
+            if beside_private {
+                assert_eq!(changed, ["p"]);
+                // The published version is public and full. The later private version,
+                // which the person did not publish, stays private.
+                let one = native_name(&long("one"), &mut work).unwrap();
+                let two = native_name(&long("two"), &mut work).unwrap();
+                assert_eq!(
+                    tx.query(&class(&one)).await.unwrap(),
+                    vec![vec![Value::Integer(0), Value::Integer(0)]]
+                );
+                assert_eq!(
+                    tx.query(&class(&two)).await.unwrap()[0][0],
+                    Value::Integer(1)
+                );
+            } else {
+                assert!(changed.is_empty());
+            }
+            assert_eq!(
+                tx.query("SELECT count(*) FROM delta d WHERE d.rid NOT IN (SELECT rid FROM private) AND d.srcid IN (SELECT rid FROM private)")
+                    .await
+                    .unwrap(),
+                vec![vec![Value::Integer(0)]]
+            );
+            tx.rollback().await.unwrap();
+            owner.verify(b).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -3385,7 +3675,7 @@ mod rollback_controls {
             .unwrap_err();
         assert!(
             refused.operation.contains(&format!(
-                "the private artifact {issue_name}, which is not the version of a file"
+                "the private artifact {issue_name}, which is not the version of a file alone"
             )),
             "{}",
             refused.operation
@@ -3398,6 +3688,71 @@ mod rollback_controls {
                 Value::Integer(1)
             ]]
         );
+        // A private file of the bytes of an issue, a check-in or a tag makes the artifact
+        // a file version too. It still stays private.
+        tx.execute_bound(
+            "INSERT INTO mlink(mid,fid,pmid,pid,fnid,mperm,isaux) VALUES(1,?1,0,0,2,0,0)",
+            vec![Value::Integer(issue_rid)],
+        )
+        .await
+        .unwrap();
+        for (table, sql, undo) in [
+            (
+                "ticketchng",
+                "INSERT INTO ticketchng(tkt_rid) VALUES(?1)",
+                "DELETE FROM ticketchng WHERE tkt_rid=?1",
+            ),
+            (
+                "event",
+                "INSERT INTO event(type,mtime,objid) VALUES('ci',0,?1)",
+                "DELETE FROM event WHERE objid=?1",
+            ),
+            (
+                "plink",
+                "INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,?1,1,0)",
+                "DELETE FROM plink WHERE cid=?1",
+            ),
+            (
+                "tagxref",
+                "INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,?1,?1,0,1)",
+                "DELETE FROM tagxref WHERE srcid=?1",
+            ),
+        ] {
+            tx.execute_bound(sql, vec![Value::Integer(issue_rid)])
+                .await
+                .unwrap();
+            let refused = tx
+                .recording_put(
+                    &owner.principal,
+                    &issue_name,
+                    issue,
+                    2,
+                    Some(&mut published),
+                    b,
+                    &mut work,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                refused
+                    .operation
+                    .contains("which is not the version of a file alone"),
+                "{table}: {}",
+                refused.operation
+            );
+            assert_eq!(
+                tx.query(&class(issue_rid)).await.unwrap(),
+                vec![vec![
+                    Value::Integer(1),
+                    Value::Integer(0),
+                    Value::Integer(1)
+                ]],
+                "{table}"
+            );
+            tx.execute_bound(undo, vec![Value::Integer(issue_rid)])
+                .await
+                .unwrap();
+        }
         assert_eq!(published.len(), 2);
         tx.rollback().await.unwrap();
     }

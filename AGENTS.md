@@ -132,8 +132,8 @@ Generic private content writes refuse catalog6. The metered private put admits
 only catalog6, and the issue ticket writer is its one caller. A fresh open
 admits the private ticket rows and the project binding that it writes.
 
-The private recording library requires the complete tracked set, immutable
-private scopes and all seven expected checkout facts. Like Fossil, it does not
+The private recording library requires the complete tracked set, explicit
+scopes and all seven expected checkout facts. Like Fossil, it does not
 read a file whose size and time match its checkout record, unless the record is
 racy or `--hash` is given. It reads, hashes and stores each other file one at a
 time, under ceilings for each file, artifact and row,
@@ -177,15 +177,30 @@ published artifact a receipt in `g_public_receipt`, and moves `shared_head` and
 `src/storage/content/deltify.rs` publishes an existing private file version.
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks both
 lines. A commit starts from the private tip, or from the shared tip with no
-private line; any other start is refused as `would fork`. A change of the scope
-of a recorded file, a fossil commit flag that this build lacks and a positional
-FILE are refused.
+private line; any other start is refused as `would fork`. A fossil commit flag
+that this build lacks and a positional FILE are refused.
 
-`-n`/`--dry-run` rolls the commit back and prints the `PUBLISH`
+`scope` with the exact path of a file changes its stored scope, in
+`src/storage/repository/path_scope.rs`; a directory never does.
+
+`scope_moves`
+lists each file whose stored scope differs from the scope of its version.
+`status` prints it as `private>shared` or `shared>private`, and `update`,
+`checkout`, and `undo` or `redo` to another version refuse it as an unsaved
+change. A private commit
+records neither move. The next shared commit publishes the bytes on disk of a
+file that moves to shared, and leaves a file that moves to private out of S,
+while L keeps it. With no private line, such a withdrawal writes the first L,
+with S as its only parent. `validate_recorded_tracking` in
+`src/storage/repository/recorded_history.rs` returns the moves.
+
+`-n`/`--dry-run` rolls the commit back and prints the `PUBLISH` and `WITHDRAW`
 lines. `just shared-oracle` compares three shared check-ins with the pinned
 Fossil, its rebuild, its open and a stock clone. It also checks two lines with
 a rebuild, an open at each check-in, both clone forms, `FILE` and `file://`,
-and a push, for no private hash, path, branch or comment. `verify` admits the cluster
+and a push, for no private hash, path, branch or comment. Its third test,
+`stock_fossil_matches_a_change_of_scope`, moves a file each way and checks the
+manifests, the public set, a rebuild, both clone forms and a push. `verify` admits the cluster
 artifact that a stock Fossil server writes into the Gossil file when a clone
 pulls and `unclustered` holds 100 rows or more, in `admit_clusters` of
 `src/storage/repository/history_proof.rs`. It also admits a checkout fingerprint
@@ -242,7 +257,7 @@ It also moves the feature out of the section "Not yet in Gossil".
 Keep the detail in `docs/vcs.md`, `docs/issues.md` and `docs/cli.md`, and link to
 them from the tutorial.
 
-Broader crosslinks, a change of the scope of a recorded file, diff, branches, merge,
+Broader crosslinks, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -469,7 +484,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.34.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.35.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

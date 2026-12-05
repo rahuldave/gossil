@@ -301,6 +301,10 @@ fn regular(bytes: &[u8], mode: i64, work: &mut Budget) -> Result<State, StorageE
     Ok(State::Regular(native_name(bytes, work)?, mode))
 }
 
+/// The way out of an undo or a redo to another version with a change of scope. A
+/// commit would clear the saved state, so only `gos v scope` keeps the undo.
+const UNDO_MOVES: &str = "Drop each change of scope with gos v scope and the scope before the arrow, then run the command again. A commit would clear the saved state of undo.";
+
 impl LocalOwnerRepository {
     /// Drop the edits of a checkout, or of the named paths, and save the old bytes so
     /// that [`Self::undo_checkout`] can bring them back.
@@ -538,7 +542,8 @@ impl LocalOwnerRepository {
     /// after the swap.
     /// # Errors
     /// Refuses an unfinished earlier command, a changed checkout, and nothing to undo
-    /// or redo. Refuses a path that holds bytes in no version, an entry that is not a
+    /// or redo. Refuses a change of the scope of a recorded file when the swap moves
+    /// to another version, which would lose it. The undo of a revert keeps it. Refuses a path that holds bytes in no version, an entry that is not a
     /// regular file where a file goes, and a file larger than the room that
     /// `undo_payload` gives at its path. A path that holds bytes of neither state
     /// during the writes stops the swap, and so do failed system calls and SQL.
@@ -585,9 +590,18 @@ impl LocalOwnerRepository {
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
             let current_part = line.shared_part(&mut tx, &self.principal, &current, limits, &mut work, &mut parse).await?;
-            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
+            let moves = tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let index = line.versions.iter().position(|version| version.rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
             let target = line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?;
+            // A swap to another version writes the scope of each file from that version,
+            // so it would lose a change of the scope of a recorded file. It refuses one.
+            // A commit would clear the saved state, so the way out is to drop the change.
+            // The undo of a revert stays at the version, and keeps each change of scope.
+            let moved = target.hash != current.hash;
+            if moved && !moves.is_empty() {
+                let refusal = super::update::unsaved(&[], &moves).replace(super::update::MOVES, UNDO_MOVES);
+                return Err(StorageError::state(refusal));
+            }
             let target_part = line.shared_part(&mut tx, &self.principal, &target, limits, &mut work, &mut parse).await?;
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let began = began.as_real().copied().and_then(super::signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
@@ -721,10 +735,11 @@ impl LocalOwnerRepository {
             ] {
                 tx.recording_execute(sql, id(), &mut work).await?;
             }
-            // Each file of the version takes the scope that the version gives it.
-            write_scopes(&mut tx, checkout, &current, (&target, target_part.as_ref()), &mut work).await?;
+            // Each file of another version takes the scope that the version gives it.
+            if moved {
+                write_scopes(&mut tx, checkout, &current, (&target, target_part.as_ref()), &mut work).await?;
+            }
             tx.set_undo_keys(checkout, 3 - keys.available, current.rid, &mut work).await?;
-            let moved = target.hash != current.hash;
             if moved {
                 tx.set_checkout_version(checkout, &target, width, &mut work).await?;
             }

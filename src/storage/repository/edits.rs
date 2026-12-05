@@ -359,6 +359,49 @@ impl WriteTransaction<'_> {
         .await?;
         Ok(())
     }
+
+    /// Set the time 0 on the record of each named path that is racy under the stamp.
+    ///
+    /// A private commit does not read a file of the shared line that moves to the
+    /// private scope, though the file now has the scope of the commit. So before it
+    /// stores its stamp, it calls this for those files, as it calls
+    /// [`Self::forget_racy_times_of`] for the other scope. One prepared statement serves every path.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `paths` - The tracked paths, possibly none.
+    /// * `work` - Shared operation ledger.
+    /// # Returns
+    /// Success after the rows are written.
+    /// # Errors
+    /// Refuses a malformed stamp, SQL failures and exhausted work.
+    pub(super) async fn forget_racy_times_at(
+        &mut self,
+        checkout: &str,
+        paths: &[String],
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let stamp = self.racy_stamp(checkout, work).await?;
+        let rows = paths
+            .iter()
+            .map(|path| {
+                vec![
+                    Value::Text(checkout.into()),
+                    stamp.map_or(Value::Null, Value::Integer),
+                    Value::Text(path.clone()),
+                ]
+            })
+            .collect();
+        self.recording_execute_each(
+            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2) AND pathname=?3",
+            rows,
+            work,
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 /// One row of `g_vfile`, with the size and hash of its recorded version.

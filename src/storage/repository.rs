@@ -10,7 +10,7 @@ use std::path::Path;
 mod checkout;
 /// Compare the native tables with the replay of the history, one check-in at a time.
 mod history_proof;
-/// Persist and read immutable explicit tracked-path scope choices.
+/// Persist and read explicit tracked-path scope choices, and find each change of scope.
 mod path_scope;
 /// Read complete authenticated check-in metadata without changing repository state.
 mod reading;
@@ -35,7 +35,7 @@ mod tracking;
 mod undo;
 /// Move the checkout to another version, and write its files through the journal.
 mod update;
-pub use path_scope::{PathScope, PathScopeSelection, ScopeOutcome};
+pub use path_scope::{PathScope, PathScopeSelection, ScopeMove, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,

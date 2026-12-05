@@ -289,7 +289,6 @@ async fn invalid_batches_preserve_complete_database() {
     let p = PathScope::Private;
     for batch in [
         vec![],
-        vec![selection("beta", p), selection("alpha", PathScope::Shared)],
         vec![selection("beta", p), selection("unknown", p)],
         vec![selection("beta", p), selection("beta", p)],
         vec![selection("beta", p), selection("BETA", p)],
@@ -323,16 +322,19 @@ async fn invalid_batches_preserve_complete_database() {
     }
 }
 #[tokio::test]
-/// The refusal of a changed scope names the path, and of two such paths it names the
-/// first in path order, not the first that the batch gives.
+/// A named file changes its stored scope, and the counter advances once. A directory or
+/// `.` that would change a stored scope is refused, and of two such paths the refusal
+/// names the first in path order.
 /// # Panics
-/// Panics if the refusal names another path or the refused batch changes a row.
+/// Panics if a named file keeps its scope, or if the refusal names another path or the
+/// refused batch changes a row.
 async fn immutable_refusal_names_the_first_conflict_in_path_order() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("repo");
     let root = checkout_root(temp.path());
     let (mut owner, before) = fixture(&path, &root).await;
     let p = PathScope::Private;
+    let s = PathScope::Shared;
     let current = owner
         .select_path_scopes(
             "work",
@@ -344,8 +346,17 @@ async fn immutable_refusal_names_the_first_conflict_in_path_order() {
         .await
         .unwrap();
     let expected = snapshot(&path).await;
-    let s = PathScope::Shared;
     let refusal = owner
+        .select_scopes("work", &current, &["."], s, limits(), tracking())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refusal.operation,
+        "scope selection is immutable: \"alpha\" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path alpha"
+    );
+    assert_eq!(snapshot(&path).await, expected);
+    // Named files change their stored scope in one step.
+    let changed = owner
         .select_path_scopes(
             "work",
             &current,
@@ -354,12 +365,21 @@ async fn immutable_refusal_names_the_first_conflict_in_path_order() {
             tracking(),
         )
         .await
-        .unwrap_err();
+        .unwrap();
+    assert_eq!(changed.pending_version, current.pending_version + 1);
     assert_eq!(
-        refusal.operation,
-        "scope selection is immutable: \"alpha\" already has the private scope"
+        owner
+            .path_scopes("work", limits(), tracking())
+            .await
+            .unwrap(),
+        [selection("alpha", s), selection("beta", s)]
     );
-    assert_eq!(snapshot(&path).await, expected);
+    // An equal repeat is a checked no-op.
+    let again = owner
+        .select_scopes("work", &changed, &["alpha"], s, limits(), tracking())
+        .await
+        .unwrap();
+    assert_eq!((again.view, again.changed), (changed, 0));
 }
 #[tokio::test]
 /// Reject corrupt scope scalars and identities in the scope command and the full proof,

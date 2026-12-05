@@ -51,7 +51,7 @@ its help gives the version:
 
 ```text
 $ gos --help | head -1
-gossil 0.34.0: Fossil version-control mechanisms on libSQL
+gossil 0.35.0: Fossil version-control mechanisms on libSQL
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -100,8 +100,8 @@ Selected scopes: 2
 ```
 
 The notes of an agent often hold half-finished ideas, wrong turns and names of people. Give them the
-private scope, so that they never leave your repository. In this build, you cannot change a scope after
-you choose it. A later release will let you publish a file that you recorded as private.
+private scope, so that they never leave your repository. You can publish one of them later, by its exact
+path, as the section [publish a private file](#publish-a-private-file) shows.
 
 ## Commit privately
 
@@ -363,6 +363,47 @@ $ fossil timeline -R ~/demo/team.fossil
 The section [share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
 of the guide gives the other ways to stop the push back.
 
+## Publish a private file
+
+The plan is now fit for your team to read. To publish a recorded file, give its exact path to
+`gos v scope`. A folder never changes a stored scope, so `--path agent-notes` fails and changes nothing.
+
+After the scope command with the exact path, status shows the scope of the version and the new scope.
+The next shared commit publishes the bytes of the file on disk. The older versions of the plan stay
+private. The push sends 2 artifacts, the shared check-in and the plan:
+
+```text
+$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes  # exit status 1
+scope selection is immutable: "agent-notes/plan.md" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path agent-notes/plan.md
+$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes/plan.md
+Selected scopes: 1
+$ gos v status --repository ~/demo/hello.gossil --checkout work
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	shared	"README.md"
+R	private>shared	"agent-notes/plan.md"
+R	shared	"hello.py"
+$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000 --dry-run
+PUBLISH agent-notes/plan.md
+Public comment: "Publish the plan"
+Dry run, nothing recorded: the commit would record the shared check-in 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0 and the private check-in beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
+$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000
+Recorded shared check-in: 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0
+Recorded private check-in: beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
+$ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
+Round-trips: 1   Artifacts sent: 2  received: 0
+Push done, wire bytes sent: 412  received: 301  remote:
+$ fossil ls -R ~/demo/team.fossil -r trunk
+agent-notes/plan.md
+hello.py
+README.md
+```
+
+A move the other way works the same. To make a shared file private, give it the private scope by its
+exact path. The next shared commit then leaves it out of `trunk`, and the private line keeps it. Each earlier shared check-in, and
+each clone of it, still holds the file. The section
+[change the scope of a recorded file](cli.md#change-the-scope-of-a-recorded-file) of the command reference
+gives the rules.
+
 ## Track work with issues
 
 The `gos i` commands follow Gest, a task tracker. `gos i init` makes one Gest project and binds it to the
@@ -428,12 +469,12 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 7 check-ins, 3 issues, 15 tables compared
+verified: 9 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
 ```
 
-The 7 check-ins are the five private check-ins and the two shared check-ins. The count leaves out the
+The 9 check-ins are the six private check-ins and the three shared check-ins. The count leaves out the
 empty check-in of `gos v init`. The 3 issues are the project and the two tasks.
 
 ## If you know Git or Fossil
@@ -448,6 +489,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Open a checkout | Part of `git init` and `git clone` | `fossil open FILE` | `gos v open --root DIR` |
 | Track files | `git add` | `fossil add` | `gos v add --path PATH` |
 | Keep a file from the public history | No command; a file is shared or not tracked | `fossil commit --private`, for a whole branch | `gos v scope --scope private --path PATH` |
+| Publish a private file | No command | No command | `gos v scope --scope shared --path FILE`, then `gos v commit --scope shared` |
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
@@ -469,7 +511,6 @@ The features below are planned, and this build does not have them. Look for them
 - **Branches, tags and merge.** Each repository has one private line and one public line, `trunk`.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
-- **A change of scope.** A recorded private file cannot become shared yet. The change of scope comes next.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.

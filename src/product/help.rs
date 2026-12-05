@@ -64,7 +64,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["scope"],
         usage: "Usage: gossil vcs scope --repository REPO --checkout ID --scope shared|private --path PATH [--path PATH ...]",
-        summary: "Choose the shared or private scope of tracked files, or of every tracked file under a directory",
+        summary: "Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope",
         own_help: false,
     },
     VcsCommand {

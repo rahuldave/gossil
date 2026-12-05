@@ -101,7 +101,7 @@ names. It runs [`init`](cli.md#create-the-gest-project-of-a-checkout), which cre
 Gest project of an open checkout. It also runs [`task create`](cli.md#create-a-task), which adds a
 private task to that project. [`task list` and `task show`](cli.md#list-the-tasks-of-the-project)
 read its tasks. It refuses each other command with status 69. The
-other issue commands, a change of the scope of a recorded file and sync remain planned.
+other issue commands and sync remain planned.
 
 The [issue guide](issues.md) walks through these commands beside check-ins, and reads the
 result with stock Fossil.
@@ -172,7 +172,7 @@ New paths have unselected scope. [`rm`](cli.md#stop-tracking-files)
 stops tracking a file at the next commit and leaves it on disk.
 
 The [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-select immutable scopes and record the complete private tracked tree. The
+select scopes and record the complete private tracked tree. The
 [development guide](development-plan.md#private-recording-qualification) records the
 qualification boundary between source, release and installation.
 
