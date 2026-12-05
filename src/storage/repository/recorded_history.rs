@@ -611,6 +611,53 @@ fn first_visit(seen: &mut BTreeSet<String>, hash: &str, root: &str) -> Result<()
         .ok_or(StorageError::state("recording history cycle"))
 }
 
+/// Check that a complete walk saw the version that the checkout is at.
+/// # Arguments
+/// * `complete` - Whether the walk reached the shared root.
+/// * `current` - The version that the checkout is at, if any.
+/// * `seen` - The check-ins that the walk saw.
+/// # Returns
+/// Success when the walk is not complete, when the checkout is at no version, or
+/// when the walk saw the version.
+/// # Errors
+/// Refuses a complete walk that did not see the version.
+fn current_on_line(
+    complete: bool,
+    current: Option<&String>,
+    seen: &BTreeSet<String>,
+) -> Result<(), StorageError> {
+    (!complete || current.is_none_or(|head| seen.contains(head)))
+        .then_some(())
+        .ok_or(StorageError::state(
+            "recording checkout version is not on the private line",
+        ))
+}
+
+/// Check the length of a walk against the generation and pending counters.
+/// Each update adds 1 to the generation and adds no check-in, so a history is
+/// never longer than the generation. A generation above 0 needs a check-in,
+/// because an update before the first check-in has nothing to do.
+/// # Arguments
+/// * `walk` - Whether the walk is complete, and the number of check-ins it read.
+/// * `counters` - The generation and pending counters.
+/// * `whole` - Whether the walk read more than the tips and their parents.
+/// # Returns
+/// Success when the counters admit the walk.
+/// # Errors
+/// Refuses counters that the walk contradicts.
+fn walk_fits_counters(
+    walk: (bool, usize),
+    counters: (i64, i64),
+    whole: bool,
+) -> Result<(), StorageError> {
+    let ((complete, read), (generation, pending)) = (walk, counters);
+    let refused =
+        (complete && generation > 0 && read == 0) || (whole && read > 0 && pending < generation);
+    (!refused)
+        .then_some(())
+        .ok_or(StorageError::state(MISMATCH))
+}
+
 /// Check the receipt of a check-in against the check-in before it in the walk, which
 /// is newer. The receipts fall in the order of the walk. A private check-in and its
 /// included S share the receipt of the shared commit that wrote both, and the walk
@@ -1702,14 +1749,11 @@ impl WriteTransaction<'_> {
             self.walk_lines(principal, &mut walk, tips, reach, limits, work, parse)
                 .await?;
         }
-        // Each update adds 1 to the generation and no check-in, so a history is never
-        // longer than it, and a generation above 0 needs a check-in: an update before
-        // the first check-in has nothing to do.
-        if (walk.complete && generation > 0 && walk.read == 0)
-            || (reach != Reach::Parent && walk.read > 0 && pending < generation)
-        {
-            return Err(StorageError::state(MISMATCH));
-        }
+        walk_fits_counters(
+            (walk.complete, walk.read),
+            (generation, pending),
+            reach != Reach::Parent,
+        )?;
         Ok(walk)
     }
 
@@ -1837,15 +1881,7 @@ impl WriteTransaction<'_> {
         walk.read = seen.len();
         walk.complete = complete;
         // The version that the checkout is at must be a check-in of the history.
-        if complete
-            && let Some(head) = &walk.current
-            && !seen.contains(head)
-        {
-            return Err(StorageError::state(
-                "recording checkout version is not on the private line",
-            ));
-        }
-        Ok(())
+        current_on_line(complete, walk.current.as_ref(), &seen)
     }
 
     /// Walk both lines newest first, for a page of the timeline or the full proof.
@@ -2032,13 +2068,7 @@ impl WriteTransaction<'_> {
             && waiting.iter().all(Option::is_none);
         if complete {
             // The version that the checkout is at must be a check-in of the history.
-            if let Some(head) = &walk.current
-                && !seen.contains(head)
-            {
-                return Err(StorageError::state(
-                    "recording checkout version is not on the private line",
-                ));
-            }
+            current_on_line(true, walk.current.as_ref(), &seen)?;
             if proof {
                 // Each included S is on the shared line, and each private check-in
                 // includes the S of the one before it or a later one.
@@ -2814,6 +2844,18 @@ mod controls {
         );
         let mut seen = BTreeSet::new();
         first_visit(&mut seen, "a", "root").unwrap();
+        let line = "recording checkout version is not on the private line";
+        let head = "a".to_owned();
+        let other = "b".to_owned();
+        current_on_line(true, Some(&head), &seen).unwrap();
+        current_on_line(true, None, &seen).unwrap();
+        current_on_line(false, Some(&other), &seen).unwrap();
+        refuses(current_on_line(true, Some(&other), &seen), line);
+        walk_fits_counters((true, 2), (2, 3), true).unwrap();
+        walk_fits_counters((true, 0), (0, 0), true).unwrap();
+        walk_fits_counters((false, 1), (3, 1), false).unwrap();
+        refuses(walk_fits_counters((true, 0), (1, 2), false), MISMATCH);
+        refuses(walk_fits_counters((false, 1), (3, 1), true), MISMATCH);
         refuses(
             first_visit(&mut seen, "a", "root"),
             "recording history cycle",
