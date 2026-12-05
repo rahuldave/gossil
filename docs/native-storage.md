@@ -107,7 +107,9 @@ The combined head selects the owner's private tree together with the shared
 tree, which is empty in this recording family.
 At registration, the shared head is the public initial root, the combined head
 is absent, and both counters are zero. A later private recording advances
-the combined head while the shared head stays fixed.
+the combined head while the shared head stays fixed. An
+[update](#update-journal) moves the combined head to another version of the
+private line, or clears it at the shared root.
 
 `checkout_view(checkout_id, limits)` authenticates
 that exact persisted registration. `checkout_view_for_root(root, limits)`
@@ -502,8 +504,9 @@ real day, the commit refuses with `recording clock invalid` and changes nothing.
 
 Each commit that writes the checkout records also stores the whole Unix second
 of that time as the racy stamp. It does so when it records a check-in and when it
-finds no change. The stamp is the row `racy-stamp` of `g_vvar`, and its value is
-the decimal text of the second.
+finds no change. An update stores a stamp too, as the section
+[update journal](#update-journal) says. The stamp is the row `racy-stamp` of
+`g_vvar`, and its value is the decimal text of the second.
 
 Let `S` be the racy stamp. For a checkout with no stamp row, let `S` be the whole
 Unix second of `rcvfrom.mtime` of the receipt of its head. So `S` is no later than
@@ -737,8 +740,10 @@ command and `gos v verify`.
    fingerprint, the `project-code` and `server-code` config rows, the schema and
    the policy. It checks `checkout_count` and the one registration, with its
    `pending_version` bounded by the generation and the tracked rows. It checks
-   the project binding, whose IDs must all be text. Open replays no artifact,
-   compares no table, checks no hash and runs no foreign key scan.
+   the journal of an unfinished update against the checkout, as the
+   section [update journal](#update-journal) says. It checks the project
+   binding, whose IDs must all be text. Open replays no artifact, compares no
+   table, checks no hash and runs no foreign key scan.
 2. **Each command** checks what it reads and writes, in its own transaction. A
    write never stores an artifact that `verify` then refuses because of a fact
    that the write read. A read checks what it prints against what it parses.
@@ -804,7 +809,10 @@ The read commands of the CLI use such an owner.
 The CLI retries a command once, and only after `database is locked` or the
 `locking protocol` error of the WAL. It does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
-before it waits.
+before it waits. `update_checkout` writes the full hash of the target into the
+`planned` field of `UpdateRequest` once the transaction of the plan commits. A retry of
+`vcs update` or `vcs checkout` then names that version, so the name `prev` or
+`next` never counts from the version that the journal reaches.
 
 Catalog1 keeps its snapshot, because its operations do not check what they
 read. A sealed admission proof records SQLite `data_version`, connection
@@ -911,7 +919,8 @@ same point. So each phase of the proof still reports in the order of the earlier
 proof:
 
 1. a defect of a manifest or of the chain, newest first
-2. a chain whose length is not the generation of the checkout
+2. a chain longer than the generation of the checkout, a generation above 0
+   with no check-in, or a checkout version that is not on the chain
 3. a defect of an issue or of the project binding
 4. a first use of a file artifact under another receipt, or a user or comment
    that is not UTF-8, of the oldest check-in first
@@ -1139,9 +1148,11 @@ returns the whole chain, as the page with offset 0 and limit 0. Each row has
 `hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>` and
 `private: bool`. The generated [Rust API](api/index.qmd) gives the exact signatures.
 
-The ancestry starts with the current private check-in and follows its ancestors
-to the immutable shared empty root S. The root is the last entry, with
-`private == false`; every private row has `private == true`. A page holds S only
+The ancestry starts with the tip of the private line and follows its ancestors
+to the immutable shared empty root S. The tip is the newest check-in, and the
+checkout can be at an older version after an [update](#update-journal). The root
+is the last entry, with `private == false`, and every private row has
+`private == true`. A page holds S only
 when the page reaches it. Before any private recording, S is the sole entry. An
 offset past S gives an empty page.
 
@@ -1156,12 +1167,14 @@ The supported metadata is UTF-8 without NUL, but these public fields remain byte
 vectors. The reader does not normalize dates, abbreviate hashes or use edited
 display metadata.
 
-The reader walks the manifests from the current check-in to the end of the page.
+The reader walks the manifests from the tip to the end of the page.
 It reads the manifests of the skipped entries too, because each manifest names
 its parent. It reads the event row of each entry of the page, and refuses an
-event whose user or comment is not the U or C card of its manifest. A walk that
-passes the generation of the checkout is refused. A walk that reaches S also
-refuses a chain whose length is not the generation.
+event whose user or comment is not the U or C card of its manifest. The reader
+refuses a walk that passes the generation of the checkout. Each commit and each
+update adds 1 to the generation, so a chain can be shorter than the generation.
+When the walk reaches S, the reader also refuses a generation above 0 with no
+check-in, and a checkout whose version is not on the chain.
 
 It reads no file content,
 and nothing past the end of the page. The full proof of `gos v verify` checks
@@ -1205,6 +1218,53 @@ Serialization has a third allowance, for one row. That allowance is the total
 decoded ceiling of the CLI, 2^60 bytes, which no row reaches. No
 whole-invocation aggregate budget is claimed. Revision selection, filters and
 broader Fossil timeline behavior remain deferred.
+
+## Update journal
+
+`LocalOwnerRepository::update_checkout` moves a checkout to another version of
+its private line. The `combined_head` of `g_checkout` names the current
+version, which need not be the tip. It is NULL at the shared root. Each move
+adds 1 to `generation` and to `pending_version`, as a commit does. The tip is
+the one leaf of the `leaf` table that is not the shared root.
+
+The update writes in two transactions:
+
+1. The plan transaction writes one `g_journal` row and one `g_journal_file` row
+   for each path that changes, with its kind, hash and mode before and after.
+   In the same transaction it rewrites `g_vfile` for the new version, updates
+   the scopes and the `g_vvar` rows, and sets `availability` to `recovering`.
+   It also stores the racy stamp, which is the second at which the update read
+   `julianday('now')`. It reads that time before it checks the first file for an
+   edit.
+2. The second transaction holds the write lock while update writes the files.
+   Then it sets the time of each written row, deletes the journal and sets
+   `availability` to `ready`.
+
+The update finds each edit by the rule of `status`, so it reads only the files
+that status reads. Status marks a pending addition whose file is missing as
+missing, and not as added. The update still refuses such a path as an addition.
+A file that the update writes gets a time no earlier than the racy stamp, so the
+next status or commit reads it again. The recorded time of a file that the
+update keeps does not change.
+
+Open admits `ready` with no journal, `recovering` with a journal in state
+`pending`, and `blocked` with a journal in state `blocked`. The journal must
+name the heads and counters of the checkout. Each library write, such as
+`add_files` or `commit_private_tracked_files`, refuses a checkout that is not
+`ready`.
+
+`finish_update` runs the journal again. It moves only forward, and it
+skips a path that already holds its after state. The path of a removed file can
+hold a directory when the journal writes a file below that path. An earlier run
+made that directory, so the file counts as removed. At a path that holds neither
+state, it sets `blocked` and stops, and changes nothing at that path.
+
+The full proof walks from the tip, and reads the current version again when it
+is not the tip. The witness of the fingerprint must be at least the receipt of the
+current version.
+
+`commit_private_tracked_files` refuses a checkout whose current version is not
+the tip, because the check-in would fork the private line.
 
 ## Schema and remaining work
 
@@ -1252,8 +1312,8 @@ configuration error. Unregistered persistent triggers receive a separate error.
 
 Dynamic ticket templates, extension schemas and their registry transitions
 remain unimplemented. General public receipts, publication, native and typed
-rebuild, retained-dependency administration and filesystem journals also remain
-unimplemented. The public APIs do not offer those operations.
+rebuild and retained-dependency administration also remain unimplemented. The
+public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
 for the record readers of catalog 6, which are not built yet.
 

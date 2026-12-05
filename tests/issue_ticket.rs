@@ -1029,8 +1029,9 @@ async fn check_ins_and_issues_share_one_repository_in_any_order() {
 #[tokio::test]
 /// With a registered checkout and check-ins between issues, the full proof still
 /// refuses each changed issue, tag or receipt row, so it checks check-ins and issues
-/// together. Open admits each change but one, since only the swapped receipt of the
-/// selected check-in is a fact that open reads.
+/// together. Open admits each change. Open reads the receipt of the selected
+/// check-in. But a swap that makes that receipt older than the fingerprint looks
+/// like an update to an older version, so only the proof finds it.
 async fn admission_refuses_changed_issue_rows_beside_check_ins() {
     use Step::{Commit, Issue, Open};
     let (differs, projection, receipt) = (
@@ -1064,10 +1065,12 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
             "INSERT INTO tag(tagname) VALUES('tkt-0000000000000000000000000000000000000abc')",
             "recording SQL count limit",
         ),
+        // Open admits a fingerprint newer than the receipt of the check-in, because an
+        // update to an older version leaves one. The proof finds the swap.
         (
             "swapped receipts of an issue and a check-in",
             "UPDATE blob SET rcvid=CASE rcvid WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE rcvid END",
-            receipt,
+            projection,
         ),
         (
             "an issue event of type ci",
@@ -1077,7 +1080,7 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
         (
             "a leaf row for an issue",
             "INSERT INTO leaf(rid) SELECT max(rid) FROM blob",
-            "recording SQL count limit",
+            "recording private line has two tips",
         ),
         (
             "a tag row without a RID",

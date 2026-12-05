@@ -176,11 +176,19 @@ changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 `just delta-oracle` runs one history in `gos` and in the pinned Fossil, and
 checks that both store the same deltas.
 
-Broader crosslinks, shared recording, checkout of files, diff, branches, merge,
+`update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
+another version of its private line. The engine is `src/storage/repository/update.rs`,
+and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
+transaction writes `g_journal` and `g_journal_file`, and the next write command
+finishes an update that stopped, through `finish_update`. A commit from a
+version that is not the tip is refused. `just update-oracle` compares the lines
+and the trees with the pinned Fossil.
+
+Broader crosslinks, shared recording, revert, undo, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
-current-first native ancestry, with the immutable shared root last. It preserves
+native ancestry from the tip of the private line, with the immutable shared root last. It preserves
 full hashes and exact native metadata bytes, and checks each event user and
 comment against the U and C cards of its manifest, within one transaction. It
 reads no working-file contents and
@@ -403,7 +411,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.29.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.30.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

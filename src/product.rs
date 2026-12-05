@@ -458,13 +458,19 @@ fn route(args: Vec<OsString>) -> Route {
 /// * `error` - The failure that the command returned.
 ///
 /// # Returns
-/// 78, the code of an unusable configuration, when the error chain holds an older
-/// Gossil catalog (CAT-07) or a repository that lost its Gossil tables, and 1 for
-/// every other failure.
+/// One of these exit statuses:
+///
+/// * 78, the code of an unusable configuration, when the error chain holds an
+///   older Gossil catalog (CAT-07) or a repository that lost its Gossil tables.
+/// * 69 for a request that this build does not support.
+/// * 1 for every other failure.
 fn failed(error: &(dyn std::error::Error + 'static)) -> std::process::ExitCode {
     eprintln!("{error}");
     if crate::storage::unusable(error) {
         return std::process::ExitCode::from(78);
+    }
+    if crate::storage::unsupported(error) {
+        return std::process::ExitCode::from(69);
     }
     std::process::ExitCode::FAILURE
 }
@@ -555,6 +561,21 @@ pub fn entry() -> std::process::ExitCode {
     if args.first().is_some_and(|arg| arg == "vcs")
         && args
             .get(1)
+            .is_some_and(|arg| arg == "update" || arg == "checkout" || arg == "co")
+    {
+        let kind = if args[1] == "update" {
+            crate::storage::MaterializeKind::Update
+        } else {
+            crate::storage::MaterializeKind::Checkout
+        };
+        return crate::vcs_update::run(&args[2..], kind).map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
+    if args.first().is_some_and(|arg| arg == "vcs")
+        && args
+            .get(1)
             .is_some_and(|arg| arg == "timeline" || arg == "log")
     {
         return crate::vcs_timeline::run(&args[2..]).map_or_else(
@@ -581,6 +602,19 @@ mod tests {
     /// Turn string slices into the argument vector that `route` receives.
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    /// An unsupported refusal, such as a symlink in a version, exits 69, and another
+    /// storage refusal exits 1.
+    #[test]
+    fn unsupported_refusals_exit_69() {
+        let unsupported = crate::storage::Unsupported("a symlink".into());
+        assert_eq!(
+            super::failed(&unsupported),
+            std::process::ExitCode::from(69)
+        );
+        let other = std::io::Error::other("other");
+        assert_eq!(super::failed(&other), std::process::ExitCode::FAILURE);
     }
 
     /// Help forms route to the matching help, and every other form keeps its dispatch.
@@ -705,6 +739,9 @@ mod tests {
             "status",
             "scope",
             "commit",
+            "update",
+            "checkout",
+            "co",
             "timeline",
             "log",
             "verify",

@@ -8,7 +8,8 @@
 //!
 //! The guard is for a racy file, whose recorded time is not at least two seconds before
 //! the racy stamp. Each status and commit reads and hashes such a file again. The racy
-//! stamp is the second at which the last commit that wrote the checkout records began.
+//! stamp is the second at which the last commit or update that wrote the checkout
+//! records began.
 //! An edit of the same size in the same second as that commit keeps the time and the
 //! size, so only its bytes can show it.
 //!

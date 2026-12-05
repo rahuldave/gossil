@@ -443,8 +443,87 @@ impl WriteTransaction<'_> {
         let witness = self
             .verify_recording_fingerprint(&fingerprint, width, budget)
             .await?;
-        if *recorded == 1 && witness != *receipt {
+        // A commit and an update take the newest receipt, as Fossil's db_set_checkout
+        // does, so the receipt is never older than that of the version.
+        if *recorded == 1 && witness < *receipt {
             return Err(StorageError::state("recording current receipt relation"));
+        }
+        self.check_journal_state(id, width, budget).await
+    }
+
+    /// Refuse a write to a checkout whose last update did not finish.
+    ///
+    /// [`super::LocalOwnerRepository::finish_update`] must finish the journal of that
+    /// update first. Each write command of the CLI runs it first.
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// # Returns
+    /// Success when the checkout is ready.
+    /// # Errors
+    /// Refuses a recovering or blocked checkout, and SQL failures.
+    pub(super) async fn require_ready_checkout(
+        &mut self,
+        checkout: &str,
+    ) -> Result<(), StorageError> {
+        let rows = self
+            .query_bound(
+                "SELECT availability='ready' FROM g_checkout WHERE checkout_id=?1",
+                vec![Value::Text(checkout.into())],
+            )
+            .await?;
+        if rows != vec![vec![Value::Integer(1)]] {
+            return Err(StorageError::state(
+                "an update of this checkout did not finish; run any write command, such as gos v update, to finish it",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Check the journal of an unfinished update against the state of the checkout.
+    ///
+    /// A ready checkout has no journal. A recovering or blocked checkout has one
+    /// journal whose state is `pending` or `blocked`. The resulting heads and counters
+    /// of that journal are those of the checkout, because the transaction that wrote
+    /// the journal also moved the checkout. Each file row belongs to that journal.
+    /// # Arguments
+    /// * `checkout` - The sole checkout.
+    /// * `width` - The ceiling of one value.
+    /// * `budget` - The operation ledger.
+    /// # Returns
+    /// Success when the journal matches the availability of the checkout.
+    /// # Errors
+    /// Refuses a journal without its availability, an availability without its journal,
+    /// a journal of other heads or counters, and SQL failures.
+    pub(super) async fn check_journal_state(
+        &mut self,
+        checkout: &str,
+        width: usize,
+        budget: &mut Budget,
+    ) -> Result<(), StorageError> {
+        budget.charge_decoded(width.min(4096).saturating_add(256))?;
+        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal),(SELECT count(*) FROM g_journal_file),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS c.combined_head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id<>c.checkout_id) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
+        // The checkout ID is a key, so at most one row comes.
+        let valid = state.iter().any(|row| match row.as_slice() {
+            [
+                Value::Text(ready),
+                Value::Integer(0),
+                Value::Integer(0),
+                _,
+                Value::Integer(0),
+            ] => ready == "ready",
+            [
+                Value::Text(_),
+                Value::Integer(1),
+                Value::Integer(_),
+                Value::Integer(1),
+                Value::Integer(0),
+            ] => true,
+            _ => false,
+        });
+        if !valid {
+            return Err(StorageError::state(
+                "the journal of an unfinished update does not match the checkout",
+            ));
         }
         Ok(())
     }
@@ -594,7 +673,7 @@ impl WriteTransaction<'_> {
         shared: &str,
         limits: AdmissionLimits,
     ) -> Result<(), StorageError> {
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND typeof(c.shared_head)='text' AND c.shared_head IS ?3 AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile))) AND typeof(c.availability)='text' AND c.availability IS 'ready' AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND typeof(c.shared_head)='text' AND c.shared_head IS ?3 AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
         if valid != vec![vec![Value::Integer(1)]] {
             return Err(StorageError::state("unsupported recording checkout state"));
         }
@@ -683,11 +762,6 @@ impl WriteTransaction<'_> {
             (
                 "g_inverse_chain",
                 "SELECT EXISTS(SELECT 1 FROM g_inverse_chain)",
-            ),
-            ("g_journal", "SELECT EXISTS(SELECT 1 FROM g_journal)"),
-            (
-                "g_journal_file",
-                "SELECT EXISTS(SELECT 1 FROM g_journal_file)",
             ),
             (
                 "g_local_command",

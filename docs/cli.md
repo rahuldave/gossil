@@ -1086,6 +1086,166 @@ the pinned Fossil and compares the file list of each check-in.
   print the status table. Gossil opens the checkout without following a
   symlink, so it cannot tell whether the path is missing.
 
+## Update or check out a version
+
+`vcs update` moves the checkout to another version of its private line and
+writes the working files of that version, as `fossil update` does. With no
+VERSION it moves to the tip, the newest check-in.
+
+```sh
+/path/to/gos v update 4f2a --repository /absolute/history.gossil --checkout work
+```
+
+`vcs checkout`, or `co`, moves a clean checkout to VERSION or to `--latest`, as
+`fossil checkout` does. Both commands take `--repository` and `--checkout`
+exactly once.
+
+| Command | Options |
+|---|---|
+| `update [VERSION]` | `-n` or `--dry-run`, `-v` or `--verbose`, `--latest`, `--nosync` |
+| `checkout VERSION` or `checkout --latest` | none |
+
+A VERSION is one of these names:
+
+- a full hash, or a unique prefix of at least 4 hexadecimal digits
+- `tip` or `latest`, the newest check-in
+- `current`, which `update` takes as no VERSION, as Fossil does
+- `prev` or `previous`, the parent of the current version
+- `next`, the child of the current version on the private line
+
+A hash must name the shared root or a check-in of the private line. Gossil has
+no tags, branches or dates yet, so it refuses any other name.
+
+`--nosync` changes nothing, because Gossil does not sync. `update` refuses a
+FILES argument after VERSION with status 69. Each other Fossil option of the
+command, such as `update --setmtime` or `checkout --force`, also exits 69 and
+names the option. An option that Fossil does not have exits 1.
+
+### What update prints
+
+`update` prints one line for each path that it changes, in path order. Each
+line holds `ADD`, `UPDATE` or `REMOVE`, then the path. With `-v` it also prints
+`UNCHANGED` for each other file of the version. A file whose only change is its
+executable bit prints `UNCHANGED` with `-v`, and the update sets the bit.
+
+A rule of 79 dashes follows, then the summary that Fossil prints:
+
+```text
+updated-from: HASH 2026-11-20 00:00:03 UTC
+updated-to:   HASH 2026-11-20 00:00:01 UTC
+changes:      4 files modified.
+```
+
+Each HASH holds the first 40 digits. When nothing changes, update prints one
+`checkout:` line and `changes:      None. Already up-to-date.` Gossil leaves
+out the tags and the comment that Fossil prints in the summary.
+
+With `-n`, update prints the same lines and writes nothing. If an update was
+interrupted, `-n` does not finish it, but prints the note of a read command and
+refuses. Otherwise it then prints this line on stderr, as Fossil does:
+
+```text
+REMINDER: this was a dry run - no files were actually changed (checkout is still 4f2a9c01be).
+```
+
+`checkout` prints each path of the version, as Fossil does.
+At the current version it prints nothing and writes nothing.
+
+### Refusals before any write
+
+Each refusal comes before the first write, names each path, and says how to go
+on. It exits 1 unless the table says otherwise.
+
+| Case | Refusal |
+|---|---|
+| An edited file, a changed executable bit, a pending addition or a pending removal | `there are unsaved changes in the current check-out:`, then one line for each path. Commit the edits, or undo each one |
+| An untracked file, directory or other entry, an empty directory included, where the version writes a file or needs a directory | `untracked entries are in the way of the version:`, then each path and what it is. Move it aside |
+| An untracked file with the bytes and the executable bit of the version | No refusal. Update adopts the file and leaves it as it is |
+| A directory of removed files that also holds an untracked entry, an empty directory included, where the version writes a file | A path in the way, `a directory with untracked entries` |
+| A path that names the repository database, its sidecar files or `.gossil`, or a hard link to the database | Refused as reserved |
+| Two paths of the version that differ only in letter case, on a system that folds case | Refused as aliased |
+| A symlink in the version | Exit 69 |
+
+Update finds each edit by the rule of `gos v status`, which the
+[add section](#add-explicit-paths-and-inspect-pending-additions) describes. It
+reads and hashes only the files that status reads. Like a commit, it stores the
+racy stamp of the checkout, the second at which it began. So the next status,
+commit or update reads each file that the update wrote. A file that the update
+kept keeps its recorded time.
+
+A missing recorded file is not an edit, and a move to another version writes it
+again. `update` to the current version also writes it again, and `checkout` to
+the current version does not, as in Fossil.
+
+A pending addition whose file is missing is still an addition. Status marks it
+`!`, and update refuses it with the line `ADDED` and the path. Run `gos v rm` on
+the path, or put the file back and commit it.
+
+`gos v commit` refuses a commit from a version that is not the tip, with a
+message that starts `would fork`. A commit there would start a second private line. Run
+`gos v update` first. Update refuses while an edit is in place. To keep an
+edit, move the edited file aside, run `gos v update`, move the file back and
+commit. Update does not count a missing file as an edit, so it runs after the
+move.
+
+### How the files are written
+
+Update writes a journal of each change into the repository, in the same
+transaction that moves the checkout to the new version. It then writes the
+files, in this order:
+
+1. It removes the files that the version drops.
+2. It removes each directory that must give way to a file.
+3. It writes each new or changed file.
+4. It removes each directory that the move leaves empty, deepest first.
+
+Each write first checks that the path still holds what the plan saw. When
+another process changed the path after the plan, update stops and exits 1 with
+that path. It keeps the edit of the other process. The journal stays, and each
+write command must finish it first, as the next paragraphs say.
+
+Update writes each file to a temporary file `.gossil-tmp-HASH` beside it, syncs it and
+renames it into place. A new file uses a rename that refuses an existing target,
+so update never replaces a file that another process created during the update.
+Update opens each directory without following a symlink, so it never writes
+through a directory that was swapped for a symlink. It never writes the
+repository database, its SQLite sidecar files or `.gossil`, so it leaves a
+repository inside the checkout unchanged.
+
+When it has written the last file, update deletes the journal and marks the
+checkout ready. If the process stops before that, the journal stays. Each read
+command then says on stderr that an update was interrupted. The next write
+command, such as `update`, `add` or `commit`, finishes the journal first and
+prints `gossil: finished an update that was interrupted`.
+
+The finish of an interrupted update only moves forward. It stops at a path that
+holds neither its old nor its new content, or that has a changed executable
+bit. It changes nothing at that path, and exits 1 with the path. Move the file
+aside and run a write command again. Gossil refuses each other write command
+until the update finishes.
+
+A directory at the path of a removed file does not stop the finish when the new
+version puts files below that path. An earlier run of the journal made that
+directory, so the finish counts the file as removed.
+
+Two cases remain open:
+
+- A replace checks the target immediately before the rename. If a process
+  changes the target in the microseconds between the check and the rename, it
+  loses that change. A new file has no such window.
+- The journal does not record which directories existed before the update. A
+  finish after a crash may leave an empty directory behind, and recreates each
+  parent that a new file needs.
+
+`just update-oracle` runs the same history in `gos` and in the pinned Fossil.
+It moves both checkouts back to the first version, to the root, to the tip and
+by checkout. It compares the lines and the trees, byte for byte and mode for
+mode. Stock Fossil then opens a copy of the Gossil repository at each version,
+and its tree equals that of `gos v checkout`.
+
+Revert, undo and redo are planned. Update keeps no copy of the bytes that it
+replaces, because it refuses to replace an edit.
+
 ## Select scopes and record private files
 
 Run `scope` and `commit` from the registered root or a descendant. Both require
@@ -1270,16 +1430,16 @@ missing files, and before it reads the size and time of any file. A check-in
 stores that time in its receipt.
 
 Each commit that writes the checkout records also stores the second of that time
-as the racy stamp of the checkout. The racy stamp is the row `racy-stamp` of
-`g_vvar`. A file is racy when its recorded time is not at least two seconds
-before the racy stamp. A checkout with no stamp row counts from the receipt of
-its head.
+as the racy stamp of the checkout. Each
+[update](#update-or-check-out-a-version) also stores a racy stamp, the second at
+which it began. The racy stamp is the row `racy-stamp` of `g_vvar`. A file is
+racy when its recorded time is not at least two seconds before the racy stamp. A
+checkout with no stamp row counts from the receipt of its head.
 
-A racy file is
-read and hashed at every status and commit until a later commit stores the
-stamp again. So status and commit find an edit of the same size that came while
-an earlier commit ran, even after that commit read the file. They also find such
-an edit in the second after that commit ended.
+A racy file is read and hashed at every status and commit until a later commit
+or update stores the stamp again. So status and commit find an edit of the same
+size that came while an earlier commit ran, even after that commit read the
+file. They also find such an edit in the second after that commit ended.
 
 The guard assumes that the clock of the checkout's file system runs within one
 second of the system clock. It does not cover a network file system whose clock
@@ -1424,8 +1584,8 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 ```
 
 Use either executable with either group name for initialization, native open,
-add/rm/forget/status, scope/commit, info, timeline/log, verify, the three delta diagnostics and
-the glob diagnostic.
+add/rm/forget/status, scope/commit, update, checkout/co, info, timeline/log,
+verify, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm and status use `gos v`, and the other command usage messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
@@ -1434,7 +1594,12 @@ The usage lines of the help all use `gossil vcs`.
 
 Success and help return status 0. Usage, input, delta and output failures return status 1
 with one diagnostic line on stderr. A recognised issue command that this build does not run returns status 69,
-as the [issue section](#issue-commands) says. `issue init` returns the
+as the [issue section](#issue-commands) says. An option of `fossil update` or
+`fossil checkout` that this build lacks also returns status 69. So does a
+symlink in a version that `update` would write, as the
+[update section](#update-or-check-out-a-version) says.
+
+`issue init` returns the
 [statuses of CLI-05](#create-the-gest-project-of-a-checkout), such as 78 and 74, and so do
 [`issue task create`](#create-a-task), [`issue task list`](#list-the-tasks-of-the-project)
 and [`issue task show`](#show-one-task). An unknown group or command returns status 2,
@@ -1467,6 +1632,14 @@ waits the full 15 seconds, the change is already stored. The second attempt then
 skips the change and only reads the list. For example, the first attempt of `rm`
 drops the row of a path that was added and never committed. The second attempt
 then does not refuse that path as not tracked.
+
+`vcs update` and `vcs checkout` store their plan in one transaction, then write
+the files in a second one. When the second transaction waits the full 15 seconds,
+the plan is already stored. The second attempt then names the full hash of the
+planned version, and not the name that you gave. So `update prev` or
+`update next` never moves twice. It first finishes the journal and prints
+`gossil: finished an update that was interrupted`. `update` then prints
+`Already up-to-date.` at the planned version, and `checkout` prints nothing.
 
 ### Read commands beside a writer
 
@@ -1583,6 +1756,10 @@ present, otherwise the shared head. Before the first private recording,
 `private-head` is the literal `none`. The shared head stays at the initial public
 check-in after private recordings. Uncommitted edits do not change these recorded identities.
 
+`checkout` and `private-head` name the version that the checkout is at. After
+[`update`](#update-or-check-out-a-version), that version need not be the tip.
+After an update to the shared root, `private-head` is `none` again.
+
 Info authenticates the existing checkout before producing stdout. Wrong selections,
 missing or incomplete nearest locators, configuration conflicts and corrupted
 native state fail through the existing admission checks. Errors retain their
@@ -1608,8 +1785,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
-scope/commit, info, timeline/log and verify. Shared
-recording, changing scopes, rename, materialization, sync and Gest
+scope/commit, update, checkout/co, info, timeline/log and verify. Shared
+recording, changing scopes, rename, revert, undo, sync and Gest
 record associations remain unsupported.
 
 ## Read recorded ancestry
@@ -1665,17 +1842,22 @@ identities. Strict UTF-8 conversion and standard JSON escaping preserve the exac
 native date and decoded actor and comment, without normalization or date
 reformatting.
 
-The current check-in comes first. The immutable shared root is the last entry of
+The tip of the private line comes first, even when an update moved the checkout
+to an older version. The immutable shared root is the last entry of
 the chain, and the only one with `private: false`. A page prints the root only
 when the page reaches it. Before private recording, the root is the sole entry.
 
 Opening uses existing-locator admission and publishes or repairs no locator.
-The API then walks the manifests from the current check-in to the end of the
+The API then walks the manifests from the tip to the end of the
 page, in its own transaction. It reads the skipped manifests too, because each
 manifest names its parent. It refuses an event of the page whose user or comment
-is not the U or C card of its manifest. A walk that passes the generation of the
-checkout is refused. A walk that reaches the shared root also refuses a chain
-whose length is not the generation.
+is not the U or C card of its manifest.
+
+The API refuses a walk that passes the generation of the checkout. Each commit
+and each update adds 1 to the generation, so a chain can be shorter than the
+generation. When the walk reaches the shared root, the API also refuses a
+generation above 0 with no check-in, and a checkout whose version is not on the
+chain.
 
 A manifest or event row past the end of the page is not read, so only
 [`gos v verify`](#verify-a-repository) refuses one that is bad. Neither operation

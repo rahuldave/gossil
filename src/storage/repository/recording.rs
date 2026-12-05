@@ -183,7 +183,14 @@ impl LocalOwnerRepository {
             // builds on, so it never stores a check-in whose own facts the full proof
             // refuses. It trusts the stored content of the files that it carries forward.
             tx.require_recording_empty_tables().await?;
+            tx.require_ready_checkout(checkout).await?;
             let walk = tx.walk_recorded_history(&self.principal, &before.shared_head, limits, &mut work, &mut parse, Reach::Parent).await?;
+            // Gossil has no branches yet, so a commit from a version other than the tip
+            // would fork the private line. Fossil refuses it with "Would fork".
+            let tip = walk.commits.last().map(|walked| walked.commit.hash.as_str());
+            if walk.current.as_deref() != tip {
+                return Err(StorageError::state(would_fork(walk.current.as_deref().unwrap_or(&before.shared_head), tip.unwrap_or(&before.shared_head))));
+            }
             // The walk checked the parent against its own parent.
             let selected = walk.commits.last().map_or(&walk.shared, |walked| &walked.commit);
             tx.validate_recorded_tracking(checkout, selected, walk.generation, walk.pending, limits, &mut work).await?;
@@ -606,6 +613,21 @@ async fn parse_check_in(
     Ok(artifact)
 }
 
+/// Refuse a commit from a version that is not the tip of the private line.
+/// # Arguments
+/// * `current` - The hash of the version that the checkout is at.
+/// * `tip` - The hash of the tip.
+/// # Returns
+/// The refusal, with the way out.
+pub(super) fn would_fork(current: &str, tip: &str) -> String {
+    format!(
+        "would fork: the checkout is at {current}, and the tip of the private line is {tip}. \
+         Gossil has no branches yet, so a commit must start from the tip. \
+         Run gos v update to move to the tip, then commit. \
+         To keep an edit made here, move the file aside, update, move it back and commit."
+    )
+}
+
 /// `TrackedRow` holds the checkout record of one tracked path, as the commit read it.
 struct TrackedRow {
     /// The key of the row within its checkout.
@@ -634,7 +656,7 @@ struct TrackedRow {
 /// observes a file.
 /// # Errors
 /// Refuses SQL failures and exhausted work.
-async fn recording_clock(
+pub(super) async fn recording_clock(
     tx: &mut WriteTransaction<'_>,
     work: &mut Budget,
 ) -> Result<Value, StorageError> {

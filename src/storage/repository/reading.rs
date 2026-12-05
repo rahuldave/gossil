@@ -840,11 +840,12 @@ mod tests {
     #[tokio::test]
     /// A page walk reads only its count, and the generation bounds every walk.
     ///
-    /// A walk refuses as soon as it passes the generation. A walk that reaches the
-    /// shared root also refuses a chain shorter than the generation. A page that
-    /// stops before the root checks only the manifests that it reads.
+    /// A walk refuses as soon as it passes the generation. A chain shorter than the
+    /// generation is valid, because an update adds 1 to the generation and no
+    /// check-in. A page that stops before the root checks only the manifests that it
+    /// reads.
     /// # Panics
-    /// Panics if a walk reads past its page or admits a chain that is not the generation.
+    /// Panics if a walk reads past its page or admits a chain longer than the generation.
     async fn page_walks_read_their_count_and_the_generation_bounds_each_walk() {
         let (_temp, mut owner) = fixture(2).await;
         let limits = bounds();
@@ -866,10 +867,12 @@ mod tests {
             (1, Reach::Parent, None),
             (1, Reach::Proof, None),
             (3, Reach::Manifests(0, 1), Some((1, false))),
-            (3, Reach::Manifests(0, 2), None),
-            (3, Reach::Manifests(0, 3), None),
-            (3, Reach::Parent, None),
-            (3, Reach::Proof, None),
+            (3, Reach::Manifests(0, 2), Some((2, true))),
+            // An update adds 1 to the generation and no check-in, so a generation
+            // above the length of the chain is valid.
+            (3, Reach::Manifests(0, 3), Some((2, true))),
+            (3, Reach::Parent, Some((2, true))),
+            (3, Reach::Proof, Some((2, true))),
         ] {
             tx.execute_bound(
                 "UPDATE g_checkout SET generation=?1,pending_version=max(pending_version,?1)",

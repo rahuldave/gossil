@@ -49,10 +49,11 @@ mod schema;
 pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, CHECKOUT_ROOT, CheckoutView, CreateOptions,
-    InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
-    PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome,
-    PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin, ScopeOutcome, SharedView,
-    SkippedPath, TrackedChange, TrackedState, TrackingLimits, VerifySummary,
+    FileAction, FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
+    LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
+    PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
+    RecordedCheckin, ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState,
+    TrackingLimits, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
@@ -163,6 +164,20 @@ impl StorageError {
             operation: large.to_string(),
             cleanup: None,
             source: Some(Arc::new(large)),
+        }
+    }
+    /// Refuse a request that this build does not support, such as a version that holds
+    /// a symlink.
+    /// # Arguments
+    /// * `message` - What is unsupported, and why.
+    /// # Returns
+    /// An error whose source is [`Unsupported`], so that the CLI can exit 69.
+    fn unsupported(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            operation: message.clone(),
+            cleanup: None,
+            source: Some(Arc::new(Unsupported(message))),
         }
     }
     /// Refuse a repository that has lost its Gossil tables, as after a stock `fossil rebuild`.
@@ -276,6 +291,27 @@ impl std::error::Error for RowTooLarge {}
 /// True when the error chain holds a [`RowTooLarge`] refusal.
 pub(crate) fn row_too_large(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<RowTooLarge>())
+}
+
+/// Reports a request that this build does not support, such as a version that holds a
+/// symlink, so that the CLI exits 69.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unsupported(pub(crate) String);
+impl fmt::Display for Unsupported {
+    /// Say what is unsupported.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unsupported {}
+
+/// Say whether a failure is a request that this build does not support.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True when the error chain holds an [`Unsupported`] refusal. The CLI then exits 69.
+pub(crate) fn unsupported(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<Unsupported>())
 }
 
 /// Say whether a failure names a repository that no command of this build can use.

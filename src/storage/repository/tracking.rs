@@ -260,6 +260,7 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             // A table that must stay empty, such as a pending remove, changes what this write means.
             tx.require_recording_empty_tables().await?;
+            tx.require_ready_checkout(checkout).await?;
             let before = tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await?;
             if &before != wanted { return Err(StorageError::state("tracking checkout changed")); }
             let root = tx.open_tracking_root(checkout, &before.registered_root, &mut budget).await?;
@@ -478,6 +479,7 @@ impl LocalOwnerRepository {
             tx.require_native_checkout().await?;
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             tx.require_recording_empty_tables().await?;
+            tx.require_ready_checkout(checkout).await?;
             let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut budget).await?;
             if &before != wanted {
                 return Err(StorageError::state("tracking checkout changed"));

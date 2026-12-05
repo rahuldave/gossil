@@ -1,14 +1,15 @@
 //! Classify each tracked path of a checkout against its checkout record, to find its edits.
 //!
-//! The check is the one that `status` runs. Update, checkout and revert, which are not
-//! built yet, are to run it before they write a working file. It reads the size and the
-//! whole-second time of each file. It reads and hashes a file only when its size equals
-//! the record, and then only when its time differs, when the record is racy, or with
-//! `--hash`. See the module `signature`.
+//! The check is the one that `status` runs. Update and checkout run it before
+//! they write a working file. Revert, which is not built yet, is to run it too.
+//! The check reads the size and the whole-second time of each file. It reads
+//! and hashes a file only when its size equals the record, and then only when
+//! its time differs, when the record is racy, or with `--hash`. See the module
+//! `signature`.
 //!
 //! The racy rule counts from the racy stamp of the checkout. The racy stamp is the second
-//! at which the last command that wrote the times of `g_vfile` began. Commit keeps it in
-//! the row `racy-stamp` of `g_vvar`. A checkout with no such row counts from the receipt
+//! at which the last command that wrote the times of `g_vfile` began. Commit and update
+//! keep it in the row `racy-stamp` of `g_vvar`. A checkout with no such row counts from the receipt
 //! of its head.
 //!
 //! ## Recommendations
@@ -219,8 +220,8 @@ impl WriteTransaction<'_> {
     /// Give the racy stamp of a checkout, which is the second from which a recorded time
     /// counts as racy.
     ///
-    /// It is the row `racy-stamp` of `g_vvar`, which each commit writes with the second
-    /// at which it began. A checkout with no such row counts from the receipt of its
+    /// It is the row `racy-stamp` of `g_vvar`, which each commit and each update writes
+    /// with the second at which it began. A checkout with no such row counts from the receipt of its
     /// head, which a commit wrote at the same second. A checkout with no check-in has
     /// no stamp, so each of its files with a version is read.
     /// # Arguments

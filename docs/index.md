@@ -77,7 +77,8 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 | Build Gest model records from validated snapshots | [Gest model](gest-model.md) |
 
 The [concepts guide](concepts.md) explains how these modules fit together.
-Gossil is under development. Shared recording, sync, checkout of files, diff, branches, merge, the other Gest
+Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-out-a-version)
+move a checkout between versions of its private line. Shared recording, sync, revert, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 See [development](development-plan.md) for current limits and contribution steps.
 

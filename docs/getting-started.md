@@ -229,6 +229,7 @@ The command prints the supplied repository path and canonical checkout root as
 JSON strings, then the current checkout, shared head and private head.
 Before a private recording, the private head is `none` and checkout equals the
 shared head. After a private recording, checkout equals the private combined head.
+After `gos v update` to an older version, both name that version and not the tip.
 Edits without a commit do not change these recorded IDs. See the
 [exact info contract](cli.md#inspect-current-recorded-checkout-identity) for output and failure rules.
 

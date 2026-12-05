@@ -118,7 +118,9 @@ selects no files and publishes no checkout locator. See the
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
 supports bounded private content operations. Catalog6 starts at an empty shared
-check-in and accepts the private history described below. Shared recording, sync, checkout of files, diff, branches, merge, the other Gest
+check-in and accepts the private history described below.
+[`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
+between versions of its private line. Shared recording, sync, revert, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

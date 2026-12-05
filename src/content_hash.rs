@@ -60,6 +60,59 @@ pub fn sha3(input: &[u8], bits: u16) -> Option<Vec<u8>> {
     )
 }
 
+/// Hash a stream of bytes with SHA3-256, as [`sha3`] hashes one buffer with 256 bits.
+///
+/// A command that compares a working file with a stored version hashes the file as
+/// it reads it, so it never holds the whole file.
+pub(crate) struct Sha3_256 {
+    /// The Keccak state.
+    state: [u64; 25],
+    /// The count of bytes of the current block.
+    loaded: usize,
+}
+
+impl Sha3_256 {
+    /// The rate of SHA3-256 in bytes, which is 200 less twice the digest of 32 bytes.
+    const RATE: usize = 136;
+
+    /// Start an empty hash.
+    /// # Returns
+    /// The hash of no bytes so far.
+    pub(crate) fn new() -> Self {
+        Self {
+            state: [0; 25],
+            loaded: 0,
+        }
+    }
+
+    /// Add bytes to the hash.
+    /// # Arguments
+    /// * `input` - The next bytes of the stream.
+    pub(crate) fn update(&mut self, input: &[u8]) {
+        for &byte in input {
+            self.state[self.loaded / 8] ^= u64::from(byte) << (8 * (self.loaded % 8));
+            self.loaded += 1;
+            if self.loaded == Self::RATE {
+                keccak::f1600(&mut self.state);
+                self.loaded = 0;
+            }
+        }
+    }
+
+    /// Finish the hash.
+    /// # Returns
+    /// The digest as 64 lowercase hexadecimal digits, as a native name.
+    pub(crate) fn finish(mut self) -> String {
+        self.state[self.loaded / 8] ^= 0x06_u64 << (8 * (self.loaded % 8));
+        self.state[(Self::RATE - 1) / 8] ^= 0x80_u64 << (8 * ((Self::RATE - 1) % 8));
+        keccak::f1600(&mut self.state);
+        let digest: Vec<u8> = (0..32)
+            .map(|i| (self.state[i / 8] >> (8 * (i % 8))) as u8)
+            .collect();
+        hex(&digest)
+    }
+}
+
 /// Render binary digest bytes as lowercase hexadecimal.
 /// # Arguments
 /// * `bytes` - Digest bytes in their original order.
@@ -80,4 +133,25 @@ pub fn hex(bytes: &[u8]) -> String {
             ]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Check that the stream hash equals the one-buffer hash at each block boundary.
+    use super::*;
+
+    /// Any split of any length gives the digest of [`sha3`] with 256 bits.
+    #[test]
+    fn the_stream_hash_equals_the_buffer_hash() {
+        for length in [0, 1, 135, 136, 137, 272, 1000] {
+            let bytes: Vec<u8> = (0..length).map(|i| (i * 7 % 251) as u8).collect();
+            let whole = hex(&sha3(&bytes, 256).unwrap());
+            for split in [0, length / 3, length] {
+                let mut stream = Sha3_256::new();
+                stream.update(&bytes[..split]);
+                stream.update(&bytes[split..]);
+                assert_eq!(stream.finish(), whole, "{length} {split}");
+            }
+        }
+    }
 }
