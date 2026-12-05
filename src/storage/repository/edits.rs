@@ -1,20 +1,23 @@
 //! Classify each tracked path of a checkout against its checkout record, to find its edits.
 //!
-//! The check is the one that `status` runs. Update and checkout run it before
-//! they write a working file. Revert, which is not built yet, is to run it too.
+//! The check is the one that `status` runs. Update, checkout and revert run it
+//! before they write a working file.
 //! The check reads the size and the whole-second time of each file. It reads
 //! and hashes a file only when its size equals the record, and then only when
 //! its time differs, when the record is racy, or with `--hash`. See the module
 //! `signature`.
 //!
 //! The racy rule counts from the racy stamp of the checkout. The racy stamp is the second
-//! at which the last command that wrote the times of `g_vfile` began. Commit and update
-//! keep it in the row `racy-stamp` of `g_vvar`. A checkout with no such row counts from the receipt
-//! of its head.
+//! at which the last command that wrote the times of `g_vfile` began. Commit, update,
+//! revert, undo and redo keep it in the row `racy-stamp` of `g_vvar`. A checkout with no
+//! such row counts from the receipt of its head. A checkout with neither a row nor a
+//! check-in has no stamp, and trusts no record.
 //!
 //! ## Recommendations
 //! Every command that writes `g_vfile.mtime` must also write the racy stamp, with the
-//! second at which it began, through `store_racy_stamp`.
+//! second at which it began, through `store_racy_stamp`. A command that does not read
+//! each racy file first calls `forget_racy_times`, so that the new stamp trusts no
+//! record that nobody read.
 use super::recorded_history::{bounded_rows, native_name};
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
@@ -220,10 +223,11 @@ impl WriteTransaction<'_> {
     /// Give the racy stamp of a checkout, which is the second from which a recorded time
     /// counts as racy.
     ///
-    /// It is the row `racy-stamp` of `g_vvar`, which each commit and each update writes
-    /// with the second at which it began. A checkout with no such row counts from the receipt of its
-    /// head, which a commit wrote at the same second. A checkout with no check-in has
-    /// no stamp, so each of its files with a version is read.
+    /// It is the row `racy-stamp` of `g_vvar`, which each commit, update, revert, undo
+    /// and redo writes with the second at which it began. A checkout with no such row
+    /// counts from the receipt of its head, `combined_head`, which a commit wrote at the
+    /// same second. A checkout with no check-in has no `combined_head` and so no stamp,
+    /// and each of its files with a version is read.
     /// # Arguments
     /// * `checkout` - Exact admitted checkout identity.
     /// * `work` - Shared operation ledger.
@@ -295,6 +299,37 @@ impl WriteTransaction<'_> {
         (count == 1)
             .then_some(())
             .ok_or(StorageError::state("racy stamp not stored"))
+    }
+
+    /// Set the time 0 on each record of a checkout that is racy under its stamp.
+    ///
+    /// A command that stores a new stamp without reading each racy file, such as a
+    /// revert of named paths, an undo or a redo, calls this first. The next status or
+    /// commit then reads each such file again, so it still finds an edit that kept the
+    /// size and the time of the file.
+    /// A checkout with neither a stamp row nor a check-in gets the time 0 on every
+    /// record.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `work` - Shared operation ledger.
+    /// # Returns
+    /// Success after the rows are written.
+    /// # Errors
+    /// Refuses a malformed stamp, SQL failures and exhausted work.
+    pub(super) async fn forget_racy_times(
+        &mut self,
+        checkout: &str,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let stamp = self.racy_stamp(checkout, work).await?;
+        // A record is trusted only when its time is at least 2 seconds before the stamp.
+        self.recording_execute(
+            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2)",
+            vec![Value::Text(checkout.into()), stamp.map_or(Value::Null, Value::Integer)],
+            work,
+        )
+        .await?;
+        Ok(())
     }
 }
 

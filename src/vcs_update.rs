@@ -8,7 +8,7 @@
 //! ## Recommendations
 //! Keep the output in path order, as Fossil prints it, so that the oracle compares
 //! the lines one for one.
-use crate::storage::{FileAction, MaterializeKind, UpdateOutcome, UpdateRequest};
+use crate::storage::{FileAction, MaterializeKind, UndoNote, UpdateOutcome, UpdateRequest};
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
 /// Preserve grammar, admission, storage and output failures.
@@ -211,6 +211,24 @@ fn checkout_text(outcome: &UpdateOutcome) -> String {
         .collect()
 }
 
+/// Render what update says about undo, on standard output and on standard error.
+/// # Arguments
+/// * `note` - What the update saved.
+/// # Returns
+/// The text of standard output and the text of standard error.
+fn undo_text(note: &UndoNote) -> (&'static str, String) {
+    match note {
+        UndoNote::Saved => (crate::vcs_revert::UNDO_NOTE, String::new()),
+        UndoNote::TooLarge(path) => (
+            "",
+            format!(
+                "gossil: gos v undo cannot take this update back, because {path:?} is larger than one saved row\n"
+            ),
+        ),
+        UndoNote::None => ("", String::new()),
+    }
+}
+
 /// Choose the version name of one attempt of the command.
 ///
 /// Once a plan is stored, the attempt names the planned version, so that a retry
@@ -244,12 +262,20 @@ fn retry_version(
 /// Panics if called from an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error> {
     let options = options(args, kind)?;
+    let command = crate::vcs_revert::command_line(
+        match kind {
+            MaterializeKind::Update => "update",
+            MaterializeKind::Checkout => "checkout",
+        },
+        args,
+    );
     // A retry after the plan is stored names the planned version, so that `prev` or
     // `next` never moves twice.
     let planned = std::sync::Mutex::new(None::<String>);
     let attempt = || {
         let options = options.clone();
         let planned = &planned;
+        let command = &command;
         async move {
             let version = retry_version(planned, options.version);
             let (mut owner, view) = if options.dry_run {
@@ -265,6 +291,7 @@ pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error>
                         version: version.as_deref(),
                         kind,
                         dry_run: options.dry_run,
+                        command,
                         planned,
                     },
                     crate::vcs_open::limits(),
@@ -284,6 +311,9 @@ pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error>
         MaterializeKind::Checkout => checkout_text(&outcome),
     };
     std::io::stdout().lock().write_all(text.as_bytes())?;
+    let (note, warning) = undo_text(&outcome.undo);
+    std::io::stdout().lock().write_all(note.as_bytes())?;
+    std::io::stderr().lock().write_all(warning.as_bytes())?;
     if options.dry_run {
         std::io::stderr()
             .lock()
@@ -431,6 +461,7 @@ mod tests {
             modified: 2,
             tree: vec!["a".into(), "b".into()],
             wrote: true,
+            undo: UndoNote::Saved,
             view,
         };
         let text = update_text(&outcome, false);
@@ -448,6 +479,13 @@ mod tests {
             "\nREMINDER: this was a dry run - no files were actually changed (checkout is still aaaaaaaaaa).\n"
         ));
         assert_eq!(checkout_text(&outcome), "a\nb\n");
+        assert_eq!(undo_text(&UndoNote::None), ("", String::new()));
+        assert_eq!(undo_text(&UndoNote::Saved).0, crate::vcs_revert::UNDO_NOTE);
+        assert!(
+            undo_text(&UndoNote::TooLarge("a".into()))
+                .1
+                .contains("\"a\" is larger")
+        );
         outcome.modified = 0;
         outcome.changes.clear();
         assert!(update_text(&outcome, false).ends_with(&format!(

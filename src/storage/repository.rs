@@ -31,12 +31,18 @@ mod recording_manifest;
 mod signature;
 pub use edits::{TrackedChange, TrackedState};
 mod tracking;
+/// Drop edits with revert, and take back a revert or an update with undo and redo.
+mod undo;
 /// Move the checkout to another version, and write its files through the journal.
 mod update;
 pub use path_scope::{PathScope, PathScopeSelection, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,
+};
+pub use undo::{
+    RevertAction, RevertLine, RevertOutcome, RevertRequest, UndoAction, UndoDirection, UndoLine,
+    UndoNote, UndoOutcome, UndoRequest,
 };
 pub use update::{
     FileAction, FileChange, MaterializeKind, UpdateOutcome, UpdateRequest, VersionStamp,

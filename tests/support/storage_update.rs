@@ -298,6 +298,7 @@ impl Fixture {
                     version,
                     kind,
                     dry_run,
+                    command: "update",
                     planned: &Default::default(),
                 },
                 bounds(),
@@ -635,6 +636,7 @@ async fn a_retry_after_the_plan_names_the_planned_version() {
                 version: Some("prev"),
                 kind: MaterializeKind::Update,
                 dry_run: false,
+                command: "update",
                 planned: &planned,
             },
             bounds(),
@@ -1293,6 +1295,7 @@ async fn a_version_never_writes_a_sidecar_of_a_database_in_the_checkout() {
                     version: Some(&tip),
                     kind: MaterializeKind::Update,
                     dry_run: false,
+                    command: "update",
                     planned: &Default::default(),
                 },
                 bounds(),
@@ -1331,6 +1334,8 @@ fn row_readers_refuse_wrong_shapes() {
     assert_eq!(message(because("cause")(utf8)), "cause");
     let text = Value::Text("t".into());
     assert_eq!(text_value(&text, "m").unwrap(), "t");
+    assert_eq!(blob_value(&Value::Blob(b"b".to_vec()), "m").unwrap(), b"b");
+    assert_eq!(message(blob_value(&text, "m").unwrap_err()), "m");
     assert_eq!(text_value(&Value::Blob(b"b".to_vec()), "m").unwrap(), "b");
     assert_eq!(
         message(text_value(&Value::Blob(vec![0xff]), "m").unwrap_err()),
@@ -1807,6 +1812,7 @@ async fn a_current_version_off_the_private_line_is_refused() {
                         version: Some("tip"),
                         kind: MaterializeKind::Update,
                         dry_run: false,
+                        command: "update",
                         planned: &Default::default(),
                     },
                     bounds(),
@@ -1847,3 +1853,7 @@ async fn current_means_the_tip_for_update_and_here_for_checkout() {
         Some(f.versions[3].as_str())
     );
 }
+
+/// The tests of revert, undo and redo, which share the fixture of the update.
+#[path = "storage_undo.rs"]
+mod undo;

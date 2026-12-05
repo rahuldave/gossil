@@ -410,18 +410,19 @@ impl WriteTransaction<'_> {
         else {
             return Err(StorageError::state("recording native checkout selection"));
         };
-        // The racy stamp of a commit may stand beside the three native keys.
-        let vars = super::edits::without_racy_stamp(
+        // The racy stamp of a commit and the undo keys may stand beside the three
+        // native keys.
+        let vars = super::undo::without_undo_keys(super::edits::without_racy_stamp(
             bounded_rows(
                 self,
                 "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
                 vec![Value::Text(id.clone())],
-                4,
+                7,
                 width,
                 budget,
             )
             .await?,
-        )?;
+        )?);
         let fingerprint = match vars.get(2).map(Vec::as_slice) {
             Some([Value::Text(name), Value::Text(value)]) if name == "fingerprint" => value.clone(),
             _ => return Err(StorageError::state("recording native checkout keys")),
@@ -448,7 +449,8 @@ impl WriteTransaction<'_> {
         if *recorded == 1 && witness < *receipt {
             return Err(StorageError::state("recording current receipt relation"));
         }
-        self.check_journal_state(id, width, budget).await
+        self.check_journal_state(id, width, budget).await?;
+        self.check_undo_state(id, width, budget).await
     }
 
     /// Refuse a write to a checkout whose last update did not finish.
@@ -727,7 +729,6 @@ impl WriteTransaction<'_> {
                 "g_discussion_thread",
                 "SELECT EXISTS(SELECT 1 FROM g_discussion_thread)",
             ),
-            ("g_file_undo", "SELECT EXISTS(SELECT 1 FROM g_file_undo)"),
             (
                 "g_gest_artifacts",
                 "SELECT EXISTS(SELECT 1 FROM g_gest_artifacts)",
@@ -813,7 +814,6 @@ impl WriteTransaction<'_> {
                 "g_undo_stashfile",
                 "SELECT EXISTS(SELECT 1 FROM g_undo_stashfile)",
             ),
-            ("g_undo_vfile", "SELECT EXISTS(SELECT 1 FROM g_undo_vfile)"),
             (
                 "g_undo_vmerge",
                 "SELECT EXISTS(SELECT 1 FROM g_undo_vmerge)",

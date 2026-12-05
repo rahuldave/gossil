@@ -1158,7 +1158,7 @@ on. It exits 1 unless the table says otherwise.
 
 | Case | Refusal |
 |---|---|
-| An edited file, a changed executable bit, a pending addition or a pending removal | `there are unsaved changes in the current check-out:`, then one line for each path. Commit the edits, or undo each one |
+| An edited file, a changed executable bit, a pending addition or a pending removal | `there are unsaved changes in the current check-out:`, then one line for each path. Commit the edits, or drop each one with `gos v revert --path PATH` |
 | An untracked file, directory or other entry, an empty directory included, where the version writes a file or needs a directory | `untracked entries are in the way of the version:`, then each path and what it is. Move it aside |
 | An untracked file with the bytes and the executable bit of the version | No refusal. Update adopts the file and leaves it as it is |
 | A directory of removed files that also holds an untracked entry, an empty directory included, where the version writes a file | A path in the way, `a directory with untracked entries` |
@@ -1171,7 +1171,9 @@ Update finds each edit by the rule of `gos v status`, which the
 reads and hashes only the files that status reads. Like a commit, it stores the
 racy stamp of the checkout, the second at which it began. So the next status,
 commit or update reads each file that the update wrote. A file that the update
-kept keeps its recorded time.
+kept keeps its recorded time, unless the record is racy. A racy record gets the
+time 0, as the section
+[record the complete private tree](#record-the-complete-private-tree) says.
 
 A missing recorded file is not an edit, and a move to another version writes it
 again. `update` to the current version also writes it again, and `checkout` to
@@ -1184,9 +1186,8 @@ the path, or put the file back and commit it.
 `gos v commit` refuses a commit from a version that is not the tip, with a
 message that starts `would fork`. A commit there would start a second private line. Run
 `gos v update` first. Update refuses while an edit is in place. To keep an
-edit, move the edited file aside, run `gos v update`, move the file back and
-commit. Update does not count a missing file as an edit, so it runs after the
-move.
+edit, copy the edited file aside and drop the edit with `gos v revert --path PATH`.
+Then run `gos v update`, copy the file back and commit.
 
 ### How the files are written
 
@@ -1243,8 +1244,131 @@ by checkout. It compares the lines and the trees, byte for byte and mode for
 mode. Stock Fossil then opens a copy of the Gossil repository at each version,
 and its tree equals that of `gos v checkout`.
 
-Revert, undo and redo are planned. Update keeps no copy of the bytes that it
-replaces, because it refuses to replace an edit.
+After an update that changes a file, update prints the line
+` "gos v undo" is available to undo changes to the working checkout.`, as Fossil
+does. The [next section](#revert-undo-and-redo) describes undo.
+
+## Revert, undo and redo
+
+`vcs revert` drops the edits of a checkout, as `fossil revert` does. `vcs undo`
+takes the last revert or update back, and `vcs redo` takes the last undo back,
+as `fossil undo` and `fossil redo` do. Each takes `--repository` and
+`--checkout` exactly once.
+
+```sh
+/path/to/gos v revert --path src/a.c --repository /absolute/history.gossil --checkout work
+/path/to/gos v undo --repository /absolute/history.gossil --checkout work
+```
+
+| Command | Options |
+|---|---|
+| `revert` | `--path PATH`, once for each path, and `-r` or `--revision VERSION` |
+| `undo`, `redo` | `-n`, `--dry-run` or `--explain` |
+
+### What revert does
+
+With no `--path`, revert drops every edit. A path names a tracked file, a
+directory of tracked files, or `.` for the whole checkout. A directory names
+each edit below it. Revert reads each named tracked file, and writes it again
+when its bytes or its executable bit differ from the version.
+
+Revert prints one line for each path, in path order, as Fossil does:
+
+- `REVERT   PATH`: an edited, missing or removed file gets the bytes and the
+  executable bit of the current version again. A pending removal is no longer
+  marked.
+- `UNMANAGE PATH`: a pending addition is no longer tracked. Its file stays on
+  disk.
+
+After a `REVERT` line, revert prints the line about `gos v undo`. A revert that
+changes no file and no row prints its lines, as Fossil does, but saves nothing.
+It keeps the saved state of the command before it, so a second revert never
+loses an edit that the first one saved.
+
+With `-r VERSION`, revert writes the file of that version at each named path.
+The file then counts as an edit of the current version. `-r` needs at least one
+`--path`, and each path must name a file of both versions.
+
+### What undo and redo do
+
+Before a revert or an update changes a file, it saves the bytes and the
+executable bit that the file had. Undo writes the saved state back, saves the
+state that it replaces, and moves the checkout back to the version of the saved
+state. Redo does the same in the other direction. Gossil keeps one saved state,
+as Fossil does. A commit and a checkout clear it.
+
+Undo and redo print one line for each saved path, in path order:
+
+- `UNDO   PATH` or `REDO   PATH`: the file gets its saved bytes.
+- `NEW    PATH`: the file comes back.
+- `DELETE PATH`: the file goes.
+
+When the version moves, a line of 20 dashes and one `updated-to:` line follow.
+Gossil leaves out the tags and the comment that Fossil prints there.
+
+`undo -n` prints the command that the saved state takes back and the paths that
+would change, and changes nothing. It names undo or redo, whichever is
+available:
+
+```text
+An undo is available for the following command:
+
+   gos v revert --repository /absolute/history.gossil --checkout work
+
+The following file changes would occur if the command above is undone:
+
+UPDATE a
+DELETE g
+```
+
+With no saved state, it prints `No undo or redo is available`.
+
+### Refusals of revert, undo and redo
+
+Each refusal comes before the first write and changes nothing.
+
+| Case | Status | Refusal |
+|---|---|---|
+| A path that is not tracked and holds no tracked file | 1 | `cannot revert "PATH": it is not tracked` |
+| `-r` with no path, `.` or a directory | 1 | `directories or the entire tree can only be reverted back to current version` |
+| `-r` with a file that the version lacks, or a pending addition | 1 | Names the path |
+| An edited file larger than the room of a saved row at its path | 1 | Names the path, the size and the room. Move the file aside first |
+| A directory, a symlink or another entry where revert or undo writes a file | 1 | Names the path. Move it aside |
+| Undo with no saved revert or update, or redo with no saved undo | 1 | `nothing to undo` or `nothing to redo` |
+| Undo or redo where a saved path holds bytes that are in no version, such as an edit or an untracked file made after the command | 1 | Names the path. Move it aside, then run undo again |
+| Undo or redo where a saved path holds a file larger than the room of a saved row at that path | 1 | Names the path and the room. Move it aside |
+| `revert --noundo`, or `undo` or `redo` with `--path` | 69 | Names `--noundo`, or Fossil's `FILES` for `--path` |
+
+The room of a saved row is the most bytes of a file that one row of
+`g_file_undo` can hold. It is the row ceiling of 999,998,976 bytes, less the
+bytes of the path, the bytes of the checkout ID and 1,024 bytes for the other
+columns. So a long path leaves less room for its file.
+
+Fossil's revert prints `UNMANAGE` for a name that is not tracked, and removes
+the file of a path that `-r VERSION` lacks. Gossil refuses both.
+
+Fossil's undo saves such bytes for redo, and the next command clears them.
+Gossil refuses an undo or redo over such bytes, so undo and redo never drop
+an edit. The exception is a redo of a revert. It drops the edits at its paths
+again, as the revert did, and saves them for undo.
+
+An update saves the state that it replaces too. When a file that the update
+replaces is larger than the room of a saved row at its path, the update goes
+on without a saved state. It then says on stderr that `gos v undo` cannot take the update back.
+Fossil's update changes an executable bit without a saved row, so its undo
+leaves the bit. Gossil saves the bit, and undo takes it back.
+
+### How revert and undo write
+
+Revert, undo and redo write their files through the journal of update, and the
+[section on update writes](#how-the-files-are-written) applies to them. A crash
+leaves the journal, and the next write command finishes the command. The
+journal writes bytes that the repository lacks, such as a dropped edit, from
+the saved row of the path. So an edit that revert drops stays in the repository
+until undo writes it back or a later command clears the saved state.
+
+`just update-oracle` also runs revert, undo and redo in `gos` and in the pinned
+Fossil, and compares the lines and the trees.
 
 ## Select scopes and record private files
 
@@ -1432,12 +1556,19 @@ stores that time in its receipt.
 Each commit that writes the checkout records also stores the second of that time
 as the racy stamp of the checkout. Each
 [update](#update-or-check-out-a-version) also stores a racy stamp, the second at
-which it began. The racy stamp is the row `racy-stamp` of `g_vvar`. A file is
+which it began. A revert, an undo or a redo that writes a file stores one too.
+The racy stamp is the row `racy-stamp` of `g_vvar`. A file is
 racy when its recorded time is not at least two seconds before the racy stamp. A
 checkout with no stamp row counts from the receipt of its head.
 
+An update, a revert, an undo or a redo does not read each racy file that it
+leaves alone. So before it stores its stamp, it sets the time 0 on each racy
+record, and on the copy of each racy record that it saves for undo. When the
+checkout has neither a stamp row nor a check-in, it sets the time 0 on every
+record. Status then reads each of those files until a commit records it again.
+
 A racy file is read and hashed at every status and commit until a later commit
-or update stores the stamp again. So status and commit find an edit of the same
+stores its time again. So status and commit find an edit of the same
 size that came while an earlier commit ran, even after that commit read the
 file. They also find such an edit in the second after that commit ended.
 
@@ -1584,10 +1715,11 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 ```
 
 Use either executable with either group name for initialization, native open,
-add/rm/forget/status, scope/commit, update, checkout/co, info, timeline/log,
-verify, the three delta diagnostics and the glob diagnostic.
+add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
+info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
-Add, rm and status use `gos v`, and the other command usage messages use `gossil vcs`.
+Add, rm, status, revert, undo and redo use `gos v`, and the other command usage
+messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
 
 ## Exit status and errors
@@ -1785,9 +1917,9 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
-scope/commit, update, checkout/co, info, timeline/log and verify. Shared
-recording, changing scopes, rename, revert, undo, sync and Gest
-record associations remain unsupported.
+scope/commit, update, checkout/co, revert, undo, redo, info, timeline/log and
+verify. Shared recording, changing scopes, rename, sync and Gest record
+associations remain unsupported.
 
 ## Read recorded ancestry
 

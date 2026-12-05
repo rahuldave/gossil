@@ -308,7 +308,7 @@ fn update_and_checkout_through_every_alias() {
             "{text}"
         );
         assert!(
-            text.ends_with("changes:      4 files modified.\n"),
+            text.ends_with(&format!("changes:      4 files modified.\n{UNDO_NOTE}")),
             "{text}"
         );
         assert_eq!(files_of(&c.root), expected(V1));
@@ -427,18 +427,17 @@ fn refusals_name_the_path_and_change_nothing() {
     );
     assert!(error.starts_with("would fork"), "{error}");
     assert!(error.contains("gos v update"), "{error}");
-    // The way out that the refusal gives keeps the edit. A copy leaves the edited
-    // file in place, so update refuses it. A move leaves the file missing, and a
-    // missing file is not an edit.
+    // The way out that the refusal gives keeps the edit: copy it aside, drop it
+    // with revert, update, and copy it back.
     assert!(
-        error.contains("move the file aside, update, move it back"),
+        error.contains("copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back"),
         "{error}"
     );
     std::fs::copy(c.root.join("a"), c._temp.path().join("a.copy")).unwrap();
     assert!(refused(c.verb("update", &[]), 1).contains("EDITED   a"));
-    std::fs::rename(c.root.join("a"), c._temp.path().join("a.aside")).unwrap();
+    ok(c.verb("revert", &["--path", "a"]));
     ok(c.verb("update", &[]));
-    std::fs::rename(c._temp.path().join("a.aside"), c.root.join("a")).unwrap();
+    std::fs::copy(c._temp.path().join("a.copy"), c.root.join("a")).unwrap();
     ok(c.verb(
         "commit",
         &[
@@ -454,6 +453,106 @@ fn refusals_name_the_path_and_change_nothing() {
         ],
     ));
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"fork\n");
+    c.verify();
+}
+
+/// The line that follows a command that undo can take back.
+const UNDO_NOTE: &str = " \"gos v undo\" is available to undo changes to the working checkout.\n";
+
+#[test]
+/// Each executable and group drops edits with revert, and takes the revert and an
+/// update back with undo and redo, with Fossil's lines.
+fn revert_undo_and_redo_through_every_alias() {
+    for (binary, group) in [
+        (env!("CARGO_BIN_EXE_gos"), "v"),
+        (env!("CARGO_BIN_EXE_gossil"), "vcs"),
+    ] {
+        let c = Checkout::new(binary, group);
+        let versions = c.history();
+        std::fs::write(c.root.join("a"), b"edit\n").unwrap();
+        ok(c.verb("rm", &["--path", "m"]));
+        std::fs::write(c.root.join("new"), b"new\n").unwrap();
+        ok(c.verb("add", &["--path", "new"]));
+        assert_eq!(
+            ok(c.verb("revert", &[])),
+            format!("REVERT   a\nREVERT   m\nUNMANAGE new\n{UNDO_NOTE}")
+        );
+        let mut tree = expected(V3);
+        tree.insert("new".into(), (b"new\n".to_vec(), false));
+        assert_eq!(files_of(&c.root), tree);
+        let status = ok(c.verb("status", &[]));
+        assert!(
+            !status.contains("\nE\t") && !status.contains("new"),
+            "{status}"
+        );
+        let repo = c.repo.to_str().unwrap();
+        assert_eq!(
+            ok(c.verb("undo", &["-n"])),
+            format!(
+                "An undo is available for the following command:\n\n   gos v revert --repository {repo} --checkout work\n\nThe following file changes would occur if the command above is undone:\n\nUPDATE a\nUPDATE m\n"
+            )
+        );
+        assert_eq!(ok(c.verb("undo", &[])), "UNDO   a\nUNDO   m\n");
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"edit\n");
+        let status = ok(c.verb("status", &[]));
+        assert!(status.contains("E\tprivate\t\"a\"\n"), "{status}");
+        assert!(status.contains("D\tprivate\t\"m\"\n"), "{status}");
+        assert!(status.contains("A\t"), "{status}");
+        assert_eq!(refused(c.verb("undo", &[]), 1), "nothing to undo\n");
+        assert!(ok(c.verb("redo", &["--explain"])).starts_with("A redo is available"));
+        assert_eq!(ok(c.verb("redo", &[])), "REDO   a\nREDO   m\n");
+        assert_eq!(files_of(&c.root), tree);
+        assert_eq!(refused(c.verb("redo", &[]), 1), "nothing to redo\n");
+        std::fs::remove_file(c.root.join("new")).unwrap();
+        c.verify();
+        // Undo takes an update back, with the version.
+        assert!(ok(c.verb("update", &[&versions[0]])).ends_with(UNDO_NOTE));
+        assert_eq!(files_of(&c.root), expected(V1));
+        let text = ok(c.verb("undo", &[]));
+        assert_eq!(
+            text,
+            format!(
+                "UNDO   a\nDELETE d/b\nNEW    d/e/f\nNEW    g\nUNDO   m\n--------------------\nupdated-to:   {} 2026-11-20 00:00:03 UTC\n",
+                &versions[2][..40]
+            )
+        );
+        assert_eq!(files_of(&c.root), expected(V3));
+        c.verify();
+        // A clean checkout has nothing to revert, and the refusals change nothing.
+        assert_eq!(ok(c.verb("revert", &[])), "");
+        assert!(refused(c.verb("revert", &["--noundo"]), 69).contains("--noundo"));
+        assert!(refused(c.verb("undo", &["--path", "a"]), 69).contains("FILES"));
+        assert!(refused(c.verb("revert", &["--path", "zz"]), 1).contains("not tracked"));
+        assert!(
+            refused(c.verb("revert", &["-r", &versions[0]]), 1)
+                .contains("directories or the entire tree")
+        );
+        assert_eq!(
+            ok(c.verb("revert", &["-r", &versions[0], "--path", "a"])),
+            format!("REVERT   a\n{UNDO_NOTE}")
+        );
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"one\n");
+        assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"a\"\n"));
+        for name in ["revert", "undo", "redo"] {
+            let help = ok(c.run(&[group, name, "--help"]));
+            assert!(help.starts_with("Usage: gossil vcs "), "{help}");
+        }
+        c.verify();
+    }
+}
+
+#[test]
+/// Before the first check-in, revert drops a pending addition and undo brings it
+/// back, with no journal.
+fn revert_and_undo_before_the_first_check_in() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("f"), b"f\n").unwrap();
+    ok(c.verb("add", &["--path", "f"]));
+    assert_eq!(ok(c.verb("revert", &[])), "UNMANAGE f\n");
+    assert!(!ok(c.verb("status", &[])).contains("\"f\""));
+    assert_eq!(ok(c.verb("undo", &[])), "");
+    assert!(ok(c.verb("status", &[])).contains("A\tunselected\t\"f\""));
+    assert_eq!(std::fs::read(c.root.join("f")).unwrap(), b"f\n");
     c.verify();
 }
 
@@ -581,6 +680,90 @@ fn fossil_ok(fossil: &Path, home: &Path, dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Give the file lines of a revert, undo or redo, sorted, with the name of the
+/// executable taken out of the note about undo. Fossil writes the lines in the order
+/// of its saved rows, and Gossil in path order.
+fn sorted(text: &str) -> Vec<String> {
+    let mut lines: Vec<String> = text
+        .lines()
+        .take_while(|line| !line.starts_with("-----"))
+        .map(|line| line.replace("\"fossil undo\"", "\"gos v undo\""))
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// Revert, undo and redo the same edits in `gos` and in the pinned Fossil, from the
+/// first version, and compare the lines and the trees after each command.
+fn revert_and_undo_match(
+    fossil: &Path,
+    c: &Checkout,
+    work: &Path,
+    ours: &[String],
+    theirs: &[String],
+) {
+    let home = c.home.clone();
+    let both = |mine: &[&str], other: &[&str]| {
+        let a = ok(c.verb(mine[0], &mine[1..]));
+        let b = fossil_ok(fossil, &home, work, other);
+        assert_eq!(sorted(&a), sorted(&b), "{mine:?}");
+        assert_eq!(tree(&c.root), tree(work), "{mine:?}");
+        c.verify();
+    };
+    // Undo and redo of an update. Fossil's update changes an executable bit alone
+    // without a saved row, so its undo leaves the bit; Gossil saves the bit and
+    // takes it back. The update that undo takes back here changes no bit alone.
+    both(&["update", &ours[1]], &["update", &theirs[1]]);
+    both(&["update", &ours[2]], &["update", &theirs[2]]);
+    both(&["undo"], &["undo"]);
+    both(&["redo"], &["redo"]);
+    // Edits of each kind: bytes, a missing file, an executable bit, a pending
+    // removal and a pending addition.
+    for root in [&c.root, &work.to_path_buf()] {
+        std::fs::write(root.join("a"), b"edit\n").unwrap();
+        std::fs::remove_file(root.join("g")).unwrap();
+        std::fs::set_permissions(root.join("x"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(root.join("new"), b"new\n").unwrap();
+    }
+    ok(c.verb("rm", &["--path", "m"]));
+    fossil_ok(fossil, &home, work, &["rm", "m"]);
+    ok(c.verb("add", &["--path", "new"]));
+    fossil_ok(fossil, &home, work, &["add", "new"]);
+    assert_eq!(tree(&c.root), tree(work));
+    both(&["revert"], &["revert"]);
+    // The dry runs name the same paths; the command lines differ.
+    let tail = |text: &str| {
+        text.split_once("\n\n")
+            .unwrap()
+            .1
+            .split_once("\n\n")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let a = ok(c.verb("undo", &["-n"]));
+    let b = fossil_ok(fossil, &home, work, &["undo", "-n"]);
+    assert_eq!(a.lines().next(), b.lines().next());
+    assert_eq!(sorted(&tail(&a)), sorted(&tail(&b)));
+    both(&["undo"], &["undo"]);
+    both(&["redo"], &["redo"]);
+    both(&["undo"], &["undo"]);
+    // Revert of one path, then of a directory, then of another version's file.
+    both(&["revert", "--path", "a"], &["revert", "a"]);
+    both(&["revert", "--path", "d"], &["revert", "d"]);
+    both(&["revert", "--path", "."], &["revert", "."]);
+    both(
+        &["revert", "-r", &ours[0], "--path", "a"],
+        &["revert", "-r", &theirs[0], "a"],
+    );
+    both(&["undo"], &["undo"]);
+    for root in [&c.root, &work.to_path_buf()] {
+        std::fs::remove_file(root.join("new")).unwrap();
+    }
+    // Back to the first version, where the moves of the oracle continue.
+    both(&["update", &ours[0]], &["update", &theirs[0]]);
+}
+
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just update-oracle"]
 /// The same history in `gos` and in the pinned Fossil gives the same lines and the
@@ -699,6 +882,7 @@ fn stock_fossil_matches_updates() {
         assert!(text(stderr).starts_with("\nREMINDER: this was a dry run - no files were actually changed (checkout is still "), "{}", text(stderr));
     }
     assert_eq!(tree(&c.root), tree(&work));
+    revert_and_undo_match(&fossil, &c, &work, &ours, &theirs);
     // Stock Fossil opens a copy of the Gossil repository at each version, and its tree
     // is the tree of gos v checkout.
     let copy = home.join("copy.fossil");

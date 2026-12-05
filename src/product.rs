@@ -576,6 +576,23 @@ pub fn entry() -> std::process::ExitCode {
     if args.first().is_some_and(|arg| arg == "vcs")
         && args
             .get(1)
+            .is_some_and(|arg| arg == "revert" || arg == "undo" || arg == "redo")
+    {
+        let result = match args[1].to_str() {
+            Some("revert") => crate::vcs_revert::revert(&args[2..]),
+            Some("undo") => {
+                crate::vcs_revert::undo(&args[2..], crate::storage::UndoDirection::Undo)
+            }
+            _ => crate::vcs_revert::undo(&args[2..], crate::storage::UndoDirection::Redo),
+        };
+        return result.map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
+    if args.first().is_some_and(|arg| arg == "vcs")
+        && args
+            .get(1)
             .is_some_and(|arg| arg == "timeline" || arg == "log")
     {
         return crate::vcs_timeline::run(&args[2..]).map_or_else(
@@ -742,6 +759,9 @@ mod tests {
             "update",
             "checkout",
             "co",
+            "revert",
+            "undo",
+            "redo",
             "timeline",
             "log",
             "verify",

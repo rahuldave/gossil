@@ -421,6 +421,8 @@ impl LocalOwnerRepository {
             }
             // The racy stamp names the second at which this commit began, as its receipt does.
             tx.store_racy_stamp(checkout, began_second, &mut work).await?;
+            // Fossil's commit clears the undo stack.
+            tx.reset_undo(checkout, &mut work).await?;
             recording_boundary(RecordingPhase::Fingerprint)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for (path,(_,seen,_)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
@@ -624,7 +626,8 @@ pub(super) fn would_fork(current: &str, tip: &str) -> String {
         "would fork: the checkout is at {current}, and the tip of the private line is {tip}. \
          Gossil has no branches yet, so a commit must start from the tip. \
          Run gos v update to move to the tip, then commit. \
-         To keep an edit made here, move the file aside, update, move it back and commit."
+         To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \
+         update, copy the file back and commit."
     )
 }
 

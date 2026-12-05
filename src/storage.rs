@@ -52,8 +52,10 @@ pub use repository::{
     FileAction, FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
     LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordedCheckin, ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState,
-    TrackingLimits, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
+    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeOutcome,
+    SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
+    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
+    VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
