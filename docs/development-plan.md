@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.31.0:
+Done in 0.32.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -63,6 +63,15 @@ Done in 0.31.0:
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
   the last revert or update back, with one saved state, as in Fossil. They
   write through the journal of update.
+- **User guide.** [Keep versions of your files](vcs.md) walks from an empty
+  folder through a commit, an update to an older version and back, a revert and
+  an undo. `tests/vcs_guide.rs` runs each of its commands on the real programs.
+  `tests/fossil_update_revert_cases.rs` ports the cases of Fossil's
+  `update.test` and `revert.test`.
+- **Capacity.** `just capacity` measures an update across 20,000 files, an
+  update to the shared root and back with a file of 100,000,000 bytes, and a
+  revert of 1,000 edited files, beside Fossil and Git. The
+  [capacity page](capacity.md) gives the results.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `verify` replays every check-in and issue and compares each table,
   after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
@@ -77,6 +86,10 @@ Remains:
 
 - **Shared commits.** Commit takes only `--scope private`. The shared head stays
   the empty root.
+- **Speed of update, revert and the commit with no change.** Across 20,000 files,
+  an update and a commit with no change after a touch take more than 2 times as
+  long as in Fossil, because each parses the manifests in full. A revert of
+  1,000 files syncs each file, and takes more than 5 times as long.
 - **diff and cat.** No command. Only the library line diff exists.
 - **Branches and tags.** Each private check-in goes on one fixed private branch.
 - **Merge.** No command.
@@ -556,7 +569,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.31.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.32.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

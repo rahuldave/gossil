@@ -363,6 +363,17 @@ After the read, each directory of the path opens again from its parent. The leaf
 opens again only when its name still gives the same facts, and the open file must
 have them too.
 
+A pass that reads facts, as `status` and the check of a commit with no change do,
+keeps the descriptor of the last directory that it walked to, with its edges. The
+next path in the same directory uses that descriptor. The paths come in path
+order, so the pass walks to each directory about once.
+
+A pass that writes forgets the directory before each write. The final recheck runs in a new pass. It walks
+again from the root for each file, and keeps no directory from the file before. It
+refuses a path whose directory is not the one that the first pass saw.
+Up to 0.31.0, each path had its own walk from the root, with a `readlink` of
+each directory for its spelling.
+
 Suppose that the root path names another directory between two files, for
 example a symlink to another tree. The next file still opens through the held
 descriptor, so commit reads only files of the registered directory. The check
@@ -1303,8 +1314,9 @@ room is `max_stored_bytes` less the bytes of the path, the bytes of the checkout
 ID and a margin of 1,024 bytes.
 
 A file larger than the room gets no row. A revert refuses such a file when its bytes
-are an edit, and names it. An update over such a file clears the saved state
-and goes on without undo. Undo and redo refuse a saved path that holds such a file.
+are an edit, and names it. An update that replaces or writes such a file clears the
+saved state and goes on without undo. Undo and redo refuse a saved path that holds
+such a file, so an undo could not take back the update that wrote it.
 
 Revert, undo and redo store a plan in the [update journal](#update-journal),
 with the operation `revert:N`, `undo:N` or `redo:N`. For each path, the journal

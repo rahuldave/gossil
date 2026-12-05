@@ -1,0 +1,221 @@
+# Keep versions of your files
+
+Gossil keeps the versions of the files in one folder, so that you can go back to any version you
+recorded. This page is for a person who has never used Gossil. It starts with an empty folder. Then it
+records two versions of a small file, goes back to the first version and returns to the newest one.
+Last, it drops an edit that you do not want, and brings the edit back.
+
+The command is `gos`. Every command on this page is in its group `v`, short for `vcs`, as in
+`gos v status`. Gossil follows Fossil, a version control program, and a Gossil repository is a file
+that stock Fossil 2.29 can read.
+
+## Words on this page
+
+- **Repository.** One file that holds every recorded version.
+- **Checkout.** The folder where you edit the files. Each checkout has a name, such as `work`.
+- **Check-in.** One recorded version of the files. A hash of 64 hexadecimal digits names it.
+- **Tip.** The newest check-in.
+- **Edit.** A change that is not recorded yet, such as a changed file.
+
+## Install gos
+
+Install Git, a C compiler and Rust with Cargo. Then build Gossil from its source, and install the
+programs `gos` and `gossil` into `~/.cargo/bin`:
+
+```sh
+git clone https://github.com/rahuldave/gossil.git
+cd gossil
+cargo install --locked --path .
+```
+
+The folder `~/.cargo/bin` must be on your `PATH`. The command `gos --help` then lists the groups of
+commands.
+
+## Read the examples
+
+Each example below shows the commands after a `$`, and the output of each command under it. The
+output is real output of this build, and the paths start with `~/demo`. The IDs of the repository,
+the password and the hashes of the check-ins differ in each run. The test `tests/vcs_guide.rs` runs
+each command of the examples on the real programs, with the user name `me`. It compares each output
+with the output on this page, and it lets only those values differ.
+
+In the examples, a command that `gos` refuses ends with `# exit status 1`. The shell does not run the
+words after `#`.
+
+## Make a repository and a checkout
+
+Make the folder of the checkout, and make the repository beside it. Then open the checkout. `--root`
+names the folder that the checkout uses, and only the first open needs it:
+
+```text
+$ mkdir -p ~/demo/work
+$ gos v init --date-override 2026-12-01T09:00:00 ~/demo/demo.gossil
+project-id: e8b4c870426709bfcf660d9509d0777507466518
+server-id:  153786beffc00b9f10687ae1d56b05afec322b1b
+admin-user: me (initial remote-access password is "AUPwHiyS4h")
+$ cd ~/demo/work
+$ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
+Opened checkout work at ~/demo/work (repository e8b4c870426709bfcf660d9509d0777507466518, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)
+```
+
+`gos v init` records an empty check-in, which every later check-in follows. `admin-user` is your
+user name. The repository also has a password for remote access, which Gossil does not use yet.
+
+Each later command names the repository with `--repository` and the checkout with `--checkout`.
+
+## Record the first version
+
+Write two files. Then add them, choose their scope and commit them. In `gos v add`, `--path .` adds
+every file below the checkout folder. Each tracked file needs a scope. A private file stays in this
+repository, and Gossil does not share it. In `gos v scope`, `--path .` gives every tracked file the
+private scope:
+
+```text
+$ printf 'Buy milk\n' > notes.txt
+$ mkdir plans
+$ printf 'Paint the fence\n' > plans/summer.txt
+$ gos v add --repository ~/demo/demo.gossil --checkout work --path .
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	unselected	"notes.txt"
+A	unselected	"plans/summer.txt"
+$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
+Selected scopes: 2
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Start the notes" --date-override 2026-12-01T09:01:00
+Recorded private check-in: d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3640a617c7b0
+```
+
+`gos v commit` records every tracked file, and needs `--all-tracked` to say so. `--user` gives your
+user name, and `--comment` says what the check-in changes.
+
+`--date-override` gives the date of the check-in, in UTC. Each check-in must have a later date than
+the check-in before it. This page gives fixed dates, so that its output stays the same in each run. In
+your own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"`
+does. Then leave out `--date-override` from `gos v init`, which takes the time of the command.
+
+## Edit a file and record the second version
+
+Add a line to `notes.txt`. `gos v status` lists each tracked file with its state and its scope. `E`
+marks the edited file, and `R` marks a file that is the same as in the last check-in:
+
+```text
+$ printf 'Buy bread\n' >> notes.txt
+$ gos v status --repository ~/demo/demo.gossil --checkout work
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+E	private	"notes.txt"
+R	private	"plans/summer.txt"
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add bread" --date-override 2026-12-01T09:02:00
+Recorded private check-in: 518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb16892a1bd819
+```
+
+`gos v log` prints one line of JSON for each check-in, the newest first:
+
+```text
+$ gos v log --repository ~/demo/demo.gossil --checkout work
+{"hash":"518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb16892a1bd819","date":"2026-12-01T09:02:00","actor":"me","comment":"Add bread","private":true}
+{"hash":"d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3640a617c7b0","date":"2026-12-01T09:01:00","actor":"me","comment":"Start the notes","private":true}
+{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false}
+```
+
+## Go back to the first version
+
+`gos v update VERSION` writes the files of a check-in into the checkout. `prev` names the check-in
+before the one that the checkout is at. A hash, or its first digits, names any check-in, for example
+`d4f1aa79`. `UPDATE` marks each file that the update wrote:
+
+```text
+$ gos v update --repository ~/demo/demo.gossil --checkout work prev
+UPDATE notes.txt
+-------------------------------------------------------------------------------
+updated-from: 518aab8ce0f6796a66e8019a97fa9f8971f9d6e2 2026-12-01 09:02:00 UTC
+updated-to:   d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce 2026-12-01 09:01:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ cat notes.txt
+Buy milk
+```
+
+Do not commit an edit while the checkout is at an older version. Gossil has no branches yet, so it
+refuses such a commit with `would fork`. The message says how to keep the edit.
+
+## Return to the newest version
+
+`gos v update` with no version goes to the tip:
+
+```text
+$ gos v update --repository ~/demo/demo.gossil --checkout work
+UPDATE notes.txt
+-------------------------------------------------------------------------------
+updated-from: d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce 2026-12-01 09:01:00 UTC
+updated-to:   518aab8ce0f6796a66e8019a97fa9f8971f9d6e2 2026-12-01 09:02:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ cat notes.txt
+Buy milk
+Buy bread
+```
+
+## Drop an edit that you do not want
+
+Replace the text of `notes.txt` by mistake. An update does not write over an edit. While the
+checkout has an edit, `gos v update` refuses to run. It names each edit and exits with status 1:
+
+```text
+$ printf 'Sell the car\n' > notes.txt
+$ gos v status --repository ~/demo/demo.gossil --checkout work
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+E	private	"notes.txt"
+R	private	"plans/summer.txt"
+$ gos v update --repository ~/demo/demo.gossil --checkout work prev  # exit status 1
+there are unsaved changes in the current check-out:
+  EDITED   notes.txt
+Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.
+```
+
+`gos v revert` drops every edit, and writes the files of the check-in that the checkout is at. With
+`--path PATH`, it drops the edits of that file or folder only. `REVERT` marks each file that it wrote:
+
+```text
+$ gos v revert --repository ~/demo/demo.gossil --checkout work
+REVERT   notes.txt
+ "gos v undo" is available to undo changes to the working checkout.
+$ cat notes.txt
+Buy milk
+Buy bread
+```
+
+## Bring the edit back with undo
+
+Before `gos v revert` or `gos v update` changes a file, it saves the old bytes in the repository.
+`gos v undo` writes them back, and `gos v redo` takes the undo back. Gossil keeps one level of undo,
+so `gos v undo` takes back only the last revert or update. A commit clears the saved bytes:
+
+```text
+$ gos v undo --repository ~/demo/demo.gossil --checkout work
+UNDO   notes.txt
+$ cat notes.txt
+Sell the car
+$ gos v redo --repository ~/demo/demo.gossil --checkout work
+REDO   notes.txt
+$ cat notes.txt
+Buy milk
+Buy bread
+```
+
+A file too large to save gets no undo. A revert then refuses to drop its edit. An update goes on, and
+says that `gos v undo` cannot take it back.
+
+## Check the repository
+
+`gos v verify` reads every check-in of the repository and checks it. It changes nothing:
+
+```text
+$ gos v verify --repository ~/demo/demo.gossil
+verified: 2 check-ins, 0 issues, 15 tables compared
+```
+
+## Features that Gossil lacks
+
+Gossil has no branches, tags, renames or merges. It cannot share check-ins, and an update cannot keep
+an edit. To keep an edit and still move to another version, commit it first. The
+[command reference](cli.md) gives every flag of each command, and [issues](issues.md) shows how to
+track the tasks of a project in the same repository.

@@ -907,6 +907,29 @@ impl WriteTransaction<'_> {
         self.execute_bound(sql, args).await
     }
 
+    /// Execute one fixed recording statement once for each list of values, through one
+    /// prepared statement, after charging the SQL and every value.
+    /// # Arguments
+    /// * `sql` - Fixed internal parameterized SQL statement.
+    /// * `rows` - The values of each execution.
+    /// * `work` - Borrowed cumulative operation allowance.
+    /// # Returns
+    /// The count of changed rows of each execution, in order.
+    /// # Errors
+    /// Refuses exhausted work and SQL failures.
+    pub(super) async fn recording_execute_each(
+        &mut self,
+        sql: &'static str,
+        rows: Vec<Vec<Value>>,
+        work: &mut Budget,
+    ) -> Result<Vec<u64>, StorageError> {
+        for values in &rows {
+            work.charge_decoded(sql.len())?;
+            charge_values(values, work)?;
+        }
+        self.execute_each(sql, rows).await
+    }
+
     /// Bound every family-owned variable-width field before retaining SQL rows.
     /// # Arguments
     /// * `limits` - Finite parser and native content ceilings.

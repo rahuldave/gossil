@@ -62,14 +62,32 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 /// feature. Remove a line when its feature lands; the case then fails until it does.
 ///
 /// A commit with no change after a touch of 20,000 files took 3.9 times the Fossil one
-/// on Linux on 2026-12-04, 1.40 s against 0.36 s. Each file costs a walk from the root,
-/// with a descriptor of each directory and a `readlink` for its spelling, and a second
-/// walk in the final recheck, which guards against a rename into place. The commit also
-/// parses the parent manifest. The tree of own-source, 2,194 files, holds the limit.
-const EXPECTED_FAILURES: &[(&str, &str)] = &[(
-    "many-files/touched-no-change-commit-within-2x-fossil",
-    "a pass that keeps the descriptor of each directory and checks its spelling once, and a commit with no change that does not parse the parent manifest",
-)];
+/// on Linux on 2026-12-04, 1.40 s against 0.36 s. In version 0.32.0 the first pass walks
+/// to each directory once, and the times go through one prepared statement. The final
+/// recheck still walks from the root for each file, so that it finds a replaced
+/// directory. On 2026-12-05 the commit took 1.04 s against 0.32 s to 0.36 s, 2.9 to 3.3
+/// times. About a quarter of the time goes to the walk of the history, which parses the
+/// parent manifest and its own parent. About an eighth goes to the check of the tracked
+/// rows against the parent, and about 0.2 s to the walk of the final recheck. An update
+/// across the same tree spends most of its time in the parse of the manifests.
+///
+/// A revert of 1,000 edited files syncs each file that it writes, and the directory of
+/// each, so that a crash leaves either the old or the new bytes. Fossil syncs none.
+/// The tree of own-source, 2,194 files, holds the limit of a commit with no change.
+const EXPECTED_FAILURES: &[(&str, &str)] = &[
+    (
+        "many-files/touched-no-change-commit-within-2x-fossil",
+        "a commit with no change that does not parse the parent manifest",
+    ),
+    (
+        "many-files/update-within-2x-fossil",
+        "an update that does not parse the manifests of the current and the target version in full",
+    ),
+    (
+        "many-files/revert-within-2x-fossil",
+        "a revert that syncs the files that it writes once for the command, and not once for each file",
+    ),
+];
 
 /// The two tiers of the suite.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1777,12 +1795,14 @@ fn library_tasks(place: &Place, numbers: std::ops::Range<u32>, description: &str
 }
 
 /// Run the steps of a tree case in all three tools: track and commit, five commits, each
-/// after one changed line, a commit with no change, status and the full check. The small
-/// tier runs `gos` only.
+/// after one changed line, a commit with no change, status and the full check. With
+/// `edits`, the case also updates to the previous version and back, edits that many
+/// files and reverts them. The small tier runs `gos` only.
 /// # Arguments
 /// * `case` - The case.
 /// * `tree` - The tree.
 /// * `changed` - The path of the file to change, relative to the tree.
+/// * `edits` - The count of files to edit and revert, or `None` for no update and revert.
 /// # Returns
 /// The `gos` place, its tracked names and the hashes of its first and second check-ins,
 /// each when it exists.
@@ -1790,6 +1810,7 @@ fn tree_case(
     case: &mut Case,
     tree: &Path,
     changed: &str,
+    edits: Option<usize>,
 ) -> (Place, Vec<String>, Vec<Option<String>>) {
     let base = case.dir().join("run");
     let names = files(tree);
@@ -1798,6 +1819,8 @@ fn tree_case(
     let mut second = None;
     let mut gos_touched = None;
     let mut fossil_touched = None;
+    let mut gos_moves = Moves::default();
+    let mut fossil_moves = Moves::default();
     if gos_init(case, &g) && gos_track(case, &g) {
         let run = gos_commit(case, &g, "commit", 1);
         hashes[0] = checkin(&run);
@@ -1872,6 +1895,9 @@ fn tree_case(
                 })),
             }),
         );
+        if let Some(edits) = edits {
+            gos_moves = gos_update_and_revert(case, &g, &names, changed, edits);
+        }
         let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         // The first commit and the commits after one changed line; the commit with no change
         // records nothing.
@@ -1919,6 +1945,10 @@ fn tree_case(
             fossil_touched = (run.code == Some(1)).then_some(run.time.as_secs_f64());
             let mut command = fossil(&f, &["status"]);
             case.step("fossil", "status", &mut command, Expect::Success);
+            if let Some(edits) = edits {
+                let tool = Tool3::Fossil;
+                fossil_moves = moves(case, &f, tool, &names, edits);
+            }
             let mut command = fossil(&f, &["test-integrity"]);
             case.step("fossil", "test-integrity", &mut command, Expect::Success);
             case.size("fossil", "repository", &f.repo);
@@ -1946,13 +1976,24 @@ fn tree_case(
                 &mut command,
                 Expect::Exit(1),
             );
+            // Git reads each touched file too, then refuses with status 1.
+            touch(&p.root, &names);
+            let mut command = git(&p, &["commit", "-q", "-a", "-m", "none"]);
+            let name = "commit with no change after a touch";
+            case.step("git", name, &mut command, Expect::Exit(1));
             let mut command = git(&p, &["status", "--porcelain"]);
             case.step("git", "status", &mut command, Expect::Success);
+            if let Some(edits) = edits {
+                moves(case, &p, Tool3::Git, &names, edits);
+            }
             let mut command = git(&p, &["fsck", "--no-progress"]);
             case.step("git", "fsck", &mut command, Expect::Success);
             case.size("git", "repository", &p.repo);
         }
         std::fs::remove_dir_all(&p.home).unwrap();
+    }
+    if edits.is_some() {
+        moves_conditions(case, &gos_moves, &fossil_moves);
     }
     case.check_time(
         "second-commit-within-2x-fossil",
@@ -1981,6 +2022,229 @@ fn tree_case(
         }),
     );
     (g, names, hashes)
+}
+
+/// The times of the update and the revert of one tool, each when its step succeeded.
+#[derive(Default)]
+struct Moves {
+    /// The update to the previous version, which changes one file.
+    update: Option<f64>,
+    /// The revert of the edited files.
+    revert: Option<f64>,
+}
+
+/// The two reference tools, which [`moves`] runs.
+#[derive(Clone, Copy)]
+enum Tool3 {
+    /// The pinned Fossil.
+    Fossil,
+    /// Git.
+    Git,
+}
+
+/// Give the identity and time of each file of a tree, which a write of the file changes.
+/// # Arguments
+/// * `root` - The root of the tree.
+/// * `names` - The files, relative to the root.
+/// # Returns
+/// The inode and the time in nanoseconds of each file, in the order of `names`.
+fn stamps(root: &Path, names: &[String]) -> Vec<(u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    names
+        .iter()
+        .map(|name| {
+            let meta = std::fs::symlink_metadata(root.join(name)).unwrap();
+            (meta.ino(), meta.mtime(), meta.mtime_nsec())
+        })
+        .collect()
+}
+
+/// Append one line to each of the first `edits` files of a tree, and give their bytes
+/// before the edit.
+/// # Arguments
+/// * `root` - The root of the tree.
+/// * `names` - The files, relative to the root, in path order.
+/// * `edits` - The count of files to edit.
+/// # Returns
+/// The bytes of each edited file before the edit.
+fn edit_files(root: &Path, names: &[String], edits: usize) -> Vec<Vec<u8>> {
+    names[..edits]
+        .iter()
+        .map(|name| {
+            let path = root.join(name);
+            let before = std::fs::read(&path).unwrap();
+            append(&path, "edited line");
+            before
+        })
+        .collect()
+}
+
+/// In `gos`: update to the previous version, which changes one file, then back to the
+/// tip, then edit `edits` files and revert them. It checks that the update writes only
+/// the changed file, and that the revert brings back each edited file.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of `gos`.
+/// * `names` - The tracked files, in path order.
+/// * `changed` - The file that the last check-ins changed.
+/// * `edits` - The count of files to edit and revert.
+/// # Returns
+/// The times of the update and the revert.
+fn gos_update_and_revert(
+    case: &mut Case,
+    place: &Place,
+    names: &[String],
+    changed: &str,
+    edits: usize,
+) -> Moves {
+    let mut moves = Moves::default();
+    let before = stamps(&place.root, names);
+    let bytes = std::fs::read(place.root.join(changed)).unwrap();
+    let mut command = gos_v(place, &["update", "prev"]);
+    let run = case.step(
+        "gos",
+        "update to the previous version",
+        &mut command,
+        Expect::Success,
+    );
+    moves.update = run.ok().then_some(run.time.as_secs_f64());
+    let after = stamps(&place.root, names);
+    let written: Vec<&str> = names
+        .iter()
+        .zip(before.iter().zip(&after))
+        .filter(|(_, (old, new))| old != new)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let out = run.out();
+    let lines: Vec<&str> = out
+        .lines()
+        .take_while(|line| !line.starts_with("---"))
+        .collect();
+    let wanted = format!("UPDATE {changed}");
+    case.check(
+        "update-writes-only-the-changed-file",
+        "an update to the previous version prints one UPDATE line and writes only the file that the version changes",
+        run.ok() && written == [changed] && lines == [wanted.as_str()],
+        json!({"written": written.iter().take(10).collect::<Vec<_>>(), "written_count": written.len(), "lines": lines.iter().take(10).collect::<Vec<_>>()}),
+    );
+    let mut command = gos_v(place, &["update"]);
+    let run = case.step(
+        "gos",
+        "update back to the tip",
+        &mut command,
+        Expect::Success,
+    );
+    let back = std::fs::read(place.root.join(changed)).unwrap();
+    case.check(
+        "update-back-restores-the-tip",
+        "an update back to the tip writes the bytes of the tip again",
+        run.ok() && back == bytes,
+        json!({"same": back == bytes, "stdout_tail": run.out().lines().last()}),
+    );
+    let old = edit_files(&place.root, names, edits);
+    let mut command = gos_v(place, &["revert"]);
+    let name = format!("revert of {edits} edited files");
+    let run = case.step("gos", &name, &mut command, Expect::Success);
+    moves.revert = run.ok().then_some(run.time.as_secs_f64());
+    let restored = names[..edits]
+        .iter()
+        .zip(&old)
+        .filter(|(name, bytes)| std::fs::read(place.root.join(name)).unwrap() == **bytes)
+        .count();
+    let reverted = run
+        .out()
+        .lines()
+        .filter(|line| line.starts_with("REVERT "))
+        .count();
+    case.check(
+        "revert-restores-every-edited-file",
+        "a revert prints one REVERT line for each edited file, and brings back the bytes of each",
+        run.ok() && restored == edits && reverted == edits,
+        json!({"edited": edits, "restored": restored, "revert_lines": reverted}),
+    );
+    moves
+}
+
+/// In Fossil or Git: update to the previous version and back, then edit `edits` files and
+/// revert them, as [`gos_update_and_revert`] does in `gos`.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of the tool.
+/// * `tool` - The tool.
+/// * `names` - The tracked files, in path order.
+/// * `edits` - The count of files to edit and revert.
+/// # Returns
+/// The times of the update and the revert.
+fn moves(case: &mut Case, place: &Place, tool: Tool3, names: &[String], edits: usize) -> Moves {
+    /// The builder of a command of one tool.
+    type Builder = fn(&Place, &[&str]) -> Command;
+    let (name, command): (&str, Builder) = match tool {
+        Tool3::Fossil => ("fossil", fossil),
+        Tool3::Git => ("git", git),
+    };
+    let [previous, back, revert]: [&[&str]; 3] = match tool {
+        Tool3::Fossil => [&["update", "prev"], &["update"], &["revert"]],
+        // Git leaves the branch for the previous commit, and `-` comes back to it.
+        Tool3::Git => [
+            &["checkout", "-q", "HEAD~1"],
+            &["checkout", "-q", "-"],
+            &["checkout", "-q", "--", "."],
+        ],
+    };
+    let mut moves = Moves::default();
+    let run = case.step(
+        name,
+        "update to the previous version",
+        &mut command(place, previous),
+        Expect::Success,
+    );
+    moves.update = run.ok().then_some(run.time.as_secs_f64());
+    case.step(
+        name,
+        "update back to the tip",
+        &mut command(place, back),
+        Expect::Success,
+    );
+    edit_files(&place.root, names, edits);
+    let step = format!("revert of {edits} edited files");
+    let run = case.step(name, &step, &mut command(place, revert), Expect::Success);
+    moves.revert = run.ok().then_some(run.time.as_secs_f64());
+    moves
+}
+
+/// Check the times of the update and the revert of `gos` against those of Fossil.
+/// # Arguments
+/// * `case` - The case.
+/// * `gos` - The times of `gos`.
+/// * `fossil` - The times of Fossil.
+fn moves_conditions(case: &mut Case, gos: &Moves, fossil: &Moves) {
+    for (id, text, g, f) in [
+        (
+            "update-within-2x-fossil",
+            "a gos update to the previous version, which changes one file, takes no longer than 2 times the Fossil one",
+            gos.update,
+            fossil.update,
+        ),
+        (
+            "revert-within-2x-fossil",
+            "a gos revert of the edited files takes no longer than 2 times the Fossil one",
+            gos.revert,
+            fossil.revert,
+        ),
+    ] {
+        case.check_time(
+            id,
+            text,
+            g.zip(f).map(|(g, f)| (g, 2.0 * f)),
+            "the step of gos or of Fossil did not run or failed",
+            json!({
+                "gos_s": g.map(round),
+                "fossil_s": f.map(round),
+                "ratio": g.zip(f).map(|(g, f)| g / f),
+                "limit": 2.0,
+            }),
+        );
+    }
 }
 
 /// Set the modification time of each file of a tree to 30 seconds ago, a time that no
@@ -2042,7 +2306,7 @@ fn own_source(tier: Tier) {
     case.notes.push(format!(
         "{links} symbolic links removed for all three tools"
     ));
-    let (g, names, hashes) = tree_case(&mut case, &tree, "src/lib.rs");
+    let (g, names, hashes) = tree_case(&mut case, &tree, "src/lib.rs", None);
     let id = "stock-fossil-reads-gos";
     let text = "stock Fossil checks the gos repository with no error, and lists the tracked set in both check-ins";
     if !case.runs("fossil") {
@@ -2080,7 +2344,7 @@ fn many_files(tier: Tier) {
     let mut case = Case::new(
         "many-files",
         tier,
-        "files of 1 KB: add, scope, commit, one change, commit, status, verify",
+        "files of 1 KB: add, scope, commit, one change, commit, status, update, revert, verify",
         json!({"files": count, "file_bytes": 1024}),
     );
     let tree = case.dir().join("tree");
@@ -2098,7 +2362,9 @@ fn many_files(tier: Tier) {
         middle / 1000,
         (middle / 50) % 20
     );
-    tree_case(&mut case, &tree, &changed);
+    // The small tier reverts fewer files, because each write of a revert syncs the file.
+    let edits = if tier == Tier::Small { 100 } else { 1_000 };
+    tree_case(&mut case, &tree, &changed, Some(edits));
     case.finish();
 }
 
@@ -2114,7 +2380,7 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let mut case = Case::new(
         id,
         tier,
-        "large files: add, scope, commit, verify",
+        "large files: add, scope, commit, verify, update to the shared root and back",
         json!({"random_bytes": random, "text_bytes": text}),
     );
     let tree = case.dir().join("tree");
@@ -2132,6 +2398,34 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
         gos_commit(&mut case, &g, "commit", 1);
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
+        // The version before the first check-in is the shared root, which holds no file.
+        let mut command = gos_v(&g, &["update", "prev"]);
+        let to_root = case.step(
+            "gos",
+            "update to the shared root",
+            &mut command,
+            Expect::Success,
+        );
+        // The locator of the checkout stays in `.gossil`.
+        let gone = files(&g.root)
+            .iter()
+            .all(|name| name.starts_with(".gossil/"));
+        let mut command = gos_v(&g, &["update"]);
+        let back = case.step(
+            "gos",
+            "update back to the tip",
+            &mut command,
+            Expect::Success,
+        );
+        let same = names
+            .iter()
+            .all(|name| same_file(&tree.join(name), &g.root.join(name)));
+        case.check(
+            "update-to-the-root-and-back-restores-the-files",
+            "an update to the shared root removes every file, and an update back writes each file again with the same bytes",
+            to_root.ok() && back.ok() && gone && same,
+            json!({"root_empty": gone, "files_same": same}),
+        );
     }
     let (id, text) = match tier {
         Tier::Full => (
@@ -2151,6 +2445,26 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
             case.unchecked(id, text, "not-run", &reason);
         }
     }
+    let id = "update-peak-under-4x-largest-file";
+    let text = "the peak resident memory of the gos update to the shared root and of the update back is under 4 times the largest file";
+    match (tier, file_memory_of(tier, &case.tools["gos"].steps, largest, &["update"])) {
+        // On 5 December 2026 the update to the shared root took 4.3 times a file of
+        // 10 MB above open in the debug build, and 3.1 times a file of 100 MB in the
+        // release build. The memory that does not grow with the file is too large a
+        // part of the small file. The small tier runs the steps and checks the files.
+        (Tier::Small, _) => case.unchecked(
+            id,
+            text,
+            "not-in-tier",
+            "the debug build holds memory that does not grow with the file, too large a part of a file of 10 MB; the full tier judges the memory",
+        ),
+        (Tier::Full, (Some(holds), values)) => case.check(id, text, holds, values),
+        (Tier::Full, (None, values)) => {
+            let reason =
+                format!("the memory of the test process hides the peak of a gos step: {values}");
+            case.unchecked(id, text, "not-run", &reason);
+        }
+    }
     std::fs::remove_dir_all(&g.home).unwrap();
     if tier == Tier::Small {
         case.set("fossil", "not-run", SMALL_TIER);
@@ -2164,6 +2478,17 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
             case.step("fossil", "add", &mut fossil(&f, &args), Expect::Success);
             let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "save"]);
             case.step("fossil", "commit", &mut command, Expect::Success);
+            // The version before is the initial empty check-in of `fossil init`.
+            let mut command = fossil(&f, &["update", "prev"]);
+            let name = "update to the initial empty check-in";
+            case.step("fossil", name, &mut command, Expect::Success);
+            let mut command = fossil(&f, &["update"]);
+            case.step(
+                "fossil",
+                "update back to the tip",
+                &mut command,
+                Expect::Success,
+            );
             let mut command = fossil(&f, &["test-integrity"]);
             case.step("fossil", "test-integrity", &mut command, Expect::Success);
             case.size("fossil", "repository", &f.repo);
@@ -2173,10 +2498,33 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     if case.runs("git") {
         let p = place(&base, "git", Some(&tree));
         if git_init(&mut case, &p) {
+            // An empty first commit, as the shared root of gos and the first check-in
+            // of Fossil are, gives the update a version with no file.
+            let mut command = git(&p, &["commit", "-q", "--allow-empty", "-m", "root"]);
+            case.step(
+                "git",
+                "commit of an empty root",
+                &mut command,
+                Expect::Success,
+            );
             let mut command = git(&p, &["add", "-A"]);
             case.step("git", "add", &mut command, Expect::Success);
             let mut command = git(&p, &["commit", "-q", "-m", "save"]);
             case.step("git", "commit", &mut command, Expect::Success);
+            let mut command = git(&p, &["checkout", "-q", "HEAD~1"]);
+            case.step(
+                "git",
+                "update to the empty root",
+                &mut command,
+                Expect::Success,
+            );
+            let mut command = git(&p, &["checkout", "-q", "-"]);
+            case.step(
+                "git",
+                "update back to the tip",
+                &mut command,
+                Expect::Success,
+            );
             let mut command = git(&p, &["fsck", "--no-progress"]);
             case.step("git", "fsck", &mut command, Expect::Success);
             case.size("git", "repository", &p.repo);
@@ -2184,6 +2532,30 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
         std::fs::remove_dir_all(&p.home).unwrap();
     }
     case.finish();
+}
+
+/// Say whether two files hold the same bytes, reading each in pieces.
+/// # Arguments
+/// * `a` - One file.
+/// * `b` - The other.
+/// # Returns
+/// Whether both exist and hold the same bytes.
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(mut a), Ok(mut b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let mut x = vec![0u8; 1 << 20];
+    let mut y = vec![0u8; 1 << 20];
+    loop {
+        let n = a.read(&mut x).unwrap();
+        if n == 0 {
+            return b.read(&mut y).unwrap() == 0;
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+    }
 }
 
 /// The most that the peak of a command may exceed the memory of the test process that
@@ -2210,6 +2582,24 @@ const MASK_BYTES: u64 = 1 << 20;
 /// peak of `open`, or hides the peak of a step and the condition would fail. Also the
 /// values of the record.
 fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json) {
+    file_memory_of(tier, steps, largest, &["add", "scope", "commit", "verify"])
+}
+
+/// Judge the memory of the `gos` steps whose names start with one of `verbs`, as
+/// [`file_memory`] judges add, scope, commit and verify.
+/// # Arguments
+/// * `tier` - The tier.
+/// * `steps` - The records of the `gos` steps.
+/// * `largest` - The size of the largest file.
+/// * `verbs` - The first words of the names of the steps to judge.
+/// # Returns
+/// As for [`file_memory`].
+fn file_memory_of(
+    tier: Tier,
+    steps: &[Json],
+    largest: u64,
+    verbs: &[&str],
+) -> (Option<bool>, Json) {
     let field = |step: &Json, key: &str| step[key].as_u64().unwrap_or(0);
     let hidden = |step: &Json| {
         field(step, "peak_rss_bytes") <= field(step, "spawner_rss_bytes") + MASK_BYTES
@@ -2219,9 +2609,7 @@ fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json)
         .iter()
         .filter(|s| {
             let name = s["name"].as_str().unwrap_or("");
-            ["add", "scope", "commit", "verify"]
-                .iter()
-                .any(|verb| name.starts_with(verb))
+            verbs.iter().any(|verb| name.starts_with(verb))
         })
         .collect();
     let baseline = match tier {
@@ -3663,6 +4051,56 @@ fn file_memory_needs_the_own_peak_of_open() {
         assert_eq!(values["baseline_bytes"], baseline);
         assert_eq!(values["above_baseline_bytes"], 40 * mb - baseline);
     }
+}
+
+#[test]
+/// The memory of the updates of large-file judges the update steps only, and the memory
+/// of add, scope, commit and verify judges no update step.
+fn the_update_memory_judges_the_update_steps_only() {
+    let mb = 1_000_000;
+    let step = |name: &str, peak: u64| json!({"name": name, "peak_rss_bytes": peak * mb, "spawner_rss_bytes": 7 * mb});
+    let largest = 10 * mb;
+    let steps = [
+        step("open", 11),
+        step("commit", 30),
+        step("update to the shared root", 60),
+        step("update back to the tip", 20),
+    ];
+    let update = ["update"];
+    assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(true));
+    let (holds, values) = file_memory_of(Tier::Full, &steps, largest, &update);
+    assert_eq!(holds, Some(false));
+    assert_eq!(values["peak_rss_bytes"], 60 * mb);
+    assert_eq!(values["steps"].as_array().unwrap().len(), 2);
+    let steps = [
+        step("open", 11),
+        step("commit", 60),
+        step("update back", 20),
+    ];
+    assert_eq!(
+        file_memory_of(Tier::Full, &steps, largest, &update).0,
+        Some(true)
+    );
+    assert_eq!(file_memory(Tier::Full, &steps, largest).0, Some(false));
+}
+
+#[test]
+/// [`same_file`] compares the whole bytes of two files, and fails an absent one.
+fn same_file_compares_every_byte() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name: &str| temp.path().join(name);
+    let big: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
+    std::fs::write(path("a"), &big).unwrap();
+    std::fs::write(path("b"), &big).unwrap();
+    assert!(same_file(&path("a"), &path("b")));
+    let mut other = big.clone();
+    *other.last_mut().unwrap() ^= 1;
+    std::fs::write(path("c"), &other).unwrap();
+    assert!(!same_file(&path("a"), &path("c")));
+    std::fs::write(path("d"), &big[..big.len() - 1]).unwrap();
+    assert!(!same_file(&path("a"), &path("d")));
+    assert!(!same_file(&path("d"), &path("a")));
+    assert!(!same_file(&path("a"), &path("absent")));
 }
 
 #[test]

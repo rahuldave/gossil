@@ -2,7 +2,8 @@
 
 The capacity suite runs the same work in `gos`, in the pinned stock Fossil and in Git. It records the
 time and the peak memory of each step, and the size of each repository. The work is a large
-tree, a large file, a long history and many tasks. Each case checks the pass conditions of package 9 of
+tree, a large file, a long history and many tasks. On the large tree it also measures an update and a
+revert, and on the large file an update. Each case checks the pass conditions of package 9 of
 the limits plan. A condition that today's Gossil cannot meet stays in the record as an expected failure,
 with the name of the feature that it lacks.
 
@@ -48,8 +49,8 @@ Each case is one test in `tests/capacity.rs`:
 | Case | Work | Pass condition |
 |---|---|---|
 | own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil. `status` lists each file as recorded, and `verify` counts 6 check-ins |
-| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each | As in own-source |
-| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes | The peak memory of each `gos` step is under 4 times the largest file |
+| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil. The update writes only the changed file, the update back restores the tip, and the revert restores each edited file |
+| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. The update back restores each file |
 | long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
 | deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
 | many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
@@ -129,11 +130,21 @@ An expected failure and an incomplete case do not change the exit status.
 meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
 the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
 
-Today the list holds one line, for the case many-files. There, a commit with no
-change after a touch of 20,000 files took 3.9 times as long as the same commit in
-Fossil. The run was on Linux on 2026-12-04. For each file, Gossil walks the path
-from the root and checks its spelling, then walks it again in the final recheck.
-The commit also parses the parent manifest.
+Today the list holds three lines, all for the case many-files:
+
+- **A commit with no change after a touch of 20,000 files.** It takes 2.9 to 3.3
+  times as long as in Fossil, 1.04 s against 0.32 s to 0.36 s. Up to 0.31.0 it
+  took 3.9 times as long. The first pass now walks to each directory once. The
+  final recheck still walks from the root for each file, so that it finds a
+  replaced directory. About a quarter of the time goes to the parse of the parent
+  manifest. About an eighth goes to the check of each tracked row against it, and
+  about 0.2 s to the walk of the final recheck.
+- **An update to the version before, across 20,000 files.** It takes 2.2 to 2.3
+  times as long as in Fossil, because it parses the manifests of the current and
+  the target version in full.
+- **A revert of 1,000 edited files.** It takes 5 to 10 times as long as in
+  Fossil, because it syncs each file that it writes to disk, as an update does.
+  Fossil syncs nothing.
 
 Every other condition must pass. The test of the statuses gives its case a list of
 its own, so it does not depend on a line of `EXPECTED_FAILURES`.
@@ -146,8 +157,8 @@ The small tier runs the same code at a smaller size, as six ordinary tests whose
 
 | Case | Small work |
 |---|---|
-| many-files | 2,000 files of 1 KB |
-| large-file | A random file of 10,000,000 bytes |
+| many-files | 2,000 files of 1 KB, and a revert of 100 edited files |
+| large-file | A random file of 10,000,000 bytes, and an update to the shared root and back |
 | long-history | 200 check-ins |
 | deltas | A file of 200,000 bytes, then one added line |
 | many-issues | 1,000 tasks |
@@ -180,6 +191,10 @@ each test runs in a process of its own. With `JNPROFILE_RUST_NEXTEST=1`, `just c
 In the debug build, the commit of the file of 10,000,000 bytes takes about 33 MB more than `open`, 3.3
 times the file. In the release build of the full tier, the commit took 3.1 times the largest file. So
 `gos` itself, and not the test, brings the commit close to the limit of 4.
+
+In the debug build, the peak memory of the update is about 4.3 times the file. In the release build of
+the full tier, it is 3.1 times the file. So the small tier records the memory condition of the update as `not-in-tier`,
+and only the full tier judges it.
 
 In the small tier, the two memory conditions of long-history do not tell the walk of `verify` before
 version 0.28.2 from the walk after it. At 200 check-ins in the debug build, the first page of the
@@ -271,3 +286,42 @@ in `evidence/capacity/2026-12-04T184822Z-linux-63f6b08/`. Every case passed exce
 large-issue. Those two cases are incomplete because Fossil is still blocked in them. In that run,
 `verify` of 5,000 check-ins took 50 MB and 10.7 s, and `verify` of 10,001 tasks took 6.7 s. The
 peak of the second `verify`, 43 MB, is the memory of the test process, which read 44 MB a moment before.
+
+## Results of version 0.32.0 on 5 December 2026
+
+One full run of `just capacity` on Linux took about 18 minutes, on the machine of the run of 0.22.1.
+The load average over one minute went from 1.2 to 7.1. The run used a release build of the source of version 0.32.0, on top of
+`1d79efd`. The records are in `evidence/capacity/2026-12-05T094500Z-linux-1d79efd/`.
+
+The run exited with 0, and no case failed unexpectedly. The result of many-files is `fail-expected`, with the three
+lines of `EXPECTED_FAILURES`. The results of many-issues and large-issue are `incomplete`, because
+Fossil is still blocked in them. Every other case passed.
+
+The table gives the steps of the four measures that version 0.32.0 adds. A Git step is the nearest Git command. An update is
+`git checkout`, and a revert is `git checkout -- .`:
+
+| Case | Step | gos | Fossil | Git |
+|---|---|---|---|---|
+| many-files | Commit with no change after a touch of 20,000 files | 0.85 s | 0.35 s | 0.28 s |
+| many-files | Update to the version before, then back to the tip | 0.75 s, then 0.79 s | 0.34 s, then 0.34 s | 0.013 s, then 0.015 s |
+| many-files | Revert of 1,000 edited files | 9.96 s | 1.08 s | 0.077 s |
+| large-file | Update to the shared root, then back to the tip | 1.55 s, then 0.48 s | 0.19 s, then 0.22 s | 0.004 s, then 0.22 s |
+| large-file | Peak memory of the update to the root, then of the update back | 311 MB, then 211 MB | 208 MB, then 208 MB | 9 MB, then 111 MB |
+
+In that run, the final recheck of the commit with no change kept the directory of each file. When the
+next file was in the same directory, the recheck used that directory again and did not walk. So it did not find a
+directory that another directory replaced between the two rechecks. A fix before the release made the
+recheck walk again for each file.
+
+After the fix, two runs of many-files alone gave 1.04 s for that commit, against 0.32 s and 0.36 s
+for Fossil. Their records are in `evidence/capacity/2026-12-05T101652Z-linux-a777d69/` and
+`evidence/capacity/2026-12-05T101743Z-linux-a777d69/`.
+
+The walk for each file also slowed the other steps that recheck files. The median of the five
+commits after one changed line went from 0.96 s to 1.14 s. Fossil took 0.79 s to 0.85 s, so the
+commits stay under the limit of 2. The add went from 0.62 s to 0.79 s. The updates kept their times.
+
+The update to the root takes 3.1 times the largest file, under the limit of 4. The revert took 9.2
+times as long as in Fossil in the full run. In the two runs of many-files alone, it took 5.5 and 7.4
+times as long. Each file that it writes waits for its own sync to the disk, so the time depends on
+the disk.

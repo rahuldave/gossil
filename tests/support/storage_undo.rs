@@ -589,6 +589,37 @@ async fn files_larger_than_a_row_are_not_saved() {
             .operation
             .contains("nothing to undo")
     );
+    // An update that writes a file larger than a row says so too, because undo would
+    // have to save that file before it brings the old one back.
+    let tip = f.versions.last().unwrap().clone();
+    let view = f.view.clone();
+    let outcome = f
+        .owner
+        .update_checkout(
+            "work",
+            UpdateRequest {
+                expected: &view,
+                version: Some(&tip),
+                kind: MaterializeKind::Update,
+                dry_run: false,
+                command: "update",
+                planned: &Default::default(),
+            },
+            small,
+            tracking(),
+        )
+        .await
+        .unwrap();
+    f.view = outcome.view.clone();
+    assert_eq!(outcome.undo, UndoNote::TooLarge("a".into()));
+    assert_eq!(std::fs::read(f.root.join("a")).unwrap(), big);
+    assert!(
+        f.undo()
+            .await
+            .unwrap_err()
+            .operation
+            .contains("nothing to undo")
+    );
     f.verified().await;
 }
 

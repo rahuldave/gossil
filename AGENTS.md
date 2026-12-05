@@ -52,7 +52,7 @@ Read and follow @.agents/instructions/prose.md
   `docs/delta-decoder.md`, `docs/blob-primitives.md`, `docs/token-codec.md`,
   `docs/local-storage.md`, `docs/native-storage.md`, `docs/artifact-parser.md`,
   `docs/glob.md`, `docs/file-path.md`, `docs/history.md`, `docs/git-reader.md`,
-  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, the ten Gest value guides
+  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, `docs/vcs.md`, the ten Gest value guides
   `docs/gest-*-values.md`, `docs/gest-model.md`, `docs/local-records.md` and
   `docs/development-plan.md`.
 - Product specification: `~/Projects/AIProjectInfra/docs/gossil/README.md` and its linked pages.
@@ -192,6 +192,12 @@ through the update journal, which reads bytes that the repository lacks from
 the saved row. A commit and a checkout clear the saved state. Admission checks
 the saved state in `check_undo_state`. `just update-oracle` also compares revert,
 undo and redo with the pinned Fossil.
+
+`tests/fossil_update_revert_cases.rs` maps each case of Fossil's `update.test` and `revert.test` to a test or a deviation.
+
+VCS guide: `tests/vcs_guide.rs` runs each command of the user guide
+`docs/vcs.md` on the real binaries and compares the output, with each hash named
+in the order of its first use. Change the guide and the test together.
 
 Broader crosslinks, shared recording, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
@@ -420,7 +426,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.31.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.32.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
