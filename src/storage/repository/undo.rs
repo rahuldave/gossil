@@ -30,7 +30,7 @@ use super::tracking::capture::write::{LeafKind, OnDisk};
 use super::tracking::{TrackingLimits, capture};
 use super::update::{
     Hints, Line, State, Step, VersionStamp, at_most_one, columns, ensure, exactly_one,
-    integer_value, select, stamp, text_value, write_journal,
+    integer_value, stamp, text_value, write_journal,
 };
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackedState};
 use crate::storage::{WriteTransaction, content::Budget};
@@ -356,12 +356,12 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "revert checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, &before, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
             tx.validate_recorded_tracking(checkout, &current, line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let target = match request.revision {
                 Some(name) => {
-                    let index = select(Some(name), &line.versions, line.current)?;
+                    let index = line.select(Some(name))?;
                     Some(line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?)
                 }
                 None => None,
@@ -581,10 +581,10 @@ impl LocalOwnerRepository {
             };
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, &before, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
             tx.validate_recorded_tracking(checkout, &current, line.walk.generation, line.walk.pending, limits, &mut work).await?;
-            let index = line.versions.iter().position(|(rid, _)| *rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the private line"))?;
+            let index = line.versions.iter().position(|(rid, _)| *rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
             let target = line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?;
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let began = began.as_real().copied().and_then(super::signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
@@ -701,6 +701,9 @@ impl LocalOwnerRepository {
             }
             pass.finish()?;
             let id = || vec![Value::Text(checkout.into())];
+            // Each file of a private version is private, and each file of a version of
+            // the shared line is shared.
+            let scope = if tx.artifact_is_private(&target.hash, &mut work).await? { "private" } else { "shared" };
             // The swap stores a new stamp, so no row may keep a racy time.
             tx.forget_racy_times(checkout, &mut work).await?;
             // Fossil's undo_all swaps vfile and undo_vfile. The rows of the checkout go
@@ -712,13 +715,17 @@ impl LocalOwnerRepository {
                 "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
-                // Each file of a private version is private. A restored pending addition
-                // has no scope, because the revert dropped it with its row.
+                // Each file of a version takes the scope of its line. A restored pending
+                // addition has no scope, because the revert dropped it with its row.
                 "DELETE FROM g_path_scope WHERE checkout_id=?1 AND path NOT IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1)",
-                "UPDATE g_path_scope SET scope='private' WHERE checkout_id=?1 AND scope<>'private' AND path IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1 AND rid>0)",
-                "INSERT INTO g_path_scope(checkout_id,path,scope) SELECT checkout_id,pathname,'private' FROM g_vfile v WHERE checkout_id=?1 AND rid>0 AND NOT EXISTS(SELECT 1 FROM g_path_scope s WHERE s.checkout_id=v.checkout_id AND s.path=v.pathname)",
+                "UPDATE g_path_scope SET scope=?2 WHERE checkout_id=?1 AND scope<>?2 AND path IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1 AND rid>0)",
+                "INSERT INTO g_path_scope(checkout_id,path,scope) SELECT checkout_id,pathname,?2 FROM g_vfile v WHERE checkout_id=?1 AND rid>0 AND NOT EXISTS(SELECT 1 FROM g_path_scope s WHERE s.checkout_id=v.checkout_id AND s.path=v.pathname)",
             ] {
-                tx.recording_execute(sql, id(), &mut work).await?;
+                let mut args = id();
+                if sql.contains("?2") {
+                    args.push(Value::Text(scope.into()));
+                }
+                tx.recording_execute(sql, args, &mut work).await?;
             }
             tx.set_undo_keys(checkout, 3 - keys.available, current.rid, &mut work).await?;
             let moved = target.hash != current.hash;

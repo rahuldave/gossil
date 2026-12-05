@@ -144,8 +144,10 @@ The recorder reads those paths again, so it includes edits made without re-addin
 Each path needs an explicit immutable private scope choice before recording.
 
 This operation creates owner-local file history and leaves the shared empty root
-unchanged. Shared recording and synchronization remain unsupported. Scope
-selection and private recording were first released in `v0.6.0`.
+unchanged. A repository with no private check-in can record public check-ins on
+`trunk` instead, as [shared recording](native-storage.md#shared-recording) says.
+Synchronization remains unsupported. Scope selection and private recording were
+first released in `v0.6.0`.
 
 The source library also reads [complete recorded ancestry](native-storage.md#read-recorded-checkout-ancestry)
 through `recorded_timeline`. Its rows preserve full native hashes and exact

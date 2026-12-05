@@ -153,13 +153,32 @@ Both executable and group aliases accept `rm`, with the alias `forget`, `scope`
 and `commit` with explicit repository, checkout and scope selections. `rm`
 marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file. Commit
-requires private scope, all tracked paths and explicit actor, comment and date.
-It reads the comment from `--comment`, or from a file or standard input with
-`--message-file`, as `fossil commit -M` does, up to 999,994,880 bytes, so that
+requires one scope for all tracked paths, and explicit actor, comment and date.
+It reads the comment from `-m`/`--comment`, or from a file or standard input with
+`-M`/`--message-file`, as `fossil commit -M` does, up to 999,994,880 bytes, so that
 the comment and the actor fit one row of `event`.
 It leaves each marked path out of the manifest, drops its row and scope, and
 refuses a missing tracked file by name. `just remove-oracle` compares rm and
 commit with the pinned Fossil.
+
+`commit --scope shared` records a public check-in on `trunk` when the repository
+has no private line, with the same bytes and native rows as `fossil commit`. It
+gives each new or published artifact a receipt in `g_public_receipt`, and moves
+`shared_head` of `g_checkout`. `make_public` in `src/storage/content/deltify.rs`
+publishes an existing private file version. `LineKind` in
+`src/storage/repository/recorded_history.rs` tells the two lines apart, from the
+privacy of the tip. A shared commit beside private check-ins, a private commit
+beside shared ones, a fossil commit flag that this build lacks and a positional
+FILE exit 69.
+
+`-n`/`--dry-run` rolls the commit back and prints the `PUBLISH`
+lines. `just shared-oracle` compares three shared check-ins with the pinned
+Fossil, its rebuild, its open and a stock clone. `verify` admits the cluster
+artifact that a stock Fossil server writes into the Gossil file when a clone
+pulls and `unclustered` holds 100 rows or more, in `admit_clusters` of
+`src/storage/repository/history_proof.rs`. It also admits a checkout fingerprint
+that holds the receive record of such a cluster, which an update after the pull
+stores.
 
 `add` of a directory, or of `.` for the root, walks it as `fossil add DIR` does,
 in `Pass::walk` of `src/storage/repository/tracking/capture.rs`. It reads the
@@ -177,7 +196,7 @@ changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 checks that both store the same deltas.
 
 `update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
-another version of its private line. The engine is `src/storage/repository/update.rs`,
+another version of its line, private or shared, and `trunk` names the shared tip. The engine is `src/storage/repository/update.rs`,
 and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
 transaction writes `g_journal` and `g_journal_file`, and the next write command
 finishes an update that stopped, through `finish_update`. A commit from a
@@ -199,11 +218,11 @@ VCS guide: `tests/vcs_guide.rs` runs each command of the user guide
 `docs/vcs.md` on the real binaries and compares the output, with each hash named
 in the order of its first use. Change the guide and the test together.
 
-Broader crosslinks, shared recording, diff, branches, merge,
+Broader crosslinks, shared commits beside private check-ins, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
-native ancestry from the tip of the private line, with the immutable shared root last. It preserves
+native ancestry from the tip of the checkout's line, with the immutable shared root last. It preserves
 full hashes and exact native metadata bytes, and checks each event user and
 comment against the U and C cards of its manifest, within one transaction. It
 reads no working-file contents and
@@ -426,7 +445,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.32.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.33.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

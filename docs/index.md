@@ -12,7 +12,8 @@ one native checkout and publishes its lookup locator without selecting files.
 
 The CLI and library also select explicit path scopes and record a complete private
 tracked tree while the shared root stays empty. Scope assigns a tracked path
-to shared or owner-local private history. Shared recording remains planned.
+to shared or owner-local private history. A repository with no private check-in
+can record shared check-ins on `trunk` instead.
 
 Start with a [file round trip](getting-started.md), browse the
 [CLI reference](cli.md), or use the [Rust API reference](api/index.qmd).
@@ -78,8 +79,8 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 
 The [concepts guide](concepts.md) explains how these modules fit together.
 Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-out-a-version)
-move a checkout between versions of its private line. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
-drop edits and take the last revert or update back. Shared recording, sync, diff, branches, merge, the other Gest
+move a checkout between versions of its line, private or shared. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
+drop edits and take the last revert or update back. Shared commits beside private check-ins, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.

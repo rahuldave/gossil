@@ -303,14 +303,29 @@ impl WriteTransaction<'_> {
         self.record(result)
     }
 
-    /// Read the one public receipt and check the blob row of the shared root.
+    /// Find the shared root, and check its receipt and its blob row.
+    ///
+    /// The root is the first artifact, as `fossil init` stores it. It is the one public
+    /// check-in with no parent, and its receipt names itself. A shared commit adds a
+    /// receipt for each artifact that it makes public, so the receipts are not
+    /// counted here. The full proof checks each one. The cost of the check does not
+    /// grow with the history.
     /// # Returns
     /// The native hash of the shared root.
     /// # Errors
-    /// Refuses a missing, extra or malformed receipt, a changed root blob row and SQL
-    /// failures.
-    async fn public_root(&mut self) -> Result<String, StorageError> {
-        let roots=self.query_bound("SELECT CAST(native_hash AS BLOB),CAST(supporting_root AS BLOB),CAST(validation_class AS BLOB) FROM g_public_receipt ORDER BY native_hash,supporting_root LIMIT 2",vec![]).await?;
+    /// Refuses a missing or malformed receipt of the root, a root with a parent or a
+    /// `private` row, a changed root blob row and SQL failures.
+    pub(super) async fn public_root(&mut self) -> Result<String, StorageError> {
+        // The root is the first artifact, with no parent and no private row. Its
+        // receipts are found by its name, as text or as a blob, through the index, so
+        // a receipt of the wrong type is found and refused below.
+        let first=self.query_bound("SELECT uuid FROM blob b WHERE b.rid=1 AND NOT EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",vec![]).await?;
+        let [Some(Value::Text(first))] = [first.first().and_then(|row| row.first())] else {
+            return Err(StorageError::state(
+                "unsupported required public graph closure",
+            ));
+        };
+        let roots=self.query_bound("SELECT CAST(native_hash AS BLOB),CAST(supporting_root AS BLOB),CAST(validation_class AS BLOB) FROM g_public_receipt WHERE native_hash IN(?1,CAST(?1 AS BLOB)) AND supporting_root IN(?1,CAST(?1 AS BLOB)) ORDER BY validation_class LIMIT 2",vec![Value::Text(first.clone())]).await?;
         // Each column is NOT NULL and cast to a blob, so one row always has three blobs.
         let one = roots
             .first()
@@ -331,7 +346,7 @@ impl WriteTransaction<'_> {
                 "unsupported required public graph closure",
             ));
         }
-        let root_type=self.query_bound("SELECT typeof(native_hash),typeof(supporting_root),typeof(validation_class) FROM g_public_receipt",vec![]).await?;
+        let root_type=self.query_bound("SELECT typeof(native_hash),typeof(supporting_root),typeof(validation_class) FROM g_public_receipt WHERE native_hash IN(?1,CAST(?1 AS BLOB)) AND supporting_root IN(?1,CAST(?1 AS BLOB))",vec![Value::Text(root.into())]).await?;
         if root_type != vec![vec![Value::Text("text".into()); 3]] {
             return Err(StorageError::state("corrupt public root binding"));
         }
@@ -393,7 +408,7 @@ impl WriteTransaction<'_> {
         width: usize,
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
-        let checkout = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),c.combined_head IS NOT NULL,b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head)", vec![], 1, width, budget).await?;
+        let checkout = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head)", vec![], 1, width, budget).await?;
         let one = checkout
             .first()
             .filter(|_| checkout.len() == 1)
@@ -402,7 +417,6 @@ impl WriteTransaction<'_> {
             [
                 Value::Text(id),
                 Value::Text(head),
-                Value::Integer(recorded),
                 Value::Integer(rid),
                 Value::Integer(receipt),
             ],
@@ -445,8 +459,9 @@ impl WriteTransaction<'_> {
             .verify_recording_fingerprint(&fingerprint, width, budget)
             .await?;
         // A commit and an update take the newest receipt, as Fossil's db_set_checkout
-        // does, so the receipt is never older than that of the version.
-        if *recorded == 1 && witness < *receipt {
+        // does, so the receipt is never older than that of the version. The root has
+        // the first receipt.
+        if witness < *receipt {
             return Err(StorageError::state("recording current receipt relation"));
         }
         self.check_journal_state(id, width, budget).await?;
@@ -658,6 +673,11 @@ impl WriteTransaction<'_> {
 
     /// Check exact owner/root and scalar boundaries independently of private history.
     ///
+    /// The shared head is the root, or a public check-in whose receipt names itself.
+    /// A combined head is a private check-in, and it is allowed only when the shared
+    /// head is the root, since a private check-in beside a shared one is not supported
+    /// yet.
+    ///
     /// Before the first check-in, the pending version is 0 exactly when the checkout
     /// tracks nothing. After it, the version is above 0, and a commit that removed the
     /// last tracked file leaves no row.
@@ -675,7 +695,7 @@ impl WriteTransaction<'_> {
         shared: &str,
         limits: AdmissionLimits,
     ) -> Result<(), StorageError> {
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND typeof(c.shared_head)='text' AND c.shared_head IS ?3 AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid AND r.supporting_root=b.uuid WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND c.shared_head IS ?3 AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
         if valid != vec![vec![Value::Integer(1)]] {
             return Err(StorageError::state("unsupported recording checkout state"));
         }

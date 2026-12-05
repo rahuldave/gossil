@@ -324,6 +324,58 @@ impl WriteTransaction<'_> {
         self.record(result)
     }
 
+    /// Make one private artifact public, as `content_make_public` of Fossil does, and
+    /// put it in `unclustered`, as `fossil rebuild` does.
+    ///
+    /// A public artifact must rebuild from public artifacts only. So when the artifact
+    /// is a delta of a private source, it is stored in full first and read back. Fossil
+    /// leaves that delta, which its own `test-integrity` then refuses.
+    /// # Arguments
+    /// * `rid` - A private artifact.
+    /// * `budget` - The operation's content budget.
+    /// # Returns
+    /// Success after the artifact is public.
+    /// # Errors
+    /// Returns an earlier latched failure, and latches unreadable content, a full copy
+    /// whose envelope is over the stored ceiling of one artifact, exhausted work and SQL
+    /// failures.
+    pub(in crate::storage) async fn make_public(
+        &mut self,
+        rid: i64,
+        budget: &mut Budget,
+    ) -> Result<(), StorageError> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        let result = async {
+            if let Some(source) = self.delta_source(rid).await?
+                && self.is_private(source).await?
+            {
+                let mut rewritten = BTreeSet::new();
+                self.undelta(rid, budget, &mut rewritten).await?;
+                if rewritten.is_empty() {
+                    return Err(StorageError::state(
+                        "an artifact to publish does not fit in full in one stored artifact",
+                    ));
+                }
+                self.prove_rewritten(&rewritten, budget).await?;
+            }
+            self.execute_bound(
+                "DELETE FROM private WHERE rid=?1",
+                vec![Value::Integer(rid)],
+            )
+            .await?;
+            self.execute_bound(
+                "INSERT OR IGNORE INTO unclustered(rid) VALUES(?1)",
+                vec![Value::Integer(rid)],
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        self.record(result)
+    }
+
     /// Read back each artifact whose storage the commit changed, as
     /// `verify_before_commit` of Fossil does before the transaction commits.
     ///

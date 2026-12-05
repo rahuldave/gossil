@@ -740,7 +740,8 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
             } else {
                 "projection"
             }
-        } else if mutation.contains("generation") {
+        } else if mutation.contains("generation") || mutation == "DELETE FROM private" {
+            // Open refuses a private head that is no longer private.
             "unsupported recording checkout state"
         } else if mutation.contains("phantom") {
             "phantom"
@@ -755,7 +756,7 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
             Some("recorded event metadata must be original text")
         } else if mutation.contains("char(65,0,66)") || mutation.contains("forged metadata") {
             Some("recorded event metadata differs from its manifest")
-        } else if mutation.contains("generation") {
+        } else if mutation.contains("generation") || mutation == "DELETE FROM private" {
             Some("unsupported recording checkout state")
         } else {
             None

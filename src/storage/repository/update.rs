@@ -331,19 +331,21 @@ pub(super) struct Step {
 pub(super) type Hints = BTreeMap<String, (Seen, String)>;
 
 /// The words that name a version, for the refusal of an unknown name.
-const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hexadecimal digits, tip, latest, current, prev, previous or next.";
+const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hexadecimal digits, tip, latest, trunk, current, prev, previous or next.";
 
 /// The way out of a checkout with an edit.
 const EDITS: &str = "Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.";
 
-/// One version of the private line, with its RID and hash.
+/// One version of the line of check-ins, with its RID and hash.
 pub(super) type LineVersion = (i64, String);
 
-/// Pick the version that a name selects on the private line.
+/// Pick the version that a name selects on the line of check-ins.
 /// # Arguments
 /// * `name` - The name, or `None` for the tip.
-/// * `line` - The private line, newest first, with the shared root last.
+/// * `line` - The line, newest first, with the shared root last.
 /// * `current` - The index of the version that the checkout is at.
+/// * `trunk` - The index of the tip of the shared line: the tip of a shared line, or
+///   the root beside a private line.
 /// # Returns
 /// The index of the selected version.
 /// # Errors
@@ -352,12 +354,14 @@ pub(super) fn select(
     name: Option<&str>,
     line: &[LineVersion],
     current: usize,
+    trunk: usize,
 ) -> Result<usize, StorageError> {
     let Some(name) = name else {
         return Ok(0);
     };
     match name {
         "tip" | "latest" => return Ok(0),
+        "trunk" => return Ok(trunk),
         "current" => return Ok(current),
         "prev" | "previous" => {
             return if current + 1 < line.len() {
@@ -390,7 +394,7 @@ pub(super) fn select(
     match found.as_slice() {
         [index] => Ok(*index),
         [] => Err(StorageError::state(format!(
-            "no version of the private line of this checkout matches {name:?}. {NAMES}"
+            "no version of the line of this checkout matches {name:?}. {NAMES}"
         ))),
         _ => Err(StorageError::state(format!(
             "the prefix {name:?} names {} versions; give more digits",
@@ -509,7 +513,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "update checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, &before, limits, &mut work, &mut parse)
+            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse)
                 .await?;
             let width = limits.parser.input_bytes;
             // Fossil's update takes "current" as if no version were given.
@@ -517,7 +521,7 @@ impl LocalOwnerRepository {
                 (MaterializeKind::Update, Some("current")) => None,
                 (_, name) => name,
             };
-            let target_index = select(name, &line.versions, line.current)?;
+            let target_index = line.select(name)?;
             let current = line
                 .version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse)
                 .await?;
@@ -927,7 +931,8 @@ async fn tracked_rows(
     Ok(tracked)
 }
 
-/// The private line of a checkout, as the transaction of a plan reads it.
+/// The line of check-ins of a checkout, private or shared, as the transaction of a
+/// plan reads it.
 pub(super) struct Line {
     /// The walk of the history, with the shared root, the tip and the counters.
     pub(super) walk: super::recorded_history::Walk,
@@ -935,6 +940,9 @@ pub(super) struct Line {
     pub(super) versions: Vec<LineVersion>,
     /// The index of the version that the checkout is at.
     pub(super) current: usize,
+    /// The index of the tip of the shared line, which the name `trunk` selects: the
+    /// tip of a shared line, or the root beside a private line.
+    pub(super) trunk: usize,
 }
 
 impl Line {
@@ -942,7 +950,6 @@ impl Line {
     /// # Arguments
     /// * `tx` - The plan transaction.
     /// * `principal` - The owner.
-    /// * `before` - The admitted checkout view.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
@@ -953,20 +960,13 @@ impl Line {
     pub(super) async fn read(
         tx: &mut WriteTransaction<'_>,
         principal: &crate::storage::policy::Principal,
-        before: &CheckoutView,
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut super::ParseWork,
     ) -> Result<Self, StorageError> {
+        let root = tx.public_root().await?;
         let walk = tx
-            .walk_recorded_history(
-                principal,
-                &before.shared_head,
-                limits,
-                work,
-                parse,
-                Reach::Parent,
-            )
+            .walk_recorded_history(principal, &root, limits, work, parse, Reach::Parent)
             .await?;
         let versions = private_line(
             tx,
@@ -987,11 +987,27 @@ impl Line {
             .ok_or(StorageError::state(
                 "recording checkout version is not on the private line",
             ))?;
+        let trunk = match walk.kind {
+            super::recorded_history::LineKind::Shared => 0,
+            super::recorded_history::LineKind::Private => versions.len() - 1,
+        };
         Ok(Self {
             walk,
             versions,
             current,
+            trunk,
         })
+    }
+
+    /// Pick the version that a name selects on the line, as [`select`] does.
+    /// # Arguments
+    /// * `name` - The name, or `None` for the tip.
+    /// # Returns
+    /// The index of the selected version.
+    /// # Errors
+    /// The refusals of [`select`].
+    pub(super) fn select(&self, name: Option<&str>) -> Result<usize, StorageError> {
+        select(name, &self.versions, self.current, self.trunk)
     }
 
     /// Read the files of a version of the line.
@@ -1435,7 +1451,13 @@ async fn write_plan(
         )
         .await?;
     }
-    // Every path of a private version is private, because the shared root is empty.
+    // Every path of a private version is private, and every path of a version of the
+    // shared line is shared, because the shared root is empty.
+    let scope = if tx.artifact_is_private(&target.hash, work).await? {
+        "private"
+    } else {
+        "shared"
+    };
     let kept: BTreeSet<&str> = target.files.iter().map(|file| file.path.as_str()).collect();
     for file in &current.files {
         if !kept.contains(file.path.as_str()) {
@@ -1455,8 +1477,12 @@ async fn write_plan(
     for file in &target.files {
         if !old.contains(file.path.as_str()) {
             tx.recording_execute(
-                "INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,'private')",
-                vec![id(), Value::Text(file.path.clone())],
+                "INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,?3)",
+                vec![
+                    id(),
+                    Value::Text(file.path.clone()),
+                    Value::Text(scope.into()),
+                ],
                 work,
             )
             .await?;
@@ -1499,16 +1525,24 @@ pub(super) async fn write_journal(
 ) -> Result<(), StorageError> {
     let (generation, pending) = counters;
     let id = || Value::Text(checkout.into());
-    let combined = |hash: &str| {
-        if hash == before.shared_head {
-            Value::Null
-        } else {
-            Value::Text(hash.into())
-        }
+    // The pair after the move: a private version stands beside the shared head, and a
+    // public one, the root or a check-in of the shared line, is the shared head with no
+    // combined head.
+    let (shared, combined) = if tx.artifact_is_private(heads.1, work).await? {
+        (
+            Value::Text(before.shared_head.clone()),
+            Value::Text(heads.1.into()),
+        )
+    } else {
+        (Value::Text(heads.1.into()), Value::Null)
     };
+    let old_combined = before
+        .combined_head
+        .clone()
+        .map_or(Value::Null, Value::Text);
     tx.recording_execute(
-        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?7,?9,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(pending + 1), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), combined(heads.0), combined(heads.1)],
+        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(pending + 1), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), old_combined, shared.clone(), combined.clone()],
         work,
     )
     .await?;
@@ -1524,8 +1558,8 @@ pub(super) async fn write_journal(
     }
     let count = tx
         .recording_execute(
-            "UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
-            vec![combined(heads.1), Value::Integer(generation + 1), Value::Integer(pending + 1), id(), Value::Integer(generation), Value::Integer(pending)],
+            "UPDATE g_checkout SET shared_head=?7,combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
+            vec![combined, Value::Integer(generation + 1), Value::Integer(pending + 1), id(), Value::Integer(generation), Value::Integer(pending), shared],
             work,
         )
         .await?;
@@ -1859,51 +1893,54 @@ mod tests {
     #[test]
     fn names_select_versions_of_the_line() {
         let line = line();
-        assert_eq!(select(None, &line, 2).unwrap(), 0);
-        assert_eq!(select(Some("tip"), &line, 2).unwrap(), 0);
-        assert_eq!(select(Some("latest"), &line, 2).unwrap(), 0);
-        assert_eq!(select(Some("current"), &line, 2).unwrap(), 2);
-        assert_eq!(select(Some("prev"), &line, 2).unwrap(), 3);
-        assert_eq!(select(Some("previous"), &line, 0).unwrap(), 1);
-        assert_eq!(select(Some("next"), &line, 2).unwrap(), 1);
-        assert_eq!(select(Some("F000"), &line, 0).unwrap(), 2);
-        assert_eq!(select(Some(&"0000".repeat(16)), &line, 0).unwrap(), 3);
+        assert_eq!(select(None, &line, 2, 3).unwrap(), 0);
+        assert_eq!(select(Some("tip"), &line, 2, 3).unwrap(), 0);
+        assert_eq!(select(Some("latest"), &line, 2, 3).unwrap(), 0);
+        assert_eq!(select(Some("current"), &line, 2, 3).unwrap(), 2);
+        assert_eq!(select(Some("prev"), &line, 2, 3).unwrap(), 3);
+        assert_eq!(select(Some("previous"), &line, 0, 3).unwrap(), 1);
+        assert_eq!(select(Some("next"), &line, 2, 3).unwrap(), 1);
+        assert_eq!(select(Some("F000"), &line, 0, 3).unwrap(), 2);
+        assert_eq!(select(Some(&"0000".repeat(16)), &line, 0, 3).unwrap(), 3);
         assert!(
-            select(Some("prev"), &line, 3)
+            select(Some("prev"), &line, 3, 3)
                 .unwrap_err()
                 .operation
                 .contains("no previous")
         );
         assert!(
-            select(Some("next"), &line, 0)
+            select(Some("next"), &line, 0, 3)
                 .unwrap_err()
                 .operation
                 .contains("no next")
         );
         assert!(
-            select(Some("abc"), &line, 0)
+            select(Some("abc"), &line, 0, 3)
                 .unwrap_err()
                 .operation
                 .contains("unknown version")
         );
+        // trunk names the tip of the shared line: the root beside a private line.
+        assert_eq!(select(Some("trunk"), &line, 0, 3).unwrap(), 3);
+        assert_eq!(select(Some("trunk"), &line, 3, 0).unwrap(), 0);
         assert!(
-            select(Some("trunk"), &line, 0)
+            select(Some("main"), &line, 0, 3)
                 .unwrap_err()
                 .operation
-                .contains("tip, latest")
+                .contains("tip, latest, trunk")
         );
-        assert!(select(Some("abcd"), &line, 0).is_ok());
+        assert!(select(Some("abcd"), &line, 0, 3).is_ok());
         assert!(
-            select(Some("abc1"), &line, 0)
+            select(Some("abc1"), &line, 0, 3)
                 .unwrap_err()
                 .operation
                 .contains("no version")
         );
-        assert!(select(Some("abc"), &line, 0).is_err());
-        let ambiguous = select(Some("abcf"), &line, 0);
+        assert!(select(Some("abc"), &line, 0, 3).is_err());
+        let ambiguous = select(Some("abcf"), &line, 0, 3);
         assert!(ambiguous.is_err());
         assert!(
-            select(Some("ab"), &line, 0)
+            select(Some("ab"), &line, 0, 3)
                 .unwrap_err()
                 .operation
                 .contains("unknown version")
@@ -1913,7 +1950,7 @@ mod tests {
             (1, "abcd2".repeat(12) + "abcd"),
         ];
         assert!(
-            select(Some("abcd"), &two, 0)
+            select(Some("abcd"), &two, 0, 1)
                 .unwrap_err()
                 .operation
                 .contains("2 versions")

@@ -24,9 +24,17 @@ pub(super) struct ManifestParent<'a> {
     pub(super) date: &'a [u8],
 }
 
-/// Select the first or later history shape; S always occupies the final parent slot.
+/// Select the shape of a check-in: the first or a later L, where S always occupies the
+/// final parent slot, or a check-in of the shared line.
 #[derive(Clone, Copy)]
 pub(super) enum PrivateParents<'a> {
+    /// A check-in S of the shared line uses exactly P Sprev, or P of the root for the
+    /// first one. It has no T card, so it inherits the branch `trunk`, as a trunk
+    /// child of Fossil does. The branch of the spec is not read.
+    Trunk {
+        /// Authenticated preceding public check-in of the shared line, or the root.
+        parent: ManifestParent<'a>,
+    },
     /// First L uses exactly P S.
     First {
         /// Authenticated immutable public root, the sole first-recording parent.
@@ -166,16 +174,20 @@ fn measure<'a, 'f>(
     if spec.comment.len() > max || spec.actor.is_empty() || spec.date.len() > 30 {
         return Err(StorageError::state("unsupported private manifest grammar"));
     }
-    let branch_suffix = spec
-        .branch
-        .strip_prefix("gossil-private/")
-        .ok_or_else(|| StorageError::state("unsupported private branch"))?;
-    if branch_suffix.len() != 40 || !canonical_name(branch_suffix) {
-        return Err(StorageError::state("unsupported private branch"));
+    let trunk = matches!(spec.parents, PrivateParents::Trunk { .. });
+    if !trunk {
+        let branch_suffix = spec
+            .branch
+            .strip_prefix("gossil-private/")
+            .ok_or_else(|| StorageError::state("unsupported private branch"))?;
+        if branch_suffix.len() != 40 || !canonical_name(branch_suffix) {
+            return Err(StorageError::state("unsupported private branch"));
+        }
     }
     let date = crate::native_date::NativeDate::parse(spec.date)
         .map_err(|e| StorageError::caused("private manifest native date", e))?;
     let (primary, secondary) = match spec.parents {
+        PrivateParents::Trunk { parent } => (parent, None),
         PrivateParents::First { shared } => (shared, None),
         PrivateParents::Later { previous, shared } => {
             if previous.hash == shared.hash {
@@ -196,8 +208,13 @@ fn measure<'a, 'f>(
             ));
         }
     }
-    // Fixed C/D/P/T/U/Z card delimiters plus checksum digits are exact, not slack.
-    let mut total = b"C \nD \nP \nT *branch * \nT *sym- *\nT -sym-trunk *\nU \nZ ".len();
+    // Fixed C/D/P/T/U/Z card delimiters plus checksum digits are exact, not slack. A
+    // check-in of the shared line has no T card.
+    let mut total = if trunk {
+        b"C \nD \nP \nU \nZ ".len()
+    } else {
+        b"C \nD \nP \nT *branch * \nT *sym- *\nT -sym-trunk *\nU \nZ ".len()
+    };
     add(&mut total, 33)?; // 32 checksum digits and final newline.
     add(&mut total, spec.date.len())?;
     add(&mut total, primary.hash.len())?;
@@ -206,12 +223,15 @@ fn measure<'a, 'f>(
         add(&mut total, parent.hash.len())?;
     }
     let mut temporary = 0;
-    for bytes in [
-        spec.comment,
-        spec.actor,
-        spec.branch.as_bytes(),
-        spec.branch.as_bytes(),
-    ] {
+    let branch: &[&[u8]] = if trunk {
+        &[]
+    } else {
+        &[spec.branch.as_bytes(), spec.branch.as_bytes()]
+    };
+    for bytes in [spec.comment, spec.actor]
+        .into_iter()
+        .chain(branch.iter().copied())
+    {
         let n = token_size(bytes, max)?;
         add(&mut total, n)?;
         add(&mut temporary, n)?;
@@ -352,11 +372,15 @@ pub(super) fn build_private_manifest(
         out.push(b' ');
         out.extend_from_slice(parent.hash.as_bytes());
     }
-    out.extend_from_slice(b"\nT *branch * ");
-    token(&mut out, spec.branch.as_bytes())?;
-    out.extend_from_slice(b"\nT *sym-");
-    token(&mut out, spec.branch.as_bytes())?;
-    out.extend_from_slice(b" *\nT -sym-trunk *\nU ");
+    if matches!(spec.parents, PrivateParents::Trunk { .. }) {
+        out.extend_from_slice(b"\nU ");
+    } else {
+        out.extend_from_slice(b"\nT *branch * ");
+        token(&mut out, spec.branch.as_bytes())?;
+        out.extend_from_slice(b"\nT *sym-");
+        token(&mut out, spec.branch.as_bytes())?;
+        out.extend_from_slice(b" *\nT -sym-trunk *\nU ");
+    }
     token(&mut out, spec.actor)?;
     out.push(b'\n');
     let checksum = crate::content_hash::hex(&crate::artifact_checksum::md5(&out));
@@ -553,6 +577,45 @@ mod tests {
             expected
         );
         assert!(build_private_manifest(&spec, &mut budget(10000), expected.len() - 1).is_err());
+    }
+
+    #[test]
+    /// A check-in of the shared line has the cards C, D, F, P, U and Z, as a trunk child
+    /// of Fossil with `repo-cksum` off, and its branch is not read.
+    /// # Panics
+    /// Panics if the bytes, the checksum, the exact cap or the floor differ.
+    fn trunk_manifest_has_no_tag_card_and_ignores_the_branch() {
+        let files = files();
+        let mut spec = spec(&files);
+        spec.parents = PrivateParents::Trunk {
+            parent: ManifestParent {
+                hash: SHARED,
+                date: OLD,
+            },
+        };
+        spec.branch = "not a private branch";
+        let expected = concat!(
+            "C hello\\sworld\nD 2026-11-20T00:00:01\n",
+            "F a.txt 1111111111111111111111111111111111111111\n",
+            "P 0000000000000000000000000000000000000000\n",
+            "U alice\nZ dddacb36123564ce5d267e3b8ca8ba74\n"
+        )
+        .as_bytes();
+        // Fixed checksum independently calculated with Python hashlib, not this encoder.
+        assert_eq!(
+            build_private_manifest(&spec, &mut budget(10000), expected.len()).unwrap(),
+            expected
+        );
+        assert!(build_private_manifest(&spec, &mut budget(10000), expected.len() - 1).is_err());
+        check_private_manifest_floor(
+            &spec,
+            [("a.txt", Some(CONTENT))].into_iter(),
+            expected.len(),
+        )
+        .unwrap();
+        // The date must still follow the parent.
+        spec.date = OLD;
+        assert!(build_private_manifest(&spec, &mut budget(10000), 4096).is_err());
     }
 
     #[test]

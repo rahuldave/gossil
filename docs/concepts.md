@@ -195,7 +195,11 @@ choice is a checked no-op; changing a choice is unsupported.
 `select_scopes` gives one scope to tracked files and to each tracked path below
 a named directory, with the same rules.
 
-`commit_private_tracked_files` requires every tracked path to have private scope.
+`commit_private_tracked_files` requires every tracked path to have the scope of
+the request. A shared request records a public check-in on `trunk`, as
+[shared recording](native-storage.md#shared-recording) says. The rest of this
+section describes a private request.
+
 The caller supplies the complete path set and the latest `CheckoutView`.
 The recorder reads the current bytes and executable mode of each file whose size
 or time changed, so edits after add need no second add. It writes one complete
@@ -218,8 +222,8 @@ a new receipt or changed head or counter. It stores only the new time of each
 file that it read and found unchanged, and the second at which it began, so that
 the next status or commit does not read the file again. Working files remain unchanged.
 Read [native storage](native-storage.md#private-recording-library) for request
-metadata and limits. Shared recording, synchronization, the other issue commands
-and links between issues and code remain planned.
+metadata and limits. Shared commits beside private check-ins, synchronization, the
+other issue commands and links between issues and code remain planned.
 
 The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
 use these library contracts. They require the complete locator binding and explicit
@@ -227,13 +231,13 @@ repository, checkout and scope selections. Commit also requires all-tracked cons
 and explicit actor, comment and date. [Final CLI qualification](development-plan.md#private-recording-qualification)
 is still pending.
 
-`update_checkout` moves the checkout to another version of its private line and
-writes the working files of that version. A journal in the repository lets
+`update_checkout` moves the checkout to another version of its line, private or
+shared, and writes the working files of that version. A journal in the repository lets
 `finish_update` complete an update that stopped. See the
 [update journal](native-storage.md#update-journal).
 
 The library reader `recorded_timeline` returns the complete ancestry, from the
-tip of the private line through the shared empty root. It walks every manifest
+tip of the line of check-ins, private or shared, through the shared empty root. It walks every manifest
 of the chain. In the same transaction, it checks the user and comment of each
 event against the U and C cards of its manifest. It reads no working-file contents and
 returns no partial result when a bound fails. See the

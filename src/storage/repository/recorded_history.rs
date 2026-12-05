@@ -44,10 +44,26 @@ pub(super) struct RecordedCommit {
     /// Complete immutable file tree.
     pub(super) files: Vec<RecordedFile>,
 }
+/// Name the line of check-ins that a repository holds beside its root.
+///
+/// The check-ins form one line from the empty root. It is either the private line,
+/// whose check-ins name the root as their last parent, or the shared line on `trunk`,
+/// whose check-ins each name one parent. A repository holds at most one of the two lines
+/// until shared commits beside private files exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LineKind {
+    /// The check-ins of the private line, on the branch `gossil-private/<server-code>`.
+    Private,
+    /// The check-ins of the shared line, on `trunk`.
+    Shared,
+}
+
 /// Retain the authenticated history used by the private recorder.
 pub(super) struct RecordedHistory {
-    /// Authenticated empty public S, independently admitted by the caller.
+    /// Authenticated empty public root, independently admitted by the caller.
     pub(super) shared: RecordedCommit,
+    /// The line of the check-ins.
+    pub(super) kind: LineKind,
     /// The newest check-ins that the reader kept, oldest first. The full proof keeps
     /// only the newest check-in.
     pub(super) commits: Vec<RecordedCommit>,
@@ -97,11 +113,15 @@ pub(super) struct Walk {
     pub(super) shared_cards: (Option<Vec<u8>>, Option<Vec<u8>>),
     /// The private branch derived from the server code.
     pub(super) branch: String,
+    /// The line of the check-ins, from the tip. A repository with no check-in has the
+    /// private line.
+    pub(super) kind: LineKind,
     /// The ID of the sole checkout.
     pub(super) checkout_id: String,
-    /// The hash of the version that the checkout is at, its combined head, or `None`
-    /// when it is at the shared root. The walk starts at the tip of the private line,
-    /// which can be a later version.
+    /// The hash of the version that the checkout is at, or `None` when it is at the
+    /// shared root. It is the combined head, or the shared head when the checkout is at
+    /// a check-in of the shared line. The walk starts at the tip of the line, which can
+    /// be a later version.
     pub(super) current: Option<String>,
     /// The generation of the checkout. Each commit and each update adds 1, so it is at
     /// least the count of check-ins of the private line.
@@ -128,6 +148,7 @@ impl Walk {
     pub(super) fn history(self) -> RecordedHistory {
         RecordedHistory {
             shared: self.shared,
+            kind: self.kind,
             commits: self
                 .commits
                 .into_iter()
@@ -179,7 +200,8 @@ impl RecordedHistory {
 /// repository whose hash policy is SHA1, and the walk refuses a manifest with another
 /// name with `recording manifest hash policy` before this check.
 /// # Arguments
-/// * `first` - True when the parent is the shared root.
+/// * `place` - The line of the check-in, and true when its parent is the shared
+///   root. A check-in of the shared line names only its parent, and has no T card.
 /// * `read` - The facts of the check-in, and the length of its manifest.
 /// * `previous` - The parent, or the shared root.
 /// * `shared` - The shared root.
@@ -191,7 +213,7 @@ impl RecordedHistory {
 /// # Errors
 /// Refuses each difference, exhausted work and a manifest that cannot be built.
 fn check_recorded_commit(
-    first: bool,
+    place: (LineKind, bool),
     read: (&WalkedCommit, usize),
     previous: &RecordedCommit,
     shared: &RecordedCommit,
@@ -199,6 +221,7 @@ fn check_recorded_commit(
     work: &mut Budget,
     width: usize,
 ) -> Result<(), StorageError> {
+    let (kind, first) = place;
     let (walked, length) = read;
     let commit = &walked.commit;
     // Issue receipts may fall between check-ins, so the chain only increases.
@@ -235,7 +258,14 @@ fn check_recorded_commit(
         hash: &shared.hash,
         date: &shared.date,
     };
-    let parents = if first {
+    let parents = if kind == LineKind::Shared {
+        PrivateParents::Trunk {
+            parent: ManifestParent {
+                hash: &previous.hash,
+                date: &previous.date,
+            },
+        }
+    } else if first {
         PrivateParents::First { shared }
     } else {
         PrivateParents::Later {
@@ -1143,7 +1173,9 @@ impl WriteTransaction<'_> {
         })
     }
 
-    /// Find the tip of the private line, which is the one leaf other than the shared root.
+    /// Find the tip of the line of check-ins, which is the one leaf other than the shared
+    /// root. The root is a leaf beside the private line, as in Fossil, since no check-in
+    /// of its branch follows it.
     ///
     /// Each commit keeps the `leaf` table, as Fossil does, and the full proof checks it
     /// against the replay of the history.
@@ -1175,6 +1207,29 @@ impl WriteTransaction<'_> {
         };
         let [hash] = columns(row, "recording tip shape")?;
         text_value(hash, "recording tip shape").map(Some)
+    }
+
+    /// Say whether the `private` table holds an artifact.
+    /// # Arguments
+    /// * `hash` - The full hash of the artifact.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True when the artifact is private. An absent artifact is not private.
+    /// # Errors
+    /// Refuses SQL failures and exhausted work.
+    pub(super) async fn artifact_is_private(
+        &mut self,
+        hash: &str,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        Ok(bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=?1)",
+            vec![Value::Text(hash.into())],
+            work,
+        )
+        .await?
+            != 0)
     }
 
     /// Walk the private chain from the selected check-in back to the shared root.
@@ -1269,10 +1324,12 @@ impl WriteTransaction<'_> {
             receipt: sreceipt,
             files: vec![],
         };
+        // The checkout is at its combined head, or at its shared head when it has no
+        // combined head. `None` names the root.
         let checkout = bounded_rows(
             self,
-            "SELECT checkout_id,combined_head,generation,pending_version FROM g_checkout",
-            vec![],
+            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version FROM g_checkout",
+            vec![Value::Text(shared_hash.into())],
             1,
             width,
             work,
@@ -1285,9 +1342,14 @@ impl WriteTransaction<'_> {
             pending,
         } = checkout_facts(&checkout)?;
         let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
-        // The walk starts at the tip of the private line, and not at the version that
-        // the checkout is at, which an update can move to an older version.
+        // The walk starts at the tip of the line, and not at the version that the
+        // checkout is at, which an update can move to an older version. A public tip
+        // is the tip of the shared line.
         let mut cursor = self.private_tip(srid, width, work).await?;
+        let kind = match &cursor {
+            Some(tip) if !self.artifact_is_private(tip, work).await? => LineKind::Shared,
+            _ => LineKind::Private,
+        };
         // A proof and a commit check each check-in against its parent; a page does not.
         let (skip, stop, check) = match reach {
             Reach::Parent => (0, 2, true),
@@ -1300,7 +1362,8 @@ impl WriteTransaction<'_> {
         let mut read = 0usize;
         // The length of the newest kept manifest, while its check waits for its parent.
         let mut waiting: Option<usize> = None;
-        let mut replay = (reach == Reach::Proof).then(|| Replay::new(&shared, &branch, width));
+        let mut replay =
+            (reach == Reach::Proof).then(|| Replay::new(&shared, kind, &branch, width));
         while let Some(hash) = cursor {
             if !seen.insert(hash.clone()) || hash == shared_hash {
                 return Err(StorageError::state("recording history cycle"));
@@ -1321,7 +1384,13 @@ impl WriteTransaction<'_> {
             let parents = artifact.parents();
             if parents.len() == 1 && parents[0].as_slice() == shared_hash.as_bytes() {
                 cursor = None;
-            } else if parents.len() == 2 && parents[1].as_slice() == shared_hash.as_bytes() {
+            } else if (kind == LineKind::Shared && parents.len() == 1)
+                || (kind == LineKind::Private
+                    && parents.len() == 2
+                    && parents[1].as_slice() == shared_hash.as_bytes())
+            {
+                // A check-in of the shared line names only the check-in before it, and
+                // one of the private line names the one before it and the root.
                 cursor = Some(
                     std::str::from_utf8(&parents[0])
                         .map_err(|e| StorageError::caused("recording parent UTF-8", e))?
@@ -1368,7 +1437,7 @@ impl WriteTransaction<'_> {
             // checked now.
             if let (Some(newer), Some(child)) = (waiting.take(), kept.last_mut()) {
                 check_recorded_commit(
-                    false,
+                    (kind, false),
                     (child, newer),
                     &walked.commit,
                     &shared,
@@ -1394,7 +1463,7 @@ impl WriteTransaction<'_> {
                 && let (Some(oldest), Some(child)) = (waiting.take(), kept.last_mut())
             {
                 check_recorded_commit(
-                    true,
+                    (kind, true),
                     (child, oldest),
                     &shared,
                     &shared,
@@ -1435,6 +1504,7 @@ impl WriteTransaction<'_> {
             shared,
             shared_cards,
             branch,
+            kind,
             checkout_id,
             current,
             generation,
@@ -1484,6 +1554,7 @@ impl WriteTransaction<'_> {
         let Walk {
             shared,
             branch,
+            kind,
             checkout_id,
             current,
             generation,
@@ -1499,6 +1570,7 @@ impl WriteTransaction<'_> {
         let replay = replay.ok_or_else(|| StorageError::state("recording replay missing"))?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
         self.admit_project_binding(work).await?;
+        let clusters = self.admit_clusters(principal, width, work, parse).await?;
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
         let facts = replay.finish()?;
@@ -1508,31 +1580,46 @@ impl WriteTransaction<'_> {
             .iter()
             .map(|(_, receipt)| *receipt)
             .chain(issues.facts.iter().map(|issue| issue.receipt))
+            .chain(clusters.receipts.iter().copied())
             .collect();
+        // The first private check-in makes the tag of the private branch. A check-in
+        // of the shared line makes no tag.
         let (branch_tag, tags) = assign_tags(
-            facts.checkins.last().map(|(_, receipt)| *receipt),
+            facts
+                .checkins
+                .last()
+                .filter(|_| kind == LineKind::Private)
+                .map(|(_, receipt)| *receipt),
             &format!("sym-{branch}"),
             &issues.facts,
         );
         let history = RecordedHistory {
             shared,
+            kind,
             commits: commits.into_iter().map(|walked| walked.commit).collect(),
             checkins: read,
             branch,
         };
-        let mut leaves = vec![vec![Value::Integer(history.shared.rid)]];
+        // The root stays a leaf beside the private line, since no check-in of its
+        // branch follows it. The first check-in of the shared line follows it.
+        let mut leaves = Vec::new();
+        if kind == LineKind::Private || history.commits.is_empty() {
+            leaves.push(vec![Value::Integer(history.shared.rid)]);
+        }
         if let Some(last) = history.commits.last() {
             leaves.push(vec![Value::Integer(last.rid)]);
         }
         self.expect_shared_tables(
             SharedTables {
                 shared_rid: history.shared.rid,
+                kind,
                 shared_hash: history.shared.hash.clone(),
                 shared_receipt: history.shared.receipt,
                 replay: facts,
                 branch_tag,
                 tags,
                 leaves,
+                clusters,
             },
             &issues,
             width,
@@ -1578,8 +1665,9 @@ impl WriteTransaction<'_> {
             .verify_recording_fingerprint(fingerprint, width, work)
             .await?;
         // Registration, each commit and each update take the newest receipt, as
-        // Fossil's db_set_checkout does. It belongs to the shared root, a check-in or
-        // an issue, and is never older than the receipt of the version of the checkout.
+        // Fossil's db_set_checkout does. It belongs to the shared root, a check-in, an
+        // issue or a cluster that a stock pull wrote. It is never older than the
+        // receipt of the version of the checkout.
         let witnessed = witness >= selected.receipt
             && (witness == history.shared.receipt || receipts.contains(&witness));
         if !witnessed {
@@ -1609,6 +1697,9 @@ impl WriteTransaction<'_> {
     }
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
+    ///
+    /// Each file of the selected check-in must have the scope of its line: private
+    /// for a private check-in, and shared for a check-in of the shared line.
     /// # Arguments
     /// * `checkout` - Sole independently authenticated checkout identity.
     /// * `selected` - Exact S or current L manifest.
@@ -1719,9 +1810,19 @@ impl WriteTransaction<'_> {
         if pending < minimum || (generation == 0 && rows.is_empty() && pending != 0) {
             return Err(StorageError::state("recording pending counter unreachable"));
         }
-        if selected.files.iter().any(|file| {
-            scoped.get(file.path.as_str()) != Some(&super::path_scope::PathScope::Private)
-        }) {
+        // Each file of a private check-in is private, and each file of a public one is
+        // shared. The root has no file.
+        let scope =
+            if selected.files.is_empty() || self.artifact_is_private(&selected.hash, work).await? {
+                super::path_scope::PathScope::Private
+            } else {
+                super::path_scope::PathScope::Shared
+            };
+        if selected
+            .files
+            .iter()
+            .any(|file| scoped.get(file.path.as_str()) != Some(&scope))
+        {
             return Err(StorageError::state(
                 "recording historical private scope missing",
             ));
@@ -1805,7 +1906,11 @@ impl WriteTransaction<'_> {
         Ok(receipt)
     }
 
-    /// Install the exact native crosslinks for a newly inserted private full manifest.
+    /// Install the exact native crosslinks for a newly inserted full manifest of either line.
+    ///
+    /// A check-in of the shared line gets one `plink` row, the `mlink` rows against its
+    /// parent and the two tags that it inherits from the root, as Fossil's crosslink
+    /// gives a trunk child.
     /// # Arguments
     /// * `history` - Privately authenticated complete previous history.
     /// * `projection` - Newly inserted manifest identity, its parse, which this method
@@ -1842,6 +1947,9 @@ impl WriteTransaction<'_> {
         // event row holds the one copy of a long comment.
         let (actor, comment) = artifact.into_user_and_comment();
         let previous = history.commits.last().unwrap_or(&history.shared);
+        // A later private check-in names the root as its second parent. A check-in of
+        // the shared line names only its parent.
+        let merge = history.kind == LineKind::Private && !history.commits.is_empty();
         self.recording_execute(
             "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES(?1,?2,1,?3,NULL)",
             vec![
@@ -1852,7 +1960,7 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        if !history.commits.is_empty() {
+        if merge {
             self.recording_execute(
                 "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES(?1,?2,0,?3,NULL)",
                 vec![
@@ -1886,7 +1994,7 @@ impl WriteTransaction<'_> {
             let old = before.get(file.path.as_str()).copied();
             if old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode) {
                 self.recording_execute("INSERT INTO mlink(mid,fid,pmid,pid,fnid,pfnid,mperm,isaux) VALUES(?1,?2,?3,?4,?5,0,?6,0)",vec![Value::Integer(rid),Value::Integer(file.rid),Value::Integer(previous.rid),Value::Integer(old.map_or(0,|old|old.rid)),Value::Integer(fnid),Value::Integer(file.mode)],work).await?;
-                if !history.commits.is_empty() {
+                if merge {
                     self.recording_execute("INSERT INTO mlink(mid,fid,pmid,pid,fnid,pfnid,mperm,isaux) VALUES(?1,?2,?3,0,?4,0,?5,1)",vec![Value::Integer(rid),Value::Integer(file.rid),Value::Integer(history.shared.rid),Value::Integer(fnid),Value::Integer(file.mode)],work).await?;
                 }
                 // Native commit queues changed file identities even when a complete
@@ -1943,6 +2051,28 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        if history.kind == LineKind::Shared {
+            // Fossil's crosslink gives a trunk child with no T card the two tags of the
+            // root, inherited: no source, the root as origin and the date of the root.
+            for (id, value) in [(8, Value::Text("trunk".into())), (12, Value::Null)] {
+                self.recording_execute("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,2,0,?2,?3,?4,?5)",vec![Value::Integer(id),Value::Integer(history.shared.rid),value,Value::Real(history.shared.julian),Value::Integer(rid)],work).await?;
+            }
+            // The first check-in of the shared line follows the root on its branch, so
+            // the root is no longer a leaf.
+            self.recording_execute(
+                "DELETE FROM leaf WHERE rid=?1",
+                vec![Value::Integer(previous.rid)],
+                work,
+            )
+            .await?;
+            self.recording_execute(
+                "INSERT INTO leaf(rid) VALUES(?1)",
+                vec![Value::Integer(rid)],
+                work,
+            )
+            .await?;
+            return Ok(());
+        }
         self.recording_execute(
             "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
             vec![Value::Text(format!("sym-{}", history.branch))],

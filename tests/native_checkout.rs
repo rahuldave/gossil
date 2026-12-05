@@ -304,7 +304,7 @@ async fn registration_tamper_inventory_is_rejected() {
         ("UPDATE g_checkout SET shared_head='bad'", false, true),
         (
             "UPDATE g_checkout SET combined_head=shared_head",
-            true,
+            false,
             true,
         ),
         ("UPDATE g_checkout SET generation=1", false, true),
@@ -381,16 +381,10 @@ async fn registration_tamper_inventory_is_rejected() {
             Err(e) => Some(e.to_string()),
         };
         assert_eq!(view.is_some(), view_refuses, "{sql}");
-        // A view that refuses gives the refusal of the full proof. A combined head
-        // equal to the shared head is the one exception, since the view checks the
-        // head before the proof walks the history.
+        // A view that refuses gives the refusal of the full proof. Open refuses a
+        // combined head that is not private, such as the public shared head.
         if view_refuses {
-            let expected = if sql == "UPDATE g_checkout SET combined_head=shared_head" {
-                "invalid checkout view"
-            } else {
-                proof.as_str()
-            };
-            assert_eq!(view.as_deref(), Some(expected), "{sql}");
+            assert_eq!(view.as_deref(), Some(proof.as_str()), "{sql}");
         }
     }
 }

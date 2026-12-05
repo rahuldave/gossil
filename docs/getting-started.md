@@ -98,7 +98,7 @@ names. It runs [`init`](cli.md#create-the-gest-project-of-a-checkout), which cre
 Gest project of an open checkout. It also runs [`task create`](cli.md#create-a-task), which adds a
 private task to that project. [`task list` and `task show`](cli.md#list-the-tasks-of-the-project)
 read its tasks. It refuses each other command with status 69. The
-other issue commands, shared recording and sync remain planned.
+other issue commands, shared commits beside private check-ins and sync remain planned.
 
 The [issue guide](issues.md) walks through these commands beside check-ins, and reads the
 result with stock Fossil.

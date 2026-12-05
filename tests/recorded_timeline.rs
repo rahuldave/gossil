@@ -654,7 +654,7 @@ async fn equal_and_backward_dates_are_refusals_not_sorting_fixtures() {
 /// Refuse projection changes in the full proof and never repair corruption on a read.
 ///
 /// Another connection makes each change while the owner is open. Open admits each
-/// change but the generation. The timeline refuses a changed generation and a forged
+/// change but the generation and a private head that is no longer private. The timeline refuses a changed generation and a forged
 /// comment, and the full proof refuses every change.
 /// # Panics
 /// Panics if corruption is repaired or the full proof admits it.
@@ -668,7 +668,11 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
             "UPDATE g_checkout SET generation=generation+1",
             "unsupported recording checkout state",
         ),
-        ("DELETE FROM private", "recording native projection differs"),
+        // Open refuses a private head that is no longer private.
+        (
+            "DELETE FROM private",
+            "unsupported recording checkout state",
+        ),
         (
             "UPDATE plink SET isprim=0",
             "recording native projection differs",
@@ -702,7 +706,7 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         assert_eq!(tree(&f.root), files);
         drop(f.owner);
         let (opened, refusal) = proof::verify_refusal(&f.repo, limits()).await;
-        let admitted = !sql.contains("generation");
+        let admitted = !sql.contains("generation") && sql != "DELETE FROM private";
         assert_eq!((opened, refusal.as_str()), (admitted, expected), "{sql}");
         assert_eq!(snapshot(&f.repo).await, before);
     }

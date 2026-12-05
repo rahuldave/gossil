@@ -734,7 +734,8 @@ async fn stale_each_of_all_seven_expectation_fields_refuses_even_nochange() {
 }
 
 #[tokio::test]
-/// Shared, partial, duplicate and unselected requests never produce canonical rows.
+/// Partial, duplicate and unselected requests, and a private or shared request over
+/// a mixed set of scopes, never produce canonical rows.
 /// # Arguments
 /// No arguments.
 /// # Returns
@@ -2826,9 +2827,10 @@ async fn the_proof_by_key_refuses_rows_that_no_key_reaches() {
         ),
         ("INSERT INTO private VALUES(999)", differs),
         // The shared root takes the place of a private row, so the count still holds.
+        // A private root is no public root, so open refuses it first.
         (
             "UPDATE private SET rid=1 WHERE rid=(SELECT max(rid) FROM private)",
-            differs,
+            "unsupported required public graph closure",
         ),
         // The tag of the private branch becomes a built-in tag.
         ("UPDATE tagxref SET tagid=11 WHERE tagid>12", differs),

@@ -626,3 +626,81 @@ fn the_row_decoders_refuse_malformed_rows() {
     );
     assert_eq!(name(&[]).unwrap_err().operation, "content unavailable");
 }
+
+#[tokio::test(flavor = "current_thread")]
+/// A private artifact becomes public and enters `unclustered`. When its delta source is
+/// private it is stored in full first, and it reads back; a delta of a public source
+/// stays a delta. A full copy over the stored allowance refuses and latches the
+/// transaction, and a later call gives the same failure.
+async fn a_published_artifact_rebuilds_from_public_artifacts_only() {
+    let (old, new) = (text(40, None), text(40, Some(3)));
+    for source_private in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = repository(temp.path()).await;
+        let mut store = LocalStore::open(&path).await.unwrap();
+        let mut tx = store.begin_write().await.unwrap();
+        put(&mut tx, OLD, &old, true).await;
+        put(&mut tx, NEW, &new, source_private).await;
+        as_delta(&mut tx, OLD, NEW, &old, &new).await;
+        let mut budget = Budget::new(limits()).unwrap();
+        tx.make_public(OLD, &mut budget).await.unwrap();
+        let (_, source) = stored(&mut tx, OLD).await;
+        assert_eq!(source, (!source_private).then_some(NEW));
+        assert_eq!(read(&mut tx, OLD).await, old);
+        let rows = tx
+            .query_bound(
+                "SELECT (SELECT count(*) FROM private WHERE rid=?1),(SELECT count(*) FROM unclustered WHERE rid=?1),(SELECT count(*) FROM private WHERE rid=?2)",
+                vec![Value::Integer(OLD), Value::Integer(NEW)],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![vec![
+                Value::Integer(0),
+                Value::Integer(1),
+                Value::Integer(i64::from(source_private))
+            ]]
+        );
+        tx.rollback().await.unwrap();
+    }
+    // A full artifact needs no rewrite.
+    let temp = tempfile::tempdir().unwrap();
+    let path = repository(temp.path()).await;
+    let mut store = LocalStore::open(&path).await.unwrap();
+    let mut tx = store.begin_write().await.unwrap();
+    put(&mut tx, OLD, &old, true).await;
+    let before = stored(&mut tx, OLD).await;
+    tx.make_public(OLD, &mut Budget::new(limits()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored(&mut tx, OLD).await, before);
+    tx.rollback().await.unwrap();
+    // The full copy does not fit the stored allowance that the reads leave.
+    let mut tx = store.begin_write().await.unwrap();
+    put(&mut tx, OLD, &old, true).await;
+    put(&mut tx, NEW, &new, true).await;
+    as_delta(&mut tx, OLD, NEW, &old, &new).await;
+    let reads = (stored(&mut tx, OLD).await.0.len() + stored(&mut tx, NEW).await.0.len()) as u64;
+    let mut budget = Budget::new(Limits {
+        max_total_stored_bytes: reads,
+        ..limits()
+    })
+    .unwrap();
+    let refused = tx.make_public(OLD, &mut budget).await.unwrap_err();
+    assert_eq!(
+        refused.operation,
+        "an artifact to publish does not fit in full in one stored artifact"
+    );
+    assert_eq!(
+        tx.make_public(OLD, &mut Budget::new(limits()).unwrap())
+            .await
+            .unwrap_err()
+            .operation,
+        refused.operation
+    );
+    assert_eq!(
+        tx.rollback().await.unwrap_err().operation,
+        refused.operation
+    );
+}

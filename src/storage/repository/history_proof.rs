@@ -20,18 +20,22 @@
 //! ## Recommendations
 //! Count every table that a key reads, with a scan that uses no index, so that a row
 //! that no key reaches still changes the count.
+use super::ParseWork;
 use super::StorageError;
 use super::issue_ticket::AdmittedIssues;
 use super::recorded_history::{
-    RecordedCommit, RecordedFile, WalkedCommit, bounded_rows, charge_retained_text, scalar_i64,
-    validate_retained_rows,
+    LineKind, RecordedCommit, RecordedFile, WalkedCommit, bounded_rows, charge_retained_text,
+    parse_owned_recording_budgeted, scalar_i64, validate_retained_rows,
 };
-use crate::storage::{WriteTransaction, content::Budget};
+use crate::artifact::ArtifactType;
+use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The refusal of a native table that differs from the replay.
 pub(super) const DIFFERS: &str = "recording native projection differs";
+/// The refusal of a cluster artifact that is not as a stock Fossil writes it.
+const CLUSTER: &str = "recording cluster artifact";
 /// The refusal of a file whose first use in the history does not own its receipt.
 const FIRST_USE: &str = "recording first-use receipt mismatch";
 
@@ -60,6 +64,11 @@ enum FirstUse {
 pub(super) struct Replay {
     /// The RID of the shared root.
     shared_rid: i64,
+    /// The stored date of the shared root, which each check-in of the shared line
+    /// inherits in its tag rows.
+    shared_date: Value,
+    /// The line of the check-ins.
+    kind: LineKind,
     /// The private branch, the value of each `branch` tag row.
     branch: String,
     /// The ceiling of the bytes of one row.
@@ -77,6 +86,8 @@ pub(super) struct Replay {
     plink: usize,
     /// The `mlink` rows of the check-ins.
     mlink: usize,
+    /// The `tagxref` rows of the check-ins.
+    tagxref: usize,
     /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
     branch_tag: Option<i64>,
 }
@@ -85,13 +96,16 @@ impl Replay {
     /// Start the replay of a history.
     /// # Arguments
     /// * `shared` - The shared root.
+    /// * `kind` - The line of the check-ins.
     /// * `branch` - The private branch.
     /// * `width` - The ceiling of the bytes of one row.
     /// # Returns
     /// The empty replay.
-    pub(super) fn new(shared: &RecordedCommit, branch: &str, width: usize) -> Self {
+    pub(super) fn new(shared: &RecordedCommit, kind: LineKind, branch: &str, width: usize) -> Self {
         Self {
             shared_rid: shared.rid,
+            shared_date: super::native_stored_date(shared.julian),
+            kind,
             branch: branch.to_owned(),
             width,
             checkins: Vec::new(),
@@ -100,6 +114,7 @@ impl Replay {
             differs: None,
             plink: 0,
             mlink: 0,
+            tagxref: 0,
             branch_tag: None,
         }
     }
@@ -216,6 +231,7 @@ impl Replay {
             checkins: self.checkins,
             plink: self.plink,
             mlink: self.mlink,
+            tagxref: self.tagxref,
             branch_tag: self.branch_tag,
         })
     }
@@ -230,6 +246,8 @@ pub(super) struct ReplayFacts {
     pub(super) plink: usize,
     /// The `mlink` rows of the check-ins.
     pub(super) mlink: usize,
+    /// The `tagxref` rows of the check-ins.
+    pub(super) tagxref: usize,
     /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
     pub(super) branch_tag: Option<i64>,
 }
@@ -239,6 +257,9 @@ pub(super) struct ReplayFacts {
 pub(super) struct SharedTables {
     /// The RID of the shared root, whose `event` and `tagxref` rows admission checks first.
     pub(super) shared_rid: i64,
+    /// The line of the check-ins. Each check-in of the shared line and each of its files
+    /// is public. Each private check-in and each of its files is private.
+    pub(super) kind: LineKind,
     /// The native name of the shared root.
     pub(super) shared_hash: String,
     /// The receive record of the shared root.
@@ -251,6 +272,25 @@ pub(super) struct SharedTables {
     pub(super) tags: Vec<Vec<Value>>,
     /// Every `leaf` row, in RID order.
     pub(super) leaves: Vec<Vec<Value>>,
+    /// The cluster artifacts that a stock Fossil wrote.
+    pub(super) clusters: Clusters,
+}
+
+/// The cluster artifacts that a stock Fossil server writes into the repository.
+///
+/// When a stock clone pulls from a repository whose `unclustered` table holds 100
+/// rows or more, `create_cluster` of the Fossil server writes a cluster artifact. It
+/// names each artifact of `unclustered`, takes their rows out of the table, and puts
+/// the cluster in its place. It gives the cluster a new receive record and a
+/// `tagxref` row of the tag `cluster`. The proof admits each such cluster.
+#[derive(Debug, Default)]
+pub(super) struct Clusters {
+    /// The RID of each cluster, sorted.
+    pub(super) rids: Vec<i64>,
+    /// The receive records of the clusters, sorted, each once.
+    pub(super) receipts: Vec<i64>,
+    /// The name of each artifact that a cluster names.
+    pub(super) names: BTreeSet<String>,
 }
 
 /// The length and SHA3-256 digest of a card of a manifest, which the proof compares
@@ -525,6 +565,8 @@ impl WriteTransaction<'_> {
         let width = replay.width;
         let date = super::native_stored_date(commit.julian);
         let rid = Value::Integer(commit.rid);
+        // Only a later private check-in names the root as a second parent.
+        let merge = !first && replay.kind == LineKind::Private;
         let mut plink = vec![vec![
             Value::Integer(parent.rid),
             rid.clone(),
@@ -532,7 +574,7 @@ impl WriteTransaction<'_> {
             date.clone(),
             Value::Null,
         ]];
-        if !first {
+        if merge {
             plink.push(vec![
                 Value::Integer(replay.shared_rid),
                 rid.clone(),
@@ -553,7 +595,7 @@ impl WriteTransaction<'_> {
             .await
             .map(|held| held.is_some_and(|held| held == plink));
         self.defer(replay, result)?;
-        let links = expected_links(commit, parent, first, replay.shared_rid);
+        let links = expected_links(commit, parent, !merge, replay.shared_rid);
         replay.mlink += links.len();
         let result = self
             .keyed(
@@ -579,6 +621,37 @@ impl WriteTransaction<'_> {
                 matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment))
             });
         self.defer(replay, result)?;
+        if replay.kind == LineKind::Shared {
+            // A check-in of the shared line inherits the two tags of the root.
+            replay.tagxref += 2;
+            let inherited = |tag: i64, value: Value| {
+                vec![
+                    Value::Integer(tag),
+                    Value::Integer(2),
+                    Value::Integer(0),
+                    Value::Integer(replay.shared_rid),
+                    value,
+                    replay.shared_date.clone(),
+                    rid.clone(),
+                ]
+            };
+            let expected = [
+                inherited(8, Value::Text("trunk".into())),
+                inherited(12, Value::Null),
+            ];
+            let result = self
+                .keyed(
+                    "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
+                    rid.clone(),
+                    2,
+                    width,
+                    work,
+                )
+                .await
+                .map(|held| held.is_some_and(|held| held == expected));
+            return self.defer(replay, result);
+        }
+        replay.tagxref += 3;
         let result = self
             .keyed(
                 "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
@@ -707,6 +780,88 @@ impl WriteTransaction<'_> {
         Ok((rows, last))
     }
 
+    /// Read and check each cluster artifact that a stock Fossil server wrote.
+    ///
+    /// A `tagxref` row of the tag `cluster`, ID 7, marks each cluster, as
+    /// `manifest_crosslink` of Fossil writes it: type 1, the cluster as its source and
+    /// origin, no value, and a time. The cluster must be public and must parse as a
+    /// cluster artifact. [`Self::expect_shared_tables`] then checks that each name it
+    /// gives is a public artifact of the repository.
+    /// # Arguments
+    /// * `principal` - The sealed owner binding of the read.
+    /// * `width` - The ceiling of the bytes of one row.
+    /// * `work` - The ledger of the operation.
+    /// * `parse` - The ledger of the parser.
+    /// # Returns
+    /// The clusters, with their receipts and the names that they give.
+    /// # Errors
+    /// Refuses a wrong row, a private cluster, an artifact that is not a cluster,
+    /// unreadable content, exhausted limits and SQL failures.
+    pub(super) async fn admit_clusters(
+        &mut self,
+        principal: &Principal,
+        width: usize,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<Clusters, StorageError> {
+        let mut clusters = Clusters::default();
+        let mut after = None;
+        loop {
+            let (rows, last) = self
+                .page(
+                    "SELECT t.rid,b.uuid,b.rcvid,t.tagtype,t.srcid,t.origid,t.value IS NULL,typeof(t.mtime),EXISTS(SELECT 1 FROM private p WHERE p.rid=t.rid) FROM tagxref t JOIN blob b ON b.rid=t.rid AND t.tagid=7",
+                    "t.rid",
+                    after,
+                    width,
+                    work,
+                )
+                .await?;
+            for row in rows {
+                let [
+                    Value::Integer(rid),
+                    Value::Text(uuid),
+                    Value::Integer(rcvid),
+                    Value::Integer(1),
+                    Value::Integer(source),
+                    Value::Integer(origin),
+                    Value::Integer(1),
+                    Value::Text(time),
+                    Value::Integer(0),
+                ] = row.as_slice()
+                else {
+                    return Err(StorageError::state(CLUSTER));
+                };
+                if source != rid || origin != rid || time != "real" {
+                    return Err(StorageError::state(CLUSTER));
+                }
+                let bytes = self
+                    .read_recording_content_budget(principal, uuid, work)
+                    .await?;
+                let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
+                if artifact.artifact_type() != ArtifactType::Cluster {
+                    return Err(StorageError::state(CLUSTER));
+                }
+                // The parser admits only ASCII hexadecimal names, so
+                // `String::from_utf8_lossy` changes no byte. A name that no blob has,
+                // such as one in uppercase, fails the count of the names later.
+                for child in artifact.cluster_children() {
+                    clusters
+                        .names
+                        .insert(String::from_utf8_lossy(child).into_owned());
+                }
+                clusters.rids.push(*rid);
+                clusters.receipts.push(*rcvid);
+            }
+            if last.is_none() {
+                break;
+            }
+            after = last;
+        }
+        clusters.receipts.sort_unstable();
+        clusters.receipts.dedup();
+        Ok(clusters)
+    }
+
     /// Compare every shared native table with replay of the check-ins and the issues.
     ///
     /// The walk compared the `plink`, `mlink`, `event` and `tagxref` rows of each
@@ -788,8 +943,13 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await?;
-        if tagxref != n.saturating_mul(3).saturating_add(extra)
-            || (n > 0 && tables.replay.branch_tag != Some(tables.branch_tag))
+        if tagxref
+            != tables
+                .replay
+                .tagxref
+                .saturating_add(extra)
+                .saturating_add(tables.clusters.rids.len())
+            || tables.replay.branch_tag.unwrap_or(0) != tables.branch_tag
         {
             return Err(differs());
         }
@@ -809,19 +969,20 @@ impl WriteTransaction<'_> {
         work.count_comparison();
         self.expect_filenames(width, work).await?;
         work.count_comparison();
-        for (sql, expected, count) in [
-            ("SELECT rid FROM leaf ORDER BY rid", tables.leaves, 2),
-            (
-                "SELECT rid FROM unclustered ORDER BY rid",
-                vec![vec![shared.clone()]],
-                1,
-            ),
-        ] {
-            if bounded_rows(self, sql, vec![], count, 64, work).await? != expected {
-                return Err(differs());
-            }
-            work.count_comparison();
+        if bounded_rows(
+            self,
+            "SELECT rid FROM leaf ORDER BY rid",
+            vec![],
+            2,
+            64,
+            work,
+        )
+        .await?
+            != tables.leaves
+        {
+            return Err(differs());
         }
+        work.count_comparison();
         let issue_rows: BTreeMap<i64, (&str, i64)> = issues
             .iter()
             .map(|issue| (issue.rid, (issue.hash.as_str(), issue.receipt)))
@@ -834,14 +995,25 @@ impl WriteTransaction<'_> {
         };
         // Each artifact that replay names exists, because the walk read each check-in
         // and the row of each file, and admission read each issue and the shared root.
-        // So the table equals replay when each row is a member, and `private` holds
-        // each member but the shared root.
+        // So the table equals replay when each row is a member. The root is public, each
+        // issue is private, and each check-in and file is public on the shared line and
+        // private on the private line. Each public artifact is in `unclustered` and has
+        // a receipt, and no private one is or has.
+        let clusters = &tables.clusters;
+        let cluster = |rid: i64| clusters.rids.binary_search(&rid).is_ok();
+        let expect_private = |rid: i64| {
+            rid != tables.shared_rid
+                && !cluster(rid)
+                && (tables.kind == LineKind::Private || issue_rids.binary_search(&rid).is_ok())
+        };
         let mut after = None;
-        let mut blobs = 0_usize;
+        let mut unclustered_blobs = 0_usize;
+        let mut private_blobs = 0_usize;
+        let mut cluster_names = 0_usize;
         loop {
             let (rows, last) = self
                 .page(
-                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0) FROM blob b",
+                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) FROM blob b",
                     "b.rid",
                     after,
                     width,
@@ -854,10 +1026,28 @@ impl WriteTransaction<'_> {
                     Value::Text(uuid),
                     Value::Integer(rcvid),
                     file,
+                    Value::Integer(private),
+                    Value::Integer(unclustered),
+                    Value::Integer(receipt),
                 ] = row.as_slice()
                 else {
                     return Err(differs());
                 };
+                let private = *private == 1;
+                let unclustered = *unclustered == 1;
+                // A cluster takes the artifacts that it names out of `unclustered`. It
+                // names no private artifact, and it has no receipt of publication.
+                let in_cluster = clusters.names.contains(uuid);
+                if private != expect_private(*rid)
+                    || (private && (unclustered || in_cluster))
+                    || (!private && !unclustered && !in_cluster)
+                    || (*receipt == 1) == (private || cluster(*rid))
+                {
+                    return Err(differs());
+                }
+                private_blobs += usize::from(private);
+                unclustered_blobs += usize::from(unclustered);
+                cluster_names += usize::from(in_cluster);
                 // The walk found each check-in and file by its name. The root and the
                 // issues are checked here, by name and receipt.
                 let named = match issue_rows.get(rid) {
@@ -868,45 +1058,51 @@ impl WriteTransaction<'_> {
                     Some(fact) => (uuid.as_str(), *rcvid) == *fact,
                     None => true,
                 };
-                if !named || !member(*rid, file) {
+                if !named || !(member(*rid, file) || cluster(*rid)) {
                     return Err(differs());
                 }
             }
-            blobs += rows.len();
             if last.is_none() {
                 break;
             }
             after = last;
         }
+        // Each row of `private` and of `unclustered` names a blob that the pages above
+        // saw with its flag, so the counts show a row that names no blob. Each name in a
+        // cluster is a public blob that the pages saw.
         let private = self
             .count_rows("SELECT count(*) FROM private NOT INDEXED", vec![], work)
             .await?;
-        if private.saturating_add(1) != blobs {
+        let unclustered = self
+            .count_rows("SELECT count(*) FROM unclustered NOT INDEXED", vec![], work)
+            .await?;
+        if private != private_blobs
+            || unclustered != unclustered_blobs
+            || cluster_names != clusters.names.len()
+        {
             return Err(differs());
         }
-        let mut after = None;
-        loop {
-            let (rows, last) = self
-                .page(
-                    "SELECT p.rid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=p.rid AND m.fid<>0) FROM private p",
-                    "p.rid",
-                    after,
-                    64,
-                    work,
-                )
-                .await?;
-            for row in &rows {
-                let (rid, file) = rid_and_flag(row)?;
-                if *rid == tables.shared_rid || !member(*rid, file) {
-                    return Err(differs());
-                }
-            }
-            if last.is_none() {
-                break;
-            }
-            after = last;
-        }
         work.count_comparison();
+        work.count_comparison();
+        // Each receipt names a public artifact: a public check-in itself, or a file
+        // that the check-in brought, which has an `mlink` row of that check-in.
+        let receipts = self
+            .count_rows(
+                "SELECT count(*) FROM g_public_receipt NOT INDEXED",
+                vec![],
+                work,
+            )
+            .await?;
+        let valid = self
+            .count_rows(
+                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type='ci') AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid))",
+                vec![],
+                work,
+            )
+            .await?;
+        if receipts != valid {
+            return Err(differs());
+        }
         work.count_comparison();
         // A stock `fossil push` or `fossil sync` that sends nothing deletes the rows of
         // `unsent`, so the table may hold any subset of the replay rows. Those rows are
@@ -924,7 +1120,10 @@ impl WriteTransaction<'_> {
                 .await?;
             for row in &rows {
                 let (rid, file) = rid_and_flag(row)?;
-                if checkins.binary_search(rid).is_err() && *file != Value::Integer(1) {
+                if checkins.binary_search(rid).is_err()
+                    && *file != Value::Integer(1)
+                    && !cluster(*rid)
+                {
                     return Err(differs());
                 }
             }
@@ -940,8 +1139,9 @@ impl WriteTransaction<'_> {
             .iter()
             .map(|(_, receipt)| *receipt)
             .chain(issues.iter().map(|issue| issue.receipt))
+            .chain(clusters.receipts.iter().copied())
             .collect();
-        self.expect_receipts(tables.shared_receipt, owners, work)
+        self.expect_receipts(tables.shared_receipt, owners, &clusters.receipts, work)
             .await
     }
 
@@ -1007,14 +1207,17 @@ impl WriteTransaction<'_> {
         }
     }
 
-    /// Check every receive record against the receipts that check-ins and issues own.
+    /// Check every receive record against the receipts that check-ins, issues and
+    /// clusters own.
     ///
     /// The first record is the shared root's. Each later one belongs to exactly one
-    /// check-in or issue, with no gap, and is a local record. The records are read in
-    /// pages.
+    /// check-in, issue or cluster, with no gap. Each record is a local record, except
+    /// the record of a cluster. The records are read in pages.
     /// # Arguments
     /// * `root_receipt` - The receipt of the shared root.
-    /// * `owners` - The receipt of each check-in and issue, in any order.
+    /// * `owners` - The receipt of each check-in, issue and cluster, in any order.
+    /// * `foreign` - The receipts of the clusters, sorted. A stock Fossil wrote them,
+    ///   so they need not be local records.
     /// * `work` - The ledger of the operation.
     /// # Returns
     /// Success when every record is explained.
@@ -1025,6 +1228,7 @@ impl WriteTransaction<'_> {
         &mut self,
         root_receipt: i64,
         mut owners: Vec<i64>,
+        foreign: &[i64],
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         owners.sort_unstable();
@@ -1041,7 +1245,10 @@ impl WriteTransaction<'_> {
                 )
                 .await?;
             for row in &rows {
+                let stock = count > 0
+                    && matches!(row.first(), Some(Value::Integer(id)) if foreign.binary_search(id).is_ok());
                 if policy.is_none()
+                    && !stock
                     && let Err(error) = receipt_policy(row, count, root_receipt)
                 {
                     policy = Some(error);
@@ -1204,7 +1411,7 @@ mod controls {
             receipt: 1,
             files: vec![],
         };
-        Replay::new(&shared, "branch", 1024)
+        Replay::new(&shared, LineKind::Private, "branch", 1024)
     }
 
     /// A check-in of a test, with its RID, its receipt and the RID and receipt of each

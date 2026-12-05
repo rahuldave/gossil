@@ -400,8 +400,8 @@ fn refusals_name_the_path_and_change_nothing() {
     }
     assert!(refused(c.verb("update", &["tip", "a"]), 69).contains("FILES"));
     assert!(
-        refused(c.verb("update", &["trunk"]), 1)
-            .contains("tip, latest, current, prev, previous or next")
+        refused(c.verb("update", &["main"]), 1)
+            .contains("tip, latest, trunk, current, prev, previous or next")
     );
     assert!(refused(c.verb("update", &["ffff"]), 1).contains("no version"));
     assert!(refused(c.verb("co", &[]), 1).contains("VERSION or --latest"));

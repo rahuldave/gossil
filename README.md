@@ -121,8 +121,10 @@ supports bounded private content operations. Catalog6 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
-between versions of its private line. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
-take the last revert or update back. Shared recording, sync, diff, branches, merge, the other Gest
+between versions of its line, private or shared. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
+take the last revert or update back. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
+public check-ins on `trunk` in a repository with no private check-in. Shared commits beside private
+check-ins, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

@@ -213,9 +213,22 @@ $ gos v verify --repository ~/demo/demo.gossil
 verified: 2 check-ins, 0 issues, 15 tables compared
 ```
 
+## Record public check-ins
+
+A repository with no private check-in can record public check-ins instead. Give each file the shared
+scope with `gos v scope --scope shared`, and commit with `--scope shared`. Each check-in is then a
+check-in on `trunk`, the same as one that `fossil commit` makes, and a stock Fossil clone gets it. Run the
+commit with `--dry-run` first. It lists each file and the comment that the check-in would make public,
+and records nothing. The section [record shared check-ins on trunk](cli.md#record-shared-check-ins-on-trunk)
+of the command reference gives the rules.
+
+One repository holds private check-ins or public ones, not both. Gossil refuses a shared commit beside
+private check-ins, and a private commit beside public ones.
+
 ## Features that Gossil lacks
 
-Gossil has no branches, tags, renames or merges. It cannot share check-ins, and an update cannot keep
-an edit. To keep an edit and still move to another version, commit it first. The
+Gossil has no branches, tags, renames or merges. It cannot sync, so it cannot send check-ins to
+another repository. A stock `fossil push` or `fossil clone` sends the public check-ins. An update
+cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 [command reference](cli.md) gives every flag of each command, and [issues](issues.md) shows how to
 track the tasks of a project in the same repository.
