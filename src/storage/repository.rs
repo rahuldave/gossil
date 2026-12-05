@@ -31,10 +31,15 @@ mod recording_manifest;
 mod signature;
 pub use edits::{TrackedChange, TrackedState};
 mod tracking;
+/// Move the checkout to another version, and write its files through the journal.
+mod update;
 pub use path_scope::{PathScope, PathScopeSelection, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,
+};
+pub use update::{
+    FileAction, FileChange, MaterializeKind, UpdateOutcome, UpdateRequest, VersionStamp,
 };
 mod initialization;
 /// Store and replay private issue tickets. The file is `src/storage/issue_ticket.rs`.

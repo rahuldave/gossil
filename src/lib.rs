@@ -827,6 +827,8 @@ mod vcs_recording;
 mod vcs_timeline;
 /// Adapt explicit tracking enrollment and complete tracked status for product executables.
 mod vcs_tracking;
+/// Move a clean checkout to a version with `update` and `checkout`.
+mod vcs_update;
 /// Run the full proof of a repository, or of one issue, for `vcs verify`.
 mod vcs_verify;
 

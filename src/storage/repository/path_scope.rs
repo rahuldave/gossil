@@ -205,6 +205,7 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             // A table that must stay empty, such as a pending remove, changes what this write means.
             tx.require_recording_empty_tables().await?;
+            tx.require_ready_checkout(checkout).await?;
             let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut budget).await?;
             if &before != wanted { return Err(StorageError::state("scope checkout changed")); }
             tx.tracking_protected_paths()?;

@@ -227,10 +227,15 @@ repository, checkout and scope selections. Commit also requires all-tracked cons
 and explicit actor, comment and date. [Final CLI qualification](development-plan.md#private-recording-qualification)
 is still pending.
 
-The library reader `recorded_timeline` returns the complete current-first ancestry
-through the shared empty root. It walks every manifest of the chain, and checks
-the user and comment of each event against the U and C cards of its manifest, in
-the same transaction. It reads no working-file contents and
+`update_checkout` moves the checkout to another version of its private line and
+writes the working files of that version. A journal in the repository lets
+`finish_update` complete an update that stopped. See the
+[update journal](native-storage.md#update-journal).
+
+The library reader `recorded_timeline` returns the complete ancestry, from the
+tip of the private line through the shared empty root. It walks every manifest
+of the chain. In the same transaction, it checks the user and comment of each
+event against the U and C cards of its manifest. It reads no working-file contents and
 returns no partial result when a bound fails. See the
 [recorded ancestry contract](native-storage.md#read-recorded-checkout-ancestry).
 

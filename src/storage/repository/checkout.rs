@@ -750,8 +750,10 @@ fn checkout_view_from_rows(
         u64::try_from(*pending).map_err(|_| StorageError::state("invalid checkout view"))?;
     let generation =
         u64::try_from(*generation).map_err(|_| StorageError::state("invalid checkout view"))?;
+    // A checkout with no combined head is at the shared root: before the first
+    // check-in, or after an update to the root. A combined head needs a check-in.
     let combined_head = match combined {
-        Value::Null if generation == 0 => None,
+        Value::Null => None,
         Value::Text(value) if generation > 0 => Some(value.clone()),
         _ => return Err(StorageError::state("invalid checkout view")),
     };
@@ -1222,9 +1224,16 @@ mod defensive_controls {
                 corrupt.push(row);
             }
         }
-        let mut missing = recorded.clone();
-        missing[2] = Value::Null;
-        corrupt.push(missing);
+        // A recorded checkout with no combined head is at the shared root, after an
+        // update to the root, so it decodes.
+        let mut root = recorded.clone();
+        root[2] = Value::Null;
+        assert_eq!(
+            checkout_view_from_rows(&principal, "work", &[root])
+                .unwrap()
+                .combined_head,
+            None
+        );
         let mut premature = valid.clone();
         premature[2] = Value::Text("private".into());
         corrupt.push(premature);

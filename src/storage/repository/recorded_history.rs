@@ -10,6 +10,7 @@ use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
     ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents, build_private_manifest,
 };
+use super::update::{at_most_one, because, columns, ensure, text_value};
 use super::{AdmissionLimits, ParseWork, StorageError};
 use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
@@ -28,6 +29,7 @@ pub(super) struct RecordedFile {
     pub(super) mode: i64,
 }
 /// Retain one verified full manifest in first-parent order.
+#[derive(Clone)]
 pub(super) struct RecordedCommit {
     /// Actual native identity.
     pub(super) rid: i64,
@@ -97,7 +99,12 @@ pub(super) struct Walk {
     pub(super) branch: String,
     /// The ID of the sole checkout.
     pub(super) checkout_id: String,
-    /// The generation of the checkout.
+    /// The hash of the version that the checkout is at, its combined head, or `None`
+    /// when it is at the shared root. The walk starts at the tip of the private line,
+    /// which can be a later version.
+    pub(super) current: Option<String>,
+    /// The generation of the checkout. Each commit and each update adds 1, so it is at
+    /// least the count of check-ins of the private line.
     pub(super) generation: i64,
     /// The pending version of the checkout.
     pub(super) pending: i64,
@@ -1012,6 +1019,141 @@ impl WriteTransaction<'_> {
         content_identity(&rows)
     }
 
+    /// Read the F cards of a parsed manifest, with the row of each file.
+    ///
+    /// The method reads the identity of each file and no file content.
+    /// # Arguments
+    /// * `artifact` - The parsed manifest.
+    /// * `limits` - The path ceilings.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The files in the order of the manifest, and the receipt of each file.
+    /// # Errors
+    /// Refuses a path that is not a tracking path, a mode other than plain or
+    /// executable, a renamed or deleted file, a missing file row and exhausted work. It
+    /// refuses a symlink, mode `l`, as unsupported, because no command of Gossil
+    /// writes or records one.
+    pub(super) async fn manifest_files(
+        &mut self,
+        artifact: &crate::artifact::ParsedArtifact,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+    ) -> Result<(Vec<RecordedFile>, Vec<i64>), StorageError> {
+        let n = limits.parser.entries;
+        let width = limits.parser.input_bytes;
+        let mut files = Vec::new();
+        let mut receipts = Vec::new();
+        for file in artifact.files() {
+            let path = std::str::from_utf8(&file.name().bytes)
+                .map_err(because("recording file path UTF-8"))?
+                .to_owned();
+            let bounds = super::tracking::TrackingLimits {
+                paths: n,
+                path_bytes: width,
+                components: n,
+                retained_bytes: limits.content.max_total_decoded_bytes,
+                io_buffer_bytes: 4096,
+            };
+            super::tracking::capture::checked_path(&path, bounds)?;
+            let mode = file_mode(file.permissions(), &path)?;
+            ensure(file.prior_name().is_none(), "recording rename unsupported")?;
+            let name = std::str::from_utf8(
+                file.hash()
+                    .ok_or(StorageError::state("recording deleted file"))?,
+            )
+            .map_err(because("recording file hash UTF-8"))?
+            .to_owned();
+            // Only the identity of each file is read. Its bytes are checked when
+            // stored, and by the proof of every stored artifact.
+            let (fid, file_receipt) = self.recorded_identity(&name, work).await?;
+            receipts.push(file_receipt);
+            files.push(RecordedFile {
+                path,
+                hash: name,
+                rid: fid,
+                mode,
+            });
+        }
+        Ok((files, receipts))
+    }
+
+    /// Read one version of the private line, or the shared root, with its files.
+    ///
+    /// It reads and parses the manifest, and the row of each file, and no file
+    /// content. It checks the parents of the manifest as the walk does, and nothing
+    /// else, because the caller found the version on the private line.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `hash` - The full hash of the version.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The identity, date, receipt and files of the version.
+    /// # Errors
+    /// Refuses a missing or malformed manifest, a file that [`Self::manifest_files`]
+    /// refuses, exhausted work and SQL failures.
+    pub(super) async fn recorded_version(
+        &mut self,
+        principal: &Principal,
+        hash: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<RecordedCommit, StorageError> {
+        let (rid, receipt, bytes) = self.recorded_content(principal, hash, work).await?;
+        charge_manifest_retention(&bytes, work)?;
+        let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
+        let (files, _) = self.manifest_files(&artifact, limits, work).await?;
+        Ok(RecordedCommit {
+            rid,
+            hash: hash.to_owned(),
+            date: artifact
+                .date_token()
+                .ok_or(StorageError::state("recording date missing"))?
+                .to_vec(),
+            julian: artifact
+                .date()
+                .ok_or(StorageError::state("recording Julian date missing"))?,
+            receipt,
+            files,
+        })
+    }
+
+    /// Find the tip of the private line, which is the one leaf other than the shared root.
+    ///
+    /// Each commit keeps the `leaf` table, as Fossil does, and the full proof checks it
+    /// against the replay of the history.
+    /// # Arguments
+    /// * `shared_rid` - The RID of the shared root.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The hash of the tip, or `None` before the first check-in.
+    /// # Errors
+    /// Refuses two or more such leaves, a malformed hash and SQL failures.
+    pub(super) async fn private_tip(
+        &mut self,
+        shared_rid: i64,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<Option<String>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT CAST(b.uuid AS BLOB) FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 ORDER BY l.rid LIMIT 2",
+            vec![Value::Integer(shared_rid)],
+            2,
+            width,
+            work,
+        )
+        .await?;
+        let Some(row) = at_most_one(&rows, "recording private line has two tips")? else {
+            return Ok(None);
+        };
+        let [hash] = columns(row, "recording tip shape")?;
+        text_value(hash, "recording tip shape").map(Some)
+    }
+
     /// Walk the private chain from the selected check-in back to the shared root.
     ///
     /// The walk reads and parses the shared root and each manifest that `reach` names,
@@ -1070,7 +1212,6 @@ impl WriteTransaction<'_> {
         parse: &mut ParseWork,
         reach: Reach,
     ) -> Result<Walk, StorageError> {
-        let n = limits.parser.entries;
         let width = limits.parser.input_bytes;
         let identity = bounded_rows(
             self,
@@ -1116,11 +1257,14 @@ impl WriteTransaction<'_> {
         .await?;
         let CheckoutFacts {
             checkout_id,
-            mut cursor,
+            cursor: current,
             generation,
             pending,
         } = checkout_facts(&checkout)?;
         let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
+        // The walk starts at the tip of the private line, and not at the version that
+        // the checkout is at, which an update can move to an older version.
+        let mut cursor = self.private_tip(srid, width, work).await?;
         // A proof and a commit check each check-in against its parent; a page does not.
         let (skip, stop, check) = match reach {
             Reach::Parent => (0, 2, true),
@@ -1163,47 +1307,12 @@ impl WriteTransaction<'_> {
             } else {
                 return Err(StorageError::state("recording exact paired parents"));
             }
-            let mut files = Vec::new();
-            let mut receipts = Vec::new();
             // A timeline prints no file, so it reads no file content.
-            let file_cards = if check { artifact.files() } else { &[][..] };
-            for file in file_cards {
-                let path = std::str::from_utf8(&file.name().bytes)
-                    .map_err(|e| StorageError::caused("recording file path UTF-8", e))?
-                    .to_owned();
-                let bounds = super::tracking::TrackingLimits {
-                    paths: n,
-                    path_bytes: width,
-                    components: n,
-                    retained_bytes: limits.content.max_total_decoded_bytes,
-                    io_buffer_bytes: 4096,
-                };
-                super::tracking::capture::checked_path(&path, bounds)?;
-                let mode = match file.permissions() {
-                    None => 0,
-                    Some(b"x") => 1,
-                    _ => return Err(StorageError::state("recording file mode")),
-                };
-                if file.prior_name().is_some() {
-                    return Err(StorageError::state("recording rename unsupported"));
-                }
-                let name = std::str::from_utf8(
-                    file.hash()
-                        .ok_or_else(|| StorageError::state("recording deleted file"))?,
-                )
-                .map_err(|e| StorageError::caused("recording file hash UTF-8", e))?
-                .to_owned();
-                // The walk reads only the identity of each file. Its bytes are checked
-                // when stored, and by the proof of every stored artifact.
-                let (fid, file_receipt) = self.recorded_identity(&name, work).await?;
-                receipts.push(file_receipt);
-                files.push(RecordedFile {
-                    path,
-                    hash: name,
-                    rid: fid,
-                    mode,
-                });
-            }
+            let (files, receipts) = if check {
+                self.manifest_files(&artifact, limits, work).await?
+            } else {
+                (Vec::new(), Vec::new())
+            };
             let date = artifact
                 .date_token()
                 .ok_or_else(|| StorageError::state("recording date missing"))?
@@ -1282,16 +1391,29 @@ impl WriteTransaction<'_> {
         }
         kept.reverse();
         let complete = cursor.is_none();
-        if (complete && generation as u64 != read as u64)
+        // Each commit and each update adds 1 to the generation, so a chain is never
+        // longer than it, and a generation above 0 needs a check-in: an update before
+        // the first check-in has nothing to do.
+        if (complete && generation > 0 && read == 0)
             || (reach != Reach::Parent && read > 0 && pending < generation)
         {
             return Err(StorageError::state(MISMATCH));
+        }
+        // The version that the checkout is at must be on the private line.
+        if complete
+            && let Some(head) = &current
+            && !seen.contains(head)
+        {
+            return Err(StorageError::state(
+                "recording checkout version is not on the private line",
+            ));
         }
         Ok(Walk {
             shared,
             shared_cards,
             branch,
             checkout_id,
+            current,
             generation,
             pending,
             commits: kept,
@@ -1340,6 +1462,7 @@ impl WriteTransaction<'_> {
             shared,
             branch,
             checkout_id,
+            current,
             generation,
             pending,
             commits,
@@ -1356,6 +1479,13 @@ impl WriteTransaction<'_> {
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
         let facts = replay.finish()?;
+        // The fingerprint names the newest receipt when a commit or an update wrote it.
+        let receipts: BTreeSet<i64> = facts
+            .checkins
+            .iter()
+            .map(|(_, receipt)| *receipt)
+            .chain(issues.facts.iter().map(|issue| issue.receipt))
+            .collect();
         let (branch_tag, tags) = assign_tags(
             facts.checkins.last().map(|(_, receipt)| *receipt),
             &format!("sym-{branch}"),
@@ -1386,8 +1516,20 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        let selected = history.commits.last().unwrap_or(&history.shared);
-        // The racy stamp of a commit may stand beside the three native keys.
+        // The checkout can be at an older version than the tip, after an update. The
+        // walk kept only the tip, so an older version is read again.
+        let older;
+        let selected = match (&current, history.commits.last()) {
+            (None, _) => &history.shared,
+            (Some(head), Some(tip)) if *head == tip.hash => tip,
+            (Some(head), _) => {
+                older = self
+                    .recorded_version(principal, head, limits, work, parse)
+                    .await?;
+                &older
+            }
+        };
+        // The racy stamp of a commit or an update may stand beside the three native keys.
         let vars = super::edits::without_racy_stamp(
             bounded_rows(
                 self,
@@ -1400,9 +1542,7 @@ impl WriteTransaction<'_> {
             .await?,
         )?;
         // Admission at open refuses another count first, so this guards a changed database.
-        (vars.len() == 3)
-            .then_some(())
-            .ok_or(StorageError::state("recording native checkout keys"))?;
+        ensure(vars.len() == 3, "recording native checkout keys")?;
         let current = vars
             .iter()
             .find(|r| r.first() == Some(&Value::Text("fingerprint".into())))
@@ -1413,13 +1553,11 @@ impl WriteTransaction<'_> {
         let witness = self
             .verify_recording_fingerprint(fingerprint, width, work)
             .await?;
-        // Registration takes the newest receipt, which an earlier issue may own, and
-        // each check-in takes its own receipt.
-        let witnessed = if history.commits.is_empty() {
-            witness == selected.receipt || issues.facts.iter().any(|issue| issue.receipt == witness)
-        } else {
-            witness == selected.receipt
-        };
+        // Registration, each commit and each update take the newest receipt, as
+        // Fossil's db_set_checkout does. It belongs to the shared root, a check-in or
+        // an issue, and is never older than the receipt of the version of the checkout.
+        let witnessed = witness >= selected.receipt
+            && (witness == history.shared.receipt || receipts.contains(&witness));
         if !witnessed {
             return Err(StorageError::state("recording current receipt relation"));
         }
@@ -1441,6 +1579,7 @@ impl WriteTransaction<'_> {
         }
         self.validate_recorded_tracking(checkout_id, selected, *generation, *pending, limits, work)
             .await?;
+        self.check_journal_state(checkout_id, width, work).await?;
         Ok(history)
     }
 
@@ -1815,6 +1954,25 @@ impl WriteTransaction<'_> {
         )
         .await?;
         Ok(())
+    }
+}
+
+/// Give the mode of a file of a manifest from the permissions of its F card.
+/// # Arguments
+/// * `permissions` - The permissions, `x`, `l` or none.
+/// * `path` - The path, which a refusal names.
+/// # Returns
+/// 0 for a plain file and 1 for an executable one.
+/// # Errors
+/// Refuses a symlink as unsupported, and each other permission.
+pub(super) fn file_mode(permissions: Option<&[u8]>, path: &str) -> Result<i64, StorageError> {
+    match permissions {
+        None => Ok(0),
+        Some(b"x") => Ok(1),
+        Some(b"l") => Err(StorageError::unsupported(format!(
+            "the version holds the symlink {path:?}, and Gossil does not support symlinks"
+        ))),
+        _ => Err(StorageError::state("recording file mode")),
     }
 }
 

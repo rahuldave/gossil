@@ -34,8 +34,8 @@ Use a disposable folder and copies of files, and keep Git
 as the source authority.
 
 These commands require that preview's installed `gos` or `gossil` executable.
-The source CLI supports `init`, native `open`, add, rm, status, scope and private
-commit with the [explicit source grammar](cli.md#select-scopes-and-record-private-files).
+The source CLI supports `init`, native `open`, add, rm, status, scope, private
+commit, update and checkout with the [explicit source grammar](cli.md#select-scopes-and-record-private-files).
 Its [timeline and log grammar](cli.md#read-recorded-ancestry) differs
 from the preview. It accepts `-n` or `--limit` and `--offset`, but not `--json`. The source also
 rejects the preview's commit grammar and has no diff command.
@@ -335,7 +335,7 @@ assuming that a source feature is installed or released.
 
 For a stored history view, library callers can use
 [`recorded_timeline`](native-storage.md#read-recorded-checkout-ancestry).
-It returns the complete current-first ancestry, including the shared root last.
+It returns the complete ancestry from the tip of the private line, with the shared root last.
 Pending additions and dirty or deleted working files do not alter these records.
 
 The source [timeline and log commands](cli.md#read-recorded-ancestry)

@@ -74,6 +74,18 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["update"],
+        usage: "Usage: gossil vcs update [VERSION] --repository REPO --checkout ID [-n|--dry-run] [-v|--verbose] [--latest] [--nosync]",
+        summary: "Move a clean checkout to a version, the tip by default, and write its files",
+        own_help: false,
+    },
+    VcsCommand {
+        names: &["checkout", "co"],
+        usage: "Usage: gossil vcs checkout|co VERSION|--latest --repository REPO --checkout ID",
+        summary: "Move a clean checkout to a version and write its files, listing each one",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["timeline", "log"],
         usage: "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P]",
         summary: "Print recorded check-ins as NDJSON, newest first, 20 unless --limit says otherwise",

@@ -3,7 +3,7 @@ DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
-DELETE FROM leaf WHERE rid<>1	recording native projection differs
+DELETE FROM leaf WHERE rid<>1	recording generation/history mismatch
 DELETE FROM mlink	recording native projection differs
 DELETE FROM private	recording native projection differs
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
@@ -33,7 +33,7 @@ PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossi
 PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 6.
 PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	unsupported storage version
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
-UPDATE blob SET rcvid=1 WHERE rid<>1	recording current receipt relation
+UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
 UPDATE blob SET uuid=printf('%064d',0)	immutable shared root provenance differs
 UPDATE config SET value='invalid' WHERE name='server-code'	native server identity unavailable
 UPDATE config SET value='wrong' WHERE name='project-code'	unsupported or missing native repository markers

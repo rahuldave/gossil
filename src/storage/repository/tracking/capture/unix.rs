@@ -71,7 +71,7 @@ impl Facts {
         clippy::useless_conversion,
         reason = "the types differ by platform"
     )]
-    fn from_stat(stat: &libc::stat) -> Self {
+    pub(super) fn from_stat(stat: &libc::stat) -> Self {
         Self {
             device: stat.st_dev as u64,
             inode: stat.st_ino as u64,
@@ -89,7 +89,7 @@ impl Facts {
     /// * `other` - The facts to compare with.
     /// # Returns
     /// Whether both facts name the same object.
-    fn same_identity(&self, other: &Self) -> bool {
+    pub(super) fn same_identity(&self, other: &Self) -> bool {
         (self.device, self.inode) == (other.device, other.inode)
     }
     /// Compare the stable object identity, independent of mutable directory timestamps.
@@ -125,7 +125,7 @@ pub(super) struct Parent {
 /// * `error` - Original filesystem error retained as the cause.
 /// # Returns
 /// Storage error naming the failed checkout filesystem syscall.
-fn io(error: std::io::Error) -> StorageError {
+pub(super) fn io(error: std::io::Error) -> StorageError {
     StorageError::caused("checkout filesystem syscall failed", error)
 }
 /// Convert exact pathname bytes to a native syscall argument.
@@ -215,7 +215,7 @@ pub(super) fn search_directory_at(parent: &File, child: &CStr) -> std::io::Resul
 /// Owned read-only directory descriptor, before any spelling check.
 /// # Errors
 /// Returns the original `openat` error, such as `ENOENT` for an absent child.
-fn open_directory(parent: &File, child: &CStr) -> std::io::Result<File> {
+pub(super) fn open_directory(parent: &File, child: &CStr) -> std::io::Result<File> {
     // SAFETY: Borrowed parent and child CStr stay live through openat; DIRECTORY and NOFOLLOW
     // request a directory without following its final symlink.
     let fd = unsafe {
@@ -262,7 +262,7 @@ impl Kind {
     /// * `mode` - The mode of the entry.
     /// # Returns
     /// The kind that the type bits of the mode give.
-    fn of(mode: libc::mode_t) -> Self {
+    pub(super) fn of(mode: libc::mode_t) -> Self {
         match mode & libc::S_IFMT {
             libc::S_IFDIR => Self::Directory,
             libc::S_IFREG => Self::File,
@@ -293,7 +293,7 @@ pub(super) struct Entry {
 /// The `stat` record of the entry.
 /// # Errors
 /// Returns the error of `fstatat`.
-fn entry_stat(parent: &File, child: &CStr) -> std::io::Result<libc::stat> {
+pub(super) fn entry_stat(parent: &File, child: &CStr) -> std::io::Result<libc::stat> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: the descriptor and the name stay live through the call, and fstatat
     // writes one whole stat record into the buffer when it returns 0.
@@ -582,6 +582,12 @@ impl OpenedRoot {
             chain,
         })
     }
+    /// Borrow the held descriptor of the root.
+    /// # Returns
+    /// The descriptor that matched the registration when the root opened.
+    pub(super) fn descriptor(&self) -> &File {
+        &self.directory
+    }
     /// Give the device and inode of the held root.
     /// # Returns
     /// The identity that the root had when it opened.
@@ -761,6 +767,15 @@ impl OpenedRoot {
     }
 }
 impl Parent {
+    /// Build a parent from a directory and the edges that reached it.
+    /// # Arguments
+    /// * `directory` - The open directory that holds the leaf.
+    /// * `edges` - Each parent descriptor, the name of its child and the facts of the child.
+    /// # Returns
+    /// The parent.
+    pub(super) fn from_edges(directory: File, edges: Vec<(File, CString, Facts)>) -> Self {
+        Self { directory, edges }
+    }
     /// Give the device and inode of the directory that holds the leaf.
     /// # Arguments
     /// * `root` - The root that the path starts from.
@@ -1031,7 +1046,7 @@ fn require_read_facts(
 /// * `requested` - Exact expected native basename bytes.
 /// # Returns
 /// Success when the descriptor basename matches byte for byte.
-fn exact_spelling(file: &File, requested: &CStr) -> Result<(), StorageError> {
+pub(super) fn exact_spelling(file: &File, requested: &CStr) -> Result<(), StorageError> {
     let mut bytes = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: The File descriptor stays live and bytes is a writable PATH_MAX buffer,
     // as F_GETPATH requires; its initialized bytes are inspected only after success.
@@ -1057,7 +1072,7 @@ fn exact_spelling(file: &File, requested: &CStr) -> Result<(), StorageError> {
 /// * `requested` - Exact expected native basename bytes.
 /// # Returns
 /// Success when the descriptor basename matches byte for byte.
-fn exact_spelling(file: &File, requested: &CStr) -> Result<(), StorageError> {
+pub(super) fn exact_spelling(file: &File, requested: &CStr) -> Result<(), StorageError> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(io)?;
     let actual = path

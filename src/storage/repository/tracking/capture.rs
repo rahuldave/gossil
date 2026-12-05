@@ -5,6 +5,7 @@
 use super::{StorageError, TrackingLimits};
 use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
 mod unix;
+pub(in crate::storage::repository) mod write;
 use unix::Facts;
 pub(in crate::storage::repository) use unix::OpenedRoot;
 
@@ -429,6 +430,36 @@ impl Guard {
             found.extend(identity_at(&self.directory, name)?);
         }
         Ok(found)
+    }
+
+    /// Say whether a name in a directory is one of the repository's own files or
+    /// directories, by the identity of the directory and the name, and not by any file.
+    ///
+    /// A write never creates, replaces or removes the database, a sidecar of it, the
+    /// `.gossil` directory or anything in it, even before SQLite creates a sidecar.
+    /// # Arguments
+    /// * `parent` - The device and inode of the directory that holds the name.
+    /// * `name` - The name.
+    /// # Returns
+    /// Whether the name is protected.
+    fn protects_name(&self, parent: (u64, u64), name: &[u8]) -> bool {
+        (parent == self.directory_identity
+            && (name == self.name.as_bytes()
+                || self
+                    .sidecars
+                    .iter()
+                    .any(|sidecar| sidecar.as_bytes() == name)))
+            || Some(parent) == self.gossil_identity
+    }
+
+    /// Say whether a directory is one that the guard holds, which is the directory
+    /// of the database or the `.gossil` directory.
+    /// # Arguments
+    /// * `identity` - The device and inode of the directory.
+    /// # Returns
+    /// Whether a write must never remove or replace the directory.
+    fn protects_directory(&self, identity: (u64, u64)) -> bool {
+        identity == self.directory_identity || Some(identity) == self.gossil_identity
     }
 
     /// Say whether a file could be a protected file, and so whether a pass must run

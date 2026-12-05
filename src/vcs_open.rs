@@ -340,7 +340,26 @@ pub(crate) async fn admit_existing(
     repository: PathBuf,
     checkout: String,
 ) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
-    admit(repository, checkout, false).await
+    admit(repository, checkout, false, true).await
+}
+
+/// Admit the locator and the native binding of a dry run of a write command.
+///
+/// It opens for writes, as [`admit_existing`] does, but finishes no interrupted
+/// update, because a dry run writes no file. It prints the note of a read command
+/// instead, and the command then refuses the unfinished checkout.
+/// # Arguments
+/// * `repository` - Explicit existing repository path.
+/// * `checkout` - Explicit exact registered identity.
+/// # Returns
+/// Admitted owner and lean snapshot after complete locator/native binding checks.
+/// # Errors
+/// Gives the refusals of [`admit_existing`].
+pub(crate) async fn admit_existing_dry(
+    repository: PathBuf,
+    checkout: String,
+) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
+    admit(repository, checkout, false, false).await
 }
 
 /// Admit the locator and the native binding of a command that only reads.
@@ -360,7 +379,7 @@ pub(crate) async fn admit_existing_read(
     repository: PathBuf,
     checkout: String,
 ) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
-    admit(repository, checkout, true).await
+    admit(repository, checkout, true, false).await
 }
 
 /// Admit the locator and the native binding, for writes or for one read snapshot.
@@ -369,6 +388,7 @@ pub(crate) async fn admit_existing_read(
 /// * `checkout` - Explicit exact registered identity.
 /// * `read` - Open with [`LocalOwnerRepository::open_read_only`] instead of
 ///   [`LocalOwnerRepository::open`].
+/// * `finish` - Finish an interrupted update, instead of printing a note.
 /// # Returns
 /// Admitted owner and lean snapshot after complete locator/native binding checks.
 /// # Errors
@@ -377,6 +397,7 @@ async fn admit(
     repository: PathBuf,
     checkout: String,
     read: bool,
+    finish: bool,
 ) -> Result<(LocalOwnerRepository, CheckoutView), Error> {
     let options = Options {
         repository,
@@ -402,8 +423,24 @@ async fn admit(
         .checkout_view_for_root(&selected_root, limits())
         .await?;
     admitted_locator(&repository, &view, &options.checkout, Some(&existing))?;
+    // An update that a crash or a conflict interrupted is finished by the next
+    // command that writes the checkout. A read only says so.
+    if owner.unfinished_update(&view.checkout_id).await?.is_some() {
+        if !finish {
+            eprintln!("{INTERRUPTED}");
+        } else {
+            // Another command may finish it first. Either way it is finished now.
+            owner
+                .finish_update(&view.checkout_id, limits(), tracking_limits())
+                .await?;
+            eprintln!("gossil: finished an update that was interrupted");
+        }
+    }
     Ok((owner, view))
 }
+
+/// The note of a read command on a checkout whose last update did not finish.
+const INTERRUPTED: &str = "gossil: an update of this checkout was interrupted; run any write command, such as gos v update, to finish it";
 
 /// Admit existing storage and exact root before constructing or publishing any lookup assertion.
 /// # Arguments

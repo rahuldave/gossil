@@ -1284,7 +1284,10 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
         vec![
             ("sha1", "recording manifest hash policy"),
             ("parents", "recording exact paired parents"),
-            ("mode", "recording file mode"),
+            (
+                "mode",
+                "the version holds the symlink \"a\", and Gossil does not support symlinks",
+            ),
             ("rename", "recording rename unsupported"),
             ("date", "recording SQL parent date ordering"),
             (
