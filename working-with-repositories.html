@@ -16,7 +16,8 @@ publishes no locator, the local file that lets commands find and verify a checko
 Catalog1 private content operations follow their separate
 <a href="native-storage.html">native storage contract</a>.</p>
 <p>The private recording library saves the complete tracked tree within the
-<a href="native-storage.html#private-recording-library">resource limits</a> in its storage contract. It does not provide shared recording or issue management. The Fossil references teach the inherited workflow; their commands
+<a href="native-storage.html#private-recording-library">resource limits</a> in its storage contract. A repository with no private check-in can record shared check-ins on <code>trunk</code> instead, as
+<a href="native-storage.html#shared-recording">shared recording</a> says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.</p>
 <section id="try-the-installed-development-preview" class="level2">
 <h2 class="anchored" data-anchor-id="try-the-installed-development-preview">Try the installed development preview</h2>
@@ -332,7 +333,7 @@ The separate preview above has a different command contract. Consult
 assuming that a source feature is installed or released.</p>
 <p>For a stored history view, library callers can use
 <a href="native-storage.html#read-recorded-checkout-ancestry"><code>recorded_timeline</code></a>.
-It returns the complete ancestry from the tip of the private line, with the shared root last.
+It returns the complete ancestry from the tip of the line, private or shared, with the shared root last.
 Pending additions and dirty or deleted working files do not alter these records.</p>
 <p>The source <a href="cli.html#read-recorded-ancestry">timeline and log commands</a>
 print those records as compact NDJSON. They require both explicit selectors and

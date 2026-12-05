@@ -166,8 +166,11 @@ staging their bytes. An absent scope row means unselected, not shared or private
 choice is a checked no-op; changing a choice is unsupported.
 <code>select_scopes</code> gives one scope to tracked files and to each tracked path below
 a named directory, with the same rules.</p>
-<p><code>commit_private_tracked_files</code> requires every tracked path to have private scope.
-The caller supplies the complete path set and the latest <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a>.
+<p><code>commit_private_tracked_files</code> requires every tracked path to have the scope of
+the request. A shared request records a public check-in on <code>trunk</code>, as
+<a href="native-storage.html#shared-recording">shared recording</a> says. The rest of this
+section describes a private request.</p>
+<p>The caller supplies the complete path set and the latest <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a>.
 The recorder reads the current bytes and executable mode of each file whose size
 or time changed, so edits after add need no second add. It writes one complete
 private check-in and updates the combined head while leaving the empty shared
@@ -187,19 +190,19 @@ a new receipt or changed head or counter. It stores only the new time of each
 file that it read and found unchanged, and the second at which it began, so that
 the next status or commit does not read the file again. Working files remain unchanged.
 Read <a href="native-storage.html#private-recording-library">native storage</a> for request
-metadata and limits. Shared recording, synchronization, the other issue commands
-and links between issues and code remain planned.</p>
+metadata and limits. Shared commits beside private check-ins, synchronization, the
+other issue commands and links between issues and code remain planned.</p>
 <p>The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 use these library contracts. They require the complete locator binding and explicit
 repository, checkout and scope selections. Commit also requires all-tracked consent
 and explicit actor, comment and date. <a href="development-plan.html#private-recording-qualification">Final CLI qualification</a>
 is still pending.</p>
-<p><code>update_checkout</code> moves the checkout to another version of its private line and
-writes the working files of that version. A journal in the repository lets
+<p><code>update_checkout</code> moves the checkout to another version of its line, private or
+shared, and writes the working files of that version. A journal in the repository lets
 <code>finish_update</code> complete an update that stopped. See the
 <a href="native-storage.html#update-journal">update journal</a>.</p>
 <p>The library reader <code>recorded_timeline</code> returns the complete ancestry, from the
-tip of the private line through the shared empty root. It walks every manifest
+tip of the line of check-ins, private or shared, through the shared empty root. It walks every manifest
 of the chain. In the same transaction, it checks the user and comment of each
 event against the U and C cards of its manifest. It reads no working-file contents and
 returns no partial result when a bound fails. See the

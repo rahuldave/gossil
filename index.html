@@ -7,7 +7,8 @@ The source <a href="cli.html#open-a-native-checkout"><code>vcs open</code> comma
 one native checkout and publishes its lookup locator without selecting files.</p>
 <p>The CLI and library also select explicit path scopes and record a complete private
 tracked tree while the shared root stays empty. Scope assigns a tracked path
-to shared or owner-local private history. Shared recording remains planned.</p>
+to shared or owner-local private history. A repository with no private check-in
+can record shared check-ins on <code>trunk</code> instead.</p>
 <p>Start with a <a href="getting-started.html">file round trip</a>, browse the
 <a href="cli.html">CLI reference</a>, or use the <a href="api/index.html">Rust API reference</a>.
 Use <a href="working-with-repositories.html">working with repositories</a> to plan agent
@@ -166,8 +167,8 @@ through <code>recorded_timeline</code>, with native metadata bytes and the share
 </div>
 <p>The <a href="concepts.html">concepts guide</a> explains how these modules fit together.
 Gossil is under development. <a href="cli.html#update-or-check-out-a-version"><code>update</code> and <code>checkout</code></a>
-move a checkout between versions of its private line. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
-drop edits and take the last revert or update back. Shared recording, sync, diff, branches, merge, the other Gest
+move a checkout between versions of its line, private or shared. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
+drop edits and take the last revert or update back. Shared commits beside private check-ins, sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.</p>
 <p><a href="vcs.html">Keep versions of your files</a> walks through the <code>vcs</code> commands from an empty folder.
 See <a href="development-plan.html">development</a> for current limits and contribution steps.</p>
