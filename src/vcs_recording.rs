@@ -1,8 +1,14 @@
-//! Adapt explicit scope selection and private recording of all tracked files for the CLI.
+//! Adapt explicit scope selection and the recording of all tracked files for the CLI.
+//!
+//! A commit records a private check-in with `--scope private`, or a public check-in
+//! on `trunk` with `--scope shared`. `-n`/`--dry-run` runs the commit and rolls it
+//! back. A flag of `fossil commit` that this build lacks, and a positional FILE, exit
+//! 69 and name what is refused.
 //!
 //! ## Recommendations
 //! Open the exact checkout, add files and select their scopes explicitly. Next,
 //! record with all tracked paths and an explicit actor, comment and date override.
+//! Run a shared commit with `--dry-run` first, because it cannot be taken back.
 use crate::storage::{PathScope, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
 use crate::vcs_open::tracking_limits as limits;
 use std::{
@@ -21,6 +27,56 @@ pub(crate) const COMMENT_BYTES: usize =
     crate::storage::EVENT_ROW_BYTES - crate::vcs_open::ACTOR_BYTES;
 /// Preserve underlying grammar, admission, storage and output failures.
 type Error = Box<dyn std::error::Error>;
+/// The flags of `fossil commit` that this build refuses with status 69.
+const COMMIT_REFUSED: &[&str] = &[
+    "--branch",
+    "--tag",
+    "--close",
+    "--integrate",
+    "--bgcolor",
+    "--branchcolor",
+    "--allow-fork",
+    "--allow-older",
+    "--allow-empty",
+    "--allow-conflict",
+    "--baseline",
+    "--delta",
+    "--if-changes",
+    "--user-override",
+    "--editor",
+    "--no-prompt",
+    "--no-warnings",
+    "--no-verify",
+    "--no-verify-comment",
+    "--nosign",
+    "--override-lock",
+    "--ignore-clock-skew",
+    "--ignore-oversize",
+    "--proxy",
+    "--trace",
+    "-v",
+    "--verbose",
+    "-w",
+    "--wiki",
+    "--wm",
+    "--wiki-mimetype",
+];
+
+/// Refuse a flag of `fossil commit` that this build lacks, with status 69.
+/// # Arguments
+/// * `flag` - The flag, or `FILE` for a positional argument.
+/// # Returns
+/// The refusal.
+fn unsupported(flag: &str) -> Error {
+    let hint = if flag == "--private" {
+        ". Gossil's private line takes --scope private; Fossil's --private starts a branch named private"
+    } else {
+        ""
+    };
+    Box::new(crate::storage::Unsupported(format!(
+        "gossil: commit does not support {flag} in this build{hint}"
+    )))
+}
 /// Hold explicit caller selections without repository defaults from the current directory.
 #[derive(Clone)]
 struct Options {
@@ -44,6 +100,8 @@ struct Options {
     date: Option<String>,
     /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
     hash: bool,
+    /// `-n`/`--dry-run`: run the commit and roll it back.
+    dry_run: bool,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -56,8 +114,10 @@ struct Options {
 /// Bounded explicit selectors and recording metadata.
 /// # Errors
 /// Refuses duplicate/unknown options, missing values, implicit scope, missing
-/// all-tracked consent, shared recording, non-UTF-8 metadata, both `--comment` and
-/// `--message-file`, an unreadable message file and exhausted bounds.
+/// all-tracked consent, non-UTF-8 metadata, both `--comment` and `--message-file`,
+/// an unreadable message file and exhausted bounds. Refuses a flag of
+/// `fossil commit` that this build lacks, and a positional FILE, as
+/// [`crate::storage::Unsupported`].
 fn options(
     args: &[OsString],
     commit: bool,
@@ -72,10 +132,19 @@ fn options(
     let (mut actor, mut comment, mut date) = (None, None, None);
     let mut comment_flag: Option<&OsStr> = None;
     let mut all = false;
-    let mut hash = false;
+    let (mut hash, mut dry_run, mut nosync) = (false, false, false);
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if commit && let Some(text) = arg.to_str() {
+            if COMMIT_REFUSED.contains(&text) || text == "--private" {
+                return Err(unsupported(text));
+            }
+            if !text.starts_with('-') {
+                // Each commit records every tracked path of its scope.
+                return Err(unsupported("FILE"));
+            }
+        }
         if arg == "--all-tracked" && commit && !all {
             all = true;
             continue;
@@ -84,6 +153,21 @@ fn options(
             hash = true;
             continue;
         }
+        if (arg == "-n" || arg == "--dry-run") && commit && !dry_run {
+            dry_run = true;
+            continue;
+        }
+        // Gossil has no autosync, so --nosync changes nothing.
+        if arg == "--nosync" && commit && !nosync {
+            nosync = true;
+            continue;
+        }
+        // -m and -M are Fossil's short names of --comment and --message-file.
+        let arg: &OsStr = match arg.to_str() {
+            Some("-m") if commit => OsStr::new("--comment"),
+            Some("-M") if commit => OsStr::new("--message-file"),
+            _ => arg,
+        };
         if !matches!(
             arg.to_str(),
             Some(
@@ -106,7 +190,7 @@ fn options(
         }
         // Git refuses -m beside -F. Fossil takes -m and ignores -M, so refuse both.
         if commit && comment.is_some() && (arg == "--comment" || arg == "--message-file") {
-            return Err(if comment_flag == Some(arg.as_os_str()) {
+            return Err(if comment_flag == Some(arg) {
                 "unknown or duplicate recording option"
             } else {
                 "commit takes --comment or --message-file, not both"
@@ -115,7 +199,7 @@ fn options(
         }
         if arg == "--message-file" && commit {
             comment = Some(message_file(value, comment_bytes, stdin)?);
-            comment_flag = Some(arg.as_os_str());
+            comment_flag = Some(arg);
             continue;
         }
         let text = value.to_str().ok_or("recording option must be UTF-8")?;
@@ -130,7 +214,7 @@ fn options(
         } else if arg == "--scope" && scope.is_none() {
             scope = Some(match text {
                 "private" => PathScope::Private,
-                "shared" if !commit => PathScope::Shared,
+                "shared" => PathScope::Shared,
                 _ => return Err("explicit supported scope required".into()),
             });
         } else if arg == "--path" && !commit {
@@ -151,7 +235,7 @@ fn options(
                 return Err("recording comment limit".into());
             }
             comment = Some(Arc::new(text.to_owned()));
-            comment_flag = Some(arg.as_os_str());
+            comment_flag = Some(arg);
         } else if arg == "--date-override" && commit && date.is_none() {
             if text.is_empty() || text.len() > 64 {
                 return Err("recording date limit".into());
@@ -176,10 +260,11 @@ fn options(
         comment,
         date,
         hash,
+        dry_run,
     })
 }
 /// The refusal of a commit that lacks one of its required options.
-const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR --comment TEXT|--message-file FILE --date-override DATE";
+const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE";
 
 /// Read the comment of a commit from a file, as `fossil commit -M FILE` and
 /// `git commit -F FILE` do.
@@ -246,6 +331,44 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
         String::from_utf8(bytes).map_err(|_| format!("the message file {shown} is not UTF-8"))?;
     Ok(Arc::new(text))
 }
+/// Write what a dry run of a commit would record.
+///
+/// A shared commit cannot be taken back, so its dry run names each path whose bytes it
+/// would publish, one `PUBLISH path` line each, and then the comment that it would
+/// publish as a JSON string, on a line that starts `Public comment: `.
+/// # Arguments
+/// * `scope` - The scope of the commit.
+/// * `kind` - The name of the scope.
+/// * `name` - The hash of the check-in that the commit would record.
+/// * `changed` - The paths that the check-in would store.
+/// * `comment` - The comment.
+/// # Returns
+/// The report, without its last newline.
+/// # Errors
+/// Refuses a comment that JSON cannot encode, which does not occur for UTF-8 text.
+fn dry_run_report(
+    scope: PathScope,
+    kind: &str,
+    name: &str,
+    changed: &[String],
+    comment: &str,
+) -> Result<String, Error> {
+    let mut report = String::new();
+    if scope == PathScope::Shared {
+        for path in changed {
+            report.push_str(&format!("PUBLISH {path}\n"));
+        }
+        report.push_str(&format!(
+            "Public comment: {}\n",
+            serde_json::to_string(comment)?
+        ));
+    }
+    report.push_str(&format!(
+        "Dry run, nothing recorded: the commit would record the {kind} check-in {name}"
+    ));
+    Ok(report)
+}
+
 /// Admit the existing locator binding and execute one explicit scope or commit operation.
 /// # Arguments
 /// * `args` - Exact suffix following the selected verb.
@@ -287,46 +410,79 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     .filter(|path| !removed.contains(*path))
                     .map(String::as_str)
                     .collect();
-                let outcome = owner
-                    .commit_private_tracked_files(
-                        &view.checkout_id,
-                        PrivateRecordingRequest {
-                            hash_every_file: options.hash,
-                            expected: &view,
-                            paths: &paths,
-                            scope: options.scope,
-                            actor: options
-                                .actor
-                                .as_deref()
-                                .ok_or("missing recording actor")?
-                                .as_bytes(),
-                            comment: options
-                                .comment
-                                .as_deref()
-                                .ok_or("missing recording comment")?
-                                .as_bytes(),
-                            date: options
-                                .date
-                                .as_deref()
-                                .ok_or("missing recording date")?
-                                .as_bytes(),
-                        },
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?;
+                let request = PrivateRecordingRequest {
+                    hash_every_file: options.hash,
+                    expected: &view,
+                    paths: &paths,
+                    scope: options.scope,
+                    actor: options
+                        .actor
+                        .as_deref()
+                        .ok_or("missing recording actor")?
+                        .as_bytes(),
+                    comment: options
+                        .comment
+                        .as_deref()
+                        .ok_or("missing recording comment")?
+                        .as_bytes(),
+                    date: options
+                        .date
+                        .as_deref()
+                        .ok_or("missing recording date")?
+                        .as_bytes(),
+                };
+                let outcome = if options.dry_run {
+                    owner
+                        .dry_run_tracked_files(
+                            &view.checkout_id,
+                            request,
+                            crate::vcs_open::limits(),
+                            limits(),
+                        )
+                        .await?
+                } else {
+                    owner
+                        .commit_private_tracked_files(
+                            &view.checkout_id,
+                            request,
+                            crate::vcs_open::limits(),
+                            limits(),
+                        )
+                        .await?
+                };
                 Ok::<_, Error>(match outcome {
                     PrivateRecordingOutcome::Recorded {
                         native_name,
                         changed,
                         ..
                     } => {
-                        // Warn only for the files that this check-in stored, as Fossil does.
-                        let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
-                        (
-                            format!("Recorded private check-in: {native_name}"),
-                            crate::vcs_open::large_file_warnings(&view.registered_root, &changed),
-                        )
+                        let kind = match options.scope {
+                            PathScope::Shared => "shared",
+                            PathScope::Private => "private",
+                        };
+                        if options.dry_run {
+                            let comment = options.comment.as_deref().map_or("", String::as_str);
+                            (
+                                dry_run_report(
+                                    options.scope,
+                                    kind,
+                                    &native_name,
+                                    &changed,
+                                    comment,
+                                )?,
+                                Vec::new(),
+                            )
+                        } else {
+                            // Warn only for the files that this check-in stored, as Fossil does.
+                            let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+                            (
+                                format!("Recorded {kind} check-in: {native_name}"),
+                                crate::vcs_open::large_file_warnings(
+                                    &view.registered_root,
+                                    &changed,
+                                ),
+                            )
+                        }
                     }
                     PrivateRecordingOutcome::NoChange { .. } => {
                         ("No changes".to_owned(), Vec::new())
@@ -822,10 +978,138 @@ mod tests {
             assert!(options(&args(&values), true).is_err());
         }
         valid[5] = "shared";
+        assert_eq!(
+            options(&args(&valid), true).unwrap().scope,
+            PathScope::Shared
+        );
+        valid[5] = "public";
         assert!(options(&args(&valid), true).is_err());
         let mut scope = base.to_vec();
         scope.extend(["--path", "a", "--path", "b"]);
         assert!(options(&args(&scope), false).is_ok());
         assert!(options(&args(&base), false).is_err());
+    }
+
+    /// The short names, the dry run and `--nosync` parse, and each refused flag of
+    /// `fossil commit` and a positional FILE exit 69 and name what is refused.
+    #[test]
+    /// # Panics
+    /// Panics if a flag parses other than the contract says.
+    fn fossil_commit_flags_parse_or_name_what_is_unsupported() {
+        let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let base = vec![
+            "--repository",
+            "repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "shared",
+            "--all-tracked",
+            "--user",
+            "Actor",
+            "-m",
+            "Short",
+            "--date-override",
+            "2026-11-20T00:00:01",
+        ];
+        let parsed = options(&args(&base), true).unwrap();
+        assert_eq!(parsed.comment.as_deref().map(String::as_str), Some("Short"));
+        assert!(!parsed.dry_run);
+        for flags in [vec!["-n"], vec!["--dry-run"], vec!["--nosync", "-n"]] {
+            let mut values = base.clone();
+            values.extend(flags);
+            assert!(options(&args(&values), true).unwrap().dry_run);
+        }
+        for twice in [["-n", "--dry-run"], ["--nosync", "--nosync"]] {
+            let mut values = base.clone();
+            values.extend(twice);
+            assert_eq!(
+                options(&args(&values), true).err().unwrap().to_string(),
+                "unknown or duplicate recording option"
+            );
+        }
+        // -m is --comment, so a second comment is a duplicate, and -M beside it is the
+        // second kind of comment.
+        let mut twice = base.clone();
+        twice.extend(["--comment", "Long"]);
+        assert_eq!(
+            options(&args(&twice), true).err().unwrap().to_string(),
+            "unknown or duplicate recording option"
+        );
+        let mut both = base.clone();
+        both.extend(["-M", "-"]);
+        assert_eq!(
+            options(&args(&both), true).err().unwrap().to_string(),
+            "commit takes --comment or --message-file, not both"
+        );
+        let mut file = base.clone();
+        file.splice(9..11, ["-M", "-"]);
+        let parsed = super::options(
+            &args(&file),
+            true,
+            limits(),
+            COMMENT_BYTES,
+            &mut std::io::Cursor::new(b"piped".to_vec()),
+        )
+        .unwrap();
+        assert_eq!(parsed.comment.as_deref().map(String::as_str), Some("piped"));
+        for flag in COMMIT_REFUSED
+            .iter()
+            .copied()
+            .chain(["--private", "FILE.txt"])
+        {
+            let mut values = base.clone();
+            values.push(flag);
+            let error = options(&args(&values), true).err().unwrap();
+            assert!(crate::storage::unsupported(&*error), "{flag}");
+            let named = if flag == "FILE.txt" { "FILE" } else { flag };
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("does not support {named} ")),
+                "{error}"
+            );
+        }
+        let mut private = base.clone();
+        private.push("--private");
+        assert!(
+            options(&args(&private), true)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("--scope private")
+        );
+        // Scope takes none of the flags of commit.
+        for flag in ["-m", "-M", "-n", "--nosync", "--branch"] {
+            let values = args(&[
+                "--repository",
+                "repo",
+                "--checkout",
+                "work",
+                "--scope",
+                "shared",
+                "--path",
+                "a",
+                flag,
+                "x",
+            ]);
+            let error = options(&values, false).err().unwrap();
+            assert!(!crate::storage::unsupported(&*error), "{flag}");
+        }
+    }
+
+    /// The dry run of a shared commit names each path and the comment that it would
+    /// publish. The dry run of a private commit names only the check-in.
+    #[test]
+    fn dry_run_report_names_what_would_become_public() {
+        let changed = vec!["a.txt".to_owned(), "dir/b".to_owned()];
+        assert_eq!(
+            dry_run_report(PathScope::Shared, "shared", "abc", &changed, "say \"hi\"\n").unwrap(),
+            "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
+        );
+        assert_eq!(
+            dry_run_report(PathScope::Private, "private", "abc", &changed, "x").unwrap(),
+            "Dry run, nothing recorded: the commit would record the private check-in abc"
+        );
     }
 }

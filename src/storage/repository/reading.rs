@@ -139,7 +139,7 @@ impl LocalOwnerRepository {
                 .await?;
             let selections = bounded_rows(
                 &mut tx,
-                "SELECT checkout_id,shared_head FROM g_checkout",
+                "SELECT checkout_id FROM g_checkout",
                 vec![],
                 1,
                 limits.parser.input_bytes,
@@ -150,18 +150,19 @@ impl LocalOwnerRepository {
                 .first()
                 .filter(|_| selections.len() == 1)
                 .map(Vec::as_slice);
-            let Some([Value::Text(id), Value::Text(shared)]) = one else {
+            let Some([Value::Text(id)]) = one else {
                 return Err(StorageError::state("recorded checkout unavailable"));
             };
             if id != checkout {
                 return Err(StorageError::state("recorded checkout unavailable"));
             }
+            let shared = tx.public_root().await?;
             // The page reads the manifests up to its end, and no file. It keeps the
             // facts of the check-ins after the first `offset`.
             let walk = tx
                 .walk_recorded_history(
                     &self.principal,
-                    shared,
+                    &shared,
                     limits,
                     &mut work,
                     &mut parse,
@@ -171,11 +172,13 @@ impl LocalOwnerRepository {
             let root = walk
                 .complete
                 .then_some((walk.shared, false, walk.shared_cards));
+            // Each check-in of the shared line is public.
+            let private = walk.kind == super::recorded_history::LineKind::Private;
             let entries = walk
                 .commits
                 .into_iter()
                 .rev()
-                .map(|walked| (walked.commit, true, (walked.user, walked.comment)));
+                .map(|walked| (walked.commit, private, (walked.user, walked.comment)));
             let page: Vec<_> = entries
                 .chain(root)
                 .skip(offset - walk.skipped)

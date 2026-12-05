@@ -431,7 +431,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a changed task row", "UPDATE g_gest_tasks SET title='other'".to_owned(), DIFFERS),
         ("a changed project row", "UPDATE g_gest_projects SET archived_at='2026-11-19T00:00:00Z'".to_owned(), DIFFERS),
         ("a missing project row", "DELETE FROM g_gest_projects".to_owned(), DIFFERS),
-        ("an unclustered row", format!("INSERT INTO unclustered(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), "recording SQL count limit"),
+        ("an unclustered row", format!("INSERT INTO unclustered(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
         ("an unsent row", format!("INSERT INTO unsent(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), "unsupported nonempty catalog6 table: unsent"),
         ("a leaf row", format!("INSERT INTO leaf(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
         ("a blob without a receipt", format!("UPDATE blob SET rcvid=NULL WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
@@ -1185,7 +1185,8 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
         (
             format!("INSERT INTO plink(pid,cid,isprim,mtime) SELECT {rid},1,1,0"),
             DIFFERS.to_owned(),
-            empty("plink"),
+            // A root with a parent is no root.
+            "unsupported required public graph closure".to_owned(),
         ),
         (
             format!("INSERT INTO plink(pid,cid,isprim,mtime) SELECT 1,{rid},1,0"),
@@ -1197,7 +1198,8 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
                 "INSERT INTO g_public_receipt(native_hash,supporting_root,validation_class) SELECT uuid,uuid,'local-explicit-publication' FROM blob WHERE rid={rid}"
             ),
             DIFFERS.to_owned(),
-            "unsupported required public graph closure".to_owned(),
+            // Open admits several receipts, and the proof refuses one of a private blob.
+            "recording native projection differs".to_owned(),
         ),
     ] {
         let temp = tempfile::tempdir().unwrap();

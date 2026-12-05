@@ -4,7 +4,7 @@
 //! Keep scope explicit and qualify this source with the accepted tracking base.
 use super::path_scope::PathScope;
 use super::recorded_history::{
-    ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, native_name,
+    LineKind, ProjectionInput, Reach, RecordedFile, bounded_rows, bounded_scalar, native_name,
     parse_owned_recording_budgeted, scalar_i64,
 };
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
@@ -26,7 +26,10 @@ pub struct PrivateRecordingRequest<'a> {
     /// Duplicate-free exact set of every tracked path, including new additions, and
     /// without the paths that `rm` marked. It is empty when `rm` marked every path.
     pub paths: &'a [&'a str],
-    /// Explicit intent; [`PathScope::Shared`] is unsupported even when every payload is private.
+    /// Explicit intent. [`PathScope::Private`] records a check-in of the private line,
+    /// and [`PathScope::Shared`] a public check-in of the shared line on `trunk`. Every
+    /// tracked path must have this scope. A commit beside files of the other scope, or
+    /// beside check-ins of the other line, is refused as unsupported.
     pub scope: PathScope,
     /// Nonempty decoded UTF-8 native actor without NUL.
     pub actor: &'a [u8],
@@ -134,6 +137,56 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PrivateRecordingOutcome, StorageError> {
+        self.record_tracked_files(checkout, request, false, limits, tracking)
+            .await
+    }
+
+    /// Run a whole commit, as [`Self::commit_private_tracked_files`] does, and roll its
+    /// transaction back, as Fossil's `commit --dry-run` does.
+    ///
+    /// The result names the check-in that the commit would record and the paths that it
+    /// would store. The repository keeps every row. The dry run stores no check-in, no
+    /// receipt, and not the time of a file that the commit read.
+    /// # Arguments
+    /// * `checkout` - Exact owned registration identity.
+    /// * `request` - The request of the commit.
+    /// * `limits` - The ceilings of one file, artifact and row.
+    /// * `tracking` - The path ceilings.
+    /// # Returns
+    /// [`PrivateRecordingOutcome::Recorded`] with the unchanged view, or
+    /// [`PrivateRecordingOutcome::NoChange`].
+    /// # Errors
+    /// Each refusal of the commit.
+    pub async fn dry_run_tracked_files(
+        &mut self,
+        checkout: &str,
+        request: PrivateRecordingRequest<'_>,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<PrivateRecordingOutcome, StorageError> {
+        self.record_tracked_files(checkout, request, true, limits, tracking)
+            .await
+    }
+
+    /// Record, or with `dry_run` build and roll back, one commit of the tracked files.
+    /// # Arguments
+    /// * `checkout` - Exact owned registration identity.
+    /// * `request` - The request of the commit.
+    /// * `dry_run` - Roll the transaction back at the end.
+    /// * `limits` - The ceilings of one file, artifact and row.
+    /// * `tracking` - The path ceilings.
+    /// # Returns
+    /// The outcome of the commit.
+    /// # Errors
+    /// The refusals of [`Self::commit_private_tracked_files`].
+    async fn record_tracked_files(
+        &mut self,
+        checkout: &str,
+        request: PrivateRecordingRequest<'_>,
+        dry_run: bool,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<PrivateRecordingOutcome, StorageError> {
         // Ceilings bound each file, artifact and row, not the whole command, so the cost
         // of a commit follows the count and size of the tracked files.
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
@@ -141,8 +194,7 @@ impl LocalOwnerRepository {
             content,
             parser: limits.parser,
         };
-        if request.scope != PathScope::Private
-            || request.actor.is_empty()
+        if request.actor.is_empty()
             || request.actor.contains(&0)
             || request.comment.contains(&0)
             || std::str::from_utf8(request.actor).is_err()
@@ -184,17 +236,34 @@ impl LocalOwnerRepository {
             // refuses. It trusts the stored content of the files that it carries forward.
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let walk = tx.walk_recorded_history(&self.principal, &before.shared_head, limits, &mut work, &mut parse, Reach::Parent).await?;
+            let root = tx.public_root().await?;
+            let walk = tx.walk_recorded_history(&self.principal, &root, limits, &mut work, &mut parse, Reach::Parent).await?;
+            let kind = match request.scope { PathScope::Shared => LineKind::Shared, PathScope::Private => LineKind::Private };
+            // Shared commits beside private check-ins, and private commits beside shared
+            // ones, are not built yet. A shared commit while the private line has a tip
+            // would leave that line behind, so it would fork.
+            if !walk.commits.is_empty() && walk.kind != kind {
+                return Err(match kind {
+                    LineKind::Shared if walk.current.is_none() => StorageError::state(format!(
+                        "would fork: the repository has a private line, whose tip is {}, and a shared commit would leave it behind. \
+                         Gossil does not yet record shared check-ins beside private ones, so this repository takes private commits only.",
+                        walk.commits.last().map_or("", |tip| tip.commit.hash.as_str())
+                    )),
+                    LineKind::Shared => StorageError::unsupported("a shared commit beside private check-ins is not supported yet: the checkout is on the private line. Use --scope private."),
+                    LineKind::Private => StorageError::unsupported("a private commit beside shared check-ins is not supported yet: the repository has check-ins on trunk. Use --scope shared."),
+                });
+            }
             // Gossil has no branches yet, so a commit from a version other than the tip
-            // would fork the private line. Fossil refuses it with "Would fork".
+            // would fork the line. Fossil refuses it with "Would fork".
             let tip = walk.commits.last().map(|walked| walked.commit.hash.as_str());
             if walk.current.as_deref() != tip {
-                return Err(StorageError::state(would_fork(walk.current.as_deref().unwrap_or(&before.shared_head), tip.unwrap_or(&before.shared_head))));
+                return Err(StorageError::state(would_fork(walk.current.as_deref().unwrap_or(&root), tip.unwrap_or(&root))));
             }
             // The walk checked the parent against its own parent.
             let selected = walk.commits.last().map_or(&walk.shared, |walked| &walked.commit);
             tx.validate_recorded_tracking(checkout, selected, walk.generation, walk.pending, limits, &mut work).await?;
-            let history = walk.history();
+            let mut history = walk.history();
+            history.kind = kind;
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
             // Each row brings the size of its recorded version, as Fossil's
             // vfile_check_signature joins vfile to blob. An added path has no version.
@@ -219,15 +288,25 @@ impl LocalOwnerRepository {
             if paths.len() != unique.len() || paths.iter().any(|path|!unique.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
             }
-            let private: BTreeSet<&str> = scopes.iter().filter(|s|s.scope == PathScope::Private).map(|s|s.path.as_str()).collect();
-            if scopes.len() != paths.len() + removed.len() || paths.iter().chain(&removed).any(|path|!private.contains(path.as_str())) {
-                return Err(StorageError::state("recording requires explicit private scope for every tracked path"));
+            // Every tracked path needs a scope, and the scope of the commit.
+            let chosen: std::collections::BTreeMap<&str, PathScope> = scopes.iter().map(|s|(s.path.as_str(), s.scope)).collect();
+            let wanted = request.scope.token();
+            if scopes.len() != paths.len() + removed.len() || paths.iter().chain(&removed).any(|path|!chosen.contains_key(path.as_str())) {
+                return Err(StorageError::state(format!("recording requires explicit {wanted} scope for every tracked path")));
             }
+            if let Some(other) = paths.iter().chain(&removed).find(|path| chosen[path.as_str()] != request.scope) {
+                return Err(StorageError::unsupported(format!(
+                    "recording requires explicit {wanted} scope for every tracked path: {other:?} has the {} scope, and a commit beside files of the other scope is not supported yet",
+                    chosen[other.as_str()].token()
+                )));
+            }
+            let public = kind == LineKind::Shared;
             let current: std::collections::BTreeMap<&str, &RecordedFile> = history.current_files().iter().map(|f|(f.path.as_str(),f)).collect();
             let shared = ManifestParent{hash:&history.shared.hash,date:&history.shared.date};
-            let parents = match history.commits.last() {
-                None => PrivateParents::First{shared},
-                Some(previous) => PrivateParents::Later{previous:ManifestParent{hash:&previous.hash,date:&previous.date},shared},
+            let parents = match (kind, history.commits.last()) {
+                (LineKind::Shared, last) => PrivateParents::Trunk{parent:last.map_or(shared,|previous|ManifestParent{hash:&previous.hash,date:&previous.date})},
+                (LineKind::Private, None) => PrivateParents::First{shared},
+                (LineKind::Private, Some(previous)) => PrivateParents::Later{previous:ManifestParent{hash:&previous.hash,date:&previous.date},shared},
             };
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
@@ -258,6 +337,8 @@ impl LocalOwnerRepository {
             let mut files = Vec::new();
             let mut receipt = None;
             let mut stored = Vec::new();
+            // Each artifact that a shared commit makes public, for its receipt.
+            let mut published = Vec::new();
             let mut plan = DeltaPlan::default();
             // The racy stamp is the second at which the last command that wrote the
             // checkout records began, and the guard of a racy file counts from it. Before
@@ -316,7 +397,7 @@ impl LocalOwnerRepository {
                     _ => {
                         stored.push(path.clone());
                         let receipt = match receipt { Some(receipt) => receipt, None => *receipt.insert(tx.recording_receipt(began.clone(), &mut work).await?) };
-                        tx.recording_put(&self.principal,&hash,bytes,receipt,limits,&mut work).await?
+                        tx.recording_put(&self.principal,&hash,bytes,receipt,public.then_some(&mut published),limits,&mut work).await?
                     }
                 };
                 // Each path comes from a row of the checkout, so the row exists.
@@ -382,8 +463,13 @@ impl LocalOwnerRepository {
             let name=native_name(&bytes,&mut work)?;
             // Store the manifest before the parse, which then takes the bytes and holds
             // no copy, so a long comment is held at most three times at once.
-            let rid=tx.recording_put(&self.principal,&name,&bytes,receipt,limits,&mut work).await?;
+            let rid=tx.recording_put(&self.principal,&name,&bytes,receipt,public.then_some(&mut published),limits,&mut work).await?;
             let artifact = parse_check_in(&mut tx, bytes, &history, &mut parse, &mut work).await?;
+            // Each artifact that the check-in made public, and the check-in itself, gets
+            // one receipt that names the check-in.
+            for hash in &published {
+                tx.recording_execute("INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?2)",vec![Value::Text(hash.clone()),Value::Text(name.clone())],&mut work).await?;
+            }
             let inserted=bounded_scalar(&mut tx,"SELECT rcvid FROM blob WHERE rid=?1",vec![Value::Integer(rid)],&mut work).await?;
             if inserted != receipt { return Err(StorageError::state("recording manifest must own operation receipt")); }
             recording_boundary(RecordingPhase::Manifest)?;
@@ -392,7 +478,7 @@ impl LocalOwnerRepository {
             // As fossil commit does, store the previous version of each changed file and
             // the parent manifest as deltas of the new ones, then read each back.
             let primary = history.commits.last().map_or(history.shared.rid, |parent| parent.rid);
-            let merge = history.commits.last().map(|_| history.shared.rid);
+            let merge = history.commits.last().filter(|_| kind == LineKind::Private).map(|_| history.shared.rid);
             deltify_check_in(&mut tx, plan, rid, primary, merge, &mut work).await?;
             recording_boundary(RecordingPhase::Deltas)?;
             // Fossil checkin.c sets vid on every row in one statement, then changes the rows
@@ -415,7 +501,9 @@ impl LocalOwnerRepository {
             }
             if !removed.is_empty() { tx.compact_tracking_ids(checkout).await?; }
             recording_boundary(RecordingPhase::Inventory)?;
-            let count=tx.recording_execute("UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)],&mut work).await?;
+            // A shared check-in is the shared head of the checkout, with no combined head.
+            let heads = if public { "UPDATE g_checkout SET shared_head=?1,combined_head=NULL,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'" } else { "UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'" };
+            let count=tx.recording_execute(heads,vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)],&mut work).await?;
             if count!=1 { return Err(StorageError::state("recording checkout changed")); }
             recording_boundary(RecordingPhase::Heads)?;
             let fingerprint=tx.recording_fingerprint(receipt,limits.parser.input_bytes,&mut work).await?;
@@ -433,11 +521,16 @@ impl LocalOwnerRepository {
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             recording_boundary(RecordingPhase::Poststate)?;
-            let view=tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await?;
+            // A dry run rolls back, so its view is the view before the commit.
+            let view = if dry_run { request.expected.clone() } else { tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await? };
             Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,changed:stored})
         }.await;
         let result = tx.record(result);
-        tx.commit().await?;
+        if dry_run {
+            tx.rollback().await?;
+        } else {
+            tx.commit().await?;
+        }
         result
     }
 }
@@ -474,18 +567,30 @@ impl WriteTransaction<'_> {
     /// * `name` - Verified full SHA3 native identity.
     /// * `bytes` - Captured full payload or canonical manifest.
     /// * `receipt` - This changed operation's sole local-origin receive record.
+    /// * `published` - For a shared commit, the list of the artifacts that it made
+    ///   public. The content is then public. A new artifact gets no `private` row and
+    ///   enters `unclustered`, and an existing private file version is published
+    ///   through [`WriteTransaction::make_public`]. Its name joins the list. `None`
+    ///   stores private content.
     /// * `limits` - Finite native envelope ceilings.
     /// * `work` - Borrowed whole-operation ledger.
     /// # Returns
-    /// Existing unchanged RID, or newly private full-content RID.
+    /// Existing unchanged RID, or the RID of the new full content.
     /// # Errors
     /// Rejects shun, unavailable existing content, conflicts, bounds or SQL errors.
+    /// Refuses to publish an existing private artifact that is not a file of a
+    /// check-in, such as an issue.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one put takes the identity, the bytes, the receipt and the class of one artifact"
+    )]
     async fn recording_put(
         &mut self,
         principal: &crate::storage::policy::Principal,
         name: &str,
         bytes: impl Into<std::borrow::Cow<'_, [u8]>>,
         receipt: i64,
+        published: Option<&mut Vec<String>>,
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<i64, StorageError> {
@@ -510,6 +615,34 @@ impl WriteTransaction<'_> {
                 .read_recording_content_budget(principal, name, work)
                 .await?;
             require_same_content(&old, &bytes)?;
+            if let Some(published) = published
+                && bounded_scalar(
+                    self,
+                    "SELECT count(*) FROM private WHERE rid=?1",
+                    vec![Value::Integer(rid)],
+                    work,
+                )
+                .await?
+                    != 0
+            {
+                // Only the version of a file may become public. A shared file whose
+                // bytes are those of an issue or of a private manifest would publish it.
+                if bounded_scalar(
+                    self,
+                    "SELECT EXISTS(SELECT 1 FROM mlink WHERE fid=?1)",
+                    vec![Value::Integer(rid)],
+                    work,
+                )
+                .await?
+                    == 0
+                {
+                    return Err(StorageError::state(format!(
+                        "a shared file has the bytes of the private artifact {name}, which is not the version of a file, such as an issue; Gossil does not make it public. Change the file, then commit again"
+                    )));
+                }
+                self.make_public(rid, work).await?;
+                published.push(name.to_owned());
+            }
             return Ok(rid);
         }
         if bounded_scalar(
@@ -564,12 +697,15 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        self.recording_execute(
-            "INSERT INTO private(rid) VALUES(?1)",
-            vec![Value::Integer(rid)],
-            work,
-        )
-        .await?;
+        // New public content enters `unclustered`, as `content_put` of Fossil does.
+        let class = if let Some(published) = published {
+            published.push(name.to_owned());
+            "INSERT INTO unclustered(rid) VALUES(?1)"
+        } else {
+            "INSERT INTO private(rid) VALUES(?1)"
+        };
+        self.recording_execute(class, vec![Value::Integer(rid)], work)
+            .await?;
         self.recording_execute(
             "INSERT INTO unsent(rid) VALUES(?1)",
             vec![Value::Integer(rid)],
@@ -618,7 +754,7 @@ async fn parse_check_in(
     Ok(artifact)
 }
 
-/// Refuse a commit from a version that is not the tip of the private line.
+/// Refuse a commit from a version that is not the tip of its line.
 /// # Arguments
 /// * `current` - The hash of the version that the checkout is at.
 /// * `tip` - The hash of the tip.
@@ -626,7 +762,7 @@ async fn parse_check_in(
 /// The refusal, with the way out.
 pub(super) fn would_fork(current: &str, tip: &str) -> String {
     format!(
-        "would fork: the checkout is at {current}, and the tip of the private line is {tip}. \
+        "would fork: the checkout is at {current}, and the tip of its line is {tip}. \
          Gossil has no branches yet, so a commit must start from the tip. \
          Run gos v update to move to the tip, then commit. \
          To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \
@@ -1037,6 +1173,7 @@ mod rollback_controls {
                         &hash,
                         payload,
                         receipt,
+                        None,
                         projection_limits,
                         &mut work,
                     )
@@ -1082,6 +1219,7 @@ mod rollback_controls {
                     &hash,
                     &bytes,
                     receipt,
+                    None,
                     projection_limits,
                     &mut work,
                 )
@@ -1344,17 +1482,24 @@ mod rollback_controls {
     /// # Panics
     /// Panics on any atomicity, counter or owner-proof regression.
     async fn every_recording_write_phase_rolls_back_every_table() {
-        for phase in [
-            RecordingPhase::Receipt,
-            RecordingPhase::Payloads,
-            RecordingPhase::Manifest,
-            RecordingPhase::Projections,
-            RecordingPhase::Deltas,
-            RecordingPhase::Inventory,
-            RecordingPhase::Heads,
-            RecordingPhase::Fingerprint,
-            RecordingPhase::Poststate,
-        ] {
+        // A private commit and a shared one, each at each phase.
+        for (scope, phase) in [PathScope::Private, PathScope::Shared]
+            .into_iter()
+            .flat_map(|scope| {
+                [
+                    RecordingPhase::Receipt,
+                    RecordingPhase::Payloads,
+                    RecordingPhase::Manifest,
+                    RecordingPhase::Projections,
+                    RecordingPhase::Deltas,
+                    RecordingPhase::Inventory,
+                    RecordingPhase::Heads,
+                    RecordingPhase::Fingerprint,
+                    RecordingPhase::Poststate,
+                ]
+                .map(|phase| (scope, phase))
+            })
+        {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path().join("repo");
             let root = temp.path().join("root");
@@ -1388,7 +1533,7 @@ mod rollback_controls {
                     &view,
                     &[super::super::path_scope::PathScopeSelection {
                         path: "a".into(),
-                        scope: PathScope::Private,
+                        scope,
                     }],
                     b,
                     tracking(),
@@ -1405,7 +1550,7 @@ mod rollback_controls {
                         hash_every_file: false,
                         expected: &view,
                         paths: &["a"],
-                        scope: PathScope::Private,
+                        scope,
                         actor: b"Owner",
                         comment: b"rollback",
                         date: b"2026-11-20T00:00:01",
@@ -1418,9 +1563,13 @@ mod rollback_controls {
             RECORDING_FAILURE.with(|slot| slot.set(None));
             assert_eq!(
                 error.operation, "injected recording failure",
-                "phase {phase:?}"
+                "{scope:?} phase {phase:?}"
             );
-            assert_eq!(snapshot(&mut owner).await, before, "phase {phase:?}");
+            assert_eq!(
+                snapshot(&mut owner).await,
+                before,
+                "{scope:?} phase {phase:?}"
+            );
             drop(owner);
             let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
             assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
@@ -1436,84 +1585,107 @@ mod rollback_controls {
     /// Panics if a failed commit changes any table, if the proof accepts a broken
     /// delta, or if the clean commit stores no delta.
     async fn a_commit_with_deltas_rolls_back_at_each_phase_and_on_a_failed_proof() {
-        let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repo");
-        let root = temp.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let root = std::fs::canonicalize(root).unwrap();
-        let old: Vec<u8> = (0..400)
-            .flat_map(|line| format!("line {line}\n").into_bytes())
-            .collect();
-        std::fs::write(root.join("a"), &old).unwrap();
-        let b = bounds();
-        let mut owner = LocalOwnerRepository::initialize(
-            &repo,
-            InitializeOptions {
-                repository_id: "0123456789abcdef0123456789abcdef01234567",
-                owner_id: "owner",
-                date: "2026-11-20T00:00:00",
-                user: b"Owner",
-                password: "secret",
-                sha1: false,
-                content_limits: b.content,
-                parse_limits: b.parser,
-            },
-        )
-        .await
-        .unwrap();
-        let view = owner.register_checkout("work", &root, b).await.unwrap();
-        let view = owner
-            .add_files("work", &["a"], &view, b, tracking())
-            .await
-            .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[super::super::path_scope::PathScopeSelection {
-                    path: "a".into(),
-                    scope: PathScope::Private,
-                }],
-                b,
-                tracking(),
+        // A private line and a shared one store the same deltas.
+        for scope in [PathScope::Private, PathScope::Shared] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("repo");
+            let root = temp.path().join("root");
+            std::fs::create_dir(&root).unwrap();
+            let root = std::fs::canonicalize(root).unwrap();
+            let old: Vec<u8> = (0..400)
+                .flat_map(|line| format!("line {line}\n").into_bytes())
+                .collect();
+            std::fs::write(root.join("a"), &old).unwrap();
+            let b = bounds();
+            let mut owner = LocalOwnerRepository::initialize(
+                &repo,
+                InitializeOptions {
+                    repository_id: "0123456789abcdef0123456789abcdef01234567",
+                    owner_id: "owner",
+                    date: "2026-11-20T00:00:00",
+                    user: b"Owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: b.content,
+                    parse_limits: b.parser,
+                },
             )
             .await
             .unwrap();
-        let request = |view, date: &'static [u8]| PrivateRecordingRequest {
-            hash_every_file: true,
-            expected: view,
-            paths: &["a"],
-            scope: PathScope::Private,
-            actor: b"Owner",
-            comment: b"deltas",
-            date,
-        };
-        owner
-            .commit_private_tracked_files(
-                "work",
-                request(&view, b"2026-11-20T00:00:01"),
-                b,
-                tracking(),
-            )
-            .await
-            .unwrap();
-        let view = owner.checkout_view("work", b).await.unwrap();
-        let mut new = old.clone();
-        new.extend_from_slice(b"one more line\n");
-        std::fs::write(root.join("a"), &new).unwrap();
-        let before = snapshot(&mut owner).await;
-        let _reset = Reset;
-        for phase in [
-            Some(RecordingPhase::Deltas),
-            Some(RecordingPhase::Inventory),
-            Some(RecordingPhase::Heads),
-            Some(RecordingPhase::Fingerprint),
-            Some(RecordingPhase::Poststate),
-            None,
-        ] {
-            RECORDING_FAILURE.with(|slot| slot.set(phase));
-            super::super::recording_deltas::TAMPER.with(|slot| slot.set(phase.is_none()));
-            let error = owner
+            let view = owner.register_checkout("work", &root, b).await.unwrap();
+            let view = owner
+                .add_files("work", &["a"], &view, b, tracking())
+                .await
+                .unwrap();
+            let view = owner
+                .select_path_scopes(
+                    "work",
+                    &view,
+                    &[super::super::path_scope::PathScopeSelection {
+                        path: "a".into(),
+                        scope,
+                    }],
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap();
+            let request = |view, date: &'static [u8]| PrivateRecordingRequest {
+                hash_every_file: true,
+                expected: view,
+                paths: &["a"],
+                scope,
+                actor: b"Owner",
+                comment: b"deltas",
+                date,
+            };
+            owner
+                .commit_private_tracked_files(
+                    "work",
+                    request(&view, b"2026-11-20T00:00:01"),
+                    b,
+                    tracking(),
+                )
+                .await
+                .unwrap();
+            let view = owner.checkout_view("work", b).await.unwrap();
+            let mut new = old.clone();
+            new.extend_from_slice(b"one more line\n");
+            std::fs::write(root.join("a"), &new).unwrap();
+            let before = snapshot(&mut owner).await;
+            let _reset = Reset;
+            for phase in [
+                Some(RecordingPhase::Deltas),
+                Some(RecordingPhase::Inventory),
+                Some(RecordingPhase::Heads),
+                Some(RecordingPhase::Fingerprint),
+                Some(RecordingPhase::Poststate),
+                None,
+            ] {
+                RECORDING_FAILURE.with(|slot| slot.set(phase));
+                super::super::recording_deltas::TAMPER.with(|slot| slot.set(phase.is_none()));
+                let error = owner
+                    .commit_private_tracked_files(
+                        "work",
+                        request(&view, b"2026-11-20T00:00:02"),
+                        b,
+                        tracking(),
+                    )
+                    .await
+                    .unwrap_err();
+                RECORDING_FAILURE.with(|slot| slot.set(None));
+                if phase.is_some() {
+                    assert_eq!(
+                        error.operation, "injected recording failure",
+                        "{scope:?} {phase:?}"
+                    );
+                } else {
+                    assert!(!super::super::recording_deltas::TAMPER.with(|slot| slot.get()));
+                    assert_ne!(error.operation, "injected recording failure");
+                }
+                assert_eq!(snapshot(&mut owner).await, before, "{scope:?} {phase:?}");
+            }
+            owner
                 .commit_private_tracked_files(
                     "work",
                     request(&view, b"2026-11-20T00:00:02"),
@@ -1521,34 +1693,23 @@ mod rollback_controls {
                     tracking(),
                 )
                 .await
-                .unwrap_err();
-            RECORDING_FAILURE.with(|slot| slot.set(None));
-            if phase.is_some() {
-                assert_eq!(error.operation, "injected recording failure", "{phase:?}");
-            } else {
-                assert!(!super::super::recording_deltas::TAMPER.with(|slot| slot.get()));
-                assert_ne!(error.operation, "injected recording failure");
-            }
-            assert_eq!(snapshot(&mut owner).await, before, "{phase:?}");
+                .unwrap();
+            let mut tx = owner.store.begin_write().await.unwrap();
+            // The old version of "a", and the first private manifest. The first shared
+            // manifest has no T cards, so a delta of it is not under three quarters of
+            // its size, and Fossil also keeps it full.
+            assert_eq!(
+                tx.query_bound("SELECT count(*) FROM delta", vec![])
+                    .await
+                    .unwrap(),
+                vec![vec![Value::Integer(if scope == PathScope::Private {
+                    2
+                } else {
+                    1
+                })]]
+            );
+            tx.rollback().await.unwrap();
         }
-        owner
-            .commit_private_tracked_files(
-                "work",
-                request(&view, b"2026-11-20T00:00:02"),
-                b,
-                tracking(),
-            )
-            .await
-            .unwrap();
-        let mut tx = owner.store.begin_write().await.unwrap();
-        // The old version of "a" and the first private manifest.
-        assert_eq!(
-            tx.query_bound("SELECT count(*) FROM delta", vec![])
-                .await
-                .unwrap(),
-            vec![vec![Value::Integer(2)]]
-        );
-        tx.rollback().await.unwrap();
     }
 
     #[tokio::test]
@@ -2688,7 +2849,7 @@ mod rollback_controls {
         let bytes = b"a newly captured opaque payload";
         let name = native_name(bytes, &mut work).unwrap();
         let error = tx
-            .recording_put(&owner.principal, &name, bytes, 2, limits, &mut work)
+            .recording_put(&owner.principal, &name, bytes, 2, None, limits, &mut work)
             .await
             .unwrap_err();
         assert_eq!(
@@ -2709,6 +2870,154 @@ mod rollback_controls {
                 .unwrap(),
             vec![vec![Value::Integer(0)], vec![Value::Integer(0)]]
         );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    /// A shared commit stores new content as public, in `unclustered` and not in
+    /// `private`, and publishes an existing private file version, which joins the list
+    /// of published artifacts. It refuses to publish a private artifact that is not
+    /// the version of a file, such as an issue, and leaves it private.
+    /// # Panics
+    /// Panics if the content is stored with the wrong class or the issue is published.
+    async fn a_shared_put_publishes_file_versions_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        tx.execute(
+            "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)",
+        )
+        .await
+        .unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        let class = |rid: i64| {
+            format!(
+                "SELECT (SELECT count(*) FROM private WHERE rid={rid}),(SELECT count(*) FROM unclustered WHERE rid={rid}),(SELECT count(*) FROM unsent WHERE rid={rid})"
+            )
+        };
+        let mut published = Vec::new();
+        // New content is public.
+        let fresh = b"new public content";
+        let fresh_name = native_name(fresh, &mut work).unwrap();
+        let rid = tx
+            .recording_put(
+                &owner.principal,
+                &fresh_name,
+                fresh,
+                2,
+                Some(&mut published),
+                b,
+                &mut work,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            tx.query(&class(rid)).await.unwrap(),
+            vec![vec![
+                Value::Integer(0),
+                Value::Integer(1),
+                Value::Integer(1)
+            ]]
+        );
+        // A private file version is published.
+        let file = b"a private file version";
+        let file_name = native_name(file, &mut work).unwrap();
+        let file_rid = tx
+            .recording_put(&owner.principal, &file_name, file, 2, None, b, &mut work)
+            .await
+            .unwrap();
+        tx.execute_bound(
+            "INSERT INTO mlink(mid,fid,pmid,pid,fnid,mperm,isaux) VALUES(1,?1,0,0,1,0,0)",
+            vec![Value::Integer(file_rid)],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            tx.recording_put(
+                &owner.principal,
+                &file_name,
+                file,
+                2,
+                Some(&mut published),
+                b,
+                &mut work
+            )
+            .await
+            .unwrap(),
+            file_rid
+        );
+        assert_eq!(
+            tx.query(&class(file_rid)).await.unwrap(),
+            vec![vec![
+                Value::Integer(0),
+                Value::Integer(1),
+                Value::Integer(1)
+            ]]
+        );
+        // A public artifact that is stored again is not published twice.
+        tx.recording_put(
+            &owner.principal,
+            &file_name,
+            file,
+            2,
+            Some(&mut published),
+            b,
+            &mut work,
+        )
+        .await
+        .unwrap();
+        assert_eq!(published, [fresh_name, file_name]);
+        // A private artifact that is no file version stays private.
+        let issue = b"a private issue";
+        let issue_name = native_name(issue, &mut work).unwrap();
+        let issue_rid = tx
+            .recording_put(&owner.principal, &issue_name, issue, 2, None, b, &mut work)
+            .await
+            .unwrap();
+        let refused = tx
+            .recording_put(
+                &owner.principal,
+                &issue_name,
+                issue,
+                2,
+                Some(&mut published),
+                b,
+                &mut work,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.operation.contains(&format!(
+                "the private artifact {issue_name}, which is not the version of a file"
+            )),
+            "{}",
+            refused.operation
+        );
+        assert_eq!(
+            tx.query(&class(issue_rid)).await.unwrap(),
+            vec![vec![
+                Value::Integer(1),
+                Value::Integer(0),
+                Value::Integer(1)
+            ]]
+        );
+        assert_eq!(published.len(), 2);
         tx.rollback().await.unwrap();
     }
 
@@ -2785,6 +3094,7 @@ mod rollback_controls {
                 &name,
                 bytes,
                 2,
+                None,
                 low,
                 &mut Budget::new(low.content).unwrap()
             )
@@ -2805,6 +3115,7 @@ mod rollback_controls {
                 &name,
                 bytes,
                 2,
+                None,
                 b,
                 &mut Budget::new(b.content).unwrap()
             )
@@ -2854,7 +3165,7 @@ mod rollback_controls {
         let mut short = Budget::new(measured).unwrap();
         short.charge_decoded(remaining).unwrap();
         assert_eq!(
-            tx.recording_put(&owner.principal, &name, bytes, 2, b, &mut short)
+            tx.recording_put(&owner.principal, &name, bytes, 2, None, b, &mut short)
                 .await
                 .unwrap_err()
                 .operation,
@@ -2872,6 +3183,7 @@ mod rollback_controls {
                 &name,
                 bytes,
                 2,
+                None,
                 b,
                 &mut Budget::new(b.content).unwrap(),
             )
@@ -2884,6 +3196,7 @@ mod rollback_controls {
                 &name,
                 bytes,
                 2,
+                None,
                 b,
                 &mut Budget::new(b.content).unwrap()
             )

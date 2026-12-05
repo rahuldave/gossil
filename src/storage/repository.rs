@@ -1161,12 +1161,16 @@ impl super::WriteTransaction<'_> {
         self.expect_shared_tables(
             history_proof::SharedTables {
                 shared_rid: 1,
+                kind: recorded_history::LineKind::Private,
                 shared_hash: root.to_owned(),
                 shared_receipt: 1,
                 replay: history_proof::ReplayFacts::default(),
                 branch_tag: 0,
                 tags,
                 leaves: vec![vec![Value::Integer(1)]],
+                // A repository with no check-in holds one public artifact, too few
+                // for a stock Fossil to write a cluster.
+                clusters: history_proof::Clusters::default(),
             },
             &issues,
             limits.parser.input_bytes,

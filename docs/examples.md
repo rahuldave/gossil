@@ -90,9 +90,9 @@ async fn recorded_history(
 ```
 
 Replace `work` with an existing checkout ID. Rows preserve native date, actor
-and comment bytes, and full verified hashes. The tip of the private line comes
-first, and the shared empty root comes last. The shared empty root alone is a
-valid result before private recording. A missing checkout or an artifact over its ceiling returns an error
+and comment bytes, and full verified hashes. The tip of the line of check-ins
+comes first, and the shared empty root comes last. The shared empty root alone is a
+valid result before the first commit. A missing checkout or an artifact over its ceiling returns an error
 rather than an empty or truncated history.
 
 To read one page, call `recorded_timeline_page` with an offset and a limit.

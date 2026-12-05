@@ -183,6 +183,17 @@ update-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_update_cli stock_fossil_matches_updates -- --ignored --exact
 
+# Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes; exit 5 means not-run.
+shared-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_matches_shared_commits -- --ignored --exact
+
 # Add the same tree with fossil add DIR and gos v add --path DIR in the pinned Fossil reference, compare the tracked paths, their row order and the file list of each check-in, and check the gos repository with stock Fossil; exit 5 means not-run.
 add-oracle:
     #!/usr/bin/env bash

@@ -23,7 +23,7 @@ impl PathScope {
     /// Encode the exact persisted scope spelling.
     /// # Returns
     /// The schema's canonical lowercase token.
-    fn token(self) -> &'static str {
+    pub(super) fn token(self) -> &'static str {
         match self {
             Self::Shared => "shared",
             Self::Private => "private",

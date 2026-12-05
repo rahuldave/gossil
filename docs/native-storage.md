@@ -104,12 +104,16 @@ and cleanup uncertainty.
 The returned `CheckoutView` owns the repository ID, checkout ID, canonical root,
 shared head, combined head, generation and pending version.
 The combined head selects the owner's private tree together with the shared
-tree, which is empty in this recording family.
+tree, which is empty beside a private line.
 At registration, the shared head is the public initial root, the combined head
-is absent, and both counters are zero. A later private recording advances
-the combined head while the shared head stays fixed. An
-[update](#update-journal) moves the combined head to another version of the
-private line, or clears it at the shared root.
+is absent, and both counters are zero.
+
+A later private recording advances
+the combined head while the shared head stays fixed. A
+[shared recording](#shared-recording) advances the shared head and leaves the
+combined head absent. An [update](#update-journal) moves the combined head to
+another version of the private line, or moves the shared head along the shared
+line. At the shared root, the combined head is absent.
 
 `checkout_view(checkout_id, limits)` authenticates
 that exact persisted registration. `checkout_view_for_root(root, limits)`
@@ -418,9 +422,10 @@ the C files that one checkout may track`.
 
 Private recording saves the current bytes and executable modes of every tracked
 file that is not marked, as one complete private history snapshot. Scope is each
-path's explicit shared or private choice. Private means owner-local history; shared marks a path
-for shared history, whose recording and synchronization are not supported here.
-Every tracked path must have private scope before this recorder can run.
+path's explicit shared or private choice. Private means owner-local history.
+Shared means public history on `trunk`, which the section
+[shared recording](#shared-recording) describes. Every tracked path must have the
+scope of the request before the recorder can run.
 
 The library checkpoint has passed its recorded checks; the CLI checkpoint still
 needs final qualification. The examples describe source contracts and establish
@@ -682,13 +687,76 @@ and the racy stamp.
 
 Changed recording writes one local receipt, payloads, manifest and projections
 atomically. It advances both generation and pending version once. Working files remain unchanged.
-Shared recording and synchronization remain unsupported.
+The section [shared recording](#shared-recording) describes a shared request.
+Synchronization remains unsupported.
 
 Catalog1 content
 operations keep their separate contract. The source CLI exposes
 [scope selection and private recording](cli.md#select-scopes-and-record-private-files)
 and inspects recorded states through [status](cli.md#add-explicit-paths-and-inspect-pending-additions).
 A failed write of the CLI receipt to standard output leaves the recorded history durable.
+
+## Shared recording
+
+`commit_private_tracked_files` with `request.scope` set to `PathScope::Shared`
+records a public check-in on `trunk`. `dry_run_tracked_files` takes the same
+arguments, runs the whole commit and rolls its transaction back. It returns the
+outcome of the commit with the view from before it.
+
+A shared check-in has the cards C, D, F, P, U and Z. Its P card names the previous
+shared check-in, or the shared root. It has no T card, so it inherits the branch
+`trunk` from the root. Its tag rows are those of `fossil commit`. They are `branch`
+with the value `trunk` and `sym-trunk`, each with `srcid` 0, `origid` the root and
+the date of the root. It writes one `plink` row, and `mlink` rows with no auxiliary row.
+
+The commit writes each new artifact in full, with a row in `unclustered` and in
+`unsent`, and no row in `private`, as `content_put` of Fossil does. The new
+check-in replaces its parent in `leaf`. Each artifact that the check-in makes public
+gets one receipt in `g_public_receipt`, with the class
+`local-explicit-publication` and the check-in as its supporting root. The check-in
+gets a receipt of itself. The commit then stores old versions as deltas, as
+[deltas at a commit](#deltas-at-a-commit) says, with no merge parent.
+
+A shared file may have the bytes of an existing private artifact. The commit
+publishes such an artifact only when it is the version of a file. It deletes its
+`private` row and adds it to `unclustered`, as `content_make_public` and
+`fossil rebuild` of Fossil do. When the stored artifact is a delta of a private
+source, the commit stores it in full first and reads it back. Fossil leaves such
+a delta, and its own `test-integrity` then refuses the repository. The commit
+refuses to publish any other private artifact, such as an issue.
+
+After the commit, `shared_head` of `g_checkout` is the new check-in and
+`combined_head` is null. Update, checkout, revert, undo and redo move that pair. A
+public target sets the shared head with no combined head. A private target keeps
+the shared head and sets the combined head. Each gives every file the scope
+of the line of its target.
+
+In this release a repository holds one line beside the root, private or shared.
+The library takes the kind of the line from its tip. With no line, it counts the
+repository as private until a shared commit. It refuses a shared commit beside
+private check-ins, and a private commit beside shared ones, as
+`StorageError::unsupported`. It refuses a shared commit at the root of a
+repository with a private line as a fork. The CLI maps the first two to status
+69 and the fork to 1.
+
+Open finds the root as the one artifact with rid 1, no parent in `plink`, no
+`private` row and a receipt of itself. So open checks no shared check-in, and its
+cost does not grow with the history. The shared head must be the root, or a public
+check-in with a receipt of itself. A combined head must be private, and open
+admits it only when the shared head is the root. Open admits several receipts.
+
+`verify` replays the shared line as it replays the private one. It also proves
+these rules of a shared commit:
+
+- Each shared check-in is public and has a receipt. It names one parent, the
+  previous shared check-in or the root.
+- The `private` table holds exactly each private check-in, each private file
+  version and each private ticket.
+- Each public artifact has a receipt. Each receipt names a public artifact that is
+  the check-in of the receipt or a file of its tree.
+- `unclustered` holds each public artifact that no cluster names, and no private
+  artifact.
+- `leaf` holds exactly the tip, or the root and the private tip on a private line.
 
 ## Local owner and shared view
 
@@ -808,6 +876,25 @@ replay gives. A pull or sync that receives a public artifact adds rows to `blob`
 `unclustered` and other tables, and `verify` refuses the repository. By default, a
 commit in a checkout of a clone has the same effect, because autosync pushes the
 commit back into the Gossil file. Gossil does not support receiving artifacts yet.
+
+A stock clone pulls from the Gossil file when it opens, and with autosync before
+each command. Fossil then serves the pull from the Gossil file. When `unclustered`
+holds 100 rows or more, its `create_cluster` writes a cluster artifact into the
+Gossil file. The cluster lists each artifact of `unclustered` in an M card. Fossil
+takes those rows out of `unclustered` and puts the cluster in their place. It gives
+the cluster a new receive record and a `tagxref` row of the tag `cluster`.
+
+`verify` admits each such cluster. The cluster must be public, must have no receipt
+of publication, and must parse as a cluster. Its `tagxref` row must be as Fossil
+writes it. Each name in it must be a public artifact of the repository.
+
+A public artifact may leave `unclustered` only when a cluster names it. The receive record of
+a cluster need not be a local record. A later commit takes the next receive record,
+and its new artifacts go into `unclustered` beside the cluster.
+
+An update stores the newest receive record in the checkout fingerprint, as Fossil
+does. After a pull that wrote a cluster, the newest receive record can be the
+record of the cluster. `verify` admits such a fingerprint.
 
 An owner from `LocalOwnerRepository::open` keeps no snapshot of the repository
 between transactions. So it sees each commit that another process makes after
@@ -943,8 +1030,8 @@ proof:
 4. a first use of a file artifact under another receipt, or a user or comment
    that is not UTF-8, of the oldest check-in first
 5. a table that differs from the replay
-6. a receive record that no check-in or issue owns, then the checkout keys and
-   the tracked files
+6. a receive record that no check-in, issue or cluster owns, then the checkout
+   keys and the tracked files
 
 In a repository with two defects in one phase, the proof can report a different
 one of them than the earlier proof did. Most refusals of phase 5 have the same message,
@@ -1166,12 +1253,14 @@ returns the whole chain, as the page with offset 0 and limit 0. Each row has
 `hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>` and
 `private: bool`. The generated [Rust API](api/index.qmd) gives the exact signatures.
 
-The ancestry starts with the tip of the private line and follows its ancestors
-to the immutable shared empty root S. The tip is the newest check-in, and the
+The ancestry starts with the tip of the line of check-ins, private or shared, and
+follows its ancestors to the immutable shared empty root S.
+
+The tip is the newest check-in, and the
 checkout can be at an older version after an [update](#update-journal). The root
-is the last entry, with `private == false`, and every private row has
-`private == true`. A page holds S only
-when the page reaches it. Before any private recording, S is the sole entry. An
+is the last entry, with `private == false`. Every private row has
+`private == true`, and every shared check-in has `private == false`. A page holds S only
+when the page reaches it. Before any recording, S is the sole entry. An
 offset past S gives an empty page.
 
 The reader follows ancestry rather than
@@ -1240,8 +1329,10 @@ broader Fossil timeline behavior remain deferred.
 ## Update journal
 
 `LocalOwnerRepository::update_checkout` moves a checkout to another version of
-its private line. The `combined_head` of `g_checkout` names the current
-version, which need not be the tip. It is NULL at the shared root. Each move
+its line, private or shared. On the private line, the `combined_head` of
+`g_checkout` names the current version, which need not be the tip. On the shared
+line, the `shared_head` names it and `combined_head` is NULL. At the shared root,
+`combined_head` is NULL. Each move
 adds 1 to `generation` and to `pending_version`, as a commit does. The tip is
 the one leaf of the `leaf` table that is not the shared root.
 
@@ -1284,10 +1375,11 @@ state, it sets `blocked` and stops, and changes nothing at that path.
 
 The full proof walks from the tip, and reads the current version again when it
 is not the tip. The witness of the fingerprint must be at least the receipt of the
-current version.
+current version. It must be the receipt of the root, a check-in, an issue or a
+cluster.
 
 `commit_private_tracked_files` refuses a checkout whose current version is not
-the tip, because the check-in would fork the private line.
+the tip, because the check-in would fork the line.
 
 ## Undo state
 
@@ -1339,7 +1431,8 @@ A revert that changes no file and no row keeps the saved state.
 Admission accepts either no undo keys and empty tables, or the three keys with
 rows of the shape that undo writes. `undo_checkout` must name a check-in, and
 each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
-checks the saved version against the private line before it swaps.
+checks the saved version against the line before it swaps. It gives each file
+the scope of the line of that version.
 
 ## Schema and remaining work
 

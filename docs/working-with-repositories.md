@@ -21,7 +21,8 @@ Catalog1 private content operations follow their separate
 [native storage contract](native-storage.md).
 
 The private recording library saves the complete tracked tree within the
-[resource limits](native-storage.md#private-recording-library) in its storage contract. It does not provide shared recording or issue management. The Fossil references teach the inherited workflow; their commands
+[resource limits](native-storage.md#private-recording-library) in its storage contract. A repository with no private check-in can record shared check-ins on `trunk` instead, as
+[shared recording](native-storage.md#shared-recording) says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.
 
 ## Try the installed development preview
@@ -337,7 +338,7 @@ assuming that a source feature is installed or released.
 
 For a stored history view, library callers can use
 [`recorded_timeline`](native-storage.md#read-recorded-checkout-ancestry).
-It returns the complete ancestry from the tip of the private line, with the shared root last.
+It returns the complete ancestry from the tip of the line, private or shared, with the shared root last.
 Pending additions and dirty or deleted working files do not alter these records.
 
 The source [timeline and log commands](cli.md#read-recorded-ancestry)
