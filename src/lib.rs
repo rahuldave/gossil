@@ -823,6 +823,8 @@ mod vcs_init;
 mod vcs_open;
 /// Adapt explicit scope selection and private all-tracked recording for product executables.
 mod vcs_recording;
+/// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.
+mod vcs_revert;
 /// Print complete recorded checkout ancestry as bounded native-metadata NDJSON.
 mod vcs_timeline;
 /// Adapt explicit tracking enrollment and complete tracked status for product executables.

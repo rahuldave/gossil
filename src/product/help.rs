@@ -86,6 +86,18 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["revert"],
+        usage: "Usage: gossil vcs revert --repository REPO --checkout ID [--path PATH ...] [-r|--revision VERSION]",
+        summary: "Drop the edits of a checkout or of the named paths; undo takes the revert back",
+        own_help: false,
+    },
+    VcsCommand {
+        names: &["undo", "redo"],
+        usage: "Usage: gossil vcs undo|redo --repository REPO --checkout ID [-n|--dry-run]",
+        summary: "Take back the last revert or update, or take back the last undo",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["timeline", "log"],
         usage: "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P]",
         summary: "Print recorded check-ins as NDJSON, newest first, 20 unless --limit says otherwise",

@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.30.0:
+Done in 0.31.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -60,6 +60,9 @@ Done in 0.30.0:
   to another version of its private line and write its files, as Fossil does.
   Each refuses an edit or an untracked file in the way before any write. A
   journal lets the next write command finish an update that stopped.
+- **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
+  the last revert or update back, with one saved state, as in Fossil. They
+  write through the journal of update.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `verify` replays every check-in and issue and compares each table,
   after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
@@ -74,7 +77,6 @@ Remains:
 
 - **Shared commits.** Commit takes only `--scope private`. The shared head stays
   the empty root.
-- **Revert, undo and redo.** No command.
 - **diff and cat.** No command. Only the library line diff exists.
 - **Branches and tags.** Each private check-in goes on one fixed private branch.
 - **Merge.** No command.
@@ -554,7 +556,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.30.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.31.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

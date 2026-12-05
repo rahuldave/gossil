@@ -195,7 +195,7 @@ status and commit both count a file whose version has a SHA1 name as edited.
 
 With `hash_every_file`, every file of the recorded size is read. The call holds one
 file at a time, runs in one read snapshot and writes nothing. Status calls it, and
-update, checkout and revert are to call the same check before they write a file.
+update, checkout and revert call the same check before they write a file.
 
 `pending_adds(checkout, limits, tracking)` returns the complete bounded pending
 inventory in pathname order. `tracked_paths` lists both pending and recorded
@@ -507,6 +507,13 @@ of that time as the racy stamp. It does so when it records a check-in and when i
 finds no change. An update stores a stamp too, as the section
 [update journal](#update-journal) says. The stamp is the row `racy-stamp` of
 `g_vvar`, and its value is the decimal text of the second.
+
+An update, a revert, an undo or a redo stores a new stamp, but it does not read
+each racy file. So before it stores the stamp, it calls `forget_racy_times`,
+which sets `g_vfile.mtime` to 0 on each record that is racy under the old stamp.
+When the checkout has neither a stamp row nor a check-in, it sets 0 on every
+record. Each status and commit reads a file whose record has the time 0, until a
+commit stores its time again.
 
 Let `S` be the racy stamp. For a checkout with no stamp row, let `S` be the whole
 Unix second of `rcvfrom.mtime` of the receipt of its head. So `S` is no later than
@@ -1235,17 +1242,22 @@ The update writes in two transactions:
    the scopes and the `g_vvar` rows, and sets `availability` to `recovering`.
    It also stores the racy stamp, which is the second at which the update read
    `julianday('now')`. It reads that time before it checks the first file for an
-   edit.
+   edit. An update saves the state that it replaces for undo, and a checkout
+   clears the saved state, as the section [undo state](#undo-state) says.
 2. The second transaction holds the write lock while update writes the files.
    Then it sets the time of each written row, deletes the journal and sets
-   `availability` to `ready`.
+   `availability` to `ready`. A written file can differ from its row in its
+   bytes or its executable bit, as after `revert -r` or an undo of a revert.
+   Such a file gets the time 0, so that each later status reads it and finds
+   the edit.
 
 The update finds each edit by the rule of `status`, so it reads only the files
 that status reads. Status marks a pending addition whose file is missing as
 missing, and not as added. The update still refuses such a path as an addition.
 A file that the update writes gets a time no earlier than the racy stamp, so the
 next status or commit reads it again. The recorded time of a file that the
-update keeps does not change.
+update keeps does not change, unless the record is racy under the old stamp.
+Then the update sets the time 0 before it stores the new stamp.
 
 Open admits `ready` with no journal, `recovering` with a journal in state
 `pending`, and `blocked` with a journal in state `blocked`. The journal must
@@ -1265,6 +1277,57 @@ current version.
 
 `commit_private_tracked_files` refuses a checkout whose current version is not
 the tip, because the check-in would fork the private line.
+
+## Undo state
+
+`revert_checkout` and `update_checkout` save the state that they replace, and
+`undo_checkout` swaps it back. The tables and keys are those of Fossil's
+`undo.c`:
+
+- `g_file_undo` holds one row for each saved path, with `existsflag`, `isExe`
+  and the bytes in `content`. `redoflag` is 1 after an undo.
+- `g_undo_vfile` holds the rows of `g_vfile` before the command. Each racy
+  row is saved with the time 0, so a later stamp does not trust it.
+- The `g_vvar` key `undo_available` is 1 when undo is available and 2 when
+  redo is. `undo_checkout` names the version to go back to, and
+  `undo_cmdline` holds the command line.
+
+A revert saves the bytes that it reads from each file in the plan
+transaction. An update saves the bytes of the current version, which the
+repository holds.
+
+A row holds the path and the checkout ID beside the file, and
+SQLite counts every column against the row ceiling. The room of a row is the
+most bytes of a file that the row can save, and `undo_payload` gives it. The
+room is `max_stored_bytes` less the bytes of the path, the bytes of the checkout
+ID and a margin of 1,024 bytes.
+
+A file larger than the room gets no row. A revert refuses such a file when its bytes
+are an edit, and names it. An update over such a file clears the saved state
+and goes on without undo. Undo and redo refuse a saved path that holds such a file.
+
+Revert, undo and redo store a plan in the [update journal](#update-journal),
+with the operation `revert:N`, `undo:N` or `redo:N`. For each path, the journal
+writer reads the bytes from the repository when the repository holds them.
+Otherwise it reads them from the saved row and checks their hash. In an undo, a
+saved row takes the replaced bytes in the plan transaction, unless the swap
+writes bytes that the repository lacks. Then the row keeps those bytes until
+they are on disk, and the journal fills the row from the repository when it
+finishes.
+
+A swap refuses a path that holds bytes missing from the repository, except in a
+redo of a revert. There the written bytes are in the repository. So at each
+point of a crash, the bytes of each state are in the repository, on disk or in
+a saved row.
+
+A revert that changes no file and no row keeps the saved state.
+`commit_private_tracked_files` and a checkout clear it, as Fossil's
+`undo_reset` does.
+
+Admission accepts either no undo keys and empty tables, or the three keys with
+rows of the shape that undo writes. `undo_checkout` must name a check-in, and
+each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
+checks the saved version against the private line before it swaps.
 
 ## Schema and remaining work
 

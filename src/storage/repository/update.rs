@@ -29,6 +29,7 @@
 use super::recorded_history::{Reach, RecordedCommit, RecordedFile, bounded_rows, bounded_scalar};
 use super::tracking::capture::write::{self, Installed, LeafKind, OnDisk, Seen};
 use super::tracking::{TrackingLimits, capture};
+pub(super) use super::undo::UndoNote;
 use super::{
     AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackedChange, TrackedState,
 };
@@ -57,6 +58,8 @@ pub struct UpdateRequest<'a> {
     pub kind: MaterializeKind,
     /// `-n`/`--dry-run`: build the plan, report it, and change nothing.
     pub dry_run: bool,
+    /// The command line after the group name, which `undo -n` prints.
+    pub command: &'a str,
     /// Holds the full hash of the target, which the update writes once the plan is
     /// stored. A later failure leaves the journal, so a retry must name this version
     /// and not `prev` or `next` again. Those names would then count from the version
@@ -125,13 +128,15 @@ pub struct UpdateOutcome {
     pub tree: Vec<String>,
     /// Whether the command wrote anything.
     pub wrote: bool,
+    /// Whether `undo` can take the move back.
+    pub undo: UndoNote,
     /// The checkout after the command.
     pub view: CheckoutView,
 }
 
 /// The state of a path before or after a move, as the journal stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum State {
+pub(super) enum State {
     /// Nothing is at the path.
     Absent,
     /// A directory that the move removes, because the target puts a file there.
@@ -144,7 +149,7 @@ impl State {
     /// Give the kind, hash and mode columns of `g_journal_file`.
     /// # Returns
     /// The three values.
-    fn columns(&self) -> (Value, Value, Value) {
+    pub(super) fn columns(&self) -> (Value, Value, Value) {
         match self {
             Self::Absent => (Value::Text("absent".into()), Value::Null, Value::Null),
             Self::Directory => (Value::Text("directory".into()), Value::Null, Value::Null),
@@ -245,6 +250,21 @@ pub(super) fn integer_value(value: &Value, message: &str) -> Result<i64, Storage
     }
 }
 
+/// Read a value as bytes.
+/// # Arguments
+/// * `value` - The value.
+/// * `message` - The refusal of a value of another kind.
+/// # Returns
+/// The bytes.
+/// # Errors
+/// Refuses a value that is not a blob.
+pub(super) fn blob_value(value: &Value, message: &str) -> Result<Vec<u8>, StorageError> {
+    match value {
+        Value::Blob(bytes) => Ok(bytes.clone()),
+        _ => Err(StorageError::state(message)),
+    }
+}
+
 /// Give the values of a row that must have a count of columns.
 /// # Arguments
 /// * `row` - The row.
@@ -296,29 +316,28 @@ pub(super) fn exactly_one<'a>(
 
 /// One row of the journal, with a path, its state before the move and its state after.
 #[derive(Clone, Debug)]
-struct Step {
+pub(super) struct Step {
     /// The path.
-    path: String,
+    pub(super) path: String,
     /// The state that the plan saw.
-    before: State,
+    pub(super) before: State,
     /// The state that the move leaves.
-    after: State,
+    pub(super) after: State,
 }
 
 /// The facts of each untracked file that the plan hashed and adopted, and its hash, by
 /// path. The writes trust a file that still has these facts, and hash any other.
 /// Status's rule finds the edits of the tracked files, so they have no hint.
-type Hints = BTreeMap<String, (Seen, String)>;
+pub(super) type Hints = BTreeMap<String, (Seen, String)>;
 
 /// The words that name a version, for the refusal of an unknown name.
 const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hexadecimal digits, tip, latest, current, prev, previous or next.";
 
 /// The way out of a checkout with an edit.
-const EDITS: &str =
-    "Commit the edits with gos v commit, or undo each one, then run the command again.";
+const EDITS: &str = "Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.";
 
 /// One version of the private line, with its RID and hash.
-type LineVersion = (i64, String);
+pub(super) type LineVersion = (i64, String);
 
 /// Pick the version that a name selects on the private line.
 /// # Arguments
@@ -329,7 +348,11 @@ type LineVersion = (i64, String);
 /// The index of the selected version.
 /// # Errors
 /// Refuses an unknown or ambiguous name, `prev` at the root and `next` at the tip.
-fn select(name: Option<&str>, line: &[LineVersion], current: usize) -> Result<usize, StorageError> {
+pub(super) fn select(
+    name: Option<&str>,
+    line: &[LineVersion],
+    current: usize,
+) -> Result<usize, StorageError> {
     let Some(name) = name else {
         return Ok(0);
     };
@@ -486,68 +509,26 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "update checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let walk = tx
-                .walk_recorded_history(
-                    &self.principal,
-                    &before.shared_head,
-                    limits,
-                    &mut work,
-                    &mut parse,
-                    Reach::Parent,
-                )
+            let line = Line::read(&mut tx, &self.principal, &before, limits, &mut work, &mut parse)
                 .await?;
             let width = limits.parser.input_bytes;
-            let line = private_line(
-                &mut tx,
-                &walk.shared,
-                walk.commits.last().map(|tip| &tip.commit),
-                walk.generation,
-                width,
-                &mut work,
-            )
-            .await?;
-            let current_hash = walk
-                .current
-                .clone()
-                .unwrap_or_else(|| walk.shared.hash.clone());
-            let current_index = line
-                .iter()
-                .position(|(_, hash)| *hash == current_hash)
-                .ok_or(StorageError::state(
-                    "recording checkout version is not on the private line",
-                ))?;
             // Fossil's update takes "current" as if no version were given.
             let name = match (request.kind, request.version) {
                 (MaterializeKind::Update, Some("current")) => None,
                 (_, name) => name,
             };
-            let target_index = select(name, &line, current_index)?;
-            let read_version = async |tx: &mut WriteTransaction<'_>,
-                                      index: usize,
-                                      work: &mut Budget,
-                                      parse: &mut super::ParseWork|
-                   -> Result<RecordedCommit, StorageError> {
-                let hash = &line[index].1;
-                if *hash == walk.shared.hash {
-                    return Ok(walk.shared.clone());
-                }
-                if let Some(tip) = walk
-                    .commits
-                    .iter()
-                    .find(|walked| walked.commit.hash == *hash)
-                {
-                    return Ok(tip.commit.clone());
-                }
-                tx.recorded_version(&self.principal, hash, limits, work, parse)
-                    .await
-            };
-            let current = read_version(&mut tx, current_index, &mut work, &mut parse).await?;
-            let target = read_version(&mut tx, target_index, &mut work, &mut parse).await?;
+            let target_index = select(name, &line.versions, line.current)?;
+            let current = line
+                .version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse)
+                .await?;
+            let target = line
+                .version(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
+                .await?;
             tx.validate_recorded_tracking(
                 checkout,
                 &current,
-                walk.generation,
-                walk.pending,
+                line.walk.generation,
+                line.walk.pending,
                 limits,
                 &mut work,
             )
@@ -619,6 +600,7 @@ impl LocalOwnerRepository {
                     modified,
                     tree,
                     wrote: false,
+                    undo: UndoNote::None,
                     view: before,
                 }));
             }
@@ -626,6 +608,29 @@ impl LocalOwnerRepository {
             let pending =
                 i64::try_from(before.pending_version).map_err(because("update pending version"))?;
             let operation = format!("update:{}:{}", generation + 1, target.hash);
+            // Update saves the state of each path that it changes, before it changes the
+            // tracked rows, so that undo can bring it back. Checkout clears the saved
+            // state, as Fossil's undo_reset does.
+            let undo = match request.kind {
+                MaterializeKind::Update => {
+                    let saves: Vec<(&str, &State)> =
+                        plan.steps.iter().map(|step| (step.path.as_str(), &step.before)).collect();
+                    tx.save_update_undo(
+                        &self.principal,
+                        checkout,
+                        current.rid,
+                        request.command,
+                        &saves,
+                        limits.content.max_stored_bytes,
+                        &mut work,
+                    )
+                    .await?
+                }
+                MaterializeKind::Checkout => {
+                    tx.reset_undo(checkout, &mut work).await?;
+                    UndoNote::None
+                }
+            };
             write_plan(
                 &mut tx,
                 checkout,
@@ -641,8 +646,8 @@ impl LocalOwnerRepository {
                 &mut work,
             )
             .await?;
+            tx.forget_racy_times(checkout, &mut work).await?;
             tx.store_racy_stamp(checkout, began, &mut work).await?;
-            // Undo of slice 3 saves the replaced bytes here, in the same transaction.
             tx.validate_recorded_tracking(
                 checkout,
                 &target,
@@ -662,6 +667,7 @@ impl LocalOwnerRepository {
                     modified,
                     tree,
                     wrote: true,
+                    undo,
                     view: before,
                 },
                 plan.hints,
@@ -744,7 +750,7 @@ impl LocalOwnerRepository {
     /// The view.
     /// # Errors
     /// Refuses SQL failures.
-    async fn read_view(
+    pub(super) async fn read_view(
         &mut self,
         checkout: &str,
         limits: AdmissionLimits,
@@ -770,7 +776,7 @@ impl LocalOwnerRepository {
     /// Whether a journal was finished.
     /// # Errors
     /// As for [`Self::finish_update`].
-    async fn finish_journal(
+    pub(super) async fn finish_journal(
         &mut self,
         checkout: &str,
         hints: Option<&Hints>,
@@ -810,7 +816,7 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let written = match run_steps(&mut tx, &self.principal, &pass, &operation, &steps, hints, &mut work).await? {
+            let written = match run_steps(&mut tx, &self.principal, checkout, &pass, &operation, &steps, hints, &mut work).await? {
                 Ok(written) => written,
                 Err((path, reason)) => {
                     pass.finish()?;
@@ -821,11 +827,28 @@ impl LocalOwnerRepository {
                     ))));
                 }
             };
-            // Store the size and time of each file that the update wrote, so that the
-            // next status or commit can trust them.
-            for (path, seen) in &written {
-                let count = tx.recording_execute("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND pathname=?3 AND deleted=0", vec![Value::Integer(seen.mtime()), Value::Text(checkout.into()), Value::Text(path.clone())], &mut work).await?;
-                ensure(count == 1, "update tracked row changed")?;
+            // Store the time of each file that the journal wrote and that equals its
+            // record, so that the next status or commit can trust it. A file that differs
+            // from its record, as after `revert -r` or an undo of a revert, gets the time
+            // 0, so that each later status reads it and finds the edit.
+            let after: BTreeMap<&str, (&String, &i64)> = steps
+                .iter()
+                .filter_map(|step| match &step.after {
+                    State::Regular(hash, mode) => Some((step.path.as_str(), (hash, mode))),
+                    State::Absent | State::Directory => None,
+                })
+                .collect();
+            let times = written
+                .iter()
+                .filter_map(|(path, seen)| after.get(path.as_str()).map(|(hash, mode)| (path, seen, *hash, *mode)));
+            for (path, seen, hash, mode) in times {
+                tx.recording_execute("UPDATE g_vfile SET mtime=CASE WHEN isexe=?4 AND (SELECT uuid FROM blob WHERE rid=g_vfile.rid)=?5 THEN ?1 ELSE 0 END WHERE checkout_id=?2 AND pathname=?3 AND deleted=0", vec![Value::Integer(seen.mtime()), Value::Text(checkout.into()), Value::Text(path.clone()), Value::Integer(*mode), Value::Text(hash.clone())], &mut work).await?;
+            }
+            // When an undo or a redo writes bytes that the repository lacks, the plan
+            // left them in the saved row, and the row takes the replaced bytes only now.
+            if operation.starts_with("undo:") || operation.starts_with("redo:") {
+                tx.finish_swap(&self.principal, checkout, &steps, &mut work)
+                    .await?;
             }
             pass.finish()?;
             write::hook("finish", "")?;
@@ -901,6 +924,111 @@ async fn tracked_rows(
     Ok(tracked)
 }
 
+/// The private line of a checkout, as the transaction of a plan reads it.
+pub(super) struct Line {
+    /// The walk of the history, with the shared root, the tip and the counters.
+    pub(super) walk: super::recorded_history::Walk,
+    /// Each version, newest first, with the shared root last.
+    pub(super) versions: Vec<LineVersion>,
+    /// The index of the version that the checkout is at.
+    pub(super) current: usize,
+}
+
+impl Line {
+    /// Walk the history and read the private line of the checkout.
+    /// # Arguments
+    /// * `tx` - The plan transaction.
+    /// * `principal` - The owner.
+    /// * `before` - The admitted checkout view.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The line, with the current version found on it.
+    /// # Errors
+    /// Refuses a current version that is not on the line, and the refusals of the walk.
+    pub(super) async fn read(
+        tx: &mut WriteTransaction<'_>,
+        principal: &crate::storage::policy::Principal,
+        before: &CheckoutView,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut super::ParseWork,
+    ) -> Result<Self, StorageError> {
+        let walk = tx
+            .walk_recorded_history(
+                principal,
+                &before.shared_head,
+                limits,
+                work,
+                parse,
+                Reach::Parent,
+            )
+            .await?;
+        let versions = private_line(
+            tx,
+            &walk.shared,
+            walk.commits.last().map(|tip| &tip.commit),
+            walk.generation,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        let current_hash = walk
+            .current
+            .clone()
+            .unwrap_or_else(|| walk.shared.hash.clone());
+        let current = versions
+            .iter()
+            .position(|(_, hash)| *hash == current_hash)
+            .ok_or(StorageError::state(
+                "recording checkout version is not on the private line",
+            ))?;
+        Ok(Self {
+            walk,
+            versions,
+            current,
+        })
+    }
+
+    /// Read the files of a version of the line.
+    /// # Arguments
+    /// * `tx` - The plan transaction.
+    /// * `principal` - The owner.
+    /// * `index` - The index of the version on the line.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The version, with its files.
+    /// # Errors
+    /// Refuses a version that does not parse, and SQL failures.
+    pub(super) async fn version(
+        &self,
+        tx: &mut WriteTransaction<'_>,
+        principal: &crate::storage::policy::Principal,
+        index: usize,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut super::ParseWork,
+    ) -> Result<RecordedCommit, StorageError> {
+        let hash = &self.versions[index].1;
+        if *hash == self.walk.shared.hash {
+            return Ok(self.walk.shared.clone());
+        }
+        if let Some(tip) = self
+            .walk
+            .commits
+            .iter()
+            .find(|walked| walked.commit.hash == *hash)
+        {
+            return Ok(tip.commit.clone());
+        }
+        tx.recorded_version(principal, hash, limits, work, parse)
+            .await
+    }
+}
+
 /// Read the private line from the tip back to the shared root through `plink`.
 /// # Arguments
 /// * `tx` - The transaction.
@@ -958,7 +1086,7 @@ async fn private_line(
 /// The stamp.
 /// # Errors
 /// Refuses SQL failures.
-async fn stamp(
+pub(super) async fn stamp(
     tx: &mut WriteTransaction<'_>,
     version: &RecordedCommit,
     work: &mut Budget,
@@ -1275,29 +1403,17 @@ async fn write_plan(
     work: &mut Budget,
 ) -> Result<(), StorageError> {
     let id = || Value::Text(checkout.into());
-    let combined = |hash: &str| {
-        if hash == before.shared_head {
-            Value::Null
-        } else {
-            Value::Text(hash.into())
-        }
-    };
-    tx.recording_execute(
-        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?7,?9,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(pending + 1), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), combined(&current.hash), combined(&target.hash)],
+    write_journal(
+        tx,
+        checkout,
+        before,
+        (&current.hash, &target.hash),
+        steps,
+        operation,
+        (generation, pending),
         work,
     )
     .await?;
-    for step in steps {
-        let (bk, bh, bm) = step.before.columns();
-        let (ak, ah, am) = step.after.columns();
-        tx.recording_execute(
-            "INSERT INTO g_journal_file(checkout_id,path,before_hash,after_hash,before_mode,after_mode,phase,before_kind,after_kind) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7,?8)",
-            vec![id(), Value::Text(step.path.clone()), bh, ah, bm, am, bk, ak],
-            work,
-        )
-        .await?;
-    }
     // The tracked rows of the target, numbered from 1 in path order. A row that the
     // move leaves alone keeps its time; each other row gets its time when the file is
     // written.
@@ -1343,32 +1459,113 @@ async fn write_plan(
             .await?;
         }
     }
-    let count = tx
-        .recording_execute(
-            "UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
-            vec![combined(&target.hash), Value::Integer(generation + 1), Value::Integer(pending + 1), id(), Value::Integer(generation), Value::Integer(pending)],
+    tx.set_checkout_version(checkout, target, width, work).await
+}
+
+/// Write the journal of a move, add 1 to the generation and to the pending version,
+/// and set the checkout to `recovering`.
+///
+/// Update, revert, undo and redo each store their plan through it, in the transaction
+/// that also changes the tracked rows.
+/// # Arguments
+/// * `tx` - The plan transaction.
+/// * `checkout` - The checkout.
+/// * `before` - The checkout before the move.
+/// * `heads` - The hash of the version before the move and of the version after it.
+/// * `steps` - The journal rows.
+/// * `operation` - The operation ID, which names the temporary files.
+/// * `counters` - The generation and the pending version before the move.
+/// * `work` - The operation ledger.
+/// # Returns
+/// Success.
+/// # Errors
+/// Refuses a checkout that changed and SQL failures.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the journal row holds the counters and heads of both states"
+)]
+pub(super) async fn write_journal(
+    tx: &mut WriteTransaction<'_>,
+    checkout: &str,
+    before: &CheckoutView,
+    heads: (&str, &str),
+    steps: &[Step],
+    operation: &str,
+    counters: (i64, i64),
+    work: &mut Budget,
+) -> Result<(), StorageError> {
+    let (generation, pending) = counters;
+    let id = || Value::Text(checkout.into());
+    let combined = |hash: &str| {
+        if hash == before.shared_head {
+            Value::Null
+        } else {
+            Value::Text(hash.into())
+        }
+    };
+    tx.recording_execute(
+        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?7,?9,'pending')",
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(pending + 1), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), combined(heads.0), combined(heads.1)],
+        work,
+    )
+    .await?;
+    for step in steps {
+        let (bk, bh, bm) = step.before.columns();
+        let (ak, ah, am) = step.after.columns();
+        tx.recording_execute(
+            "INSERT INTO g_journal_file(checkout_id,path,before_hash,after_hash,before_mode,after_mode,phase,before_kind,after_kind) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7,?8)",
+            vec![id(), Value::Text(step.path.clone()), bh, ah, bm, am, bk, ak],
             work,
         )
         .await?;
-    ensure(count == 1, "update checkout changed")?;
-    // Fossil's db_set_checkout names the newest receipt in the fingerprint.
-    let newest = bounded_scalar(tx, "SELECT max(rcvid) FROM rcvfrom", vec![], work).await?;
-    let fingerprint = tx.recording_fingerprint(newest, width, work).await?;
-    for (key, value) in [
-        ("checkout", Value::Integer(target.rid)),
-        ("checkout-hash", Value::Text(target.hash.clone())),
-        ("fingerprint", Value::Text(fingerprint)),
-    ] {
-        let count = tx
-            .recording_execute(
-                "UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",
-                vec![value, id(), Value::Text(key.into())],
-                work,
-            )
-            .await?;
-        ensure(count == 1, "recording native vvar missing")?;
     }
-    Ok(())
+    let count = tx
+        .recording_execute(
+            "UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
+            vec![combined(heads.1), Value::Integer(generation + 1), Value::Integer(pending + 1), id(), Value::Integer(generation), Value::Integer(pending)],
+            work,
+        )
+        .await?;
+    ensure(count == 1, "update checkout changed")
+}
+
+impl WriteTransaction<'_> {
+    /// Name a version in the native checkout keys of `g_vvar`, with the fingerprint of
+    /// the newest receipt, as Fossil's `db_set_checkout` does.
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// * `version` - The version that the checkout is at now.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success.
+    /// # Errors
+    /// Refuses a missing key and SQL failures.
+    pub(super) async fn set_checkout_version(
+        &mut self,
+        checkout: &str,
+        version: &RecordedCommit,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let newest = bounded_scalar(self, "SELECT max(rcvid) FROM rcvfrom", vec![], work).await?;
+        let fingerprint = self.recording_fingerprint(newest, width, work).await?;
+        for (key, value) in [
+            ("checkout", Value::Integer(version.rid)),
+            ("checkout-hash", Value::Text(version.hash.clone())),
+            ("fingerprint", Value::Text(fingerprint)),
+        ] {
+            let count = self
+                .recording_execute(
+                    "UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",
+                    vec![value, Value::Text(checkout.into()), Value::Text(key.into())],
+                    work,
+                )
+                .await?;
+            ensure(count == 1, "recording native vvar missing")?;
+        }
+        Ok(())
+    }
 }
 
 /// Set the journal and the checkout to `blocked`, and mark the path.
@@ -1434,6 +1631,8 @@ fn makes_below(steps: &[Step], path: &str) -> bool {
 /// # Arguments
 /// * `tx` - The transaction, which holds the write lock.
 /// * `principal` - The owner, for the reads of content.
+/// * `checkout` - The checkout, whose saved rows hold the bytes that the repository
+///   lacks.
 /// * `pass` - The pass over the checkout.
 /// * `operation` - The operation ID, which names the temporary files.
 /// * `steps` - The journal rows, in path order.
@@ -1443,9 +1642,14 @@ fn makes_below(steps: &[Step], path: &str) -> bool {
 /// The facts of each file in its final state by path, or the first conflict.
 /// # Errors
 /// Refuses failed system calls and SQL.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the writes need the owner, the checkout, the pass and the plan"
+)]
 async fn run_steps(
     tx: &mut WriteTransaction<'_>,
     principal: &crate::storage::policy::Principal,
+    checkout: &str,
     pass: &capture::Pass<'_>,
     operation: &str,
     steps: &[Step],
@@ -1557,7 +1761,7 @@ async fn run_steps(
         // of the content, so that it can only be the file that the update began.
         if pass.holds_name(&parent, &temp)? {
             let bytes = tx
-                .read_recording_content_budget(principal, hash, work)
+                .step_content(principal, checkout, path, hash, work)
                 .await?;
             if !pass.clear_temp(&parent, &temp, &bytes)? {
                 return conflict(
@@ -1611,7 +1815,7 @@ async fn run_steps(
         let bytes = match content {
             Some(bytes) => bytes,
             None => {
-                tx.read_recording_content_budget(principal, hash, work)
+                tx.step_content(principal, checkout, path, hash, work)
                     .await?
             }
         };

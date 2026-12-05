@@ -184,7 +184,16 @@ finishes an update that stopped, through `finish_update`. A commit from a
 version that is not the tip is refused. `just update-oracle` compares the lines
 and the trees with the pinned Fossil.
 
-Broader crosslinks, shared recording, revert, undo, diff, branches, merge,
+`revert`, `undo` and `redo` live in `src/storage/repository/undo.rs` and
+`src/vcs_revert.rs`. Revert and update save the state that they replace in
+`g_file_undo` and `g_undo_vfile`, with the keys `undo_available`,
+`undo_checkout` and `undo_cmdline` of `g_vvar`, as Fossil does. Each writes
+through the update journal, which reads bytes that the repository lacks from
+the saved row. A commit and a checkout clear the saved state. Admission checks
+the saved state in `check_undo_state`. `just update-oracle` also compares revert,
+undo and redo with the pinned Fossil.
+
+Broader crosslinks, shared recording, diff, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -411,7 +420,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.30.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.31.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

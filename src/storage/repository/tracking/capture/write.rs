@@ -605,6 +605,48 @@ impl Pass<'_> {
         Ok((hash.0.finish(), Seen(before)))
     }
 
+    /// Read a regular leaf whole, so that revert and undo can save its bytes before
+    /// they replace it.
+    ///
+    /// It refuses a protected leaf before it opens it, and refuses a leaf whose facts
+    /// change during the read. It reads nothing from a leaf larger than `largest`.
+    /// # Arguments
+    /// * `parent` - The directory of the path.
+    /// * `path` - The path.
+    /// * `largest` - The most bytes that the caller can save.
+    /// # Returns
+    /// The bytes and the facts of the leaf, or its size when it is larger than
+    /// `largest`.
+    /// # Errors
+    /// Refuses a leaf that is not a regular file, a protected leaf, a change during
+    /// the read and failed system calls.
+    pub(in crate::storage::repository) fn read_leaf(
+        &self,
+        parent: &WriteParent,
+        path: &str,
+        largest: u64,
+    ) -> Result<Result<(Vec<u8>, Seen), u64>, StorageError> {
+        let name = leaf_name(path)?;
+        let identity = parent.0.identity(self.root);
+        let mut file = parent
+            .0
+            .regular(&name, |seen| self.refuse_reserved(seen, identity))
+            .map_err(|error| super::at_path(error, path))?;
+        let before = Facts::read(&file)?;
+        if before.size > largest {
+            return Ok(Err(before.size));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(before.size).unwrap_or(0));
+        let total = read_all(&mut file, &mut bytes).map_err(failed(path))?;
+        hook("read", path)?;
+        if total != before.size || Facts::read(&file)? != before {
+            return Err(StorageError::state(format!(
+                "the file {path:?} changed while it was read; nothing was changed; run the command again"
+            )));
+        }
+        Ok(Ok((bytes, Seen(before))))
+    }
+
     /// Write a file into place through a temporary file in the same directory.
     ///
     /// It creates the temporary file with `O_EXCL` and no symlink followed, writes

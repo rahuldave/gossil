@@ -460,3 +460,26 @@ fn the_counting_writers_flush_nothing() {
     prefix.write_all(b"x").unwrap();
     assert!(!prefix.same);
 }
+
+/// A read for a saved row gives the bytes, refuses a file larger than the ceiling
+/// without a read, refuses a file that changes during the read and refuses a path
+/// that is not a regular file.
+#[test]
+fn read_leaf_reads_whole_files_or_refuses() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    std::fs::write(dir.join("f"), b"one").unwrap();
+    std::fs::create_dir(dir.join("d")).unwrap();
+    let held = root(&dir);
+    let pass = Pass::begin(&held, &[]).unwrap();
+    let parent = pass.parent_for_write("f", false).unwrap().unwrap();
+    let (bytes, _) = pass.read_leaf(&parent, "f", 3).unwrap().unwrap();
+    assert_eq!(bytes, b"one");
+    assert_eq!(pass.read_leaf(&parent, "f", 2).unwrap().unwrap_err(), 3);
+    assert!(pass.read_leaf(&parent, "d", 3).is_err());
+    let path = dir.join("f");
+    once("read", move || std::fs::write(&path, b"grown").unwrap());
+    let error = pass.read_leaf(&parent, "f", 8).unwrap_err();
+    clear();
+    assert!(error.operation.contains("changed while it was read"));
+}
