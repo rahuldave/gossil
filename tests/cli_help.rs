@@ -175,7 +175,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "status",
-            "Usage: gossil vcs status --repository REPO --checkout ID\n",
+            "Usage: gossil vcs status --repository REPO --checkout ID [--hash]\n",
         ),
         (
             "scope",

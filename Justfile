@@ -148,7 +148,7 @@ capacity *tests:
     jlog run python3 scripts/capacity-summary.py "$run" ${cases[@]+"${cases[@]}"} || status=1
     exit "$status"
 
-# Give a check-in of 1,000 files to the pinned Fossil reference: test-integrity and the file list of the check-in. Commit the same comments from a file and from stdin in gos and in Fossil, and compare the C cards; exit 5 means not-run.
+# Give a check-in of 1,000 files to the pinned Fossil reference: test-integrity and the file list of the check-in. Make the same edits in both and compare gos v status with fossil changes and fossil status, with and without --hash. Commit the same comments from a file and from stdin in gos and in Fossil, and compare the C cards; exit 5 means not-run.
 commit-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -158,6 +158,7 @@ commit-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test commit_capacity stock_fossil_reads_a_thousand_file_checkin -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test commit_capacity stock_fossil_finds_the_same_edits -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test message_file_cli stock_fossil_writes_the_same_comment_card -- --ignored --exact
 
 # Run rm, a missing file, a re-add and an add of an alias of a removed path in gos and in the pinned Fossil reference, compare the file list of each check-in and the states of status, and read the gos repository with stock Fossil; exit 5 means not-run.

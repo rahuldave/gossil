@@ -731,7 +731,7 @@ This source checkout provides `vcs add` and `vcs status` at the initial root
 or an admitted private recorded head. Add records tracking metadata for files,
 and for every file under a directory. Status lists
 all tracked paths, their state, and their actual scope. The state is a pending
-addition, a recorded path, a pending removal or a missing file.
+addition, a recorded path, an edited file, a pending removal or a missing file.
 Use the separate scope and commit commands below to select scopes and record files.
 
 First, use `vcs open` to publish or recover the locator.
@@ -746,7 +746,9 @@ Then run these commands from the registered checkout root or one of its descenda
 Both `--repository` and `--checkout` are required exactly once. Repeat `--path PATH` for each file
 or directory. The path `.` names the registered root.
 There are no positional path lists. Paths are exact UTF-8 names relative to the
-registered root, regardless of the invocation directory. Status accepts no paths.
+registered root, regardless of the invocation directory.
+
+Status accepts no paths. It takes `--hash` at most once, with no value, as `fossil status --hash` does.
 
 Add also takes `--dotfiles`, `--ignore CSG` and `--clean CSG`, each at most once.
 They change only the walk of a directory, as
@@ -848,7 +850,7 @@ and no recording receipt.
 Both commands print the complete tracked inventory in pathname order:
 
 ```text
-Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	"notes/plan.md"
 A	unselected	"notes/review.md"
 ```
@@ -858,12 +860,13 @@ Each row starts with one state letter:
 | State | Meaning |
 |---|---|
 | `A` | A pending addition: the next commit records the path for the first time |
-| `R` | A recorded path |
+| `R` | A recorded path whose bytes and executable bit equal its version |
+| `E` | An edited file: its bytes or its executable bit differ from its version, or the path no longer holds a regular file |
 | `D` | A pending removal: `rm` marked the path, and the next commit leaves it out |
 | `!` | A missing file: the path is tracked, but there is nothing at it, or a directory on its path is now a file |
 
-When a path has more than one state, status shows `D` before `!`, and `!`
-before `A`, as `fossil status` does. A tab
+When a path has more than one state, status shows `D` before `!`, `!` before
+`A`, and `A` before `E`, as `fossil status` does. A tab
 separates the state, scope and path. Scope is `unselected`, `shared` or
 `private`. The path uses Rust debug-string syntax with quotes and escapes.
 
@@ -871,15 +874,27 @@ A selected scope assigns a path to shared or owner-local private history.
 `unselected` means that no choice has been stored.
 Empty status prints only the heading.
 
-Status does not discover untracked files or report modified or renamed files.
-It reads no working file content, and looks only at whether each tracked path
-still holds something. So an edited file shows `R`, and the rule of size and
-time that commit uses does not apply to status. Fossil's status shows such a
-file as `EDITED`.
+Status does not discover untracked files or report renamed files. It finds an
+edited file by the rule of size and time that commit uses, which the section
+[Record private files](#select-scopes-and-record-private-files) describes. A file
+of another size is `E` without a read. A file whose size and time equal its
+checkout record is `R` without a read, unless the record is racy. Status reads
+and hashes each other file of the recorded size, one at a time, and compares the
+hash with its version. With `--hash`, status reads every file of the recorded
+size.
 
-Status does not mark a symlink, a directory or a special
-file at a tracked path as `!`, and commit refuses such a path as before. Fossil
-shows such a path as `NOT_A_FILE`.
+Fossil's status prints `EDITED` where Gossil prints `E`. For a change of
+the executable bit alone, Fossil prints `EXECUTABLE` or `UNEXEC`, and Gossil
+prints `E`. `just commit-oracle` compares the changed paths of `gos v status`
+with those of `fossil changes` and `fossil status`, with and without `--hash`.
+
+Status only reads. It takes no write lock and writes nothing. Fossil's status
+stores the new time of a touched file, but Gossil's status does not, so it reads
+a touched file each time until the next commit. A commit with no change stores
+that time.
+
+A symlink, a directory or a special file at a tracked path is `E`, and commit
+refuses such a path. Fossil shows such a path as `NOT_A_FILE`.
 An output failure returns status 1, and an add may already have committed.
 
 New paths have unselected scope, and so does each file that a directory add finds. Add grants no
@@ -1249,30 +1264,48 @@ decide which files it reads:
 - Any other file is read and hashed. It is recorded only if its hash or mode
   differs, so a `touch` alone records nothing.
 
-Commit adds Git's guard for a racy file to that rule. Each check-in stores in
-its receipt the time of the system clock at which it began. It takes that time
-after it checks for missing files, and before it reads the size and time of any
-file. A file is racy when its recorded time is not at least two seconds before
-the second of that receipt. A racy file is read and hashed at every
-commit until a later check-in records it again. So commit finds an edit of the
-same size that came while an earlier commit ran, even after the earlier commit
-read the file, or in the second after that commit ended.
+Commit adds Git's guard for a racy file to that rule. Each commit reads the time
+of the system clock when it begins. It reads the clock after it checks for
+missing files, and before it reads the size and time of any file. A check-in
+stores that time in its receipt.
+
+Each commit that writes the checkout records also stores the second of that time
+as the racy stamp of the checkout. The racy stamp is the row `racy-stamp` of
+`g_vvar`. A file is racy when its recorded time is not at least two seconds
+before the racy stamp. A checkout with no stamp row counts from the receipt of
+its head.
+
+A racy file is
+read and hashed at every status and commit until a later commit stores the
+stamp again. So status and commit find an edit of the same size that came while
+an earlier commit ran, even after that commit read the file. They also find such
+an edit in the second after that commit ended.
 
 The guard assumes that the clock of the checkout's file system runs within one
 second of the system clock. It does not cover a network file system whose clock
 runs further behind. A tool that sets the time of a file back after an edit of
-the same size defeats the rule, as it does in Fossil and Git. A check-in that
+the same size defeats the rule, as it does in Fossil and Git. So does a rename
+that puts a file of the same size and the same second in place after a commit,
+as it does in Fossil.
+
+A check-in that
 Gossil made before 0.21.0 stored the time at which it ended. So the guard is too
-weak for the next commit after such a check-in. In those cases, run commit with
+weak for the next commit after such a check-in. In each of these cases, run commit with
 `--hash`, which reads and hashes every file.
+
+A commit with no change stores the new time of each file that it read and found
+unchanged, as Fossil's commit does. When it read a file, it also stores the racy
+stamp. So the next status or commit does not read a touched file again. The
+commit checks the actor, the comment and the date on a manifest with no file, and
+builds no full manifest.
+Before it ends, it rechecks each file that it read, and refuses the commit when
+such a file changed during the commit.
 
 Two differences from Fossil remain:
 
 - Fossil has no racy guard.
-- Fossil writes the new time of a touched file into its checkout record at
-  `status` and at a commit with no change, so it hashes that file once. Gossil
-  writes the checkout records only at a commit that records a check-in. Until
-  then, commit hashes a touched file each time.
+- Fossil's `status` also writes the new time of a touched file. Gossil's status
+  writes nothing, so only a commit stores that time.
 
 The first private
 check-in names the empty shared root as its parent. Later check-ins name both
@@ -1293,6 +1326,9 @@ No changes
 
 `HASH` is the new native check-in hash. An unchanged tree returns `No changes`
 without a new receipt or any changed head, counter, content or classification.
+It changes only the times of the files that it read and the racy stamp. Fossil
+refuses a commit with no change, with status 1. Gossil exits with status 0.
+
 A later add creates unselected paths again. Select their private scope before
 recording the expanded tree.
 

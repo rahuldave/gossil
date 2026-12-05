@@ -146,8 +146,8 @@ path spelling as a JSON string, and requires a complete existing locator.
 This bounded current-checkout command does not offer timeline or revision selection.
 
 The source CLI offers [add and status](docs/cli.md#add-explicit-paths-and-inspect-pending-additions).
-Status marks each path as a pending addition, a recorded path, a pending removal
-or a missing file, and prints its actual scope. [`rm`](docs/cli.md#stop-tracking-files),
+Status marks each path as a pending addition, a recorded path, an edited file, a
+pending removal or a missing file, and prints its actual scope. [`rm`](docs/cli.md#stop-tracking-files),
 or `forget`, stops tracking a file at the next commit and leaves it on disk.
 
 Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)

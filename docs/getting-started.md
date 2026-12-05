@@ -204,7 +204,8 @@ recording_gos v commit --repository "$recording_trial/history.gossil" --checkout
 Scope prints `Selected scopes: 2`. Each changed commit prints
 `Recorded private check-in: HASH`, where `HASH` identifies that check-in.
 The final commit prints `No changes`. Each output ends with a newline.
-Status lists both paths as `R` with private scope. It does not report live edits.
+Status lists both paths as `R` with private scope, because no file changed after
+the last commit. It lists an edited file as `E`.
 
 The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.

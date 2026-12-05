@@ -3,11 +3,12 @@
 //! The rule comes from `vfile_check_signature` in Fossil's `src/vfile.c`, with the
 //! guard of Git for a racy file added. A file whose size differs from its recorded
 //! version has changed. A file whose size and whole-second modification time equal
-//! the checkout record is unchanged, and commit does not read it. Any other file is
-//! read and hashed. Commit is the only caller. Status reads no file content.
+//! the checkout record is unchanged, and neither commit nor status reads it. Any other
+//! file is read and hashed.
 //!
-//! The guard: a file whose recorded time is not at least two seconds before the
-//! second of the commit that recorded it is read and hashed again at each commit.
+//! The guard is for a racy file, whose recorded time is not at least two seconds before
+//! the racy stamp. Each status and commit reads and hashes such a file again. The racy
+//! stamp is the second at which the last commit that wrote the checkout records began.
 //! An edit of the same size in the same second as that commit keeps the time and the
 //! size, so only its bytes can show it.
 //!
@@ -37,16 +38,16 @@ pub(super) fn receipt_second(julian: f64) -> Option<i64> {
 /// Say whether a file is unchanged by its size and time, without reading it.
 ///
 /// The file is unchanged when its size and its modification time in whole seconds
-/// equal the record, and the recorded time is at least two seconds before the
-/// second of the commit that wrote the record. The clock of a file system can run
+/// equal the record, and the recorded time is at least two seconds before the racy
+/// stamp. The clock of a file system can run
 /// up to one tick behind the system clock, so the rule keeps one second of margin. A
 /// write that follows the commit gets a time no earlier than one second before its
 /// second.
 /// # Arguments
 /// * `recorded_size` - The size of the recorded version, `blob.size` of its row.
 /// * `recorded_mtime` - The time in the checkout record, `g_vfile.mtime`.
-/// * `stamp` - The second of the commit that wrote the record, from [`receipt_second`],
-///   or `None` when it is unknown.
+/// * `stamp` - The racy stamp, which is the second at which the commit that wrote the
+///   record began, or `None` when it is unknown.
 /// * `size` - The size of the file now.
 /// * `mtime` - The modification time of the file now, in whole seconds.
 /// # Returns

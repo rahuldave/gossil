@@ -179,6 +179,22 @@ directories without following symlinks and reads no file content. A symlink in
 place of a directory of the path gives an error. The path does not count as
 missing then, because the file can still be on disk.
 
+`checkout_changes(checkout, hash_every_file, limits, tracking)` gives each tracked
+path in pathname order, with one `TrackedState`. The states are `Unchanged`,
+`Edited`, `Added`, `Removed` and `Missing`. A removal comes first, then a missing file, then an
+addition, as in Fossil's `status_report`.
+
+A file with a version is `Edited` when its executable bit or its size differs
+from the record, or when the path holds no regular file. A file of the recorded size is `Unchanged` without a read when its
+time equals the record, and the record is not racy by the guard of the recorder
+below. The call reads any other file of the recorded size through one open. It
+compares the SHA3-256 name of the file with `blob.uuid`, as commit does. So
+status and commit both count a file whose version has a SHA1 name as edited.
+
+With `hash_every_file`, every file of the recorded size is read. The call holds one
+file at a time, runs in one read snapshot and writes nothing. Status calls it, and
+update, checkout and revert are to call the same check before they write a file.
+
 `pending_adds(checkout, limits, tracking)` returns the complete bounded pending
 inventory in pathname order. `tracked_paths` lists both pending and recorded
 paths, marked or not, and `path_scopes` reads only explicit scope choices.
@@ -478,19 +494,37 @@ file is read and hashed. When the recorder does not read a file, it does not
 check the file against the ceiling of one file again. The size of the file
 equals that of its recorded version, which met the ceiling when it was stored.
 
-The recorder adds Git's guard for a racy file. Let `S` be the whole Unix second
-of `rcvfrom.mtime` of the receipt of the parent check-in. The recorder reads
+The recorder adds Git's guard for a racy file. The recorder reads
 `julianday('now')` after the check for missing files, and before it reads the
-size and time of the first file. The receipt keeps that time, not the time at
-which the receipt row is written. So `S` is no later than any read of the
-check-in that wrote the rows. The check for missing files comes earlier, but it
-keeps no fact of a file.
+size and time of the first file. A check-in keeps that time in its receipt, and
+not the time at which it writes the receipt row. When `julianday('now')` gives no
+real day, the commit refuses with `recording clock invalid` and changes nothing.
+
+Each commit that writes the checkout records also stores the whole Unix second
+of that time as the racy stamp. It does so when it records a check-in and when it
+finds no change. The stamp is the row `racy-stamp` of `g_vvar`, and its value is
+the decimal text of the second.
+
+Let `S` be the racy stamp. For a checkout with no stamp row, let `S` be the whole
+Unix second of `rcvfrom.mtime` of the receipt of its head. So `S` is no later than
+any read of the commit that wrote the rows. The check for missing files comes
+earlier, but it keeps no fact of a file.
+
+Admission accepts the stamp row beside the three native keys. It refuses a value
+that is not the decimal text of a whole second, as `i64` spells it.
+
+The rule uses the stamp alone, and not the newer of the stamp and the receipt.
+A commit that records a check-in writes both with the same second. A commit with
+no change writes the stamp and no receipt, so its stamp is the later one. The
+receipt is later only when the clock went back between two commits. Then a rule
+that counted from the receipt would trust a file that the last commit did not
+check. Each command that writes `g_vfile.mtime` must store the stamp too.
 
 A file is trusted only when
 `g_vfile.mtime + 2 <= S`. A file system clock may run up to one second behind the
 system clock. So a write that the check-in missed, during or after its reads,
 gets a time no earlier than `S - 1`, and a racy file is read again at each
-commit.
+status and commit.
 
 Fossil writes the time of the insert into `rcvfrom.mtime`. In Gossil the time
 can be earlier by the length of the commit. Gossil before 0.21.0 also wrote the
@@ -501,9 +535,15 @@ Before the first private check-in, every row has `rid=0`, and every file is
 read.
 
 `request.hash_every_file` reads and hashes every file, as `fossil commit --hash`
-does. A file that the recorder did not read takes part in the final recheck with
-the facts that the recorder saw. So the commit refuses a file that changed between the
+does. A file of the recorded size that the rule does not trust is read through the
+open of its first look, and hashed. When the hash is that of its version, the file
+keeps its version and the recorder stores nothing for it. Any other file is read
+again whole, with every check of a file that the commit stores. In a commit that
+records a check-in, every file takes part in the final recheck with the facts
+that the recorder saw. So that commit refuses a file that changed between the
 first look and the end of the transaction, read or not.
+
+A commit with no change rechecks each file that it read, as the next paragraphs say.
 
 A check-in sets `vid` on every row in one statement. It writes `rid`, `mrid`,
 `isexe` and `mtime` only for the rows whose values change, and it selects each
@@ -512,9 +552,26 @@ it. The format of the rows does not change. So a repository of an earlier
 Gossil build needs no change, and `verify` and a fresh open accept every state
 that a commit writes.
 
-A commit that returns `NoChange` writes no row. So a
-touched file keeps its old time in its row, and each commit hashes it again.
-Fossil writes the new time at `status` and at a commit with no change.
+A commit that returns `NoChange` builds and parses a manifest with no F card, to
+check the actor, the comment and the date. It then writes `mtime` of each row
+whose file it read and found unchanged, as Fossil's commit writes the new time of
+a touched file. When it read a file, it also writes the racy stamp. So the next
+status or commit does not read that file again.
+
+A commit with no change rechecks each file that it read, before it ends. It refuses
+the commit when the identity, size or times of such a file changed after the read,
+and then it stores no time. So the commit never trusts an edit during the commit,
+in place or by a rename into place. A file that the commit did not read keeps its
+row, so it needs no recheck. The cost of the recheck follows the count of the
+files read.
+
+After the commit ends, a rename can put in place a file with the same size and the
+same stored second. The new file then matches both facts of the record, so the
+next status or commit trusts it, and only `--hash` finds the edit. Fossil has the
+same limit, after its status and after each commit, and so does Gossil after a
+commit that records a check-in. Git also compares the inode and the change time, and Gossil does not
+yet. Fossil also writes the new time at `status`. Gossil's status writes
+nothing.
 
 A request explicitly supplies all tracked paths and the current view:
 
@@ -599,7 +656,8 @@ returns the refreshed view after checked commit. Its field `changed` lists the
 tracked paths whose content differs from the same path in the parent, in
 pathname order. A path that the commit removes is not in the list.
 `NoChange` validates metadata, dates, bytes and modes but creates no receipt
-and changes no head or counter.
+and changes no head or counter. It writes only the times of the files that it read
+and the racy stamp.
 
 Changed recording writes one local receipt, payloads, manifest and projections
 atomically. It advances both generation and pending version once. Working files remain unchanged.

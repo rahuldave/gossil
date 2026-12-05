@@ -128,7 +128,14 @@ An expected failure and an incomplete case do not change the exit status.
 `EXPECTED_FAILURES` at the top of `tests/capacity.rs` lists each condition that today's Gossil cannot
 meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
 the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
-Today the list is empty, so every condition must pass. The test of the statuses gives its case a list of
+
+Today the list holds one line, for the case many-files. There, a commit with no
+change after a touch of 20,000 files took 3.9 times as long as the same commit in
+Fossil. The run was on Linux on 2026-12-04. For each file, Gossil walks the path
+from the root and checks its spelling, then walks it again in the final recheck.
+The commit also parses the parent manifest.
+
+Every other condition must pass. The test of the statuses gives its case a list of
 its own, so it does not depend on a line of `EXPECTED_FAILURES`.
 
 ## The small tier in `just check`

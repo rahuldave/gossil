@@ -4,7 +4,7 @@
 //! Run `vcs open` to establish or recover the locator first. Add explicit regular
 //! files, or every file under a directory as `fossil add DIR` does, stop tracking
 //! files with `rm`, choose scopes explicitly through the
-//! library, and inspect recorded, pending, removed and missing paths.
+//! library, and inspect recorded, edited, pending, removed and missing paths.
 use crate::storage::TrackingLimits;
 use crate::vcs_open::tracking_limits as limits;
 use std::{ffi::OsString, path::PathBuf};
@@ -12,7 +12,7 @@ use std::{ffi::OsString, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 /// Head the status table, and give the meaning of each state letter.
 const HEADING: &str =
-    "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):";
+    "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):";
 /// Name the tracking command that the product entry dispatched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verb {
@@ -46,6 +46,8 @@ struct Options {
     paths: Vec<String>,
     /// The options of a directory walk, which only `add` takes.
     walk: crate::storage::AddOptions,
+    /// Read and hash every file, which only `status` takes, as `fossil status --hash`.
+    hash: bool,
 }
 /// Parse exact long options; reject unsupported status paths and ambiguous selections.
 /// # Arguments
@@ -63,8 +65,14 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
     let mut paths = Vec::new();
     let mut walk = crate::storage::AddOptions::default();
     let mut dotfiles = false;
+    let mut hash = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        // `--hash` alone takes no value, as in `fossil status`.
+        if arg == "--hash" && verb == Verb::Status && !hash {
+            hash = true;
+            continue;
+        }
         // `--dotfiles` alone takes no value, as in `fossil add`.
         if arg == "--dotfiles" && verb == Verb::Add && !dotfiles {
             dotfiles = true;
@@ -106,7 +114,7 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
             return Err(match verb {
                 Verb::Add => "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
                 Verb::Remove => "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]",
-                Verb::Status => "Usage: gos v status --repository REPO --checkout ID",
+                Verb::Status => "Usage: gos v status --repository REPO --checkout ID [--hash]",
             }
             .into());
         }
@@ -119,6 +127,7 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
         checkout: checkout.ok_or("tracking requires --checkout ID")?,
         paths,
         walk,
+        hash,
     })
 }
 /// Refuse a command that names more paths than one command may name.
@@ -319,57 +328,41 @@ where
                     .into(),
                 );
             }
-            let entries = owner
-                .pending_adds(&view.checkout_id, crate::vcs_open::limits(), limits())
-                .await?;
-            let paths = owner
-                .tracked_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
+            // Status reads a file only when its size and time do not show that it is
+            // unchanged, or with --hash. Add and rm list after their write without a read.
+            let changes = owner
+                .checkout_changes(
+                    &view.checkout_id,
+                    options.hash,
+                    crate::vcs_open::limits(),
+                    limits(),
+                )
                 .await?;
             let scopes = owner
                 .path_scopes(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
-            let removed = owner
-                .removed_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
-                .await?;
-            let missing = owner
-                .missing_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
-                .await?;
-            Ok::<_, Error>((paths, entries, scopes, removed, missing, warnings))
+            Ok::<_, Error>((changes, scopes, warnings))
         }
     };
-    let (paths, entries, scopes, removed, missing, warnings) =
-        tokio::runtime::Builder::new_current_thread()
-            .build()?
-            .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-                crate::vcs_open::is_locked(&**error)
-            }))?;
+    let (changes, scopes, warnings) = tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
+            crate::vcs_open::is_locked(&**error)
+        }))?;
     for warning in warnings {
         eprintln!("{warning}");
     }
     use std::io::Write;
     let mut output = std::io::stdout().lock();
     writeln!(output, "{HEADING}")?;
-    // Sets keep the status of many files linear in their count.
-    let pending: std::collections::BTreeSet<&str> =
-        entries.iter().map(|entry| entry.path.as_str()).collect();
-    let removed: std::collections::BTreeSet<&str> = removed.iter().map(String::as_str).collect();
-    let missing: std::collections::BTreeSet<&str> = missing.iter().map(String::as_str).collect();
+    // A map keeps the status of many files linear in their count.
     let chosen: std::collections::BTreeMap<&str, crate::storage::PathScope> = scopes
         .iter()
         .map(|entry| (entry.path.as_str(), entry.scope))
         .collect();
-    for path in paths {
-        // Fossil checkin.c status_report: a removal comes first, then a missing file,
-        // then an addition.
-        let state = if removed.contains(path.as_str()) {
-            "D"
-        } else if missing.contains(path.as_str()) {
-            "!"
-        } else if pending.contains(path.as_str()) {
-            "A"
-        } else {
-            "R"
-        };
+    for change in changes {
+        let path = change.path;
+        let state = letter(change.state);
         let scope = match chosen.get(path.as_str()) {
             Some(crate::storage::PathScope::Private) => "private",
             Some(crate::storage::PathScope::Shared) => "shared",
@@ -380,10 +373,47 @@ where
     Ok(())
 }
 
+/// Give the letter of status for the state of a path.
+///
+/// Fossil's `status_report` in `checkin.c` ranks a removal first, then a missing file,
+/// then an addition, then an edit. The library gives each path one state in that order.
+/// Fossil prints `EXECUTABLE` or `UNEXEC` for a change of the executable bit alone, and
+/// status prints `E` for it too.
+/// # Arguments
+/// * `state` - The state of the path.
+/// # Returns
+/// `R`, `E`, `A`, `D` or `!`.
+fn letter(state: crate::storage::TrackedState) -> &'static str {
+    use crate::storage::TrackedState;
+    match state {
+        TrackedState::Unchanged => "R",
+        TrackedState::Edited => "E",
+        TrackedState::Added => "A",
+        TrackedState::Removed => "D",
+        TrackedState::Missing => "!",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
+    /// Each state has its own letter.
+    #[test]
+    fn each_state_has_its_letter() {
+        use crate::storage::TrackedState;
+        assert_eq!(
+            [
+                TrackedState::Unchanged,
+                TrackedState::Edited,
+                TrackedState::Added,
+                TrackedState::Removed,
+                TrackedState::Missing,
+            ]
+            .map(letter),
+            ["R", "E", "A", "D", "!"]
+        );
+    }
     /// A write runs once. Its kept result answers a retry without a second run, and a
     /// failed write keeps nothing, so the next attempt runs it.
     /// # Panics
@@ -515,11 +545,22 @@ mod tests {
             values.extend(suffix);
             assert!(options(&args(&values), false).is_err());
         }
+        // Status takes --hash once, with no value; add and rm do not take it.
+        let mut hashed = base.to_vec();
+        hashed.push("--hash");
+        assert!(options(&args(&hashed), false).unwrap().hash);
+        assert!(!options(&args(&base), false).unwrap().hash);
+        hashed.push("--hash");
+        assert!(options(&args(&hashed), false).is_err());
+        let mut named = base.to_vec();
+        named.extend(["--path", "a", "--hash"]);
+        assert!(options(&args(&named), true).is_err());
+        assert!(super::options(&args(&named), Verb::Remove, limits()).is_err());
         let mut extra = base.to_vec();
         extra.extend(["--path", "a"]);
         assert_eq!(
             options(&args(&extra), false).err().unwrap().to_string(),
-            "Usage: gos v status --repository REPO --checkout ID"
+            "Usage: gos v status --repository REPO --checkout ID [--hash]"
         );
         let valid = args(&[
             "--repository",

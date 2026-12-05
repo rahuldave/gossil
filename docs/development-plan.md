@@ -41,18 +41,21 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.28.9:
+Done in 0.29.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
   one checkout at the empty root and publishes its locator.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
-  a path for removal. `status` prints each tracked path, its state and its scope.
+  a path for removal. `status` prints each tracked path, its state and its scope,
+  and finds an edited file by its size and time, or by its hash with `--hash`.
   `scope` selects the scope of a path or of each path below a directory.
 - **Private commits.** `commit` takes `--comment` or `--message-file` and records
   every tracked file in a private check-in. It stores the old version of each
-  changed file and the parent manifest as deltas, as `fossil commit` does.
+  changed file and the parent manifest as deltas, as `fossil commit` does. A
+  commit with no change stores the new time of each touched file, so the next
+  status or commit does not read it again.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `verify` replays every check-in and issue and compares each table,
   after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
@@ -547,7 +550,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.28.9, and version 0.28.8 was released as `v0.28.8`. The `libsql-ffi`
+0.29.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

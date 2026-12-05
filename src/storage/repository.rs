@@ -23,10 +23,13 @@ mod recording_admission;
 /// Deltify the old versions that a check-in replaces, in the order of `fossil commit`.
 mod recording_deltas;
 pub use reading::RecordedCheckin;
+/// Classify each tracked path as unchanged, edited, added, removed or missing.
+mod edits;
 /// Encode canonical full-tree private manifests within borrowed budgets.
 mod recording_manifest;
 /// Decide from size and modification time whether a tracked file needs a read.
 mod signature;
+pub use edits::{TrackedChange, TrackedState};
 mod tracking;
 pub use path_scope::{PathScope, PathScopeSelection, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};

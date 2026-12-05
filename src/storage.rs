@@ -52,7 +52,7 @@ pub use repository::{
     InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
     PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome,
     PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin, ScopeOutcome, SharedView,
-    SkippedPath, TrackingLimits, VerifySummary,
+    SkippedPath, TrackedChange, TrackedState, TrackingLimits, VerifySummary,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

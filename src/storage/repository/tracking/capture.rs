@@ -741,6 +741,78 @@ impl<'a> Pass<'a> {
         })
     }
 
+    /// Read the facts of a tracked file, and its bytes too when `wanted` asks for them,
+    /// through one walk and one open.
+    ///
+    /// It opens the file as [`Pass::observe`] does and refuses the same files. When
+    /// `wanted` gives `true` for the facts, it reads the open file whole, and refuses a
+    /// file whose facts change during the read. Unlike [`Pass::capture`], it does not
+    /// open the path again after the read. A caller that stores the bytes must check the
+    /// path again with [`Pass::recheck`] before its transaction commits.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path.
+    /// * `limits` - Finite capture bounds.
+    /// * `remaining` - Largest working file that this read holds.
+    /// * `work` - Shared operation ledger, charged before the traversal and the read.
+    /// * `wanted` - Says from the facts whether the bytes are needed.
+    /// # Returns
+    /// The facts, and the bytes when `wanted` asked for them.
+    /// # Errors
+    /// Refuses exhausted work, invalid paths, nonregular or protected leaves, a file over
+    /// `remaining`, a file that changes during the read and filesystem failures.
+    pub(in crate::storage::repository) fn observe_and_read(
+        &self,
+        path: &str,
+        limits: TrackingLimits,
+        remaining: u64,
+        work: &mut crate::storage::content::Budget,
+        wanted: impl FnOnce(&Stat) -> bool,
+    ) -> Result<(Stat, Option<Vec<u8>>), StorageError> {
+        checked_path(path, limits)?;
+        let lookups = self.protected.borrow().len().saturating_add(self.lookups());
+        work.charge_decoded(self.root.capture_work_bytes(path, lookups)?)?;
+        let parent = self.root.parent_within(path)?;
+        let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
+        let mut file = parent.regular(&name, |seen| {
+            self.refuse_reserved(seen, parent.identity(self.root))
+        })?;
+        let facts = Facts::read(&file)?;
+        let stat = Stat {
+            size: facts.size,
+            mtime: facts.mtime,
+            mode: i64::from(facts.mode & 0o111 != 0),
+            observed: Observed {
+                edges: parent.identities(),
+                facts,
+            },
+        };
+        if !wanted(&stat) {
+            return Ok((stat, None));
+        }
+        let (bytes, seen) =
+            unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?;
+        // A write during the read changes the facts, and the bytes may then be torn.
+        (seen == stat.observed.facts)
+            .then_some((stat, Some(bytes)))
+            .ok_or(StorageError::state("tracking file changed before commit"))
+    }
+
+    /// Say whether the leaf at a present tracked path is a regular file, with no
+    /// symlink followed.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path, already checked.
+    /// # Returns
+    /// `true` for a regular file, and `false` for any other leaf or for no leaf.
+    /// # Errors
+    /// Refuses an absent directory of the path, a symlink or a file in its place, and
+    /// other filesystem failures.
+    pub(in crate::storage::repository) fn regular_leaf(
+        &self,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(self.root.kind_within(path)? == Some(unix::Kind::File))
+    }
+
     /// Check that a file is still the one that its capture or observation saw,
     /// without reading it again.
     ///

@@ -57,7 +57,8 @@ fn invoke(
         .output()
         .unwrap()
 }
-/// Capture every persisted table row using exact provider value debug encodings.
+/// Capture every persisted table row using exact provider value debug encodings, without
+/// the racy stamp.
 /// # Arguments
 /// * `path` - Existing fixture database filename.
 /// # Returns
@@ -92,9 +93,18 @@ async fn snapshot(path: &Path) -> Vec<String> {
                 "typeof(\"{column}\"),hex(CAST(\"{column}\" AS BLOB))"
             ));
         }
+        // A commit with no change may move the racy stamp, the second at which it began.
+        let filter = if name == "g_vvar" {
+            " WHERE name<>'racy-stamp'"
+        } else {
+            ""
+        };
         let mut rows = connection
             .query(
-                &format!("SELECT {} FROM \"{escaped}\"", projections.join(",")),
+                &format!(
+                    "SELECT {} FROM \"{escaped}\"{filter}",
+                    projections.join(",")
+                ),
                 (),
             )
             .await
@@ -317,7 +327,7 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         assert!(status.status.success());
         assert_eq!(
             String::from_utf8(status.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nR\tprivate\t\"first\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\tprivate\t\"first\"\n"
         );
         let mut noop_flags = commit_flags();
         noop_flags[8] = "2099-01-01T00:00:02";
@@ -398,7 +408,7 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         assert!(status.status.success());
         assert_eq!(
             String::from_utf8(status.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nR\tprivate\t\"first\"\nA\tunselected\t\"second\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\tprivate\t\"first\"\nA\tunselected\t\"second\"\n"
         );
         let added = state(&repo);
         assert!(
@@ -599,7 +609,7 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
     assert!(status.status.success());
     assert_eq!(
         String::from_utf8(status.stdout).unwrap(),
-        "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\nA\tshared\t\"shared-note\"\n"
+        "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\tshared\t\"shared-note\"\n"
     );
     let refused = invoke(binary, home, &root, &repo, "commit", &complete);
     assert!(!refused.status.success());
@@ -907,7 +917,7 @@ fn scope_of_a_directory_selects_the_tracked_paths_below_it() {
         let output = run("status", &[]);
         assert!(output.status.success());
         let mut expected = String::from(
-            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n",
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n",
         );
         for (state, scope, path) in rows {
             expected.push_str(&format!("{state}\t{scope}\t{path:?}\n"));

@@ -105,7 +105,7 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
     let added = vcs(home, &["add", "--path", file]);
     assert!(
         added.starts_with(
-            "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n"
         ),
         "{added}"
     );
@@ -467,7 +467,7 @@ fn demo() -> Demo {
     assert_eq!(rows[2]["private"], false);
     assert_eq!(
         vcs(home, &["status"]),
-        "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n\
+        "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n\
          R\tprivate\t\"NOTES.txt\"\n\
          R\tprivate\t\"README.txt\"\n"
     );
