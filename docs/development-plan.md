@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.35.0:
+Done in 0.36.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -81,7 +81,10 @@ Done in 0.35.0:
   write through the journal of update.
 - **User guide.** [Keep versions of your files](vcs.md) walks from an empty
   folder through a commit, an update to an older version and back, a revert and
-  an undo. `tests/vcs_guide.rs` runs each of its commands on the real programs.
+  an undo. It then records shared files beside private ones, and shares them
+  with a team through a stock Fossil clone and a push.
+  `tests/vcs_guide.rs` runs each of its commands on the real programs, and
+  `just tutorial-fossil` also runs its stock Fossil steps.
   `tests/fossil_update_revert_cases.rs` ports the cases of Fossil's
   `update.test` and `revert.test`.
 - **Tutorial.** The [tutorial](tutorial.md) takes a new user through each
@@ -90,8 +93,11 @@ Done in 0.35.0:
   `just tutorial-fossil` also runs its stock Fossil steps.
 - **Capacity.** `just capacity` measures an update across 20,000 files, an
   update to the shared root and back with a file of 100,000,000 bytes, and a
-  revert of 1,000 edited files, beside Fossil and Git. The
-  [capacity page](capacity.md) gives the results.
+  revert of 1,000 edited files, beside Fossil and Git. It also measures a
+  shared commit of one of 20,000 shared files beside 1,000 private ones. It
+  measures the publication of a private file of 100,000,000 bytes stored as a
+  delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
+  clone. The [capacity page](capacity.md) gives the results.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `verify` replays every check-in and issue and compares each table,
   after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
@@ -261,7 +267,7 @@ staged tree. After a release, `just install-bin` builds the release binaries
 into `~/.cargo/bin`.
 
 `just capacity` compares `gos` with the pinned Fossil and with Git on large
-trees, long histories and many tasks, in about 20 minutes. It writes one record of
+trees, long histories, shared commits and many tasks, in about 25 minutes. It writes one record of
 each case under `evidence/capacity/`. Its small tier runs in `just integration`.
 See [the capacity suite](capacity.md).
 
@@ -594,7 +600,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.35.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.36.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

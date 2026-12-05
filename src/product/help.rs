@@ -795,19 +795,29 @@ const ISSUE_FOOTER: &str = "\nEach other command refuses to run, and exits with 
 /// # Returns
 /// The paths, joined by commas, in help order.
 fn runnable() -> String {
-    /// Add the paths of the runnable commands of one level and every level below.
-    fn walk(commands: &[IssueCommand], prefix: &str, out: &mut Vec<String>) {
-        for command in commands {
-            let path = format!("{prefix}{}", command.names[0]);
-            if command.runs() {
-                out.push(path.clone());
-            }
-            walk(command.children, &format!("{path} "), out);
-        }
-    }
+    runnable_below(ISSUE_COMMANDS, "").join(", ")
+}
+
+/// Name the commands of one level of the issue tree, and of every level below it, that
+/// this build runs.
+///
+/// # Arguments
+/// * `commands` - The commands of the level.
+/// * `prefix` - The canonical path above the level, with a final space, or empty for the
+///   group itself.
+///
+/// # Returns
+/// The canonical path of each command that runs, in help order.
+fn runnable_below(commands: &[IssueCommand], prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
-    walk(ISSUE_COMMANDS, "", &mut out);
-    out.join(", ")
+    for command in commands {
+        let path = format!("{prefix}{}", command.names[0]);
+        if command.runs() {
+            out.push(path.clone());
+        }
+        out.extend(runnable_below(command.children, &format!("{path} ")));
+    }
+    out
 }
 
 /// Find an issue command among the subcommands of one level, by a name or an alias.
@@ -874,7 +884,9 @@ pub(super) fn issue() -> String {
 /// * `command` - The command at the end of `path`.
 ///
 /// # Returns
-/// The help text, with a final newline. A command with subcommands also lists them.
+/// The help text, with a final newline. A command with subcommands also lists them. A
+/// group with no details of its own, such as `task`, names each command below it that
+/// this build runs, or says that it does not run when none below it does.
 pub(super) fn issue_command(path: &str, command: &IssueCommand) -> String {
     let mut out = format!("Usage: gossil issue {path}");
     if !command.arguments.is_empty() {
@@ -887,9 +899,20 @@ pub(super) fn issue_command(path: &str, command: &IssueCommand) -> String {
     }
     match command.details {
         Some(details) => out.push_str(details),
-        None => out.push_str(&format!(
-            "This build recognises the command and does not run it: it is {UNAVAILABLE}.\n"
-        )),
+        None => {
+            // A group such as `task` runs none of its own, but it can hold commands that run.
+            let runs = runnable_below(command.children, &format!("{path} "));
+            if runs.is_empty() {
+                out.push_str(&format!(
+                    "This build recognises the command and does not run it: it is {UNAVAILABLE}.\n"
+                ));
+            } else {
+                out.push_str(&format!(
+                    "This build runs {}; every other command below is {UNAVAILABLE}.\n",
+                    runs.join(", ")
+                ));
+            }
+        }
     }
     if !command.children.is_empty() {
         out.push_str("\nCommands:\n");

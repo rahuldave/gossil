@@ -5,7 +5,8 @@
 The storage API creates an empty native repository without a checkout. After
 registration, its catalog6 library can track paths, select explicit scopes and
 record the complete private tracked tree through one owned libSQL transaction.
-The shared history remains the initial empty check-in. General artifact
+It also records shared check-ins on `trunk`, beside the private line, as the
+section [shared recording](#shared-recording) says. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
@@ -103,15 +104,16 @@ and cleanup uncertainty.
 
 The returned `CheckoutView` owns the repository ID, checkout ID, canonical root,
 shared head, combined head, generation and pending version.
-The combined head selects the owner's private tree together with the shared
-tree, which is empty beside a private line.
+The combined head selects the owner's private tree together with the files of
+the shared check-in that it names.
 At registration, the shared head is the public initial root, the combined head
 is absent, and both counters are zero.
 
 A later private recording advances
 the combined head while the shared head stays fixed. A
-[shared recording](#shared-recording) advances the shared head and leaves the
-combined head absent. An [update](#update-journal) moves the combined head to
+[shared recording](#shared-recording) advances the shared head. With no private
+line, it leaves the combined head absent. Beside a private line, it also writes
+a private check-in, which becomes the combined head. An [update](#update-journal) moves the combined head to
 another version of the private line, or moves the shared head along the shared
 line. At the shared root, the combined head is absent.
 
@@ -739,6 +741,13 @@ source, the commit stores it in full first and reads it back. Fossil leaves such
 a delta, and its own `test-integrity` then refuses the repository. The commit
 refuses to publish any other private artifact, such as an issue.
 
+Before it publishes, the commit frees the bytes of the file that it read and the
+stored copy that it compared with them. The rewrite in full frees the full bytes
+before SQLite copies the compressed envelope. The capacity case publication
+measures a shared commit that publishes a private file of 100,000,000 bytes,
+stored as a delta. The commit took 3.1 times the file, under the limit of 4.
+[The capacity page](capacity.md) gives the case.
+
 After a commit with no private line, `shared_head` of `g_checkout` is the new
 check-in and `combined_head` is null.
 
@@ -981,8 +990,7 @@ Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the
 Gossil file. Stock Fossil serves each private artifact through `/raw` to a reader
 who names its hash, and a private clone copies each private artifact. Serve a
 stock clone instead, as the user guide section
-[share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
-says.
+[share files with a team](vcs.md#share-files-with-a-team) says.
 
 A stock clone pulls from the Gossil file when it opens, and with autosync before
 each command. Fossil then serves the pull from the Gossil file. When `unclustered`
@@ -1594,8 +1602,10 @@ checked before mutation. Known optional schema families return an unsupported
 configuration error. Unregistered persistent triggers receive a separate error.
 
 Dynamic ticket templates, extension schemas and their registry transitions
-remain unimplemented. General public receipts, publication, native and typed
-rebuild and retained-dependency administration also remain unimplemented. The
+remain unimplemented. A shared commit writes the public receipts of the artifacts
+that it publishes. Other public receipts, a publication outside a shared commit,
+native and typed rebuild and retained-dependency administration remain
+unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
 for the record readers of catalog 6, which are not built yet.

@@ -1,0 +1,147 @@
+{
+  "case": "file-over-ceiling",
+  "conditions": [
+    {
+      "id": "add-refuses-and-changes-no-byte",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "add refuses the file with its size and the ceiling, and changes no byte of the repository, its write-ahead log or its journal",
+      "values": {
+        "stderr": "the file \"big.bin\" has 2147418110 bytes, more than the 2147418109 bytes that one file may have\n",
+        "unchanged": true
+      }
+    },
+    {
+      "id": "gos-commands-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every gos command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    }
+  ],
+  "finished": true,
+  "gossil": {
+    "build": "release",
+    "commit": "8b7a08e87c34382013a93d2c7d337bd7503c13e1",
+    "product_source_changed_since_commit": true
+  },
+  "machine": {
+    "cpu_model": "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "load_after": [
+      0.888671875,
+      2.2080078125,
+      2.39453125
+    ],
+    "load_before": [
+      0.888671875,
+      2.2080078125,
+      2.39453125
+    ],
+    "memory_bytes": 29172404224,
+    "os": "Linux 7.2.15-4-omarchy x86_64",
+    "scratch_filesystem": "btrfs"
+  },
+  "notes": [],
+  "result": "pass",
+  "schema": "gossil.capacity.v1",
+  "size": {
+    "file_bytes": 2147418110
+  },
+  "started_at": "2026-12-05T22:22:03Z",
+  "tier": "full",
+  "title": "a sparse file of 2,147,418,110 bytes: add",
+  "tools": {
+    "fossil": {
+      "reason": "the case checks the ceiling of gos; docs/cli.md gives Fossil's",
+      "series": [],
+      "sizes": {},
+      "status": "not-applicable",
+      "steps": [],
+      "version": "This is fossil version 2.29 [7e8ecf0ce4] 2026-11-16 11:41:54 UTC"
+    },
+    "git": {
+      "reason": "Git has no ceiling on the size of a file",
+      "series": [],
+      "sizes": {},
+      "status": "not-applicable",
+      "steps": [],
+      "version": "git version 2.56.0"
+    },
+    "gos": {
+      "reason": null,
+      "series": [],
+      "sizes": {},
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "gos",
+            "v",
+            "init",
+            "--date-override",
+            "2026-11-20T00:00:00",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 9445376,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8511488,
+          "wall_s": 0.05
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "open",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--root",
+            "$SCRATCH/run/gos/root"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 8183808,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8511488,
+          "wall_s": 0.03
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "add",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--path",
+            "big.bin"
+          ],
+          "exit": 1,
+          "expected_exit": 1,
+          "met": true,
+          "name": "add of the file",
+          "peak_rss_bytes": 8876032,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 9285632,
+          "wall_s": 0.006
+        }
+      ],
+      "version": "gossil 0.36.0"
+    }
+  },
+  "wall_s": 0.089
+}

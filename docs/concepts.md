@@ -206,10 +206,10 @@ section describes a private request.
 The caller supplies the complete path set and the latest `CheckoutView`.
 The recorder reads the current bytes and executable mode of each file whose size
 or time changed, so edits after add need no second add. It writes one complete
-private check-in and updates the combined head while leaving the empty shared
-head unchanged. The combined head
-selects the owner's private tree together with the shared tree, which is empty
-in this supported recording family.
+private check-in and updates the combined head, and leaves the shared head as
+it is. The combined head
+selects the owner's private tree together with the files of the shared check-in
+that it names. Before the first shared commit, that check-in is the empty root.
 
 The operation checks every field of the tracked rows, and checks its parent in
 full against the parent of that parent. So its cost does not grow with the
