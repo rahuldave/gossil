@@ -182,8 +182,13 @@ these cases:</p>
 <h2 class="anchored" data-anchor-id="change-an-expected-failure">Change an expected failure</h2>
 <p><code>EXPECTED_FAILURES</code> at the top of <code>tests/capacity.rs</code> lists each condition that today’s Gossil cannot
 meet, as <code>CASE/CONDITION</code> and the missing feature. When the feature is added, the condition passes, and
-the test fails with <code>unexpected-pass</code>. Then remove its line. Do not add a line to hide a new failure.
-Today the list is empty, so every condition must pass. The test of the statuses gives its case a list of
+the test fails with <code>unexpected-pass</code>. Then remove its line. Do not add a line to hide a new failure.</p>
+<p>Today the list holds one line, for the case many-files. There, a commit with no
+change after a touch of 20,000 files took 3.9 times as long as the same commit in
+Fossil. The run was on Linux on 2026-12-04. For each file, Gossil walks the path
+from the root and checks its spelling, then walks it again in the final recheck.
+The commit also parses the parent manifest.</p>
+<p>Every other condition must pass. The test of the statuses gives its case a list of
 its own, so it does not depend on a line of <code>EXPECTED_FAILURES</code>.</p>
 </section>
 <section id="the-small-tier-in-just-check" class="level2">

@@ -160,7 +160,8 @@ recording_gos v commit --repository <span class="st">&quot;</span><span class="v
 <p>Scope prints <code>Selected scopes: 2</code>. Each changed commit prints
 <code>Recorded private check-in: HASH</code>, where <code>HASH</code> identifies that check-in.
 The final commit prints <code>No changes</code>. Each output ends with a newline.
-Status lists both paths as <code>R</code> with private scope. It does not report live edits.</p>
+Status lists both paths as <code>R</code> with private scope, because no file changed after
+the last commit. It lists an edited file as <code>E</code>.</p>
 <p>The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.
 These dates follow the deterministic root and each previous parent. Use later

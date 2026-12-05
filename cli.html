@@ -1013,7 +1013,7 @@ so a failed command does not imply that nothing committed.</p>
 or an admitted private recorded head. Add records tracking metadata for files,
 and for every file under a directory. Status lists
 all tracked paths, their state, and their actual scope. The state is a pending
-addition, a recorded path, a pending removal or a missing file.
+addition, a recorded path, an edited file, a pending removal or a missing file.
 Use the separate scope and commit commands below to select scopes and record files.</p>
 <p>First, use <code>vcs open</code> to publish or recover the locator.
 Then run these commands from the registered checkout root or one of its descendants:</p>
@@ -1023,7 +1023,8 @@ Then run these commands from the registered checkout root or one of its descenda
 <p>Both <code>--repository</code> and <code>--checkout</code> are required exactly once. Repeat <code>--path PATH</code> for each file
 or directory. The path <code>.</code> names the registered root.
 There are no positional path lists. Paths are exact UTF-8 names relative to the
-registered root, regardless of the invocation directory. Status accepts no paths.</p>
+registered root, regardless of the invocation directory.</p>
+<p>Status accepts no paths. It takes <code>--hash</code> at most once, with no value, as <code>fossil status --hash</code> does.</p>
 <p>Add also takes <code>--dotfiles</code>, <code>--ignore CSG</code> and <code>--clean CSG</code>, each at most once.
 They change only the walk of a directory, as
 <a href="#add-every-file-under-a-directory">Add every file under a directory</a> says.</p>
@@ -1105,7 +1106,7 @@ rows or counters. A failed batch rolls back its metadata changes.</p>
 <p>Add writes no working file. It creates no stored content snapshot, no check-in
 and no recording receipt.</p>
 <p>Both commands print the complete tracked inventory in pathname order:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	&quot;notes/plan.md&quot;
 A	unselected	&quot;notes/review.md&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Each row starts with one state letter:</p>
@@ -1124,7 +1125,11 @@ A	unselected	&quot;notes/review.md&quot;</code></pre></div><button title="Copy t
 </tr>
 <tr>
 <td><code>R</code></td>
-<td>A recorded path</td>
+<td>A recorded path whose bytes and executable bit equal its version</td>
+</tr>
+<tr>
+<td><code>E</code></td>
+<td>An edited file: its bytes or its executable bit differ from its version, or the path no longer holds a regular file</td>
 </tr>
 <tr>
 <td><code>D</code></td>
@@ -1137,21 +1142,31 @@ A	unselected	&quot;notes/review.md&quot;</code></pre></div><button title="Copy t
 </tbody>
 </table>
 </div>
-<p>When a path has more than one state, status shows <code>D</code> before <code>!</code>, and <code>!</code>
-before <code>A</code>, as <code>fossil status</code> does. A tab
+<p>When a path has more than one state, status shows <code>D</code> before <code>!</code>, <code>!</code> before
+<code>A</code>, and <code>A</code> before <code>E</code>, as <code>fossil status</code> does. A tab
 separates the state, scope and path. Scope is <code>unselected</code>, <code>shared</code> or
 <code>private</code>. The path uses Rust debug-string syntax with quotes and escapes.</p>
 <p>A selected scope assigns a path to shared or owner-local private history.
 <code>unselected</code> means that no choice has been stored.
 Empty status prints only the heading.</p>
-<p>Status does not discover untracked files or report modified or renamed files.
-It reads no working file content, and looks only at whether each tracked path
-still holds something. So an edited file shows <code>R</code>, and the rule of size and
-time that commit uses does not apply to status. Fossil’s status shows such a
-file as <code>EDITED</code>.</p>
-<p>Status does not mark a symlink, a directory or a special
-file at a tracked path as <code>!</code>, and commit refuses such a path as before. Fossil
-shows such a path as <code>NOT_A_FILE</code>.
+<p>Status does not discover untracked files or report renamed files. It finds an
+edited file by the rule of size and time that commit uses, which the section
+<a href="#select-scopes-and-record-private-files">Record private files</a> describes. A file
+of another size is <code>E</code> without a read. A file whose size and time equal its
+checkout record is <code>R</code> without a read, unless the record is racy. Status reads
+and hashes each other file of the recorded size, one at a time, and compares the
+hash with its version. With <code>--hash</code>, status reads every file of the recorded
+size.</p>
+<p>Fossil’s status prints <code>EDITED</code> where Gossil prints <code>E</code>. For a change of
+the executable bit alone, Fossil prints <code>EXECUTABLE</code> or <code>UNEXEC</code>, and Gossil
+prints <code>E</code>. <code>just commit-oracle</code> compares the changed paths of <code>gos v status</code>
+with those of <code>fossil changes</code> and <code>fossil status</code>, with and without <code>--hash</code>.</p>
+<p>Status only reads. It takes no write lock and writes nothing. Fossil’s status
+stores the new time of a touched file, but Gossil’s status does not, so it reads
+a touched file each time until the next commit. A commit with no change stores
+that time.</p>
+<p>A symlink, a directory or a special file at a tracked path is <code>E</code>, and commit
+refuses such a path. Fossil shows such a path as <code>NOT_A_FILE</code>.
 An output failure returns status 1, and an add may already have committed.</p>
 <p>New paths have unselected scope, and so does each file that a directory add finds. Add grants no
 recording or sync authority. After a directory add, give the same directory to
@@ -1544,28 +1559,42 @@ record is not read. Commit takes its hash from the parent check-in.</li>
 <li>Any other file is read and hashed. It is recorded only if its hash or mode
 differs, so a <code>touch</code> alone records nothing.</li>
 </ul>
-<p>Commit adds Git’s guard for a racy file to that rule. Each check-in stores in
-its receipt the time of the system clock at which it began. It takes that time
-after it checks for missing files, and before it reads the size and time of any
-file. A file is racy when its recorded time is not at least two seconds before
-the second of that receipt. A racy file is read and hashed at every
-commit until a later check-in records it again. So commit finds an edit of the
-same size that came while an earlier commit ran, even after the earlier commit
-read the file, or in the second after that commit ended.</p>
+<p>Commit adds Git’s guard for a racy file to that rule. Each commit reads the time
+of the system clock when it begins. It reads the clock after it checks for
+missing files, and before it reads the size and time of any file. A check-in
+stores that time in its receipt.</p>
+<p>Each commit that writes the checkout records also stores the second of that time
+as the racy stamp of the checkout. The racy stamp is the row <code>racy-stamp</code> of
+<code>g_vvar</code>. A file is racy when its recorded time is not at least two seconds
+before the racy stamp. A checkout with no stamp row counts from the receipt of
+its head.</p>
+<p>A racy file is
+read and hashed at every status and commit until a later commit stores the
+stamp again. So status and commit find an edit of the same size that came while
+an earlier commit ran, even after that commit read the file. They also find such
+an edit in the second after that commit ended.</p>
 <p>The guard assumes that the clock of the checkout’s file system runs within one
 second of the system clock. It does not cover a network file system whose clock
 runs further behind. A tool that sets the time of a file back after an edit of
-the same size defeats the rule, as it does in Fossil and Git. A check-in that
+the same size defeats the rule, as it does in Fossil and Git. So does a rename
+that puts a file of the same size and the same second in place after a commit,
+as it does in Fossil.</p>
+<p>A check-in that
 Gossil made before 0.21.0 stored the time at which it ended. So the guard is too
-weak for the next commit after such a check-in. In those cases, run commit with
+weak for the next commit after such a check-in. In each of these cases, run commit with
 <code>--hash</code>, which reads and hashes every file.</p>
+<p>A commit with no change stores the new time of each file that it read and found
+unchanged, as Fossil’s commit does. When it read a file, it also stores the racy
+stamp. So the next status or commit does not read a touched file again. The
+commit checks the actor, the comment and the date on a manifest with no file, and
+builds no full manifest.
+Before it ends, it rechecks each file that it read, and refuses the commit when
+such a file changed during the commit.</p>
 <p>Two differences from Fossil remain:</p>
 <ul>
 <li>Fossil has no racy guard.</li>
-<li>Fossil writes the new time of a touched file into its checkout record at
-<code>status</code> and at a commit with no change, so it hashes that file once. Gossil
-writes the checkout records only at a commit that records a check-in. Until
-then, commit hashes a touched file each time.</li>
+<li>Fossil’s <code>status</code> also writes the new time of a touched file. Gossil’s status
+writes nothing, so only a commit stores that time.</li>
 </ul>
 <p>The first private
 check-in names the empty shared root as its parent. Later check-ins name both
@@ -1580,7 +1609,9 @@ so the command writes no <code>backlink</code> row for a link in the comment.</p
 No changes</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>HASH</code> is the new native check-in hash. An unchanged tree returns <code>No changes</code>
 without a new receipt or any changed head, counter, content or classification.
-A later add creates unselected paths again. Select their private scope before
+It changes only the times of the files that it read and the racy stamp. Fossil
+refuses a commit with no change, with status 1. Gossil exits with status 0.</p>
+<p>A later add creates unselected paths again. Select their private scope before
 recording the expanded tree.</p>
 </section>
 <section id="grammar-limits-and-failures" class="level3">

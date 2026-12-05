@@ -31,18 +31,21 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.28.9:</p>
+<p>Done in 0.29.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
 one checkout at the empty root and publishes its locator.</li>
 <li><strong>Tracking.</strong> <code>add</code> of files and directories reads <code>ignore-glob</code>,
 <code>clean-glob</code> and <code>dotfiles</code>, as <code>fossil add DIR</code> does. <code>rm</code>, or <code>forget</code>, marks
-a path for removal. <code>status</code> prints each tracked path, its state and its scope.
+a path for removal. <code>status</code> prints each tracked path, its state and its scope,
+and finds an edited file by its size and time, or by its hash with <code>--hash</code>.
 <code>scope</code> selects the scope of a path or of each path below a directory.</li>
 <li><strong>Private commits.</strong> <code>commit</code> takes <code>--comment</code> or <code>--message-file</code> and records
 every tracked file in a private check-in. It stores the old version of each
-changed file and the parent manifest as deltas, as <code>fossil commit</code> does.</li>
+changed file and the parent manifest as deltas, as <code>fossil commit</code> does. A
+commit with no change stores the new time of each touched file, so the next
+status or commit does not read it again.</li>
 <li><strong>Reads and proof.</strong> <code>info</code>, <code>timeline</code> and <code>log</code> read the checkout and its
 history. <code>verify</code> replays every check-in and issue and compares each table,
 after <code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
@@ -468,7 +471,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.28.9, and version 0.28.8 was released as <code>v0.28.8</code>. The <code>libsql-ffi</code>
+0.29.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

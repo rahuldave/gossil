@@ -175,8 +175,10 @@ See <a href="development-plan.html">development</a> for current limits and contr
 enrolls named files, and each file under a named directory, as <code>fossil add DIR</code>
 does. The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">status command</a>
 lists each tracked path with its state and stored scope.
-The state is a pending addition, a recorded path, a pending removal or a missing
-file. <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
+The state is a pending addition, a recorded path, an edited file, a pending
+removal or a missing file. Status writes nothing, and it reads a file only with
+<code>--hash</code> or when the size and time of the file do not show that it is unchanged.
+<a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>
 requires explicit private scope for every tracked path and captures all current
