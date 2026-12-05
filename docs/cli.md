@@ -870,7 +870,10 @@ Each row starts with one state letter:
 When a path has more than one state, status shows `D` before `!`, `!` before
 `A`, and `A` before `E`, as `fossil status` does. A tab
 separates the state, scope and path. Scope is `unselected`, `shared` or
-`private`. The path uses Rust debug-string syntax with quotes and escapes.
+`private`. A recorded file whose stored scope differs from the scope of its
+version shows both, as `private>shared` or `shared>private`. The scope of the
+version comes first, then the stored one. The path uses Rust debug-string syntax with
+quotes and escapes.
 
 A selected scope assigns a path to shared or owner-local private history.
 `unselected` means that no choice has been stored.
@@ -901,9 +904,9 @@ An output failure returns status 1, and an add may already have committed.
 
 New paths have unselected scope, and so does each file that a directory add finds. Add grants no
 recording or sync authority. After a directory add, give the same directory to
-the scope command, as [Select immutable path scopes](#select-immutable-path-scopes) says.
+the scope command, as [Select path scopes](#select-path-scopes) says.
 The [library API](native-storage.md#private-recording-library) can persist explicit
-immutable scopes and record all tracked files when every scope is private.
+scopes and record all tracked files when every scope is private.
 The scope and commit commands below use that API, and commit finds files
 edited after add.
 
@@ -1170,6 +1173,7 @@ on. It exits 1 unless the table says otherwise.
 | Case | Refusal |
 |---|---|
 | An edited file, a changed executable bit, a pending addition or a pending removal | `there are unsaved changes in the current check-out:`, then one line for each path. Commit the edits, or drop each one with `gos v revert --path PATH` |
+| A recorded file whose stored scope differs from the scope of its version | The same message, with one line `SCOPE    PATH (private>shared)` for each such file. Record the change with `gos v commit --scope shared`, or drop it with `gos v scope` and the scope before the arrow |
 | An untracked file, directory or other entry, an empty directory included, where the version writes a file or needs a directory | `untracked entries are in the way of the version:`, then each path and what it is. Move it aside |
 | An untracked file with the bytes and the executable bit of the version | No refusal. Update adopts the file and leaves it as it is |
 | A directory of removed files that also holds an untracked entry, an empty directory included, where the version writes a file | A path in the way, `a directory with untracked entries` |
@@ -1347,6 +1351,7 @@ Each refusal comes before the first write and changes nothing.
 | An edited file larger than the room of a saved row at its path | 1 | Names the path, the size and the room. Move the file aside first |
 | A directory, a symlink or another entry where revert or undo writes a file | 1 | Names the path. Move it aside |
 | Undo with no saved revert or update, or redo with no saved undo | 1 | `nothing to undo` or `nothing to redo` |
+| Undo or redo to another version with a pending change of scope, because the swap writes the scopes of that version | 1 | `there are unsaved changes in the current check-out:`, then one `SCOPE` line for each such file. Drop each change with `gos v scope`, because a commit would clear the saved state |
 | Undo or redo where a saved path holds bytes that are in no version, such as an edit or an untracked file made after the command | 1 | Names the path. Move it aside, then run undo again |
 | Undo or redo where a saved path holds a file larger than the room of a saved row at that path | 1 | Names the path and the room. Move it aside |
 | `revert --noundo`, or `undo` or `redo` with `--path` | 69 | Names `--noundo`, or Fossil's `FILES` for `--path` |
@@ -1413,7 +1418,7 @@ locator. Use `vcs open` first to publish or recover that locator. Neither comman
 infers a repository, checkout or scope. The configuration, marker and identity
 checks described for open also apply.
 
-### Select immutable path scopes
+### Select path scopes
 
 ```sh
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes/plan.md --path notes/review.md
@@ -1444,15 +1449,19 @@ directory selects it too.
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope private --path notes
 ```
 
-The choice is immutable. Repeating the same choice is a checked no-op, but changing
-it is refused. New choices advance the pending version once.
+Repeating the same choice is a checked no-op. New or changed choices advance the pending
+version once. Only the exact path of a file changes a stored scope, as
+[change the scope of a recorded file](#change-the-scope-of-a-recorded-file) says.
 
 The command changes nothing when one of these holds:
 
-- A selected path already has the other scope. A directory follows the same
-  rule as a file name, so it cannot change a stored scope either. The
-  refusal names the first such path in path order, such as
-  `scope selection is immutable: "notes/plan.md" already has the private scope`.
+- A directory or `.` selects a path that already has the other scope. A
+  directory never changes a stored scope. The refusal names the first such
+  path in path order, and the command that moves it, such as
+  `scope selection is immutable: "notes/plan.md" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path notes/plan.md`.
+- The command gives the other scope to the exact path of a file that `rm`
+  marked. The file keeps its scope until the next commit of that scope removes it. Run
+  `gos v revert --path PATH` first to keep the file and change its scope.
 - A path is not tracked, and no tracked path lies below it. The refusal is
   `scope path is not tracked: no tracked path is "notes" or lies below it`. A
   checkout that tracks nothing refuses `.` the same way.
@@ -1478,9 +1487,6 @@ Name the directories and files to share instead.
 A checkout can reopen with some scopes unselected or with both shared and private
 choices. A checkout with both scopes records each of them in its own commit. See
 [record shared check-ins beside private files](#record-shared-check-ins-beside-private-files).
-Changing a stored scope is not supported. The refusal of a change of the scope of
-a recorded file ends with
-`a change of the scope of a recorded file is not supported yet`.
 
 Success prints `Selected scopes: N` followed by a newline. `N` is the number of
 tracked paths that the command selected, including choices already stored
@@ -1716,7 +1722,7 @@ backup. `fossil remote off -R CLONE` prevents the push.
 
 Run a shared commit with `--dry-run` first, because a shared check-in cannot be
 taken back. The dry run prints one `PUBLISH PATH` line for each file that the check-in would store,
-then the comment as a JSON string, then the check-in:
+then a `WITHDRAW PATH` line for each file that moves to the private scope, then the comment as a JSON string, then the check-in:
 
 ```text
 PUBLISH guide.md
@@ -1855,9 +1861,11 @@ shared or private. For example, a shared commit gives
 no tracked file exits with status 1 and names its scope too, as in
 `unsupported shared recording request`.
 
-A shared commit never publishes a private issue. If a shared file has the bytes
-of a private artifact that is not a file version, such as an issue, the commit
-refuses it with status 1. Change the file, then commit again.
+A shared commit never publishes a private issue. A shared file can have the bytes
+of a private artifact that is something other than a file version, such as an
+issue, a tag or a private check-in. The commit refuses such a file with status 1,
+even when the artifact is a file version as well. Change the file, then commit
+again.
 
 These flags of `fossil commit` exit with status 69 and name the flag:
 
@@ -1879,6 +1887,70 @@ flag.
 `timeline`, `log`, `info`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across the check-ins of both lines. The `private` field of a timeline
 entry is `false` for each shared check-in.
+
+### Change the scope of a recorded file
+
+```sh
+/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path notes/plan.md
+/path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m 'Publish the plan' --date-override '2026-11-21T12:10:00.000' --dry-run
+```
+
+`scope` with the exact path of a recorded file changes its stored scope. The
+command records nothing. `status` then shows the move in its scope column, such
+as `private>shared`. The next shared commit records it:
+
+- **Private to shared.** The shared check-in holds the file with its bytes on
+  disk, and makes those bytes public. The older versions of the file stay in the
+  older private check-ins, and stay private. If the bytes equal an older private
+  version, that version becomes public, as in `fossil commit`. If that version was
+  stored as a delta of a private version, the commit stores it in full first.
+- **Shared to private.** The shared check-in leaves the file out, as
+  `fossil rm` and a commit do. The private check-in of the commit keeps the file
+  at its version. Each earlier shared check-in, and each clone of it, still
+  holds the file.
+
+The dry run prints a `PUBLISH PATH` line for each file that moves to the shared
+scope, and a `WITHDRAW PATH` line for each file that moves to the private scope.
+The commit prints one line for each withdrawn file:
+
+```text
+Recorded shared check-in: HASH
+Recorded private check-in: HASH
+Now private: notes/plan.md. Each earlier shared check-in, and each clone of it, still holds its shared versions
+```
+
+When the private line has no check-in, a withdrawal starts that line. The
+private check-in then names only the new shared check-in as its parent.
+
+To drop a change before the commit, run `gos v scope` again with the scope of
+the version. The command records nothing.
+
+`scope` with the exact path of a pending addition changes its stored scope too.
+The file has no version yet, so `status` shows only the new scope. The next
+commit of that scope adds the file.
+
+A change of scope follows these rules:
+
+- A directory or `.` never changes a stored scope. Name each file.
+- A private commit records neither move. A file that moves to the private scope
+  keeps its version on the shared line until the shared commit. A file that
+  moves to the shared scope keeps its private version. An edit of either file
+  stays pending through a private commit.
+- An edit of a file that moves to the private scope stays pending through the
+  shared commit too. The next private commit records it.
+- `update` and `checkout` refuse a pending change of scope, as they refuse an
+  edit. So do `undo` and `redo` when they move to another version. `revert`,
+  and the undo and redo of a revert, keep it.
+- A commit refuses a file that `rm` marked and whose scope changed. Run
+  `gos v revert --path PATH`, which keeps the file and its change of scope. To
+  remove the file instead, run `gos v scope` with its old scope, then
+  `gos v rm --path PATH`.
+
+`just shared-oracle` makes the same moves in the pinned Fossil. It commits bytes
+equal to a private version on trunk, and it runs `fossil rm`. Each shared manifest is the
+same byte for byte, and both repositories publish the same blobs. A rebuild
+gives the same rows. Both forms of a stock clone, and a push, hold exactly the
+public blobs. No public blob is a delta of a private one.
 
 ### Grammar, limits and failures
 
@@ -2177,8 +2249,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, info, timeline/log and
-verify. Changing the scope of a recorded file, rename, sync and Gest record
-associations remain unsupported.
+verify. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

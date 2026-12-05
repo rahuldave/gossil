@@ -802,6 +802,7 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
         changed,
         paired,
         native_name,
+        withdrawn,
     } = f
         .owner
         .commit_private_tracked_files(
@@ -824,6 +825,7 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
         panic!("the shared commit recorded nothing");
     };
     assert_eq!(changed, ["b"]);
+    assert!(withdrawn.is_empty());
     assert_eq!(view.shared_head, native_name);
     assert_eq!(view.combined_head, paired);
     f.owner.verify(limits()).await.unwrap();
@@ -949,7 +951,7 @@ async fn every_native_projection_and_bookkeeping_surface_rejects_corruption(part
             "INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))",
             "UPDATE g_vfile SET mrid=0",
             "UPDATE g_vfile SET vid=1",
-            "UPDATE g_path_scope SET scope='shared'",
+            "DELETE FROM g_path_scope WHERE path='a'",
             "UPDATE g_vvar SET value='1/00000000000000000000000000000000' WHERE name='fingerprint'",
             "UPDATE g_checkout SET generation=generation+1",
             "DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)",

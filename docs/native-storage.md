@@ -438,9 +438,11 @@ See [development status](development-plan.md#private-recording-qualification) fo
 the accepted tracking baseline and remaining work.
 
 `select_path_scopes(checkout, wanted, selections, limits, tracking)` persists
-immutable explicit choices for tracked paths. An equal batch is a checked no-op;
-a conflicting choice rejects the whole batch. A batch with new choices advances
-`pending_version` once. Like add, scope selection checks that each table that
+explicit choices for tracked paths. An equal batch is a checked no-op. A
+selection whose path is the exact path of a file changes its stored scope,
+and the batch refuses that change for a file that `rm` marked. A path that only lies below a selected directory
+keeps its stored scope, and a conflict there rejects the whole batch. A batch
+with new or changed choices advances `pending_version` once. Like add, scope selection checks that each table that
 must stay empty is empty.
 
 `select_scopes(checkout, wanted, paths, scope, limits, tracking)` gives one
@@ -790,8 +792,38 @@ head with no combined head. A private target sets the combined head, and the
 shared head to the S that it names second, or to the root. Each gives a file of
 that S the shared scope, and each other file the private scope.
 
-A change of the scope of a recorded file is refused with
-`a change of the scope of a recorded file is not supported yet`.
+### Change of scope
+
+The stored scope of a recorded file can differ from the scope of its version.
+Gossil calls this difference a pending change of scope. `scope_moves(checkout, limits, tracking)`
+lists each one as a `ScopeMove` with the path, the recorded scope and the chosen
+scope. The recorded scope is shared when the tree of the shared head holds the
+path, and private otherwise. `status` prints them, and `update` and `checkout`
+refuse them as unsaved changes. `undo` and `redo` refuse them only when they move
+to another version, and the undo of a revert keeps them.
+
+A private commit records neither kind of move. It carries a file that moves to
+the shared scope at its private version. It does not read a file of S that moves
+to the private scope. It sets the time 0 on the racy record of
+each such file before it stores its stamp, as it does for the other scope.
+
+A shared commit records both kinds:
+
+1. S holds each file that moves to the shared scope, with its bytes on disk.
+   `recording_put` makes those bytes public. When they were stored as a delta of
+   a private source, the commit stores them in full first. Older private versions
+   of the file stay private.
+2. S leaves out each file that moves to the private scope. The result names each
+   such file in `withdrawn`.
+3. L holds the tree of S, plus each file of the current version whose chosen
+   scope is private, at that version. When there is no private tip and a file
+   was withdrawn, L is the first private check-in, with S as its only parent.
+   It has the date and the receipt of S.
+
+A commit refuses a file that `rm` marked and whose scope changed, because no
+commit can record both. A shared commit also refuses a file whose bytes are a
+private artifact that is also, or only, an issue, a tag or a check-in. It finds such an
+artifact in `event`, `plink`, `ticketchng` or `tagxref`.
 
 Open finds the root as the one artifact with rid 1, no parent in `plink`, no
 `private` row and a receipt of itself. So open checks no shared check-in, and its
@@ -808,8 +840,13 @@ these rules of a shared commit:
   check-in, and holds the tree of that shared check-in. The shared check-ins
   that the private line names never go back. A private check-in has a later
   receipt than its primary parent, and no earlier receipt than its merge parent.
-- The heads of the checkout are the pair of the version that it is at, and each
-  file has the scope of its line.
+  The first private check-in may have the receipt of its only parent, when that
+  parent is a shared check-in and not the root. A private check-in may keep the
+  tree of its primary parent only when it names a new shared check-in, as when
+  two files swap scopes.
+- The heads of the checkout are the pair of the version that it is at. Each
+  recorded file has a stored scope. It may differ from the scope of its line,
+  which is a pending change of scope.
 - The `private` table holds exactly each private check-in, each private file
   version and each private ticket.
 - Each public artifact has a receipt. Each receipt names a public artifact that is

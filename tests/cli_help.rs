@@ -111,7 +111,7 @@ fn vcs_group_help_for_every_alias() {
         // The summaries of scope and commit name the directory form and the files
         // that rm marked.
         for line in [
-            "  scope               Choose the shared or private scope of tracked files, or of every tracked file under a directory\n",
+            "  scope               Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope\n",
             "  commit              Record the tracked files of one scope: private by default, or publicly on trunk with --scope shared\n",
         ] {
             assert!(help.contains(line), "{line}");

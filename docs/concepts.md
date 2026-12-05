@@ -189,9 +189,12 @@ read the tasks. The other commands for these records remain separate work.
 
 Tracking and scope are separate choices. `add_files` enrolls paths without
 staging their bytes. An absent scope row means unselected, not shared or private.
-`select_path_scopes` persists an immutable `PathScope::Shared` or
+`select_path_scopes` persists a `PathScope::Shared` or
 `PathScope::Private` choice for an already tracked path. Repeating an equal
-choice is a checked no-op; changing a choice is unsupported.
+choice is a checked no-op.
+
+Only the exact path of a file changes a stored choice, and the next shared commit
+records the [change of scope](native-storage.md#change-of-scope).
 `select_scopes` gives one scope to tracked files and to each tracked path below
 a named directory, with the same rules.
 
@@ -222,7 +225,7 @@ a new receipt or changed head or counter. It stores only the new time of each
 file that it read and found unchanged, and the second at which it began, so that
 the next status or commit does not read the file again. Working files remain unchanged.
 Read [native storage](native-storage.md#private-recording-library) for request
-metadata and limits. A change of the scope of a recorded file, synchronization,
+metadata and limits. Synchronization,
 the other issue commands and links between issues and code remain planned.
 
 The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)

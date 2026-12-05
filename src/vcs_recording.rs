@@ -345,15 +345,18 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// Write what a dry run of a commit would record.
 ///
 /// A shared commit cannot be taken back, so its dry run names each path whose bytes it
-/// would publish, one `PUBLISH path` line each, and then the comment that it would
-/// publish as a JSON string, on a line that starts `Public comment: `.
+/// would publish, one `PUBLISH path` line each, a file that moves to the shared scope
+/// included. It names each file that moves to the private scope, one `WITHDRAW path`
+/// line each. Then it gives the comment that it would publish as a JSON string, on a
+/// line that starts `Public comment: `.
 /// # Arguments
 /// * `scope` - The scope of the commit.
 /// * `kind` - The name of the scope.
 /// * `name` - The hash of the check-in that the commit would record.
 /// * `paired` - The hash of the private check-in that a shared commit would record
 ///   beside it.
-/// * `changed` - The paths that the check-in would store.
+/// * `changed` - The paths that the check-in would store, and each file that leaves
+///   the shared line.
 /// * `comment` - The comment.
 /// # Returns
 /// The report, without its last newline.
@@ -364,13 +367,17 @@ fn dry_run_report(
     kind: &str,
     name: &str,
     paired: Option<&str>,
-    changed: &[String],
+    changed: (&[String], &[String]),
     comment: &str,
 ) -> Result<String, Error> {
+    let (changed, withdrawn) = changed;
     let mut report = String::new();
     if scope == PathScope::Shared {
         for path in changed {
             report.push_str(&format!("PUBLISH {path}\n"));
+        }
+        for path in withdrawn {
+            report.push_str(&format!("WITHDRAW {path}\n"));
         }
         report.push_str(&format!(
             "Public comment: {}\n",
@@ -384,6 +391,22 @@ fn dry_run_report(
         report.push_str(&format!(" and the private check-in {paired}"));
     }
     Ok(report)
+}
+
+/// Give the line of a shared commit for each file that it withdrew from the shared line.
+/// # Arguments
+/// * `withdrawn` - Each file that moved to the private scope.
+/// # Returns
+/// One line for each file, each after a newline, or nothing.
+fn withdrawal_lines(withdrawn: &[String]) -> String {
+    withdrawn
+        .iter()
+        .map(|path| {
+            format!(
+                "\nNow private: {path}. Each earlier shared check-in, and each clone of it, still holds its shared versions"
+            )
+        })
+        .collect()
 }
 
 /// Admit the existing locator binding and execute one explicit scope or commit operation.
@@ -478,6 +501,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         native_name,
                         paired,
                         changed,
+                        withdrawn,
                         ..
                     } => {
                         let kind = match options.scope {
@@ -492,7 +516,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                                     kind,
                                     &native_name,
                                     paired.as_deref(),
-                                    &changed,
+                                    (&changed, &withdrawn),
                                     comment,
                                 )?,
                                 Vec::new(),
@@ -504,6 +528,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                             if let Some(paired) = &paired {
                                 message.push_str(&format!("\nRecorded private check-in: {paired}"));
                             }
+                            message.push_str(&withdrawal_lines(&withdrawn));
                             (
                                 message,
                                 crate::vcs_open::large_file_warnings(
@@ -1166,37 +1191,59 @@ mod tests {
     }
 
     /// The dry run of a shared commit names each path and the comment that it would
-    /// publish. The dry run of a private commit names only the check-in.
+    /// publish, and each file that it would withdraw. The dry run of a private commit
+    /// names only the check-in.
     #[test]
     fn dry_run_report_names_what_would_become_public() {
         let changed = vec!["a.txt".to_owned(), "dir/b".to_owned()];
+        let none: Vec<String> = Vec::new();
         assert_eq!(
             dry_run_report(
                 PathScope::Shared,
                 "shared",
                 "abc",
                 None,
-                &changed,
+                (&changed, &none),
                 "say \"hi\"\n"
             )
             .unwrap(),
             "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
         assert_eq!(
-            dry_run_report(PathScope::Private, "private", "abc", None, &changed, "x").unwrap(),
+            dry_run_report(
+                PathScope::Private,
+                "private",
+                "abc",
+                None,
+                (&changed, &none),
+                "x"
+            )
+            .unwrap(),
             "Dry run, nothing recorded: the commit would record the private check-in abc"
         );
+        let gone = vec!["old".to_owned()];
         assert_eq!(
             dry_run_report(
                 PathScope::Shared,
                 "shared",
                 "abc",
                 Some("def"),
-                &changed[..1],
+                (&changed[..1], &gone),
                 "x"
             )
             .unwrap(),
-            "PUBLISH a.txt\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc and the private check-in def"
+            "PUBLISH a.txt\nWITHDRAW old\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc and the private check-in def"
+        );
+    }
+
+    /// A shared commit says, for each file that it withdrew, that the earlier shared
+    /// check-ins keep it.
+    #[test]
+    fn each_withdrawn_file_has_one_line() {
+        assert_eq!(withdrawal_lines(&[]), "");
+        assert_eq!(
+            withdrawal_lines(&["a".to_owned(), "b c".to_owned()]),
+            "\nNow private: a. Each earlier shared check-in, and each clone of it, still holds its shared versions\nNow private: b c. Each earlier shared check-in, and each clone of it, still holds its shared versions"
         );
     }
 }

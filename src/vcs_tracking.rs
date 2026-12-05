@@ -341,10 +341,13 @@ where
             let scopes = owner
                 .path_scopes(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
-            Ok::<_, Error>((changes, scopes, warnings))
+            let moves = owner
+                .scope_moves(&view.checkout_id, crate::vcs_open::limits(), limits())
+                .await?;
+            Ok::<_, Error>((changes, (scopes, moves), warnings))
         }
     };
-    let (changes, scopes, warnings) = tokio::runtime::Builder::new_current_thread()
+    let (changes, (scopes, moves), warnings) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
             crate::vcs_open::is_locked(&**error)
@@ -360,17 +363,43 @@ where
         .iter()
         .map(|entry| (entry.path.as_str(), entry.scope))
         .collect();
+    // A recorded file whose chosen scope differs shows both, as `private>shared`.
+    let moved: std::collections::BTreeMap<&str, crate::storage::PathScope> = moves
+        .iter()
+        .map(|change| (change.path.as_str(), change.recorded))
+        .collect();
     for change in changes {
         let path = change.path;
         let state = letter(change.state);
-        let scope = match chosen.get(path.as_str()) {
-            Some(crate::storage::PathScope::Private) => "private",
-            Some(crate::storage::PathScope::Shared) => "shared",
-            None => "unselected",
-        };
+        let scope = scope_column(
+            chosen.get(path.as_str()).copied(),
+            moved.get(path.as_str()).copied(),
+        );
         writeln!(output, "{state}\t{scope}\t{path:?}")?;
     }
     Ok(())
+}
+
+/// Give the scope column of status for a path.
+/// # Arguments
+/// * `chosen` - The chosen scope, if any.
+/// * `recorded` - The recorded scope, when it differs from the chosen one.
+/// # Returns
+/// `shared`, `private` or `unselected`, or for a change of scope the recorded scope,
+/// `>` and the chosen scope.
+fn scope_column(
+    chosen: Option<crate::storage::PathScope>,
+    recorded: Option<crate::storage::PathScope>,
+) -> String {
+    let word = |scope: Option<crate::storage::PathScope>| match scope {
+        Some(crate::storage::PathScope::Private) => "private",
+        Some(crate::storage::PathScope::Shared) => "shared",
+        None => "unselected",
+    };
+    match recorded {
+        Some(recorded) => format!("{}>{}", word(Some(recorded)), word(chosen)),
+        None => word(chosen).to_owned(),
+    }
 }
 
 /// Give the letter of status for the state of a path.
@@ -398,6 +427,17 @@ fn letter(state: crate::storage::TrackedState) -> &'static str {
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
+    /// The scope column names the chosen scope, and for a change of scope the recorded
+    /// scope before it.
+    #[test]
+    fn the_scope_column_shows_a_change_of_scope() {
+        use crate::storage::PathScope::{Private, Shared};
+        assert_eq!(scope_column(Some(Shared), None), "shared");
+        assert_eq!(scope_column(Some(Private), None), "private");
+        assert_eq!(scope_column(None, None), "unselected");
+        assert_eq!(scope_column(Some(Shared), Some(Private)), "private>shared");
+        assert_eq!(scope_column(Some(Private), Some(Shared)), "shared>private");
+    }
     /// Each state has its own letter.
     #[test]
     fn each_state_has_its_letter() {

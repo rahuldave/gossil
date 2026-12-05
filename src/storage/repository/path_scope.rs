@@ -1,6 +1,12 @@
-//! Persist explicit immutable scope choices for already tracked canonical paths.
+//! Persist explicit scope choices for already tracked canonical paths.
 //!
 //! Missing rows mean unselected. Scope confers no recording or sync authority.
+//!
+//! A choice changes only when the command names the exact path of the tracked file. A
+//! directory or `.` never changes a stored scope. The chosen scope of a recorded file
+//! may then differ from its recorded scope, the scope of the line that holds its
+//! version. The next shared commit records that move, and until then it counts as an
+//! edit, which [`LocalOwnerRepository::scope_moves`] finds.
 //!
 //! ## Recommendations
 //! Persist explicit choices only after tracking. Next, require complete private
@@ -11,8 +17,8 @@ use crate::storage::{WriteTransaction, content::Budget};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-/// Choose an immutable scope for a path, independently of content classification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Choose a scope for a path, independently of content classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PathScope {
     /// Explicit shared selection; does not publish or authorize synchronization.
     Shared,
@@ -46,8 +52,26 @@ impl PathScope {
 pub struct PathScopeSelection {
     /// Exact canonical relative pathname already present in the tracked inventory.
     pub path: String,
-    /// Immutable choice; absence of a selection never supplies this value.
+    /// The choice; absence of a selection never supplies this value.
     pub scope: PathScope,
+}
+
+/// A recorded file whose chosen scope differs from its recorded scope.
+///
+/// The recorded scope is shared when the shared check-in of the checkout holds the
+/// path, and private when only its private check-in holds it. The next shared commit
+/// records the move. It publishes a file that moves to the shared scope, and leaves a
+/// file that moves to the private scope out of the shared check-in. Until then
+/// `update` and `checkout` refuse the checkout, as for an edit, and so do `undo` and
+/// `redo` to another version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeMove {
+    /// The tracked path.
+    pub path: String,
+    /// The scope of the line that holds its version.
+    pub recorded: PathScope,
+    /// The scope that `gos v scope` chose.
+    pub chosen: PathScope,
 }
 
 /// Holds the result of one call of [`LocalOwnerRepository::select_scopes`].
@@ -58,14 +82,16 @@ pub struct ScopeOutcome {
     /// The tracked paths that the command named or found below a named directory,
     /// including each path that already had the chosen scope.
     pub selected: usize,
-    /// The paths that had no scope before and now have the chosen one.
+    /// The paths whose scope the command wrote: each path that had no scope before,
+    /// and each named file whose stored scope it changed.
     pub changed: usize,
 }
 
 impl LocalOwnerRepository {
-    /// Atomically select immutable scopes without capturing or changing working files.
-    /// Equal existing choices are checked no-ops. New choices advance the pending
-    /// counter once; a conflicting choice refuses the entire batch.
+    /// Atomically select scopes without capturing or changing working files.
+    /// Equal existing choices are checked no-ops. Each path is an exact tracked path, so
+    /// a selection may change a stored scope. New and changed choices advance the
+    /// pending counter once.
     /// # Arguments
     /// * `checkout` - Exact admitted checkout identity.
     /// * `wanted` - Expected complete seven-field checkout view.
@@ -102,8 +128,105 @@ impl LocalOwnerRepository {
             .map(|outcome| outcome.view)
     }
 
-    /// Select one immutable scope for tracked files, and for every tracked file below
-    /// a directory, in one transaction.
+    /// List each recorded file whose chosen scope differs from its recorded scope, and
+    /// change nothing.
+    ///
+    /// It reads the shared check-in of the checkout, whose files are recorded shared,
+    /// and the tracked rows. It runs in one read snapshot, so under
+    /// [`LocalOwnerRepository::open_read_only`] it takes no write lock. `status` prints
+    /// each move as `private>shared` or `shared>private`.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `limits` - Native ceilings of one artifact and one row.
+    /// * `tracking` - Complete inventory and pathname ceilings.
+    /// # Returns
+    /// Each move, in path order.
+    /// # Errors
+    /// Refuses a changed owner, a shared check-in that does not parse, a recorded file
+    /// with no scope, invalid inventory, exhausted work and SQL failures.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError, TrackingLimits};
+    /// async fn moves(owner: &mut LocalOwnerRepository, admission: AdmissionLimits,
+    ///     tracking: TrackingLimits) -> Result<(), StorageError> {
+    ///     for change in owner.scope_moves("work", admission, tracking).await? {
+    ///         println!("{} moves to the {:?} scope", change.path, change.chosen);
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
+    pub async fn scope_moves(
+        &mut self,
+        checkout: &str,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+    ) -> Result<Vec<ScopeMove>, StorageError> {
+        // Ceilings bound each row and artifact, not the whole command.
+        let (content, mut budget, mut parse) = super::verification::proof_ledgers(limits)?;
+        let limits = AdmissionLimits {
+            content,
+            parser: limits.parser,
+        };
+        let mut tx = self.store.begin_read().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
+                .await?;
+            let view = tx
+                .read_checkout_view_budgeted(&self.principal, checkout, &mut budget)
+                .await?;
+            let scopes = tx
+                .read_path_scopes_budgeted(checkout, tracking, &mut budget)
+                .await?;
+            let rows = super::recorded_history::bounded_rows(
+                &mut tx,
+                "SELECT CAST(pathname AS BLOB) FROM g_vfile WHERE checkout_id=?1 AND rid>0 ORDER BY pathname",
+                vec![Value::Text(checkout.into())],
+                tracking.paths,
+                tracking.path_bytes.saturating_add(64),
+                &mut budget,
+            )
+            .await?;
+            let mut recorded = Vec::with_capacity(rows.len());
+            for row in &rows {
+                recorded.push(recorded_path(row)?);
+            }
+            // Only a recorded file can move, so a checkout with none reads no check-in.
+            if recorded.is_empty() {
+                return Ok(Vec::new());
+            }
+            // The shared root holds no file, and has no parent to read.
+            let shared = if view.shared_head == tx.public_root().await? {
+                Vec::new()
+            } else {
+                tx.recorded_version(&self.principal, &view.shared_head, limits, &mut budget, &mut parse)
+                    .await?
+                    .files
+            };
+            let chosen: BTreeMap<&str, PathScope> = scopes
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry.scope))
+                .collect();
+            scope_moves(
+                recorded,
+                |path| {
+                    shared
+                        .binary_search_by(|file| file.path.as_str().cmp(path))
+                        .is_ok()
+                },
+                &chosen,
+            )
+        }
+        .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
+    }
+
+    /// Select one scope for tracked files, and for every tracked file below a
+    /// directory, in one transaction.
     ///
     /// A path that names a tracked file selects that file, as in
     /// [`LocalOwnerRepository::select_path_scopes`]. Any other path selects every
@@ -112,12 +235,17 @@ impl LocalOwnerRepository {
     /// marked, and never at the disk. So the dot-file rule and the ignore patterns of
     /// a directory add do not apply.
     ///
-    /// The rules of one named file apply to each selected path. A path that has the
-    /// chosen scope already is a checked no-op. A path that has the other scope
-    /// refuses the whole command before any write, and the refusal names the first
-    /// such path in path order. The method also refuses a named path with no tracked
-    /// path below it, and two paths that select the same tracked path. It writes new
-    /// rows in path order, and the pending counter advances once.
+    /// A path that has the chosen scope already is a checked no-op. Only a named
+    /// tracked file that has the other scope takes the chosen one, and the next shared
+    /// commit records the move.
+    ///
+    /// A path
+    /// below a named directory, or below `.`, that has the other scope refuses the
+    /// whole command before any write, and the refusal names the first such path in
+    /// path order. So a directory never publishes a file. The method also refuses a
+    /// named path with no tracked path below it, and two paths that select the same
+    /// tracked path. It writes the rows in path order, and the pending counter advances
+    /// once.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository,
@@ -227,29 +355,39 @@ impl LocalOwnerRepository {
             let chosen = resolve(selections, below, &tracked, &mut budget)?;
             let mut new = Vec::new();
             new.try_reserve_exact(chosen.len()).map_err(|e| StorageError::caused("scope batch allocation", e))?;
-            for (path, scope) in &chosen {
+            for (path, (scope, exact)) in &chosen {
                 match existing.get(path) {
+                    // Only the exact path of a file changes its stored scope, so a
+                    // directory never moves a file to the other scope by mistake.
+                    Some(stored) if stored != scope && !exact => {
+                        return Err(StorageError::state(immutable_below(path, *stored)));
+                    }
                     Some(stored) if stored != scope => {
-                        // A recorded file keeps the scope of its version, and a change of
-                        // it, which moves the file to the other line, is not built yet.
-                        let recorded = tx.query_bound("SELECT count(*) FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND rid>0", vec![Value::Text(checkout.into()), Value::Text((*path).into())]).await?;
-                        let note = if recorded == vec![vec![Value::Integer(1)]] { "; a change of the scope of a recorded file is not supported yet" } else { "" };
-                        return Err(StorageError::state(format!(
-                            "scope selection is immutable: {path:?} already has the {} scope{note}", stored.token()
-                        )));
+                        // A file that `rm` marked leaves at the next commit of its scope,
+                        // so its scope stays until the removal is committed or reverted.
+                        let marked = tx.query_bound("SELECT deleted FROM g_vfile WHERE checkout_id=?1 AND pathname=?2", vec![Value::Text(checkout.into()), Value::Text((*path).into())]).await?;
+                        if marked != vec![vec![Value::Integer(0)]] {
+                            return Err(StorageError::state(marked_scope(path, *stored)));
+                        }
+                        new.push((*path, *scope, true));
                     }
                     Some(_) => {},
-                    None => new.push((*path, *scope)),
+                    None => new.push((*path, *scope, false)),
                 }
             }
             if !new.is_empty() {
                 let pending = before.pending_version.checked_add(1).and_then(|value| i64::try_from(value).ok()).ok_or_else(|| StorageError::state("scope pending counter exhausted"))?;
                 let generation = i64::try_from(before.generation).map_err(|_| StorageError::state("scope generation exhausted"))?;
                 let old_pending = i64::try_from(before.pending_version).map_err(|_| StorageError::state("scope pending counter exhausted"))?;
-                for (path, scope) in &new {
+                for (path, scope, stored) in &new {
                     budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(256)).ok_or_else(||StorageError::state("scope SQL work overflow"))?)?;
-                    let changed = tx.execute_bound("INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,?3)", vec![Value::Text(checkout.into()), Value::Text((*path).into()), Value::Text(scope.token().into())]).await?;
-                    if changed != 1 { return Err(StorageError::state("scope insert count differs")); }
+                    let sql = if *stored {
+                        "UPDATE g_path_scope SET scope=?3 WHERE checkout_id=?1 AND path=?2"
+                    } else {
+                        "INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,?3)"
+                    };
+                    let changed = tx.execute_bound(sql, vec![Value::Text(checkout.into()), Value::Text((*path).into()), Value::Text(scope.token().into())]).await?;
+                    require_scope_write(changed)?;
                 }
                 require_scope_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'", vec![Value::Integer(pending), Value::Text(checkout.into()), Value::Integer(generation), Value::Integer(old_pending)]).await?)?;
             }
@@ -269,7 +407,7 @@ impl LocalOwnerRepository {
 
 /// Resolve each requested path to the tracked paths that it selects.
 ///
-/// A tracked path selects itself. With `below`, [`CHECKOUT_ROOT`] selects every
+/// A tracked path selects itself, and only such a path is exact. With `below`, [`CHECKOUT_ROOT`] selects every
 /// tracked path, and any other path also selects each tracked path that begins with it
 /// and a `/`. A tracked path has a tracked path below it only when `rm` marked it and
 /// `add` then tracked a path below it, as `b/x` after `rm b`. Then the path selects
@@ -280,7 +418,8 @@ impl LocalOwnerRepository {
 /// * `tracked` - Every tracked path of the checkout.
 /// * `budget` - Operation work ledger, charged for each selected path.
 /// # Returns
-/// Each selected tracked path with its scope, in path order.
+/// Each selected tracked path with its scope, in path order, and whether the request
+/// named that exact path.
 /// # Errors
 /// Refuses a path that selects nothing, a tracked path that two requests select and
 /// exhausted work.
@@ -289,7 +428,7 @@ fn resolve<'a>(
     below: bool,
     tracked: &BTreeSet<&'a str>,
     budget: &mut Budget,
-) -> Result<BTreeMap<&'a str, PathScope>, StorageError> {
+) -> Result<BTreeMap<&'a str, (PathScope, bool)>, StorageError> {
     let mut chosen = BTreeMap::new();
     for selection in selections {
         let path = selection.path.as_str();
@@ -323,10 +462,13 @@ fn resolve<'a>(
         budget.charge_decoded(
             found
                 .len()
-                .saturating_mul(std::mem::size_of::<(&str, PathScope)>().saturating_mul(4)),
+                .saturating_mul(std::mem::size_of::<(&str, (PathScope, bool))>().saturating_mul(4)),
         )?;
         for file in found {
-            if chosen.insert(file, selection.scope).is_some() {
+            if chosen
+                .insert(file, (selection.scope, file == path))
+                .is_some()
+            {
                 return Err(StorageError::state(format!(
                     "duplicate or aliased scope path: {file:?} is selected twice"
                 )));
@@ -410,6 +552,100 @@ impl WriteTransaction<'_> {
             .await?;
         scope_tracked_from_rows(rows, limits)
     }
+}
+
+/// Give the refusal of a directory that would change the stored scope of a file below it.
+/// # Arguments
+/// * `path` - The first such file, in path order.
+/// * `stored` - Its stored scope.
+/// # Returns
+/// The message, which names the way to change the scope of that file.
+fn immutable_below(path: &str, stored: PathScope) -> String {
+    format!(
+        "scope selection is immutable: {path:?} already has the {} scope. A directory or . never changes a stored scope; to move this file to the {} scope, name it: gos v scope --scope {} --path {path}",
+        stored.token(),
+        stored.other().token(),
+        stored.other().token()
+    )
+}
+
+/// Decode one row of recorded paths, the path as a blob.
+/// # Arguments
+/// * `row` - One row of the query of [`LocalOwnerRepository::scope_moves`].
+/// # Returns
+/// The path.
+/// # Errors
+/// Refuses another shape and a path that is not UTF-8.
+fn recorded_path(row: &[Value]) -> Result<&str, StorageError> {
+    let [Value::Blob(bytes)] = row else {
+        return Err(StorageError::state("scope tracked inventory invalid"));
+    };
+    std::str::from_utf8(bytes)
+        .map_err(|e| StorageError::caused("scope tracked pathname is not UTF-8", e))
+}
+
+/// Give the refusal of a change of the scope of a file that `rm` marked.
+/// # Arguments
+/// * `path` - The file.
+/// * `stored` - Its stored scope.
+/// # Returns
+/// The message, which names the way out.
+pub(super) fn marked_scope(path: &str, stored: PathScope) -> String {
+    format!(
+        "{path:?} is marked for removal, so it keeps the {} scope until the next {} commit removes it. To keep the file and change its scope, run gos v revert --path {path} first; nothing was changed",
+        stored.token(),
+        stored.token()
+    )
+}
+
+/// Require that one insert or update wrote exactly one scope row.
+/// # Arguments
+/// * `changed` - Provider-reported affected row count.
+/// # Returns
+/// Success for exactly one row.
+/// # Errors
+/// Refuses any other count.
+fn require_scope_write(changed: u64) -> Result<(), StorageError> {
+    if changed != 1 {
+        return Err(StorageError::state("scope write count differs"));
+    }
+    Ok(())
+}
+
+/// Find each recorded file whose chosen scope differs from its recorded scope.
+/// # Arguments
+/// * `recorded` - The paths of the current version of the checkout, in path order.
+/// * `shared` - Whether the shared check-in of the checkout holds a path. If it
+///   does, the recorded scope of the path is shared, and otherwise private.
+/// * `chosen` - The chosen scope of each tracked path.
+/// # Returns
+/// Each move, in path order.
+/// # Errors
+/// Refuses a recorded file with no chosen scope. Every recorded file must have one.
+pub(super) fn scope_moves<'a>(
+    recorded: impl IntoIterator<Item = &'a str>,
+    shared: impl Fn(&str) -> bool,
+    chosen: &BTreeMap<&str, PathScope>,
+) -> Result<Vec<ScopeMove>, StorageError> {
+    let mut moves = Vec::new();
+    for path in recorded {
+        let wanted = chosen.get(path).ok_or(StorageError::state(
+            "recording historical private scope missing",
+        ))?;
+        let recorded = if shared(path) {
+            PathScope::Shared
+        } else {
+            PathScope::Private
+        };
+        if *wanted != recorded {
+            moves.push(ScopeMove {
+                path: path.to_owned(),
+                recorded,
+                chosen: *wanted,
+            });
+        }
+    }
+    Ok(moves)
 }
 
 /// Require one guarded scope counter update before refreshing the proof.
@@ -856,30 +1092,43 @@ mod budget_controls {
                 &tracked,
                 &mut Budget::new(budget_limits(4096)).unwrap(),
             )
-            .map(|chosen| chosen.into_iter().collect::<Vec<_>>())
+            .map(|chosen| {
+                chosen
+                    .into_iter()
+                    .map(|(path, (scope, exact))| (path, scope, exact))
+                    .collect::<Vec<_>>()
+            })
             .map_err(|error| error.operation)
         };
         let private = PathScope::Private;
         let shared = PathScope::Shared;
+        // Only a path that the request names itself is exact.
         assert_eq!(
             ask(&[("src", private)], true).unwrap(),
-            [("src/sub/y.rs", private), ("src/x.rs", private)]
+            [
+                ("src/sub/y.rs", private, false),
+                ("src/x.rs", private, false)
+            ]
         );
         assert_eq!(
             ask(&[(CHECKOUT_ROOT, shared)], true).unwrap(),
             tracked
                 .iter()
-                .map(|path| (*path, shared))
+                .map(|path| (*path, shared, false))
                 .collect::<Vec<_>>()
         );
         // A file keeps its own scope beside a directory, and the result is in path order.
         assert_eq!(
             ask(&[("srcfoo", shared), ("a.txt", private)], true).unwrap(),
-            [("a.txt", private), ("srcfoo/z.rs", shared)]
+            [("a.txt", private, true), ("srcfoo/z.rs", shared, false)]
         );
         assert_eq!(
             ask(&[("src/x.rs", private)], false).unwrap(),
-            [("src/x.rs", private)]
+            [("src/x.rs", private, true)]
+        );
+        assert_eq!(
+            ask(&[("src/x.rs", private)], true).unwrap(),
+            [("src/x.rs", private, true)]
         );
         for (path, below, refusal) in [
             ("src", false, "scope path is not tracked: \"src\""),
@@ -928,6 +1177,69 @@ mod budget_controls {
             .operation,
             "total decoded content limit"
         );
+    }
+
+    /// A recorded file moves when its chosen scope differs from the line that holds it.
+    /// A recorded file with no chosen scope is refused. The refusal of a directory names
+    /// the file and the command that moves it, and a scope write must touch one row.
+    /// # Panics
+    /// Panics if a move is missed or invented, or a refusal is lost.
+    #[test]
+    fn moves_compare_the_chosen_scope_with_the_line_of_the_version() {
+        let private = PathScope::Private;
+        let shared = PathScope::Shared;
+        let chosen: BTreeMap<&str, PathScope> =
+            [("a", shared), ("b", private), ("c", private), ("d", shared)].into();
+        let in_s = |path: &str| matches!(path, "a" | "c");
+        assert_eq!(
+            scope_moves(["a", "b", "c", "d"], in_s, &chosen).unwrap(),
+            [
+                ScopeMove {
+                    path: "c".into(),
+                    recorded: shared,
+                    chosen: private
+                },
+                ScopeMove {
+                    path: "d".into(),
+                    recorded: private,
+                    chosen: shared
+                },
+            ]
+        );
+        assert!(scope_moves(["a", "b"], in_s, &chosen).unwrap().is_empty());
+        assert_eq!(
+            scope_moves(["e"], in_s, &chosen).unwrap_err().operation,
+            "recording historical private scope missing"
+        );
+        assert_eq!(
+            immutable_below("src/x.rs", private),
+            "scope selection is immutable: \"src/x.rs\" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path src/x.rs"
+        );
+        assert_eq!(
+            marked_scope("a", shared),
+            "\"a\" is marked for removal, so it keeps the shared scope until the next shared commit removes it. To keep the file and change its scope, run gos v revert --path a first; nothing was changed"
+        );
+        assert_eq!(
+            recorded_path(&[Value::Blob(b"a/b".to_vec())]).unwrap(),
+            "a/b"
+        );
+        assert_eq!(
+            recorded_path(&[Value::Null]).unwrap_err().operation,
+            "scope tracked inventory invalid"
+        );
+        assert_eq!(
+            recorded_path(&[Value::Blob(vec![0xff])])
+                .unwrap_err()
+                .operation,
+            "scope tracked pathname is not UTF-8"
+        );
+        assert!(require_scope_write(1).is_ok());
+        for count in [0, 2] {
+            assert_eq!(
+                require_scope_write(count).unwrap_err().operation,
+                "scope write count differs"
+            );
+        }
     }
 
     /// The tracked reader refuses zero limits before SQL and foreign ownership before decoding.

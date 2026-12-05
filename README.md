@@ -7,7 +7,7 @@ It also initializes empty repositories, opens one native checkout,
 adds files and directories, lists the tracked files, selects their scopes, records private and shared history
 and reads recorded ancestry one page at a time.
 
-The CLI and library can select immutable
+The CLI and library can select
 path scopes and record the files of each scope. A scope assigns a path to shared
 history on `trunk` or to owner-local private history.
 
@@ -126,8 +126,9 @@ check-in and accepts the private history described below.
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
 between the versions of the private and the shared line. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
 take the last revert or update back. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
-public check-ins on `trunk`, beside the private check-ins of the same checkout. A change of the scope
-of a recorded file, sync, diff, branches, merge, the other Gest
+public check-ins on `trunk`, beside the private check-ins of the same checkout.
+[`scope`](docs/cli.md#change-the-scope-of-a-recorded-file) with the exact path of a recorded file
+moves it to the other scope at the next shared commit. Sync, diff, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 
@@ -141,7 +142,7 @@ inherited-test configurations. See its [runner guide](docs/conformance.md).
 ## Track and record private files
 
 Add enrolls paths without staging their bytes. New paths have unselected scope.
-The library's `select_path_scopes` persists an explicit immutable choice for each
+The library's `select_path_scopes` persists an explicit choice for each
 tracked path, and `select_scopes` gives one scope to each tracked path below a
 directory. `commit_private_tracked_files` requires every tracked path to be
 private. It reads each file whose size or time differs from its checkout record,

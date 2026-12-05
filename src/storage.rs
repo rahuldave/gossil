@@ -52,8 +52,8 @@ pub use repository::{
     FileAction, FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
     LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeOutcome,
-    SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
+    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
+    ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
     UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
     VerifySummary, VersionStamp,
 };

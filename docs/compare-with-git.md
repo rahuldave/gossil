@@ -141,7 +141,7 @@ The [private recorder](native-storage.md#private-recording-library) saves a
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs an explicit immutable scope choice before recording, and a commit
+Each path needs an explicit scope choice before recording, and a commit
 records the paths of one scope.
 
 A private commit creates owner-local file history. A commit with `--scope shared`
