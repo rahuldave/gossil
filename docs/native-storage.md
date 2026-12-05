@@ -369,7 +369,8 @@ next path in the same directory uses that descriptor. The paths come in path
 order, so the pass walks to each directory about once.
 
 A pass that writes forgets the directory before each write. The final recheck runs in a new pass. It walks
-again, and refuses a path whose directory is not the one that the first pass saw.
+again from the root for each file, and keeps no directory from the file before. It
+refuses a path whose directory is not the one that the first pass saw.
 Up to 0.31.0, each path had its own walk from the root, with a `readlink` of
 each directory for its spelling.
 

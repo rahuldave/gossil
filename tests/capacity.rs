@@ -62,11 +62,14 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 /// feature. Remove a line when its feature lands; the case then fails until it does.
 ///
 /// A commit with no change after a touch of 20,000 files took 3.9 times the Fossil one
-/// on Linux on 2026-12-04, 1.40 s against 0.36 s. Version 0.32.0 walks to each directory
-/// once in a pass, and stores the times through one prepared statement. A quarter of
-/// the time that is left goes to the walk of the history, which parses the parent
-/// manifest and its own parent, and an eighth to the check of the tracked rows against
-/// the parent. An update across the same tree spends most of its time there too.
+/// on Linux on 2026-12-04, 1.40 s against 0.36 s. In version 0.32.0 the first pass walks
+/// to each directory once, and the times go through one prepared statement. The final
+/// recheck still walks from the root for each file, so that it finds a replaced
+/// directory. On 2026-12-05 the commit took 1.04 s against 0.32 s to 0.36 s, 2.9 to 3.3
+/// times. About a quarter of the time goes to the walk of the history, which parses the
+/// parent manifest and its own parent. About an eighth goes to the check of the tracked
+/// rows against the parent, and about 0.2 s to the walk of the final recheck. An update
+/// across the same tree spends most of its time in the parse of the manifests.
 ///
 /// A revert of 1,000 edited files syncs each file that it writes, and the directory of
 /// each, so that a crash leaves either the old or the new bytes. Fossil syncs none.

@@ -132,11 +132,13 @@ the test fails with `unexpected-pass`. Then remove its line. Do not add a line t
 
 Today the list holds three lines, all for the case many-files:
 
-- **A commit with no change after a touch of 20,000 files.** It takes about 2.4
-  times as long as in Fossil. Up to 0.31.0 it took 3.9 times as long, because
-  each file had its own walk from the root. The walk now opens each directory
-  about once. The rest of the time goes to the parse of the parent manifest and
-  to the check of each tracked row against it.
+- **A commit with no change after a touch of 20,000 files.** It takes 2.9 to 3.3
+  times as long as in Fossil, 1.04 s against 0.32 s to 0.36 s. Up to 0.31.0 it
+  took 3.9 times as long. The first pass now walks to each directory once. The
+  final recheck still walks from the root for each file, so that it finds a
+  replaced directory. About a quarter of the time goes to the parse of the parent
+  manifest. About an eighth goes to the check of each tracked row against it, and
+  about 0.2 s to the walk of the final recheck.
 - **An update to the version before, across 20,000 files.** It takes 2.2 to 2.3
   times as long as in Fossil, because it parses the manifests of the current and
   the target version in full.
@@ -287,12 +289,13 @@ peak of the second `verify`, 43 MB, is the memory of the test process, which rea
 
 ## Results of version 0.32.0 on 5 December 2026
 
-One full run of `just capacity` on Linux took about 18 minutes, on the machine of the run of 0.22.1,
-with load averages from 1 to 3. It used a release build of the source of version 0.32.0, on top of
-`1d79efd`. The records are in `evidence/capacity/2026-12-05T094500Z-linux-1d79efd/`. The run exited
-with 0. Every case passed, except that many-issues and large-issue are incomplete because Fossil is
-still blocked in them. The three expected failures of many-files are the three lines of
-`EXPECTED_FAILURES`.
+One full run of `just capacity` on Linux took about 18 minutes, on the machine of the run of 0.22.1.
+The load average over one minute went from 1.2 to 7.1. The run used a release build of the source of version 0.32.0, on top of
+`1d79efd`. The records are in `evidence/capacity/2026-12-05T094500Z-linux-1d79efd/`.
+
+The run exited with 0, and no case failed unexpectedly. The result of many-files is `fail-expected`, with the three
+lines of `EXPECTED_FAILURES`. The results of many-issues and large-issue are `incomplete`, because
+Fossil is still blocked in them. Every other case passed.
 
 The table gives the steps of the four measures that version 0.32.0 adds. A Git step is the nearest Git command. An update is
 `git checkout`, and a revert is `git checkout -- .`:
@@ -305,6 +308,20 @@ The table gives the steps of the four measures that version 0.32.0 adds. A Git s
 | large-file | Update to the shared root, then back to the tip | 1.55 s, then 0.48 s | 0.19 s, then 0.22 s | 0.004 s, then 0.22 s |
 | large-file | Peak memory of the update to the root, then of the update back | 311 MB, then 211 MB | 208 MB, then 208 MB | 9 MB, then 111 MB |
 
+In that run, the final recheck of the commit with no change kept the directory of each file. When the
+next file was in the same directory, the recheck used that directory again and did not walk. So it did not find a
+directory that another directory replaced between the two rechecks. A fix before the release made the
+recheck walk again for each file.
+
+After the fix, two runs of many-files alone gave 1.04 s for that commit, against 0.32 s and 0.36 s
+for Fossil. Their records are in `evidence/capacity/2026-12-05T101652Z-linux-a777d69/` and
+`evidence/capacity/2026-12-05T101743Z-linux-a777d69/`.
+
+The walk for each file also slowed the other steps that recheck files. The median of the five
+commits after one changed line went from 0.96 s to 1.14 s. Fossil took 0.79 s to 0.85 s, so the
+commits stay under the limit of 2. The add went from 0.62 s to 0.79 s. The updates kept their times.
+
 The update to the root takes 3.1 times the largest file, under the limit of 4. The revert took 9.2
-times as long as in Fossil in this run, and 5.5 times in a run of the case alone earlier that day.
-Each file that it writes waits for its own sync to the disk, so the time depends on the disk.
+times as long as in Fossil in the full run. In the two runs of many-files alone, it took 5.5 and 7.4
+times as long. Each file that it writes waits for its own sync to the disk, so the time depends on
+the disk.

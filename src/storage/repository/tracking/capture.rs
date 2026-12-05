@@ -532,7 +532,8 @@ pub(in crate::storage::repository) struct Pass<'a> {
     /// The directory of the last path that [`Pass::open`] or [`Pass::observe_and_read`]
     /// walked, with its edges. A command takes its paths in path order, so the next
     /// path is often in the same directory, and the pass walks to it once. A pass that
-    /// writes forgets it, in [`Pass::forget_directory`].
+    /// writes forgets it, in [`Pass::forget_directory`], and so does each
+    /// [`Pass::recheck`], which walks again for each file.
     last: std::cell::RefCell<Option<(String, std::sync::Arc<unix::Parent>)>>,
 }
 
@@ -611,8 +612,9 @@ impl<'a> Pass<'a> {
     ///
     /// It walks from the held root, as [`unix::OpenedRoot::parent_within`] does, unless
     /// the last path of the pass was in the same directory. Then it gives the directory
-    /// of that walk again. The final recheck of a command runs in a new pass, which
-    /// walks again and compares each directory with the one that the pass saw.
+    /// of that walk again. The final recheck of a command runs in a new pass, and
+    /// [`Pass::recheck`] forgets the directory before each file. So it walks again for
+    /// each file, and compares each directory with the one that the pass saw.
     /// # Arguments
     /// * `path` - Exact relative tracked path, already checked.
     /// # Returns
@@ -658,7 +660,8 @@ impl<'a> Pass<'a> {
         Ok(unix::entry_stat_if_present(&parent.directory, &leaf)?.is_some())
     }
 
-    /// Forget the directory of the last path, before the pass changes the tree.
+    /// Forget the directory of the last path, before the pass changes the tree or
+    /// before [`Pass::recheck`] walks again.
     pub(in crate::storage::repository) fn forget_directory(&self) {
         self.last.borrow_mut().take();
     }
@@ -909,8 +912,10 @@ impl<'a> Pass<'a> {
     /// Check that a file is still the one that its capture or observation saw,
     /// without reading it again.
     ///
-    /// The check opens the path again from the held root, and refuses a protected leaf
-    /// before it opens it. It compares the identity of each directory on the path and
+    /// The check forgets the directory of the last path, then walks the path again from
+    /// the held root. It refuses a protected leaf before it opens it. So it finds a
+    /// directory that another directory replaced after the check of an earlier file in
+    /// it. It compares the identity of each directory on the path and
     /// every fact of the leaf: device, inode, mode, size and the modification and
     /// change times. A write to the file changes its change
     /// time, so the check finds it without a read of the bytes. On a filesystem with
@@ -929,6 +934,7 @@ impl<'a> Pass<'a> {
         path: &str,
         before: &Observed,
     ) -> Result<(), StorageError> {
+        self.forget_directory();
         let (parent, facts) = self.open(path)?;
         if !parent.same_identities(&before.edges) {
             return Err(StorageError::state("checkout parent replaced"));
@@ -1549,7 +1555,8 @@ mod tests {
 
     /// A pass walks to a directory once for the paths in it, and keeps that directory
     /// when it is replaced in the middle of the pass. The final recheck runs in a new
-    /// pass, which walks again and refuses the replaced directory. A pass that writes
+    /// pass, which walks again for each file and refuses the replaced directory. It
+    /// does so also when the file before was in the same directory. A pass that writes
     /// walks again after the write.
     /// # Panics
     /// Panics if fixture setup fails, or if a replaced directory passes the recheck.
@@ -1588,6 +1595,24 @@ mod tests {
                 .operation,
             "checkout parent replaced"
         );
+        // The recheck of a file walks again, though the recheck before it was in the
+        // same directory. So it finds the directory that replaced `dir` after the
+        // recheck of `dir/a`.
+        std::fs::remove_dir_all(root.join("dir")).unwrap();
+        std::fs::rename(root.join("old"), root.join("dir")).unwrap();
+        let recheck = Pass::begin(&opened, &[]).unwrap();
+        recheck.recheck("dir/a", &first.observed).unwrap();
+        std::fs::rename(root.join("dir"), root.join("old")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/b"), b"b").unwrap();
+        assert_eq!(
+            recheck
+                .recheck("dir/b", &second.observed)
+                .unwrap_err()
+                .operation,
+            "checkout parent replaced"
+        );
+        std::fs::write(root.join("dir/b"), b"new b").unwrap();
         // A write forgets the directory, so the next read walks to the new one.
         let pass = Pass::begin(&opened, &[]).unwrap();
         std::fs::write(root.join("dir/a"), b"new a").unwrap();

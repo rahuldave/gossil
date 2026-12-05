@@ -305,8 +305,9 @@ fn refused(output: Output) -> String {
     String::from_utf8(output.stderr).unwrap()
 }
 
-/// Keep the file lines of an update, which come before the rule of dashes, less the
-/// `UNCHANGED` lines of the files of earlier cases, as `test_update` drops them.
+/// Keep the file lines of an update, which come before the rule of dashes. [`own`]
+/// then drops the `UNCHANGED` lines of the files of earlier cases, as `test_update`
+/// drops them.
 fn lines(text: &str) -> Vec<String> {
     text.lines()
         .take_while(|line| !line.starts_with("-----"))
