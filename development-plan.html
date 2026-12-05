@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.30.0:</p>
+<p>Done in 0.31.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -50,6 +50,9 @@ status or commit does not read it again.</li>
 to another version of its private line and write its files, as Fossil does.
 Each refuses an edit or an untracked file in the way before any write. A
 journal lets the next write command finish an update that stopped.</li>
+<li><strong>Revert, undo and redo.</strong> <code>revert</code> drops edits, and <code>undo</code> and <code>redo</code> take
+the last revert or update back, with one saved state, as in Fossil. They
+write through the journal of update.</li>
 <li><strong>Reads and proof.</strong> <code>info</code>, <code>timeline</code> and <code>log</code> read the checkout and its
 history. <code>verify</code> replays every check-in and issue and compares each table,
 after <code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
@@ -64,7 +67,6 @@ read-only Git reader have no command yet.</li>
 <ul>
 <li><strong>Shared commits.</strong> Commit takes only <code>--scope private</code>. The shared head stays
 the empty root.</li>
-<li><strong>Revert, undo and redo.</strong> No command.</li>
 <li><strong>diff and cat.</strong> No command. Only the library line diff exists.</li>
 <li><strong>Branches and tags.</strong> Each private check-in goes on one fixed private branch.</li>
 <li><strong>Merge.</strong> No command.</li>
@@ -475,7 +477,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.30.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.31.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

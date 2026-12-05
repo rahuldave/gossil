@@ -302,9 +302,11 @@ acts on all files. <a href="https://fossil-scm.org/home/help?cmd=undo">Undo</a> 
 certain recent working-tree operations, including update, merge and revert.
 It has one level; commit and checkout clear it. Its dry-run option shows
 what it would restore. It is not a general backup or an undo for every command.</p>
-<p>Gossil’s intended undo for Gest command history is separate from undo for
-operations on checkout files. General recovery commands are not available in the current
-CLI. For today’s delta diagnostics, preserve the inputs and write to a new
+<p>Gossil has <code>gos v revert</code>, <code>gos v undo</code> and <code>gos v redo</code> for checkout files, as
+the <a href="cli.html#revert-undo-and-redo">CLI guide</a> says. Undo takes back the last
+revert or update, with one level, as in Fossil. Gossil’s intended undo for Gest
+command history is separate from undo for operations on checkout files, and is
+not available yet. For today’s delta diagnostics, preserve the inputs and write to a new
 output path. Compare the restored bytes before replacing a file.</p>
 </section>
 <section id="current-source-recording" class="level2">
