@@ -1573,7 +1573,7 @@ impl WriteTransaction<'_> {
         let clusters = self.admit_clusters(principal, width, work, parse).await?;
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
-        let facts = replay.finish()?;
+        let facts = replay.finish(&clusters.rids)?;
         // The fingerprint names the newest receipt when a commit or an update wrote it.
         let receipts: BTreeSet<i64> = facts
             .checkins

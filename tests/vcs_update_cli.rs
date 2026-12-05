@@ -568,6 +568,31 @@ fn sql(repo: &Path, statements: &str) {
         });
 }
 
+/// Give the availability of the checkout and the counts of the rows of the journal
+/// and of its files.
+fn journal(repo: &Path) -> (String, i64, i64) {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT (SELECT availability FROM g_checkout),(SELECT count(*) FROM g_journal),(SELECT count(*) FROM g_journal_file)",
+                    (),
+                )
+                .await
+                .unwrap();
+            let row = rows.next().await.unwrap().unwrap();
+            (
+                row.get::<String>(0).unwrap(),
+                row.get::<i64>(1).unwrap(),
+                row.get::<i64>(2).unwrap(),
+            )
+        })
+}
+
 #[test]
 /// A crash after the plan leaves the journal. A read command says so, and the next
 /// write command finishes the update.
@@ -606,6 +631,36 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
     );
     assert!(stderr.contains("did not finish"), "{stderr}");
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"three\n");
+    // A dry-run commit, of either scope, also finishes nothing: it notes the update
+    // and refuses, and the journal stays.
+    for scope in ["private", "shared"] {
+        let dry = c.verb(
+            "commit",
+            &[
+                "-n",
+                "--scope",
+                scope,
+                "--all-tracked",
+                "--user",
+                "tester",
+                "-m",
+                "dry",
+                "--date-override",
+                "2026-11-20T00:01:00.000",
+            ],
+        );
+        assert_eq!(dry.status.code(), Some(1), "{dry:?}");
+        assert!(dry.stdout.is_empty(), "{dry:?}");
+        let stderr = String::from_utf8(dry.stderr).unwrap();
+        assert!(
+            stderr.starts_with("gossil: an update of this checkout was interrupted"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("finished"), "{stderr}");
+        assert!(stderr.contains("did not finish"), "{stderr}");
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"three\n");
+        assert_eq!(journal(&c.repo), ("recovering".to_owned(), 1, 1), "{scope}");
+    }
     let finished = c.verb("update", &[&versions[0]]);
     assert!(finished.status.success(), "{finished:?}");
     assert_eq!(

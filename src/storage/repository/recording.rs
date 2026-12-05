@@ -200,7 +200,10 @@ impl LocalOwnerRepository {
             || std::str::from_utf8(request.actor).is_err()
             || std::str::from_utf8(request.comment).is_err()
         {
-            return Err(StorageError::state("unsupported private recording request"));
+            return Err(StorageError::state(format!(
+                "unsupported {} recording request",
+                request.scope.token()
+            )));
         }
         fits_event_row(request.actor.len(), request.comment.len())?;
         if request.paths.len() > tracking.paths {
@@ -246,7 +249,10 @@ impl LocalOwnerRepository {
                 return Err(match kind {
                     LineKind::Shared if walk.current.is_none() => StorageError::state(format!(
                         "would fork: the repository has a private line, whose tip is {}, and a shared commit would leave it behind. \
-                         Gossil does not yet record shared check-ins beside private ones, so this repository takes private commits only.",
+                         Gossil does not yet record shared check-ins beside private ones, so this repository takes private commits only. \
+                         To commit on the private line instead, run gos v revert, move each file added here aside, \
+                         run gos v update tip, move the files back, add each file that the tip lacks and give it \
+                         --scope private with gos v scope, then commit with --scope private.",
                         walk.commits.last().map_or("", |tip| tip.commit.hash.as_str())
                     )),
                     LineKind::Shared => StorageError::unsupported("a shared commit beside private check-ins is not supported yet: the checkout is on the private line. Use --scope private."),
@@ -283,7 +289,7 @@ impl LocalOwnerRepository {
                 if *deleted == 0 { paths.push(path); } else { removed.push(path); }
             }
             if paths.is_empty() && removed.is_empty() {
-                return Err(StorageError::state("unsupported private recording request"));
+                return Err(StorageError::state(format!("unsupported {} recording request", request.scope.token())));
             }
             if paths.len() != unique.len() || paths.iter().any(|path|!unique.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
