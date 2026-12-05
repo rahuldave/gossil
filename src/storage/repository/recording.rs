@@ -41,7 +41,9 @@ pub struct PrivateRecordingRequest<'a> {
     pub hash_every_file: bool,
 }
 
-/// Report the durable recording result. `NoChange` creates no receipt or native mutation.
+/// Report the durable recording result. `NoChange` creates no receipt or check-in. It
+/// stores only the new time of each file that it read and found unchanged, and the racy
+/// stamp.
 #[derive(Debug)]
 pub enum PrivateRecordingOutcome {
     /// Checked unchanged bytes and modes, with the exact admitted view retained.
@@ -72,8 +74,18 @@ impl LocalOwnerRepository {
     /// The commit does not read a file whose size and whole-second modification time
     /// equal its checkout record, as Fossil's `vfile_check_signature` does, unless the
     /// record is racy or [`PrivateRecordingRequest::hash_every_file`] is set. Such a
-    /// file keeps the hash of the parent check-in, and the final recheck still compares
-    /// its facts.
+    /// file keeps the hash of the parent check-in. A file of the recorded size whose
+    /// time differs is read through the same open and hashed, and keeps its version
+    /// when its bytes are unchanged.
+    ///
+    /// A commit with no change builds a manifest with no file, to check the actor, the
+    /// comment and the date. It then stores the new time of each file that it read and
+    /// found unchanged. When it read a file, it also stores the racy stamp in the row
+    /// `racy-stamp` of `g_vvar`. The racy stamp is the second at which the commit began.
+    /// Before it ends, it checks again each file that it read.
+    ///
+    /// A commit that records a check-in stores the stamp too, and checks every file
+    /// again before it commits.
     ///
     /// The commit stores each new version in full. Then it stores the old version of
     /// each changed file, and the parent manifest, as a Fossil delta against the new
@@ -87,7 +99,7 @@ impl LocalOwnerRepository {
     /// * `tracking` - Complete path, descriptor and one-file working-byte ceilings.
     /// # Returns
     /// A durable recorded result, or [`PrivateRecordingOutcome::NoChange`] with unchanged
-    /// logical repository state, heads and counters.
+    /// history, heads and counters.
     /// # Errors
     /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
     /// metadata, and a tracked file that is missing from the checkout, which the refusal
@@ -95,9 +107,12 @@ impl LocalOwnerRepository {
     /// together before it opens a transaction, since one `event` row holds both.
     /// Rejects a manifest over the parser input ceiling of `limits`. When the smallest
     /// manifest that the tracked paths can give is already over it, the refusal comes
-    /// before the first read; otherwise it comes after the reads, with the exact size. Also
-    /// rejects corrupt history, a delta that does not read back, descriptor
-    /// drift, exhausted bounds and SQL failures. Each refusal changes nothing.
+    /// before the first read; otherwise it comes after the reads, with the exact size.
+    ///
+    /// Also rejects corrupt history, a delta that does not read back, descriptor
+    /// drift, exhausted bounds and SQL failures. Rejects the commit with `recording clock
+    /// invalid` when the clock of the database gives no real day that a Unix second can
+    /// hold. Each refusal changes nothing.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository,
@@ -236,28 +251,49 @@ impl LocalOwnerRepository {
             let mut receipt = None;
             let mut stored = Vec::new();
             let mut plan = DeltaPlan::default();
-            // The second of the commit that wrote the checkout records, for the guard of a
-            // racy file. Before the first check-in every row is an addition, and is read.
-            let stamp = match history.commits.last() {
-                Some(head) => receipt_second(&mut tx, head.receipt, &mut work).await?,
-                None => None,
-            };
+            // The racy stamp is the second at which the last command that wrote the
+            // checkout records began, and the guard of a racy file counts from it. Before
+            // the first check-in every row is an addition, and is read.
+            let stamp = tx.racy_stamp(checkout, &mut work).await?;
             // The receipt keeps the time before the first file is observed, so that a
-            // later commit counts the guard of a racy file from before every read.
+            // later commit counts the guard of a racy file from before every read. The
+            // racy stamp that this commit stores is the same second.
             let began = recording_clock(&mut tx, &mut work).await?;
+            // SQLite's julianday('now') is a real number of a recent day, so the second
+            // exists. Any other value refuses the commit before a file is observed.
+            let began_second = began.as_real().copied().and_then(signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for path in &paths {
                 // Fossil's vfile_check_signature: a file whose size and time equal its
                 // record is not read. Its version and hash are those of the parent.
+                // A file of the recorded size that is touched or racy, or every file with
+                // --hash, is read through the same open and hashed. When its bytes are
+                // unchanged it keeps its version, and the commit stores nothing for it.
                 let prior = current.get(path.as_str()).zip(rows.get(path));
-                if let Some((old, row)) = prior.filter(|(old, row)| !request.hash_every_file && row.rid == old.rid && row.rid > 0) {
-                    let stat = pass.observe(path, tracking, &mut work)?;
-                    if row.size.is_some_and(|size| signature::unchanged(size, row.mtime, stamp, stat.size, stat.mtime)) {
+                if let Some((old, row)) = prior.filter(|(old, row)| row.rid == old.rid && row.rid > 0) {
+                    let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, stamp, stat.size, stat.mtime));
+                    let wanted = |stat: &capture::Stat| row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && !trusted(stat);
+                    let (stat, bytes) = pass.observe_and_read(path, tracking, largest, &mut work, wanted)?;
+                    let same = match bytes {
+                        None => trusted(&stat),
+                        Some(bytes) => native_name(&bytes, &mut work)? == old.hash,
+                    };
+                    if same {
+                        #[cfg(test)]
+                        if !trusted(&stat) {
+                            RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
+                            if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
+                                step();
+                            }
+                        }
+                        let read = !trusted(&stat);
                         files.push(RecordedFile { path: path.clone(), hash: old.hash.clone(), rid: old.rid, mode: stat.mode });
-                        observed.push((stat.mtime, stat.observed));
+                        observed.push((stat.mtime, stat.observed, read));
                         continue;
                     }
                 }
+                // Each other file is read whole, with every check of a file that the
+                // commit may store.
                 let mut captured = pass.capture(path,&protected,tracking,largest,&mut work)?;
                 #[cfg(test)]
                 RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
@@ -280,26 +316,54 @@ impl LocalOwnerRepository {
                 let row = &rows[path];
                 plan.note(row.id, row.rid, current.get(path.as_str()).map(|old| old.rid), rid);
                 files.push(RecordedFile { path:path.clone(), hash, rid, mode:captured.mode });
-                observed.push((captured.mtime, captured.observed()));
+                observed.push((captured.mtime, captured.observed(), true));
             }
             pass.finish()?;
-            // Build and parse even a no-op so malformed comments/actors/dates never
-            // bypass validation. The caller's operation ledgers remain borrowed.
-            let references:Vec<_> = files.iter().map(|f|ManifestFile{path:&f.path,hash:&f.hash,mode:f.mode}).collect();
-            let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&references,actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},&mut work,limits.parser.input_bytes)?;
-            work.charge_decoded(bytes.len())?;
             let changed = files.len()!=history.current_files().len() || files.iter().zip(history.current_files()).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
             if !changed {
+                // A manifest with no file checks the actor, the comment and the date as
+                // the full one does, so malformed metadata never passes. Its cost does
+                // not grow with the tracked files.
+                let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},&mut work,limits.parser.input_bytes)?;
+                work.charge_decoded(bytes.len())?;
                 parse_check_in(&mut tx, bytes, &history, &mut parse, &mut work).await?;
-                let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-                for (path,(_,seen)) in paths.iter().zip(&observed) {
-                    pass.recheck(path,seen)?;
+                // As Fossil's vfile_check_signature does, store the new time of each
+                // file that the commit read and found unchanged, so that the next status
+                // or commit does not read it again. The racy stamp then names the second
+                // at which this commit began, before its first read. An edit in place after
+                // the read gives the file a new time, which differs from the stored one or
+                // falls within two seconds of the stamp, so the next status or commit reads
+                // it. A rename into place can keep the time, so the final recheck below
+                // refuses the commit when a file that it read changed in any fact.
+                let mut read = false;
+                for (path,(mtime,_,captured)) in paths.iter().zip(&observed) {
+                    read |= *captured;
+                    let row = &rows[path];
+                    if !*captured || row.mtime == *mtime { continue; }
+                    let count = tx.recording_execute("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",vec![Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(path.clone())],&mut work).await?;
+                    if count != 1 { return Err(StorageError::state("recording tracked row changed")); }
                 }
-                pass.finish()?;
+                if read {
+                    tx.store_racy_stamp(checkout, began_second, &mut work).await?;
+                }
+                // Recheck each file whose time the commit stores, so that a file replaced
+                // after its read, with the same size and time, is never trusted. A file that
+                // the commit did not read keeps its row, so it needs no recheck. The cost
+                // follows the count of the files read, not of the tracked files.
+                if read {
+                    let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+                    for (path,(_,seen,captured)) in paths.iter().zip(&observed) {
+                        if *captured { pass.recheck(path,seen)?; }
+                    }
+                    pass.finish()?;
+                }
                 tx.tracking_protected_paths()?;
                 tx.check_recording_state(&self.principal, limits, &mut work).await?;
                 return Ok(PrivateRecordingOutcome::NoChange{view:before});
             }
+            let references:Vec<_> = files.iter().map(|f|ManifestFile{path:&f.path,hash:&f.hash,mode:f.mode}).collect();
+            let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&references,actor:request.actor,comment:request.comment,date:request.date,branch:&history.branch},&mut work,limits.parser.input_bytes)?;
+            work.charge_decoded(bytes.len())?;
             let generation = before.generation.checked_add(1).and_then(|n|i64::try_from(n).ok()).ok_or_else(||StorageError::state("recording generation exhausted"))?;
             let pending = before.pending_version.checked_add(1).and_then(|n|i64::try_from(n).ok()).ok_or_else(||StorageError::state("recording pending exhausted"))?;
             // A change of mode alone stores no content, so it opens the receipt here.
@@ -326,7 +390,7 @@ impl LocalOwnerRepository {
             // the cost of a commit follows the files that changed.
             let count=tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2 AND deleted=0",vec![Value::Integer(rid),Value::Text(checkout.into())],&mut work).await?;
             if count != paths.len() as u64 { return Err(StorageError::state("recording tracked row changed")); }
-            for (file,(mtime,_)) in files.iter().zip(&observed) {
+            for (file,(mtime,_,_)) in files.iter().zip(&observed) {
                 let row = rows.get(&file.path).ok_or_else(||StorageError::state("recording tracked row changed"))?;
                 if (row.rid, row.mode, row.mtime) == (file.rid, file.mode, *mtime) { continue; }
                 let count=tx.recording_execute("UPDATE g_vfile SET rid=?1,mrid=?1,isexe=?2,mtime=?3 WHERE checkout_id=?4 AND id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(file.path.clone())],&mut work).await?;
@@ -348,9 +412,11 @@ impl LocalOwnerRepository {
             for (key,value) in [("checkout",Value::Integer(rid)),("checkout-hash",Value::Text(name.clone())),("fingerprint",Value::Text(fingerprint))] {
                 if tx.recording_execute("UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",vec![value,Value::Text(checkout.into()),Value::Text(key.into())],&mut work).await?!=1 { return Err(StorageError::state("recording native vvar missing")); }
             }
+            // The racy stamp names the second at which this commit began, as its receipt does.
+            tx.store_racy_stamp(checkout, began_second, &mut work).await?;
             recording_boundary(RecordingPhase::Fingerprint)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            for (path,(_,seen)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
+            for (path,(_,seen,_)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
             pass.finish()?;
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
@@ -557,13 +623,15 @@ struct TrackedRow {
 /// Read the clock of the database, as a Julian day, before a commit observes a file.
 ///
 /// The receipt of the commit keeps this time. The guard of a racy file then counts from
-/// a time no later than any read of the commit, and not from the first stored content.
+/// a time no later than any read of the commit, and not from the time at which the
+/// commit stores its first content.
 /// # Arguments
 /// * `tx` - The transaction of the commit.
 /// * `work` - Borrowed operation ledger.
 /// # Returns
-/// The value of `julianday('now')`. A missing value is `NULL`, which the receipt check
-/// of open refuses.
+/// The value of `julianday('now')`, or `NULL` when SQLite gives none. The commit
+/// refuses a value that is not a real day with `recording clock invalid`, before it
+/// observes a file.
 /// # Errors
 /// Refuses SQL failures and exhausted work.
 async fn recording_clock(
@@ -572,37 +640,6 @@ async fn recording_clock(
 ) -> Result<Value, StorageError> {
     let rows = bounded_rows(tx, "SELECT julianday('now')", vec![], 1, 64, work).await?;
     Ok(rows.into_iter().flatten().next().unwrap_or(Value::Null))
-}
-
-/// Give the second of the receipt of a check-in, for the guard of a racy file.
-/// # Arguments
-/// * `tx` - The transaction of the commit.
-/// * `receipt` - The receive ID of the check-in that wrote the checkout records.
-/// * `work` - Borrowed operation ledger.
-/// # Returns
-/// The second, or `None` when the receipt holds no finite time, so that no file is
-/// trusted.
-/// # Errors
-/// Refuses SQL failures and exhausted work.
-async fn receipt_second(
-    tx: &mut WriteTransaction<'_>,
-    receipt: i64,
-    work: &mut Budget,
-) -> Result<Option<i64>, StorageError> {
-    let rows = bounded_rows(
-        tx,
-        "SELECT mtime FROM rcvfrom WHERE rcvid=?1",
-        vec![Value::Integer(receipt)],
-        1,
-        64,
-        work,
-    )
-    .await?;
-    let julian = rows
-        .first()
-        .and_then(|row| row.first())
-        .and_then(Value::as_real);
-    Ok(julian.copied().and_then(signature::receipt_second))
 }
 
 /// The largest actor and comment of one commit together, in bytes: 999,998,976.
@@ -2405,9 +2442,9 @@ mod rollback_controls {
 
     #[tokio::test]
     /// The test checks the skip rule row by row. A commit that skips "a" and "b" and reads
-    /// "c" keeps their checkout rows, and writes the new version and time of "c". When a
-    /// file is read and leaves no change because its bytes are the same, the final
-    /// recheck still refuses an edit of a skipped file. A path that `rm` marked and `add`
+    /// "c" keeps their checkout rows, and writes the new version and time of "c". In a
+    /// commit that records a check-in, the final recheck still refuses an edit of a
+    /// skipped file during the commit. A path that `rm` marked and `add`
     /// tracked again keeps its row, so the next commit skips it too.
     /// # Panics
     /// Panics if a row or a read differs from the rule.
@@ -2522,9 +2559,11 @@ mod rollback_controls {
         assert_ne!(new_rid, first[2][2]);
         assert_eq!(second[2][3], new_rid);
         assert_eq!(second[2][4], Value::Integer(seconds(later)));
-        // "b" is read for its new time and leaves no change. The edit of the skipped
-        // "a" after "a" was looked at still refuses the commit.
+        // "b" is read for its new time and leaves no change, and "c" changes. The edit
+        // of the skipped "a" after "a" was looked at still refuses the commit, because a
+        // commit that records a check-in checks each file again before it commits.
         set_mtime(&root.join("b"), later);
+        std::fs::write(root.join("c"), b"cccc and more!").unwrap();
         let skipped = root.join("a");
         RECORDING_READ.with(|slot| {
             slot.set(Some(Box::new(move || {
@@ -2545,6 +2584,8 @@ mod rollback_controls {
         RECORDING_READ.with(|slot| slot.set(None));
         assert_eq!(error.operation, "tracking file changed before commit");
         assert_eq!(snapshot(&mut owner).await, before);
+        std::fs::write(root.join("c"), b"cccc and more").unwrap();
+        set_mtime(&root.join("c"), later);
         // A path that rm marked and add tracked again keeps its row and its rule.
         std::fs::write(root.join("a"), b"aaaa").unwrap();
         set_mtime(&root.join("a"), old);
@@ -3002,3 +3043,7 @@ mod rollback_controls {
         assert_eq!(snapshot(&mut reopened).await, before);
     }
 }
+
+#[cfg(test)]
+/// Check the edits that status finds and the commit with no change at each racy case.
+mod edit_checks;

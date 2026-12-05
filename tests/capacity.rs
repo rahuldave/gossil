@@ -60,8 +60,16 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 
 /// The conditions that today's Gossil cannot meet, as `CASE/CONDITION` and the missing
 /// feature. Remove a line when its feature lands; the case then fails until it does.
-/// Today every condition must hold, so the list is empty.
-const EXPECTED_FAILURES: &[(&str, &str)] = &[];
+///
+/// A commit with no change after a touch of 20,000 files took 3.9 times the Fossil one
+/// on Linux on 2026-12-04, 1.40 s against 0.36 s. Each file costs a walk from the root,
+/// with a descriptor of each directory and a `readlink` for its spelling, and a second
+/// walk in the final recheck, which guards against a rename into place. The commit also
+/// parses the parent manifest. The tree of own-source, 2,194 files, holds the limit.
+const EXPECTED_FAILURES: &[(&str, &str)] = &[(
+    "many-files/touched-no-change-commit-within-2x-fossil",
+    "a pass that keeps the descriptor of each directory and checks its spelling once, and a commit with no change that does not parse the parent manifest",
+)];
 
 /// The two tiers of the suite.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1788,6 +1796,8 @@ fn tree_case(
     let g = place(&base, "gos", Some(tree));
     let mut hashes = vec![None, None];
     let mut second = None;
+    let mut gos_touched = None;
+    let mut fossil_touched = None;
     if gos_init(case, &g) && gos_track(case, &g) {
         let run = gos_commit(case, &g, "commit", 1);
         hashes[0] = checkin(&run);
@@ -1810,6 +1820,23 @@ fn tree_case(
             "a commit with no change prints No changes",
             run.out() == "No changes\n",
             json!({"stdout": run.out()}),
+        );
+        // Touch every file, then commit with no change: the commit reads each file once
+        // and stores its new time, so the second commit reads none.
+        touch(&g.root, &names);
+        let run = gos_commit(case, &g, "commit with no change after a touch", 3 + EDITS);
+        gos_touched = run.ok().then_some(run.time.as_secs_f64());
+        let again = gos_commit(
+            case,
+            &g,
+            "second commit with no change after a touch",
+            4 + EDITS,
+        );
+        case.check(
+            "touched-no-change-commit-records-nothing",
+            "both commits with no change after a touch print No changes",
+            run.out() == "No changes\n" && again.out() == "No changes\n",
+            json!({"stdout": run.out(), "again": again.out()}),
         );
         let mut command = gos_v(&g, &["status"]);
         let run = case.step("gos", "status", &mut command, Expect::Success);
@@ -1884,6 +1911,12 @@ fn tree_case(
             let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "none"]);
             let name = "commit with no change";
             case.step("fossil", name, &mut command, Expect::Exit(1));
+            touch(&f.root, &names);
+            let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "none"]);
+            let name = "commit with no change after a touch";
+            let run = case.step("fossil", name, &mut command, Expect::Exit(1));
+            // Fossil refuses it with status 1, "nothing has changed", after it reads each file.
+            fossil_touched = (run.code == Some(1)).then_some(run.time.as_secs_f64());
             let mut command = fossil(&f, &["status"]);
             case.step("fossil", "status", &mut command, Expect::Success);
             let mut command = fossil(&f, &["test-integrity"]);
@@ -1934,7 +1967,37 @@ fn tree_case(
             "limit": 2.0,
         }),
     );
+    case.check_time(
+        "touched-no-change-commit-within-2x-fossil",
+        "a gos commit with no change after a touch of every file takes no longer than 2 times the Fossil one",
+        gos_touched.zip(fossil_touched).map(|(g, f)| (g, 2.0 * f)),
+        "a commit with no change after a touch, of gos or of Fossil, did not run or failed",
+        json!({
+            "gos_s": gos_touched.map(round),
+            "fossil_s": fossil_touched.map(round),
+            "files": names.len(),
+            "ratio": gos_touched.zip(fossil_touched).map(|(g, f)| g / f),
+            "limit": 2.0,
+        }),
+    );
     (g, names, hashes)
+}
+
+/// Set the modification time of each file of a tree to 30 seconds ago, a time that no
+/// record holds, as a `touch` of every file does.
+/// # Arguments
+/// * `root` - The root of the tree.
+/// * `names` - The files, relative to the root.
+fn touch(root: &Path, names: &[String]) {
+    let time = std::time::SystemTime::now() - Duration::from_secs(30);
+    for name in names {
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
 }
 
 /// The source tree of Gossil at [`SOURCE`] commits, changes and verifies in `gos`, and stock

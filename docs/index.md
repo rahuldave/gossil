@@ -87,8 +87,10 @@ The source [add command](cli.md#add-explicit-paths-and-inspect-pending-additions
 enrolls named files, and each file under a named directory, as `fossil add DIR`
 does. The [status command](cli.md#add-explicit-paths-and-inspect-pending-additions)
 lists each tracked path with its state and stored scope.
-The state is a pending addition, a recorded path, a pending removal or a missing
-file. [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
+The state is a pending addition, a recorded path, an edited file, a pending
+removal or a missing file. Status writes nothing, and it reads a file only with
+`--hash` or when the size and time of the file do not show that it is unchanged.
+[`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.
 
 The [private recording library](native-storage.md#private-recording-library)

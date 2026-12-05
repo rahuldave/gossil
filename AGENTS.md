@@ -139,7 +139,15 @@ racy or `--hash` is given. It reads, hashes and stores each other file one at a
 time, under ceilings for each file, artifact and row,
 preserves the empty shared root, and admits exact
 private history projections. Working files remain unchanged. CLI status
-prints A, R, D (pending removal) or ! (missing) and the actual scope.
+prints A, R, E (edited), D (pending removal) or ! (missing) and the actual scope.
+
+`checkout_changes` in `src/storage/repository/edits.rs` is the one check for
+edits, and it writes nothing. It reads a file only when its size and time do not
+show whether it changed, when the record is racy, or with `--hash`. Status takes
+`--hash`. A commit with no change stores the new time of each file that it read.
+It also stores the racy stamp in the row `racy-stamp` of `g_vvar`, which
+admission accepts beside the three native keys. Each command that writes
+`g_vfile.mtime` must store the stamp.
 
 Both executable and group aliases accept `rm`, with the alias `forget`, `scope`
 and `commit` with explicit repository, checkout and scope selections. `rm`
@@ -395,9 +403,9 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.28.9. The libSQL provider version 0.10.0 and the Gossil crate
-version are separate numbers. Each version of the crate from 0.10.0 to 0.28.8
-was released with its own tag, from `v0.10.0` to `v0.28.8`.
+version is 0.29.0. The libSQL provider version 0.10.0 and the Gossil crate
+version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
+was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
 The checkpoint
 used a prospective checked-commit prerequisite, with actual parent `4250b873`;

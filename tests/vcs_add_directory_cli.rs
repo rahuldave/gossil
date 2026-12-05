@@ -11,8 +11,7 @@ use std::{
 };
 
 /// The heading of status, with the meaning of each state letter.
-const HEADING: &str =
-    "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n";
+const HEADING: &str = "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n";
 
 /// Hold a fixture home with a repository and a registered checkout at `root`.
 struct Checkout {

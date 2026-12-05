@@ -410,15 +410,18 @@ impl WriteTransaction<'_> {
         else {
             return Err(StorageError::state("recording native checkout selection"));
         };
-        let vars = bounded_rows(
-            self,
-            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-            vec![Value::Text(id.clone())],
-            3,
-            width,
-            budget,
-        )
-        .await?;
+        // The racy stamp of a commit may stand beside the three native keys.
+        let vars = super::edits::without_racy_stamp(
+            bounded_rows(
+                self,
+                "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
+                vec![Value::Text(id.clone())],
+                4,
+                width,
+                budget,
+            )
+            .await?,
+        )?;
         let fingerprint = match vars.get(2).map(Vec::as_slice) {
             Some([Value::Text(name), Value::Text(value)]) if name == "fingerprint" => value.clone(),
             _ => return Err(StorageError::state("recording native checkout keys")),

@@ -10,7 +10,7 @@ use gossil::storage::{
 };
 use libsql::Value;
 use std::{
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -245,6 +245,21 @@ async fn snapshot(path: &Path) -> Vec<(String, Vec<Vec<Value>>)> {
     }
     all
 }
+/// Drop the row `racy-stamp` of `g_vvar` from a snapshot, whose value names the
+/// second at which the last commit began.
+/// # Arguments
+/// * `tables` - A snapshot from [`snapshot`].
+/// # Returns
+/// The snapshot without that row.
+fn without_stamp(mut tables: Vec<(String, Vec<Vec<Value>>)>) -> Vec<(String, Vec<Vec<Value>>)> {
+    for (name, rows) in &mut tables {
+        if name == "g_vvar" {
+            rows.retain(|row| row.get(1) != Some(&Value::Text("racy-stamp".into())));
+        }
+    }
+    tables
+}
+
 /// Apply test corruption through an independent connection.
 /// # Arguments
 /// * `path` - Fixture repository.
@@ -386,7 +401,12 @@ async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() 
             f.record(&["b", "a"], b"2026-11-24T00:00:00", b"no change").await.unwrap(),
             PrivateRecordingOutcome::NoChange { view } if view == f.view
         ));
-        assert_eq!(snapshot(&f.repo).await, before);
+        // A file written in the second of the last commit is racy, so the commit with no
+        // change reads it and moves the racy stamp; it changes nothing else.
+        assert_eq!(
+            without_stamp(snapshot(&f.repo).await),
+            without_stamp(before)
+        );
         assert_eq!(std::fs::read(f.root.join("a")).unwrap(), bytes);
         assert_eq!(std::fs::read(f.root.join("b")).unwrap(), b"\0\xff\n");
     }
@@ -404,10 +424,11 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
     let mut f = Fixture::new().await;
     f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
-    let before = snapshot(&f.repo).await;
+    let old = without_stamp(snapshot(&f.repo).await);
     let view = f.view.clone();
     // Rewriting identical bytes changes the observation time without a content edit.
     std::fs::write(f.root.join("a"), b"a1").unwrap();
+    let written = std::fs::metadata(f.root.join("a")).unwrap().mtime();
     match f
         .record(&["b", "a"], b"2026-11-20T00:00:02", b"checked no-op")
         .await
@@ -416,6 +437,27 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
         PrivateRecordingOutcome::NoChange { view: actual } => assert_eq!(actual, view),
         _ => panic!("unexpected change"),
     }
+    // The commit with no change stores the new time of a, and the racy stamp, and
+    // changes nothing else.
+    let before = snapshot(&f.repo).await;
+    let mut now = without_stamp(before.clone());
+    let mut was = old;
+    for tables in [&mut now, &mut was] {
+        tables.retain(|(name, _)| name != "g_vfile");
+    }
+    assert_eq!(now, was);
+    assert_eq!(
+        rows(&f.repo, "SELECT mtime FROM g_vfile WHERE pathname='a'").await,
+        vec![vec![Value::Integer(written)]]
+    );
+    assert_eq!(
+        rows(
+            &f.repo,
+            "SELECT count(*) FROM g_vvar WHERE name='racy-stamp'"
+        )
+        .await,
+        vec![vec![Value::Integer(1)]]
+    );
     for (date, comment) in [
         (b"2026-11-20T00:00:01".as_slice(), b"bad date".as_slice()),
         (b"invalid", b"bad date"),

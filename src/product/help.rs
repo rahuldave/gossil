@@ -57,8 +57,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["status"],
-        usage: "Usage: gossil vcs status --repository REPO --checkout ID",
-        summary: "List the tracked files, their state, such as removed or missing, and their scope",
+        usage: "Usage: gossil vcs status --repository REPO --checkout ID [--hash]",
+        summary: "List the tracked files, their state, such as edited, removed or missing, and their scope",
         own_help: false,
     },
     VcsCommand {

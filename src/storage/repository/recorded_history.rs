@@ -1387,18 +1387,22 @@ impl WriteTransaction<'_> {
         )
         .await?;
         let selected = history.commits.last().unwrap_or(&history.shared);
-        let vars = bounded_rows(
-            self,
-            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-            vec![Value::Text(checkout_id.clone())],
-            3,
-            width,
-            work,
-        )
-        .await?;
-        if vars.len() != 3 {
-            return Err(StorageError::state("recording native checkout keys"));
-        }
+        // The racy stamp of a commit may stand beside the three native keys.
+        let vars = super::edits::without_racy_stamp(
+            bounded_rows(
+                self,
+                "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
+                vec![Value::Text(checkout_id.clone())],
+                4,
+                width,
+                work,
+            )
+            .await?,
+        )?;
+        // Admission at open refuses another count first, so this guards a changed database.
+        (vars.len() == 3)
+            .then_some(())
+            .ok_or(StorageError::state("recording native checkout keys"))?;
         let current = vars
             .iter()
             .find(|r| r.first() == Some(&Value::Text("fingerprint".into())))

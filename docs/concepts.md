@@ -214,7 +214,9 @@ artifact. No ceiling applies to the whole operation, so its cost follows the
 count and size of the tracked files.
 
 An unchanged tree returns `NoChange` without
-a new receipt or changed head or counter. Working files remain unchanged.
+a new receipt or changed head or counter. It stores only the new time of each
+file that it read and found unchanged, and the second at which it began, so that
+the next status or commit does not read the file again. Working files remain unchanged.
 Read [native storage](native-storage.md#private-recording-library) for request
 metadata and limits. Shared recording, synchronization, the other issue commands
 and links between issues and code remain planned.

@@ -12,8 +12,7 @@ use std::{
 };
 
 /// The heading of status, with the meaning of each state letter.
-const HEADING: &str =
-    "Tracked paths (A: pending addition, R: recorded, D: pending removal, !: missing):\n";
+const HEADING: &str = "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n";
 
 /// Hold a fixture home with a repository and a registered checkout at `root`.
 struct Checkout {
@@ -192,6 +191,24 @@ impl Checkout {
                 let state = parts.next().unwrap().to_owned();
                 let _scope = parts.next().unwrap();
                 let path = parts.next().unwrap().trim_matches('"').to_owned();
+                (state, path)
+            })
+            .collect()
+    }
+
+    /// Give the state and path of each line of status, run with `flags`.
+    /// # Arguments
+    /// * `flags` - The flags after the selections, such as `--hash`.
+    /// # Returns
+    /// The pairs of state and path, in path order.
+    fn states_with(&self, flags: &[&str]) -> Vec<(String, String)> {
+        let text = ok(self.verb("status", flags));
+        let body = text.strip_prefix(HEADING).expect("the heading of status");
+        body.lines()
+            .map(|line| {
+                let mut parts = line.split('\t');
+                let state = parts.next().unwrap().to_owned();
+                let path = parts.nth(1).unwrap().trim_matches('"').to_owned();
                 (state, path)
             })
             .collect()
@@ -459,7 +476,8 @@ fn fossil_ok(fossil: &Path, home: &Path, dir: &Path, args: &[&str]) -> String {
 /// * `home` - The home of the run.
 /// * `dir` - The Fossil checkout.
 /// # Returns
-/// `(letter, path)` pairs for each removed, missing and added path, in path order.
+/// `(letter, path)` pairs for each removed, missing, added and edited path, in path
+/// order.
 fn fossil_states(fossil: &Path, home: &Path, dir: &Path) -> Vec<(String, String)> {
     let mut states: Vec<(String, String)> = fossil_ok(fossil, home, dir, &["changes"])
         .lines()
@@ -469,6 +487,7 @@ fn fossil_states(fossil: &Path, home: &Path, dir: &Path) -> Vec<(String, String)
                 "DELETED" => "D",
                 "MISSING" => "!",
                 "ADDED" => "A",
+                "EDITED" | "EXECUTABLE" | "UNEXEC" => "E",
                 _ => return None,
             };
             Some((letter.to_owned(), path.trim().to_owned()))
@@ -478,11 +497,11 @@ fn fossil_states(fossil: &Path, home: &Path, dir: &Path) -> Vec<(String, String)
     states
 }
 
-/// Keep the removed, missing and added states of `gos v status`.
+/// Keep the removed, missing, added and edited states of `gos v status`.
 /// # Arguments
 /// * `c` - The checkout.
 /// # Returns
-/// The pairs whose letter is `D`, `!` or `A`.
+/// The pairs whose letter is `D`, `!`, `A` or `E`.
 fn gos_changes(c: &Checkout) -> Vec<(String, String)> {
     c.states()
         .into_iter()
@@ -724,4 +743,69 @@ fn stock_fossil_matches_removals() {
         "four removal rows: {ours:?}"
     );
     ok(c.run(&["v", "verify", "--repository", &repo]));
+}
+
+#[test]
+/// Status prints `E` for an edited file through every alias, and `--hash` finds an
+/// edit of the same size that keeps the recorded time. A commit records the edit, and
+/// status then prints `R` again.
+/// # Panics
+/// Panics if a state or a commit differs.
+fn status_prints_e_for_an_edit_and_hash_reads_every_file() {
+    for (binary, group) in [
+        (env!("CARGO_BIN_EXE_gos"), "v"),
+        (env!("CARGO_BIN_EXE_gossil"), "vcs"),
+    ] {
+        let c = Checkout::new(binary, group);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        let set_mtime = |path: &str| {
+            std::fs::File::options()
+                .write(true)
+                .open(c.root.join(path))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        };
+        for path in ["a", "b", "c"] {
+            c.write(path, b"same");
+            set_mtime(path);
+        }
+        c.track(&["a", "b", "c"]);
+        c.checkin(1);
+        assert_eq!(
+            c.states_with(&["--hash"]),
+            pairs(&[("R", "a"), ("R", "b"), ("R", "c")])
+        );
+        // An edit of another size, and one of the same size that keeps the time.
+        c.write("a", b"longer");
+        c.write("b", b"SAME");
+        set_mtime("b");
+        assert_eq!(c.states(), pairs(&[("E", "a"), ("R", "b"), ("R", "c")]));
+        assert_eq!(
+            c.states_with(&["--hash"]),
+            pairs(&[("E", "a"), ("E", "b"), ("R", "c")])
+        );
+        assert!(!c.verb("status", &["--hash", "--hash"]).status.success());
+        assert!(!c.verb("status", &["--hash", "x"]).status.success());
+        let out = c.verb(
+            "commit",
+            &[
+                "--scope",
+                "private",
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                "edits",
+                "--date-override",
+                "2026-11-20T00:00:02",
+                "--hash",
+            ],
+        );
+        assert!(ok(out).starts_with("Recorded private check-in: "));
+        assert_eq!(
+            c.states_with(&["--hash"]),
+            pairs(&[("R", "a"), ("R", "b"), ("R", "c")])
+        );
+    }
 }

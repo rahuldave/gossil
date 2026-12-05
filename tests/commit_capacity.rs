@@ -531,3 +531,168 @@ fn stock_fossil_reads_a_thousand_file_checkin() {
         .collect();
     assert_eq!(listed, names);
 }
+
+/// Give the changed paths of `gos v status`, with the letter of each, in path order.
+/// # Arguments
+/// * `home` - The fixture home.
+/// * `flags` - Flags after `status`, such as `--hash`.
+/// # Returns
+/// Each path whose letter is not `R`, with its letter.
+fn gos_changes(home: &Path, flags: &[&str]) -> Vec<(String, String)> {
+    let mut verb = vec!["status"];
+    verb.extend_from_slice(flags);
+    ok(vcs(home, &verb))
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let letter = parts.next()?;
+            let path = parts.nth(1)?.trim_matches('"');
+            (letter != "R").then(|| (letter.to_owned(), path.to_owned()))
+        })
+        .collect()
+}
+
+/// Give the changed paths of `fossil changes` or `fossil status`, each with the letter
+/// of `gos v status`.
+///
+/// `EDITED`, and `EXECUTABLE` or `UNEXEC` for a change of the executable bit alone,
+/// map to `E`; `MISSING` to `!`, `ADDED` to `A` and `DELETED` to `D`. Other lines,
+/// such as the heading of `fossil status`, are left out.
+/// # Arguments
+/// * `text` - The output.
+/// # Returns
+/// Each path with its letter, in path order.
+fn fossil_changes(text: &str) -> Vec<(String, String)> {
+    let mut changes: Vec<(String, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let (class, path) = line.split_once(char::is_whitespace)?;
+            let letter = match class {
+                "EDITED" | "EXECUTABLE" | "UNEXEC" => "E",
+                "MISSING" => "!",
+                "ADDED" => "A",
+                "DELETED" => "D",
+                _ => return None,
+            };
+            Some((letter.to_owned(), path.trim().to_owned()))
+        })
+        .collect();
+    changes.sort_by(|a, b| a.1.cmp(&b.1));
+    changes
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just commit-oracle"]
+/// The same 1,000 files and the same edits in `gos` and in the pinned Fossil give the
+/// same changed set in `gos v status` and in `fossil changes` and `fossil status`, with
+/// and without `--hash`. The edits are one of the same size and one of another size,
+/// a change of the time alone, a change of the executable bit, an edit of the same size
+/// that keeps the recorded time, a missing file, a removal and an addition.
+/// # Panics
+/// Panics if the changed sets differ.
+fn stock_fossil_finds_the_same_edits() {
+    use std::os::unix::fs::PermissionsExt;
+    let reference =
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let names = fixture(home, 1000, 100);
+    let root = home.join("root");
+    let work = home.join("fossil-work");
+    // No record is racy: every file was written 100 seconds ago, in both trees.
+    let old = std::time::SystemTime::now() - Duration::from_secs(100);
+    let set_mtime = |path: &Path, time: std::time::SystemTime| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    };
+    for name in &names {
+        let target = work.join(name);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(root.join(name), &target).unwrap();
+        set_mtime(&root.join(name), old);
+        set_mtime(&target, old);
+    }
+    let fossil = |args: &[&str]| {
+        let output = std::process::Command::new("jlog")
+            .arg("run")
+            .arg(&reference)
+            .args(args)
+            .current_dir(&work)
+            .env("HOME", home)
+            .env("FOSSIL_HOME", home)
+            .env("USER", "tester")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.code() == Some(0),
+            "fossil {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let frepo = home.join("fossil.repo");
+    fossil(&["init", frepo.to_str().unwrap()]);
+    fossil(&["open", frepo.to_str().unwrap(), "--force"]);
+    fossil(&["add", "."]);
+    fossil(&["commit", "-m", "save", "--no-warnings"]);
+    track(home, &names, names.len());
+    ok(commit(home, 21));
+    let both = |name: &str, step: &dyn Fn(&Path)| {
+        step(&root.join(name));
+        step(&work.join(name));
+    };
+    // An edit of the same size with a new time, and an edit of another size.
+    both(&names[1], &|path| {
+        std::fs::write(path, content(9001, 100)).unwrap();
+        set_mtime(path, old + Duration::from_secs(10));
+    });
+    both(&names[2], &|path| std::fs::write(path, b"shorter").unwrap());
+    // A change of the time alone.
+    both(&names[3], &|path| {
+        set_mtime(path, old + Duration::from_secs(20))
+    });
+    // A change of the executable bit alone.
+    both(&names[4], &|path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
+    // An edit of the same size that keeps the recorded time: only a hash finds it.
+    both(&names[5], &|path| {
+        std::fs::write(path, content(9002, 100)).unwrap();
+        set_mtime(path, old);
+    });
+    // A missing file.
+    both(&names[6], &|path| std::fs::remove_file(path).unwrap());
+    // A removal and an addition.
+    ok(vcs(home, &["rm", "--path", &names[7]]));
+    fossil(&["rm", &names[7]]);
+    both("new.txt", &|path| std::fs::write(path, b"new").unwrap());
+    ok(vcs(home, &["add", "--path", "new.txt"]));
+    fossil(&["add", "new.txt"]);
+    let letters = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(letter, path)| ((*letter).to_owned(), (*path).to_owned()))
+            .collect()
+    };
+    let expected = letters(&[
+        ("E", &names[1]),
+        ("E", &names[2]),
+        ("E", &names[4]),
+        ("!", &names[6]),
+        ("D", &names[7]),
+        ("A", "new.txt"),
+    ]);
+    assert_eq!(gos_changes(home, &[]), expected);
+    assert_eq!(fossil_changes(&fossil(&["changes"])), expected);
+    assert_eq!(fossil_changes(&fossil(&["status"])), expected);
+    let mut hashed = expected.clone();
+    hashed.insert(3, ("E".to_owned(), names[5].clone()));
+    assert_eq!(gos_changes(home, &["--hash"]), hashed);
+    assert_eq!(fossil_changes(&fossil(&["changes", "--hash"])), hashed);
+    assert_eq!(fossil_changes(&fossil(&["status", "--hash"])), hashed);
+}
