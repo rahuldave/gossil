@@ -15,6 +15,9 @@ tracked tree. Scope assigns a tracked path to shared or owner-local private
 history. A shared commit records a public check-in on `trunk`, beside the private
 check-ins.
 
+Read the [tutorial](tutorial.md). It follows one working day with the commands of
+this build, from an empty folder to a public check-in and a list of tasks.
+
 Start with a [file round trip](getting-started.md), browse the
 [CLI reference](cli.md), or use the [Rust API reference](api/index.qmd).
 Use [working with repositories](working-with-repositories.md) to plan agent

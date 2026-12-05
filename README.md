@@ -22,6 +22,9 @@ repository-free `vcs test-glob` diagnostic passed the
 qualifies only its recorded composition; complete delivery gates and installation
 proof are separate.
 
+Read the [tutorial](docs/tutorial.md). It follows one working day with the commands of
+this build, from an empty folder to a public check-in and a list of tasks.
+
 Read the [product documentation](https://rahuldave.com/gossil/), start with
 [a file round trip](docs/getting-started.md), or browse the
 [CLI reference](docs/cli.md). The site generates the complete Rust API reference

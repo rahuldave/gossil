@@ -1,0 +1,173 @@
+//! Run the tutorial `docs/tutorial.md` on the real executables.
+//!
+//! The module `guide_transcript` reads the commands of the tutorial, runs each one in a
+//! fixture home with the user name `me`, and compares its output and its status with the
+//! page. It masks only the values that differ in each run, such as the hashes, the Gest
+//! IDs, the passwords and the times of the tasks. A command of the page that names a task
+//! by its short ID runs with the ID of the same task in the run.
+//!
+//! The section on sharing runs stock `fossil`. The default test leaves out each command
+//! that starts with `fossil `, and runs every `gos` command. The ignored test runs every
+//! command, with the pinned Fossil reference that `GOSSIL_FOSSIL_REFERENCE` names.
+//!
+//! ## Recommendations
+//! Run the ignored test with `just tutorial-fossil`. A pull request that adds or changes a
+//! user-visible command changes the tutorial and this test together.
+#[path = "support/guide_transcript.rs"]
+mod guide_transcript;
+
+use guide_transcript::{Masker, Step, run, steps};
+use std::path::{Path, PathBuf};
+
+/// Read the steps of the tutorial.
+/// # Returns
+/// Each command of the page, in order.
+fn tutorial() -> Vec<Step> {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/tutorial.md");
+    steps(&std::fs::read_to_string(page).unwrap())
+}
+
+/// Tell whether a step runs stock Fossil.
+/// # Arguments
+/// * `step` - The step.
+/// # Returns
+/// Whether its command starts with `fossil `.
+fn is_fossil(step: &Step) -> bool {
+    step.command.starts_with("fossil ")
+}
+
+/// Check that the tutorial runs each command that a new user needs.
+/// # Arguments
+/// * `steps` - The steps of the page.
+/// # Panics
+/// Panics when the page runs no command of one of the verbs, no shared commit, or no
+/// refused command.
+fn covers_every_feature(steps: &[Step]) {
+    let verbs = [
+        "gos v init ",
+        "gos v open ",
+        "gos v add ",
+        "gos v scope ",
+        "gos v commit ",
+        "gos v status ",
+        "gos v timeline ",
+        "gos v log ",
+        "gos v info ",
+        "gos v update ",
+        "gos v checkout ",
+        "gos v revert ",
+        "gos v undo ",
+        "gos v redo ",
+        "gos v rm ",
+        "gos v verify ",
+        "gos i init",
+        "gos i task create ",
+        "gos i task list",
+        "gos i task show ",
+        "fossil clone ",
+        "fossil remote off ",
+        "fossil push ",
+    ];
+    for verb in verbs {
+        assert!(
+            steps.iter().any(|step| step.command.starts_with(verb)),
+            "the tutorial runs no {verb}"
+        );
+    }
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.command.contains("--scope shared") && step.command.contains("commit"))
+    );
+    assert!(steps.iter().any(|step| step.status == 1));
+}
+
+/// Make a fixture home, and run the steps there.
+/// # Arguments
+/// * `steps` - The steps to run.
+/// * `fossil` - The folder that holds `fossil`, when the run includes Fossil.
+/// # Returns
+/// The fixture, which the caller keeps until it has read the files.
+fn run_in_home(steps: &[Step], fossil: Option<&Path>) -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_gos")).parent().unwrap();
+    let mut path = vec![bin];
+    path.extend(fossil);
+    run(steps, &home, &path);
+    (temp, home)
+}
+
+/// Check the files that the tutorial leaves in its checkout.
+/// # Arguments
+/// * `home` - The fixture home.
+fn ends_with_the_files_of_the_page(home: &Path) {
+    let work = home.join("demo/hello");
+    assert_eq!(
+        std::fs::read_to_string(work.join("agent-notes/plan.md")).unwrap(),
+        "# Plan\n\n- Write a greeting script\n- Take the name from the command line\n"
+    );
+    assert!(work.join("agent-notes/questions.md").is_file());
+    assert_eq!(
+        std::fs::read_to_string(work.join("README.md")).unwrap(),
+        "# Hello\n\nRun python3 hello.py NAME.\n\nIt greets NAME.\n"
+    );
+}
+
+#[test]
+/// Each `gos` command of the tutorial gives the output that the page shows.
+fn the_tutorial_runs_end_to_end() {
+    let steps = tutorial();
+    covers_every_feature(&steps);
+    let without_fossil: Vec<Step> = steps.into_iter().filter(|step| !is_fossil(step)).collect();
+    let (_temp, home) = run_in_home(&without_fossil, None);
+    ends_with_the_files_of_the_page(&home);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+/// Each command of the tutorial, stock Fossil included, gives the output that the page shows.
+fn the_tutorial_runs_with_stock_fossil() {
+    let reference =
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable");
+    let folder = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(&reference, folder.path().join("fossil")).unwrap();
+    let (_temp, home) = run_in_home(&tutorial(), Some(folder.path()));
+    ends_with_the_files_of_the_page(&home);
+}
+
+#[test]
+/// The mask names Gest IDs and hides the times, the passwords, the version and the byte
+/// counts of a push. A command of the page runs with the ID of the run.
+fn the_mask_hides_the_values_of_one_run() {
+    let mut page = Masker::default();
+    assert_eq!(
+        page.mask("  ✓  created task  tnmyvmzx\nid  tnmyvmzxoknqypwtkkpzytlumoxkqvqs\n"),
+        "  ✓  created task  G1:8\nid  G1:32\n"
+    );
+    assert_eq!(
+        page.mask("created at   2026-12-05T20:08:46.324062908Z\nwork notes\n"),
+        "created at   TIME\nwork notes\n"
+    );
+    assert_eq!(
+        page.mask("gossil 0.34.0: Fossil\nadmin-user: me (password is \"Ab3\")\n"),
+        "gossil VERSION: Fossil\nadmin-user: me (password is PASSWORD)\n"
+    );
+    assert_eq!(
+        page.mask("Push done, wire bytes sent: 831  received: 301  remote: \n"),
+        "Push done, wire bytes sent: N  received: N  remote:\n"
+    );
+    assert_eq!(
+        page.mask("  0.0% complete...\r  100.0% complete...\r\n"),
+        "  100.0% complete...\n"
+    );
+    let mut run = Masker::default();
+    assert_eq!(
+        run.mask("  ✓  created task  qqkkrsvm\n"),
+        "  ✓  created task  G1:8\n"
+    );
+    assert_eq!(
+        page.translate("gos i task show tnmyvmzx", &run),
+        "gos i task show qqkkrsvm"
+    );
+}

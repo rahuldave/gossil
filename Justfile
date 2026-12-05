@@ -105,6 +105,17 @@ issue-ticket-interop:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_init_cli stock_fossil_reads -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test bracket_text_cli stock_fossil_reads -- --ignored
 
+# Run every command of docs/tutorial.md, the stock Fossil steps of its sharing section included, with the pinned Fossil reference; exit 5 means not-run.
+tutorial-fossil:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test tutorial the_tutorial_runs_with_stock_fossil -- --ignored --exact
+
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
 issue-demo:
     #!/usr/bin/env bash
