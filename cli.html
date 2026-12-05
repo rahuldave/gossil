@@ -1543,7 +1543,8 @@ repository inside the checkout unchanged.</p>
 checkout ready. If the process stops before that, the journal stays. Each read
 command then says on stderr that an update was interrupted. The next write
 command, such as <code>update</code>, <code>add</code> or <code>commit</code>, finishes the journal first and
-prints <code>gossil: finished an update that was interrupted</code>.</p>
+prints <code>gossil: finished an update that was interrupted</code>. A dry run of <code>update</code>,
+<code>checkout</code>, <code>revert</code> or <code>commit</code> writes nothing, so it does not finish the journal.</p>
 <p>The finish of an interrupted update only moves forward. It stops at a path that
 holds neither its old nor its new content, or that has a changed executable
 bit. It changes nothing at that path, and exits 1 with the path. Move the file
@@ -1893,7 +1894,9 @@ the root date. These examples assume a repository made with
 </table>
 </div>
 <p><code>-m</code> and <code>-M</code> are the short names that Fossil uses. A dry run writes nothing, not even
-the times of the files that it read. It prints one line:</p>
+the times of the files that it read. If an update was interrupted, a dry run does not
+finish it. It prints the note of a read command and refuses with status 1, as
+<code>update -n</code> does. Otherwise it prints one line:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Dry run, nothing recorded: the commit would record the private check-in HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>--message-file FILE</code> reads the comment from a file, as <code>fossil commit -M FILE</code>
 and <code>git commit -F FILE</code> do. A relative name starts from the current
@@ -2016,6 +2019,21 @@ recording the expanded tree.</p>
 <p>A checkout with no private line records public check-ins with <code>--scope shared</code>.
 Each one is a check-in on <code>trunk</code>, as <code>fossil commit</code> makes it. Stock Fossil reads
 it, rebuilds it and sends it in a clone or a push.</p>
+<p>Do not run stock <code>fossil server</code>, <code>fossil ui</code> or <code>fossil clone --private</code> on the
+Gossil repository file. A stock Fossil server gives each private artifact to a
+reader who asks for it by hash through <code>/raw</code>. A private clone copies each private
+artifact too. Instead, make a stock clone, run <code>fossil remote off -R CLONE</code> on it,
+and serve that clone. Push each later shared check-in to it with
+<code>fossil push CLONE -R REPOSITORY --once</code>. The user guide section
+<a href="vcs.html#share-public-check-ins-through-a-stock-clone">share public check-ins through a stock clone</a>
+gives the steps.</p>
+<p>Do not commit in a checkout of a clone that still names the Gossil repository file
+as its remote. Fossil has autosync on by default, so <code>fossil commit</code> there pushes
+the check-in back into the Gossil repository file. <code>gos v commit</code> then refuses the
+repository, and <code>gos v verify</code> exits with status 74. Then restore the repository from a
+backup. <code>fossil remote off -R CLONE</code> prevents the push.
+<code>fossil settings autosync off -R CLONE</code> also prevents it, but only until the next
+<code>fossil sync</code>.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span> --dry-run
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -2046,6 +2064,9 @@ artifact into the Gossil file. The recipe checks that <code>verify</code> still 
 it updates the checkout to <code>prev</code> and back to <code>trunk</code>, which stores the receive
 record of the cluster in the checkout. <code>verify</code> passes after the update, and
 again after one more commit.</p>
+<p>A shared file whose bytes are those of a cluster reuses the cluster artifact as
+its version, as <code>fossil commit</code> does. The file version then keeps the receive
+record of the cluster, and <code>verify</code> admits it.</p>
 <p>This release records one line beside the root, private or shared. These commits
 are refused, and change nothing:</p>
 <div class="sd-table">
@@ -2097,7 +2118,23 @@ are refused, and change nothing:</p>
 </table>
 </div>
 <p>A shared commit at the root would leave the private tip behind, so it would fork,
-as Fossil says.</p>
+as Fossil says. Each file at the root is a pending addition, and <code>update</code> refuses
+a pending addition. So to commit on the private line instead, follow the steps
+that the message of the refusal gives:</p>
+<ol>
+<li>Run <code>gos v revert</code>, which stops the tracking of each added file and keeps it on disk.</li>
+<li>Move each of those files out of the checkout.</li>
+<li>Run <code>gos v update tip</code>.</li>
+<li>Move the files back. Add each file that the tip lacks, and give it the private
+scope with <code>gos v scope --scope private</code>.</li>
+<li>Commit with <code>--scope private</code>.</li>
+</ol>
+<p>Each refusal of a manifest that a commit can meet says whether the manifest is
+shared or private. For example, a shared commit gives
+<code>shared manifest date must follow all parents</code>, and a private one gives
+<code>private manifest date must follow all parents</code>. A commit with
+no tracked file exits with status 1 and names its scope too, as in
+<code>unsupported shared recording request</code>.</p>
 <p>A shared commit never publishes a private issue. If a shared file has the bytes
 of a private artifact that is not a file version, such as an issue, the commit
 refuses it with status 1. Change the file, then commit again.</p>
@@ -2114,6 +2151,9 @@ and <code>--allow-fork</code>, which wait for branches and tags</li>
 <code>--override-lock</code>, <code>--ignore-clock-skew</code>, <code>--ignore-oversize</code>, <code>--proxy</code>,
 <code>--trace</code>, <code>-v</code>/<code>--verbose</code>, <code>-w</code>/<code>--wiki</code> and <code>--wm</code>/<code>--wiki-mimetype</code></li>
 </ul>
+<p>Fossil also takes a flag in the form <code>--name=value</code>, such as <code>--branch=b</code>. Each
+flag of the list above also exits with status 69 in that form, and names the
+flag.</p>
 <p><code>timeline</code>, <code>log</code>, <code>info</code>, <code>verify</code>, <code>update</code>, <code>checkout</code>, <code>revert</code>, <code>undo</code> and
 <code>redo</code> work across shared check-ins. The <code>private</code> field of a timeline entry is
 <code>false</code> for each shared check-in.</p>
@@ -2122,7 +2162,9 @@ and <code>--allow-fork</code>, which wait for branches and tags</li>
 <h3 class="anchored" data-anchor-id="grammar-limits-and-failures">Grammar, limits and failures</h3>
 <p>Both commands accept separate option values only. They reject positional
 arguments, unknown or duplicate options, <code>--name=value</code>, <code>--root</code> and
-<code>--json</code>. Commit refuses a positional FILE with status 69. A lone <code>--help</code> or <code>-h</code> prints the usage of the command. Both
+<code>--json</code>. Commit refuses a positional FILE with status 69. Commit also refuses
+with status 69 each flag of <code>fossil commit</code> in the list above that is written as
+<code>--name=value</code>. A lone <code>--help</code> or <code>-h</code> prints the usage of the command. Both
 executable names and both group names use the same grammar.</p>
 <p>Only <code>--path</code> may repeat, and only for scope selection. Commit accepts no
 <code>--path</code>, and <code>--hash</code> at most once. Scope accepts no recording metadata,
