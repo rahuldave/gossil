@@ -147,7 +147,7 @@ tracked path, and `select_scopes` gives one scope to each tracked path below a
 directory. `commit_private_tracked_files` requires every tracked path to be
 private. It reads each file whose size or time differs from its checkout record,
 as Fossil does, so it finds edits made without re-adding.
-It writes a private check-in while preserving the empty shared root.
+It writes a private check-in and leaves the shared line as it is.
 
 Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) with explicit
 repository and checkout selections to inspect the current recorded checkout.

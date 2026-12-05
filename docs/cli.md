@@ -63,7 +63,9 @@ Several of them in a row count as one. So `gossil help help` prints the product 
 `init`, `new`, `info`, `timeline`, `log` and `verify` print their own help, which the
 sections below describe. So do `issue init`, `issue task create`, `issue task list` and
 `issue task show`. Every other command prints its usage line and one
-sentence about what it does.
+sentence about what it does. When a group holds a command that runs, as `issue task`
+does, its help names each command below it that runs. It also says that every other
+command below it is not available.
 
 After a `vcs` command, only a lone `--help` or `-h`
 asks for help. The [issue section](#issue-commands) gives the rule after an issue command. With more arguments, the command parses `--help` by its own
@@ -716,8 +718,8 @@ After all durable locator pins are lost, recovery cannot prove historical
 identity against malicious database substitution.
 
 Success prints `Opened checkout ID at ROOT (repository REPOSITORY_ID, head HEAD)`
-and returns status 0. `HEAD` is the shared head, which stays at the empty root
-when the library records private history. Failures return status 1 with a diagnostic on stderr.
+and returns status 0. `HEAD` is the shared head of the checkout, which a private commit
+does not move. Failures return status 1 with a diagnostic on stderr.
 Locator diagnostics name their publication phase. Internal error categories do
 not change this process exit status. The one exception is a repository at an
 older Gossil catalog, which returns status 78, as
@@ -1703,7 +1705,7 @@ reader who asks for it by hash through `/raw`. A private clone copies each priva
 artifact too. Instead, make a stock clone, run `fossil remote off -R CLONE` on it,
 and serve that clone. Push each later shared check-in to it with
 `fossil push CLONE -R REPOSITORY --once`. The user guide section
-[share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
+[share files with a team](vcs.md#share-files-with-a-team)
 gives the steps.
 
 Do not commit in a checkout of a clone that still names the Gossil repository file
@@ -1737,8 +1739,11 @@ D, F, P, U and Z, and no T card. It inherits the branch `trunk` from the root.
 The commit writes the native rows that `fossil commit` writes. Each new artifact
 goes into `unclustered` and `unsent`, and none into `private`. The new check-in
 replaces its parent in `leaf`. Each artifact that the check-in makes public gets
-one row in `g_public_receipt` that names the check-in. After the commit, the
-shared head of the checkout is the new check-in, and it has no private head.
+one row in `g_public_receipt` that names the check-in.
+
+After the commit, the shared head of the checkout is the new check-in. A checkout
+with no private line still has no private head. Beside a private line, the commit
+also writes a private check-in, as the next section says.
 
 Fossil writes the date of the D card with milliseconds. Gossil writes the date as
 given. So give the date as `2026-11-21T12:00:00.000` to get the bytes, and the
@@ -1943,8 +1948,9 @@ A change of scope follows these rules:
   and the undo and redo of a revert, keep it.
 - A commit refuses a file that `rm` marked and whose scope changed. Run
   `gos v revert --path PATH`, which keeps the file and its change of scope. To
-  remove the file instead, run `gos v scope` with its old scope, then
-  `gos v rm --path PATH`.
+  remove the file instead, run `gos v revert --path PATH`, then `gos v scope`
+  with its old scope, then `gos v rm --path PATH`. `gos v scope` refuses a file
+  that is still marked.
 
 `just shared-oracle` makes the same moves in the pinned Fossil. It commits bytes
 equal to a private version on trunk, and it runs `fossil rm`. Each shared manifest is the
@@ -2216,8 +2222,9 @@ registered root.
 
 All heads are complete native IDs. `checkout` is the private combined head when
 present, otherwise the shared head. Before the first private recording,
-`private-head` is the literal `none`. The shared head stays at the initial public
-check-in after private recordings. Uncommitted edits do not change these recorded identities.
+`private-head` is the literal `none`. A private commit leaves the shared head as
+it is, and a shared commit moves it to the new shared check-in. Uncommitted edits
+do not change these recorded identities.
 
 `checkout` and `private-head` name the version that the checkout is at. After
 [`update`](#update-or-check-out-a-version), that version need not be the tip.
@@ -2440,7 +2447,8 @@ On success the command prints one line and exits 0:
 verified: 1 check-ins, 4 issues, 15 tables compared
 ```
 
-The first count gives the private check-ins and the second the task and project
+The first count gives the check-ins of both lines, private and shared. It leaves out
+the empty check-in of `vcs init`. The second count gives the task and project
 creations. The third count gives the table comparisons that passed. Each
 comparison covers a whole table, so the third count does not grow with each new issue
 or check-in.

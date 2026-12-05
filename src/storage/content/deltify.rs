@@ -210,12 +210,16 @@ impl WriteTransaction<'_> {
         let Some(packed) = pack(&bytes, budget)? else {
             return Ok(());
         };
+        // Free the full bytes before SQLite copies the envelope, so the peak holds the
+        // envelope, its bound copy and the record, and not the full bytes too.
+        let size = bytes.len() as i64;
+        drop(bytes);
         budget.charge_stored(packed.len())?;
         self.execute_bound(
             "UPDATE blob SET content=?1,size=?2 WHERE rid=?3",
             vec![
                 Value::Blob(packed),
-                Value::Integer(bytes.len() as i64),
+                Value::Integer(size),
                 Value::Integer(rid),
             ],
         )

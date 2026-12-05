@@ -736,6 +736,30 @@ mod tests {
         );
     }
 
+    /// The help of a group that holds commands that run names them, and says that every
+    /// other command below it is not available. A group with no such command keeps the
+    /// sentence of a command that does not run.
+    #[test]
+    fn group_help_names_the_commands_that_run() {
+        let task = help::issue_command("task", at(&["task"]));
+        assert!(
+            task.contains(
+                "\nThis build runs task create, task list, task show; every other command below is not available in this build.\n"
+            ),
+            "{task}"
+        );
+        assert!(!task.contains("does not run it"), "{task}");
+        let note = help::issue_command("task note", at(&["task", "note"]));
+        assert!(
+            note.contains(
+                "This build recognises the command and does not run it: it is not available in this build.\n"
+            ),
+            "{note}"
+        );
+        let iteration = help::issue_command("iteration", at(&["iteration"]));
+        assert!(iteration.contains("does not run it"), "{iteration}");
+    }
+
     /// Commands that run without a subcommand show it as optional in their usage,
     /// and the summaries keep the wording of the pinned Gest help.
     #[test]

@@ -137,7 +137,7 @@ scopes and all seven expected checkout facts. Like Fossil, it does not
 read a file whose size and time match its checkout record, unless the record is
 racy or `--hash` is given. It reads, hashes and stores each other file one at a
 time, under ceilings for each file, artifact and row,
-preserves the empty shared root, and admits exact
+leaves the shared line as it is, and admits exact
 private history projections. Working files remain unchanged. CLI status
 prints A, R, E (edited), D (pending removal) or ! (missing) and the actual scope.
 
@@ -244,7 +244,9 @@ undo and redo with the pinned Fossil.
 
 VCS guide: `tests/vcs_guide.rs` runs each command of the user guide
 `docs/vcs.md` on the real binaries and compares the output, with each hash named
-in the order of its first use. Change the guide and the test together.
+in the order of its first use. Its default test leaves out the stock Fossil steps
+of the section "Share files with a team", and `just tutorial-fossil` runs them.
+Change the guide and the test together.
 
 Tutorial: `docs/tutorial.md` takes a new user through each command for files and
 tasks that this build runs. `tests/tutorial.rs` runs each of its commands on the
@@ -288,7 +290,7 @@ one issue, and changes nothing. See the "Verify a repository" section of `docs/c
 ## Commands and evidence
 
 Use `just capacity` to compare `gos` with the pinned Fossil and with Git on large
-trees, long histories and many tasks. It takes about 20 minutes, and writes one
+trees, long histories, shared commits and many tasks. It takes about 25 minutes, and writes one
 JSON record of each case to a new folder under `evidence/capacity/`. Exit 1 means
 an unexpected failure. Its small tier runs in `just check`. See `docs/capacity.md`.
 
@@ -484,7 +486,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.35.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.36.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

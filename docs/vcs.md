@@ -287,41 +287,82 @@ and the private check-in keeps it. Each earlier shared check-in, and each clone 
 file. Until the shared commit, `gos v update` refuses the change as unsaved. To drop the change, run
 `gos v scope` again with the old scope.
 
-## Share public check-ins through a stock clone
+## Share files with a team
 
-Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the Gossil repository file.
-A stock Fossil server gives each private check-in, file and issue to any reader who asks for it by hash.
-A private clone also copies them. Instead, share the public check-ins through a separate stock clone:
+Gossil cannot sync yet, so stock Fossil 2.29 carries the shared check-ins to your team. The commands
+below need `fossil` on your `PATH`.
 
-1. Make a stock clone of the repository. A stock clone gets only the public check-ins.
-2. Run `fossil remote off` on the clone, so that the clone does not name the Gossil repository file as its
-   remote.
-3. Serve the clone, or push it to the server of your team.
-4. After each later shared commit, push the new public check-ins from the Gossil repository file to the
-   clone. With `--once`, the Gossil repository file does not store the clone as its remote.
+Do not run stock `fossil server` or `fossil ui` on the Gossil repository file. A stock Fossil server
+gives each private check-in, file and issue to any reader who asks for it by its hash. A
+`fossil clone --private` copies them too. So never serve the Gossil repository file. Share a separate
+stock clone instead:
 
-```sh
-fossil clone ~/demo/demo.gossil ~/demo/team.fossil
-fossil remote off -R ~/demo/team.fossil
-fossil server ~/demo/team.fossil
-fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
+1. Make a stock clone of the repository. A stock clone gets only the shared check-ins.
+2. Run `fossil remote off` on the clone, so that the clone does not name the Gossil repository file as
+   its remote.
+3. Serve the clone with `fossil server ~/demo/team.fossil`, or push it to the server of your team.
+
+```text
+$ fossil clone ~/demo/demo.gossil ~/demo/team.fossil
+Repository cloned into ~/demo/team.fossil
+Rebuilding repository meta-data...
+  100.0% complete...
+Extra delta compression... none found
+Vacuuming the database...
+project-id: e8b4c870426709bfcf660d9509d0777507466518
+server-id:  153786beffc00b9f10687ae1d56b05afec322b1b
+admin-user: me (password is "FSw2Jxb8z5")
+$ fossil remote off -R ~/demo/team.fossil
+$ fossil timeline -R ~/demo/team.fossil
+=== 2026-12-01 ===
+09:04:00 [444464dfca] Publish the summer plan (user: me tags: trunk)
+09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
++++ no more data (3) +++
+$ fossil ls -R ~/demo/team.fossil -r trunk
+plans/summer.txt
+README.md
 ```
 
-Do not skip step 2. A clone of the Gossil repository file keeps that file as its remote. Fossil has
-autosync on by default, so a `fossil commit` in a checkout of the clone pushes its check-in back into
-the Gossil repository file. Gossil cannot read a check-in that it did not record. `gos v commit` and
-`gos v verify` then refuse the repository, and you must restore it from a backup.
+The clone holds the two shared check-ins and the empty check-in of `gos v init`, and no private
+check-in. Its files are the shared files, and not `notes.txt`.
+
+Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
+by default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil
+repository file. Gossil cannot read a check-in that it did not record. `gos v commit` and
+`gos v verify` then refuse the repository, and you must restore it from a backup. Before you share
+the Gossil repository file, keep a backup copy of it.
 
 `fossil settings autosync off -R ~/demo/team.fossil` also stops the push of each commit. But the clone
 still names the Gossil repository file, so a later `fossil sync` still pushes to it. A teammate who
 clones from the server of your team gets that server as the remote. So the commits of the teammate never
 reach your Gossil repository file.
 
+After each later shared commit, push the new shared check-ins from the Gossil repository file to the
+clone. With `--once`, the Gossil repository file does not store the clone as its remote:
+
+```text
+$ printf 'Swim in the lake\n' >> plans/summer.txt
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Add a swim" --date-override 2026-12-01T09:05:00.000
+Recorded shared check-in: 750fdabae79af85a6b722111cf463b1f068017c2c2c727cb2ede0507ff46a046
+Recorded private check-in: fa8b0f365bf46979be2a539313243b185d4d33426a6cf83b4df98ba03b62db42
+$ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
+Round-trips: 1   Artifacts sent: 6  received: 0
+Push done, wire bytes sent: 878  received: 301  remote:
+$ fossil timeline -R ~/demo/team.fossil
+=== 2026-12-01 ===
+09:05:00 [750fdabae7] Add a swim (user: me tags: trunk)
+09:04:00 [444464dfca] Publish the summer plan (user: me tags: trunk)
+09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
++++ no more data (4) +++
+```
+
 ## Features that Gossil lacks
 
 Gossil has no branches, tags, renames or merges. It cannot sync, so it cannot send check-ins to
-another repository. A stock `fossil push` or `fossil clone` sends the public check-ins, as the section
-[share public check-ins through a stock clone](#share-public-check-ins-through-a-stock-clone) shows. An update
+another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
+[share files with a team](#share-files-with-a-team) shows. An update
 cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 [command reference](cli.md) gives every flag of each command, and [issues](issues.md) shows how to
 track the tasks of a project in the same repository.

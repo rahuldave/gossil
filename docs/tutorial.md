@@ -51,7 +51,7 @@ its help gives the version:
 
 ```text
 $ gos --help | head -1
-gossil 0.35.0: Fossil version-control mechanisms on libSQL
+gossil 0.36.0: Fossil version-control mechanisms on libSQL
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -360,8 +360,8 @@ $ fossil timeline -R ~/demo/team.fossil
 +++ no more data (3) +++
 ```
 
-The section [share public check-ins through a stock clone](vcs.md#share-public-check-ins-through-a-stock-clone)
-of the guide gives the other ways to stop the push back.
+The section [share files with a team](vcs.md#share-files-with-a-team) of the guide gives the other
+way to stop the push back, and why it is weaker.
 
 ## Publish a private file
 

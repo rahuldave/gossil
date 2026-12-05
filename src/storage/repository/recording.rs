@@ -836,6 +836,10 @@ impl WriteTransaction<'_> {
                 .read_recording_content_budget(principal, name, work)
                 .await?;
             require_same_content(&old, &bytes)?;
+            // Free both copies before a publication reads and rewrites the stored version,
+            // so that the peak of the commit holds one copy of a large file at a time.
+            drop(old);
+            drop(bytes);
             if let Some(published) = published
                 && bounded_scalar(
                     self,

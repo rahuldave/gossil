@@ -1,0 +1,547 @@
+{
+  "case": "deltas",
+  "conditions": [
+    {
+      "id": "old-version-is-a-small-delta",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "the old version is a delta of less than 100 bytes against the new one",
+      "values": {
+        "delta_rows": 2,
+        "limit_bytes": 100,
+        "new_stored_bytes": 16491,
+        "old_delta_source": 4,
+        "old_stored_bytes": 29
+      }
+    },
+    {
+      "id": "stock-fossil-reads-every-version",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "stock Fossil checks the gos repository with no error, and gives back both versions",
+      "values": {
+        "every_version": true,
+        "output": "all 5 blobs checked: 0 errors\n0 control artifacts failed to parse\n3 total control artifacts\n  3 manifests\nlow-level database integrity-check: ok"
+      }
+    },
+    {
+      "id": "gos-commands-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every gos command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "fossil-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every fossil command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    },
+    {
+      "id": "git-steps-succeed",
+      "missing_feature": null,
+      "status": "pass",
+      "text": "every git command gives its expected status",
+      "values": {
+        "failed": []
+      }
+    }
+  ],
+  "finished": true,
+  "gossil": {
+    "build": "release",
+    "commit": "8b7a08e87c34382013a93d2c7d337bd7503c13e1",
+    "product_source_changed_since_commit": true
+  },
+  "machine": {
+    "cpu_model": "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "load_after": [
+      0.830078125,
+      2.314453125,
+      2.43359375
+    ],
+    "load_before": [
+      0.830078125,
+      2.314453125,
+      2.43359375
+    ],
+    "memory_bytes": 29172404224,
+    "os": "Linux 7.2.15-4-omarchy x86_64",
+    "scratch_filesystem": "btrfs"
+  },
+  "notes": [
+    "fossil stores version 1 in Some(29) bytes with delta source Some(Some(4)), and has 1 delta rows"
+  ],
+  "result": "pass",
+  "schema": "gossil.capacity.v1",
+  "size": {
+    "added_line": true,
+    "file_bytes": 200000
+  },
+  "started_at": "2026-12-05T22:21:34Z",
+  "tier": "full",
+  "title": "two versions of a text file of 200,000 bytes, one line added: commit twice",
+  "tools": {
+    "fossil": {
+      "reason": null,
+      "series": [],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 249856,
+          "bytes": 249856
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "test-integrity",
+            "--parse",
+            "-R",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "test-integrity of the gos repository",
+          "peak_rss_bytes": 7761920,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8454144,
+          "wall_s": 0.022
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "artifact",
+            "92a755c790ca19a8e9f336af365250a2f5f0627786956541632c1c894c4a04ff",
+            "-R",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "artifact of version 1 from the gos repository",
+          "peak_rss_bytes": 7761920,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8470528,
+          "wall_s": 0.004
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "artifact",
+            "04a9112f857972568a8c4072db209ccdf1f4ac380772670c52ee828398fb77a5",
+            "-R",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "artifact of version 2 from the gos repository",
+          "peak_rss_bytes": 7884800,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8548352,
+          "wall_s": 0.003
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "init",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.1
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "open",
+            "--force",
+            "$SCRATCH/run/fossil/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.217
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "add",
+            "text.txt"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.034
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "commit",
+            "--no-warnings",
+            "-m",
+            "one"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 1",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.153
+        },
+        {
+          "command": [
+            "$GOSSIL/.jlog/bin/fossil",
+            "commit",
+            "--no-warnings",
+            "-m",
+            "two"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 2",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.153
+        }
+      ],
+      "version": "This is fossil version 2.29 [7e8ecf0ce4] 2026-11-16 11:41:54 UTC"
+    },
+    "git": {
+      "reason": null,
+      "series": [],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 176128,
+          "bytes": 84259
+        },
+        "repository after gc": {
+          "allocated_bytes": 143360,
+          "bytes": 47814
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "init",
+            "-q"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.002
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "add",
+            "-A"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.003
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "-q",
+            "-m",
+            "one"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 1",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.002
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "commit",
+            "-q",
+            "-a",
+            "-m",
+            "two"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 2",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8683520,
+          "wall_s": 0.003
+        },
+        {
+          "command": [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "gc",
+            "--quiet"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "gc",
+          "peak_rss_bytes": 8015872,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 8695808,
+          "wall_s": 0.033
+        }
+      ],
+      "version": "git version 2.56.0"
+    },
+    "gos": {
+      "reason": null,
+      "series": [],
+      "sizes": {
+        "repository": {
+          "allocated_bytes": 802816,
+          "bytes": 802816
+        }
+      },
+      "status": "pass",
+      "steps": [
+        {
+          "command": [
+            "gos",
+            "v",
+            "init",
+            "--date-override",
+            "2026-11-20T00:00:00",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "init",
+          "peak_rss_bytes": 9379840,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.086
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "open",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--root",
+            "$SCRATCH/run/gos/root"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "open",
+          "peak_rss_bytes": 7979008,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.031
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "add",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--dotfiles",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "add",
+          "peak_rss_bytes": 8855552,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.026
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "scope",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--path",
+            "."
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "scope",
+          "peak_rss_bytes": 8765440,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.022
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:01"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 1",
+          "peak_rss_bytes": 9596928,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.029
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "commit",
+            "--repository",
+            "$SCRATCH/run/gos/repo",
+            "--checkout",
+            "work",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "save",
+            "--date-override",
+            "2026-11-21T00:00:02"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "commit of version 2",
+          "peak_rss_bytes": 9973760,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.032
+        },
+        {
+          "command": [
+            "gos",
+            "v",
+            "verify",
+            "--repository",
+            "$SCRATCH/run/gos/repo"
+          ],
+          "exit": 0,
+          "expected_exit": 0,
+          "met": true,
+          "name": "verify",
+          "peak_rss_bytes": 9662464,
+          "signal": null,
+          "spawn_error": null,
+          "spawner_rss_bytes": 7942144,
+          "wall_s": 0.011
+        }
+      ],
+      "version": "gossil 0.36.0"
+    }
+  },
+  "wall_s": 1.007
+}

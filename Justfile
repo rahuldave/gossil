@@ -105,7 +105,7 @@ issue-ticket-interop:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_init_cli stock_fossil_reads -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test bracket_text_cli stock_fossil_reads -- --ignored
 
-# Run every command of docs/tutorial.md, the stock Fossil steps of its sharing section included, with the pinned Fossil reference; exit 5 means not-run.
+# Run every command of docs/tutorial.md and docs/vcs.md, the stock Fossil steps of their sharing sections included, with the pinned Fossil reference; exit 5 means not-run.
 tutorial-fossil:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -115,6 +115,7 @@ tutorial-fossil:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test tutorial the_tutorial_runs_with_stock_fossil -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_guide the_vcs_guide_runs_with_stock_fossil -- --ignored --exact
 
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
 issue-demo:
@@ -127,7 +128,7 @@ issue-demo:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_demo stock_fossil_reads_the_demo_repository -- --ignored --exact
 
-# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 20 minutes. Name tests to run some only, such as just capacity full_deltas; each test that the names select must write its record, and the by-hand tests never run. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default gossil-capacity in XDG_CACHE_HOME or ~/.cache, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
+# Run each case of tests/capacity.rs in gos, the pinned Fossil and git on the same generated trees, in a release build and one at a time, and write one JSON record of each case to a new folder of evidence/capacity; about 25 minutes. Name tests to run some only, such as just capacity full_deltas; each test that the names select must write its record, and the by-hand tests never run. The scratch folder is GOSSIL_CAPACITY_SCRATCH, by default gossil-capacity in XDG_CACHE_HOME or ~/.cache, and must not be a memory disk. Exit 1 means an unexpected failure; an expected failure is fail-expected, and a missing Fossil gives not-run.
 capacity *tests:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -142,7 +143,7 @@ capacity *tests:
     cases=()
     if [ "$#" -eq 0 ]; then
         set -- full_
-        cases=(own-source many-files large-file long-history deltas many-issues large-issue busy-writer file-over-ceiling file-at-ceiling)
+        cases=(own-source many-files large-file long-history long-history-shared shared-commit publication deltas many-issues large-issue busy-writer file-over-ceiling file-at-ceiling)
     else
         # Each test that the names select must write a record; the summary maps a test to its case.
         # The script exits 1 when the listing fails or nothing matches, before the run folder exists.
