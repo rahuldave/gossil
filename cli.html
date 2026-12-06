@@ -2028,15 +2028,25 @@ writes nothing, so only a commit stores that time.</li>
 tip is the last shared check-in, or the empty shared root. A later private check-in names the
 previous private check-in, then the tip of the shared line. It holds the files of
 that shared check-in and the private files. The shared head stays unchanged.</p>
-<p>Dates must satisfy the <a href="task-ticket.html#date-domain">native date grammar</a> and be
-strictly later than the first parent under native SQL date conversion. The date
-may equal the date of the shared check-in that a private check-in names second,
-as for the private check-in that a shared commit writes. It is never earlier. Actor, comment
+<p>Dates must satisfy the <a href="task-ticket.html#date-domain">native date grammar</a>. The
+date of a commit must be strictly later than the tip of the shared line and the
+tip of the private line, under native SQL date conversion. A private commit with
+the date of the shared tip exits with status 1, before it reads a file, and gives
+the message <code>private manifest date must follow all parents</code>.</p>
+<p>A shared commit beside a private line also writes a private check-in, with the
+date of the new shared check-in. So the date of the shared commit must be later
+than the private tip,
+though that tip is not a parent of the shared check-in. The commit refuses an
+earlier or equal date with status 1, before it reads a file, and names the tip:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">shared manifest date must follow the tip of the private line, HASH, of DATE. A shared commit also writes the private check-in that includes it, after that tip. Commit again with a --date-override later than DATE.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Only the private check-in that a shared commit writes has the date and the receipt
+of a shared check-in. <code>verify</code> refuses any other private check-in whose
+date or receipt equals that of its shared check-in. Actor, comment
 and date text must be UTF-8 without NUL. A comment may hold <code>[</code>, and the
 command stores it as written, as Fossil does. Gossil builds no backlinks yet,
 so the command writes no <code>backlink</code> row for a link in the comment.</p>
 <p>The command prints one of these lines, followed by a newline:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded private check-in: HASH
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded private check-in: HASH
 No changes</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>HASH</code> is the new native check-in hash. A private commit with no change of a
 private file returns <code>No changes</code>, even when a shared file has an edit. An
@@ -2067,13 +2077,13 @@ repository, and <code>gos v verify</code> exits with status 74. Then restore the
 backup. <code>fossil remote off -R CLONE</code> prevents the push.
 <code>fossil settings autosync off -R CLONE</code> also prevents it, but only until the next
 <code>fossil sync</code>.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span> --dry-run
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Run a shared commit with <code>--dry-run</code> first, because a shared check-in cannot be
 taken back. The dry run prints one <code>PUBLISH PATH</code> line for each file that the check-in would store,
 then a <code>WITHDRAW PATH</code> line for each file that moves to the private scope, then the comment as a JSON string, then the check-in:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">PUBLISH guide.md
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">PUBLISH guide.md
 Public comment: &quot;Publish the guide&quot;
 Dry run, nothing recorded: the commit would record the shared check-in HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The commit prints <code>Recorded shared check-in: HASH</code>. The check-in names the
@@ -2149,7 +2159,7 @@ with <code>gos v scope</code>.</li>
 <h3 class="anchored" data-anchor-id="record-shared-check-ins-beside-private-files">Record shared check-ins beside private files</h3>
 <p>A checkout can track files of both scopes. Each commit records the files of one
 scope. A commit without <code>--scope</code> records the private files.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v commit --repository /absolute/history.gossil --checkout work --all-tracked --user alice -m <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v commit --repository /absolute/history.gossil --checkout work --all-tracked --user alice -m <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span>
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:05:00.000&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The history then has two lines:</p>
 <ul>
@@ -2164,10 +2174,10 @@ transaction. The first is the shared check-in. The second is a private check-in
 that names the private tip and the new shared check-in. It holds the files of the
 shared check-in and the private files of the private tip. Both check-ins have the
 date and the receipt of the commit. The commit prints two lines:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded shared check-in: HASH
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded shared check-in: HASH
 Recorded private check-in: HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A dry run names both check-ins in its last line:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Dry run, nothing recorded: the commit would record the shared check-in HASH and the private check-in HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Dry run, nothing recorded: the commit would record the shared check-in HASH and the private check-in HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>An edit of a private file stays pending through a shared commit. So the private
 check-in of a shared commit holds the private files of the tip, and not the
 edited ones. A later private commit records the edit. In the same way, an edit of
@@ -2212,6 +2222,9 @@ of a private artifact that is something other than a file version, such as an
 issue, a tag or a private check-in. The commit refuses such a file with status 1,
 even when the artifact is a file version as well. Change the file, then commit
 again.</p>
+<p>A private file may hold the bytes of a private issue. A private commit then uses
+the issue artifact as the version of the file, as <code>fossil commit</code> does. <code>verify</code>,
+<code>verify --issue</code> and <code>task show</code> still pass.</p>
 <p>These flags of <code>fossil commit</code> exit with status 69 and name the flag:</p>
 <ul>
 <li>a positional FILE, because each commit records every tracked path of its scope</li>
@@ -2234,7 +2247,7 @@ entry is <code>false</code> for each shared check-in.</p>
 </section>
 <section id="change-the-scope-of-a-recorded-file" class="level3">
 <h3 class="anchored" data-anchor-id="change-the-scope-of-a-recorded-file">Change the scope of a recorded file</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path notes/plan.md
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path notes/plan.md
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the plan&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:10:00.000&#x27;</span> --dry-run</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>scope</code> with the exact path of a recorded file changes its stored scope. The
 command records nothing. <code>status</code> then shows the move in its scope column, such
@@ -2253,7 +2266,7 @@ holds the file.</li>
 <p>The dry run prints a <code>PUBLISH PATH</code> line for each file that moves to the shared
 scope, and a <code>WITHDRAW PATH</code> line for each file that moves to the private scope.
 The commit prints one line for each withdrawn file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded shared check-in: HASH
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">Recorded shared check-in: HASH
 Recorded private check-in: HASH
 Now private: notes/plan.md. Each earlier shared check-in, and each clone of it, still holds its shared versions</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When the private line has no check-in, a withdrawal starts that line. The
@@ -2432,7 +2445,7 @@ later than the stored parents. After a durable commit, that retry prints
 <h2 class="anchored" data-anchor-id="short-names">Short names</h2>
 <p>The <code>gos</code> executable runs the same implementation as <code>gossil</code>. Both accept <code>v</code>
 as a short name for <code>vcs</code>. For example, this runs the same round-trip check:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">cargo run --locked --bin gos -- v test-delta FILE1 FILE2</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">cargo run --locked --bin gos -- v test-delta FILE1 FILE2</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Use either executable with either group name for initialization, native open,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
 info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
@@ -2531,7 +2544,7 @@ Git reads its objects and references with no lock.</p>
 <p>A stock <code>fossil rebuild</code> drops every table that Fossil does not know, so it
 drops each <code>g_</code> table. A repository that holds Fossil tables but no Gossil
 tables returns status 78 before any effect, with this message:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Missing input reports <code>no such file: PATH</code>.
 An output-open failure reports <code>unable to open file &quot;PATH&quot; for writing</code>.
 Invalid delta application reports <code>Delta application failed.</code>.
@@ -2555,13 +2568,13 @@ acceptance rules are in the <a href="conformance.html">runner guide</a>.</p>
 <section id="inspect-current-recorded-checkout-identity" class="level2">
 <h2 class="anchored" data-anchor-id="inspect-current-recorded-checkout-identity">Inspect current recorded checkout identity</h2>
 <p>Run <code>info</code> from the registered root or a descendant with a complete checkout locator:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gossil vcs info --repository /absolute/history.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gossil vcs info --repository /absolute/history.gossil --checkout work
 /path/to/gos v info --repository /absolute/history.gossil --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both executable names accept both <code>vcs</code> and <code>v</code>. Repository and checkout selections
 are required exactly once. The command accepts no revision argument, hash prefix,
 tag, <code>--root</code> or <code>--json</code>. Standalone <code>--help</code> or <code>-h</code> succeeds without reading a checkout.</p>
 <p>Success prints exactly five lines in this order:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">repository: &quot;/absolute/history.gossil&quot;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">repository: &quot;/absolute/history.gossil&quot;
 local-root: &quot;/absolute/work&quot;
 checkout: FULL_CURRENT_NATIVE_ID
 shared-head: FULL_SHARED_NATIVE_ID
@@ -2610,7 +2623,7 @@ verify. Rename, sync and Gest record associations remain unsupported.</p>
 <h2 class="anchored" data-anchor-id="read-recorded-ancestry">Read recorded ancestry</h2>
 <p>Run from the registered checkout root or a descendant after <code>vcs open</code> has
 published a complete matching locator:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs timeline --repository REPO --checkout ID
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">just gossil vcs timeline --repository REPO --checkout ID
 just gossil v log --checkout ID --repository REPO -n <span class="dv">50</span> --offset <span class="dv">20</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Replace <code>REPO</code> and <code>ID</code> with the existing database and exact checkout identity.
 Both selectors are required, each once, with separate values in any order.
@@ -2735,7 +2748,7 @@ timeline options, such as a starting check-in, and <code>cat</code> remain separ
 <section id="verify-a-repository" class="level2">
 <h2 class="anchored" data-anchor-id="verify-a-repository">Verify a repository</h2>
 <p>Run the full proof of a repository, or the proof of one issue:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v verify --repository REPO
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v verify --repository REPO
 gos v verify --repository REPO --issue ID</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command takes <code>--repository</code> once and <code>--issue</code> at most once, in either order.
 Each value must be UTF-8 text of 1 to 4096 bytes, without NUL. Any other value gives the exit status 1.
@@ -2767,7 +2780,7 @@ facts of each check-in and issue, such as its hash.
 <a href="native-storage.html#the-memory-of-the-proof">The memory of the proof</a> gives the
 details, and the order in which the proof reports a defect.</p>
 <p>On success the command prints one line and exits 0:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The first count gives the check-ins of both lines, private and shared. It leaves out
 the empty check-in of <code>vcs init</code>. The second count gives the task and project
 creations. The third count gives the table comparisons that passed. Each
@@ -2808,7 +2821,7 @@ and then the command exits with 78, as every command does.</p>
 <section id="inspect-a-fossil-glob-list" class="level2">
 <h2 class="anchored" data-anchor-id="inspect-a-fossil-glob-list">Inspect a Fossil glob list</h2>
 <p>The source accepts all four forms:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil vcs test-glob PATTERN STRING ...
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">gossil vcs test-glob PATTERN STRING ...
 gossil v test-glob PATTERN STRING ...
 gos vcs test-glob PATTERN STRING ...
 gos v test-glob PATTERN STRING ...</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -2822,7 +2835,7 @@ Missing arguments fail with <code>Usage: gossil vcs test-glob PATTERN STRING ...
 for every alias.</p>
 <p>For <code>PATTERN</code> equal to <code>*.rs,src/*</code> and candidates <code>src/lib.rs</code> and <code>notes.md</code>,
 the source-defined output is:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">SQL expression: (x GLOB &#x27;*.rs&#x27; OR x GLOB &#x27;src/*&#x27;)
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">SQL expression: (x GLOB &#x27;*.rs&#x27; OR x GLOB &#x27;src/*&#x27;)
 pattern[0] = [*.rs]
 pattern[1] = [src/*]
 1 1 src/lib.rs

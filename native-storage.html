@@ -410,7 +410,12 @@ Fossil’s comment format uses <code>[</code> to start a link, and Fossil fills 
 recorder writes no <code>backlink</code> row, so the table stays empty.</p>
 <p>The date must use the <a href="task-ticket.html#date-domain">native date grammar</a> and
 be strictly later than every parent, including under native SQL date conversion.
-The recorder includes edits after add without a second add. It reads, hashes and
+A shared commit beside a private line also writes the private check-in that names
+the new shared check-in, with the date and the receipt of that shared check-in.
+That private check-in is the one check-in whose date may equal the date of a
+parent, the shared check-in that it names last. So the date of a shared commit
+must also be later than the tip of the private line, which is not its parent.</p>
+<p>The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
 so the cost of a commit follows the count and size of the files that it reads.</p>
 <p>The recorder refuses a manifest that cannot fit the parser input ceiling, before it
@@ -525,8 +530,8 @@ nothing.</p>
         hash_every_file: false, <span class="co">// `true` reads every file, as `--hash` does.
 </span>    }
 }</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Select private scope first. Use a date later than the root and previous private
-recording. Pass the request to <code>commit_private_tracked_files</code> with explicit limits.</p>
+<p>Select private scope first. Use a date later than the tip of the shared line and
+the tip of the private line. Pass the request to <code>commit_private_tracked_files</code> with explicit limits.</p>
 <p>The actor and the comment together have at most 999,998,976 bytes. The commit
 stores both in one row of <code>event</code>, and SQLite holds a row of at most
 1,000,000,000 bytes. The method refuses a larger request before it opens a
@@ -649,8 +654,10 @@ out of L.</li>
 <li>It stores the old versions of L as deltas of the new ones. No public artifact
 is a delta of a private one.</li>
 </ol>
-<p>S and L have the date and the receipt of the commit. The checks of dates allow
-an L with the date of the S that it names second, and never an earlier date.
+<p>S and L have the date and the receipt of the commit. So the date of the commit
+must be later than the private tip, though that tip is not a parent of S. The
+commit refuses an earlier or equal date before it reads a file. Only an L that a
+shared commit writes has the date and the receipt of its S.
 A failure at any phase rolls back both check-ins.</p>
 <p>The native rows of L are those of <code>fossil rebuild</code>. Its <code>plink</code> rows name the
 previous L as primary and S as the merge parent. Its <code>mlink</code> rows follow
@@ -713,9 +720,12 @@ previous shared check-in or the root.</li>
 <li>Each private check-in names the previous private check-in, then a shared
 check-in, and holds the tree of that shared check-in. The shared check-ins
 that the private line names never go back. A private check-in has a later
-receipt than its primary parent, and no earlier receipt than its merge parent.
-The first private check-in may have the receipt of its only parent, when that
-parent is a shared check-in and not the root. A private check-in may keep the
+receipt and a later date than each parent, with one exception. The S of a
+private check-in is the shared check-in that it names second, or its only
+parent for a first private check-in. The private check-in that the shared
+commit of its S wrote has the receipt and the date of that S. That S is
+never the root. When it names a private check-in first, it still has a
+later receipt and a later date than that one. A private check-in may keep the
 tree of its primary parent only when it names a new shared check-in, as when
 two files swap scopes.</li>
 <li>The heads of the checkout are the pair of the version that it is at. Each
@@ -1193,9 +1203,9 @@ is the last entry, with <code>private == false</code>. Every private row has
 when the page reaches it. Before any recording, S is the sole entry. An
 offset past S gives an empty page.</p>
 <p>The reader follows each line from its tip by its first parents, and merges the two
-lines by date. Each line has strictly increasing dates. A private check-in may have
-the date of the shared check-in that it names second, and never an earlier one. A
-commit checks the dates of its parents, and the full proof refuses an equal or
+lines by date. Each line has strictly increasing dates. Only a private check-in
+that a shared commit wrote has the date of its shared check-in. No private
+check-in has a date earlier than that of its shared check-in. A commit checks the dates of its parents, and the full proof refuses an equal or
 backward date anywhere else in the history.</p>
 <p>Hashes are full verified native identities. Dates preserve native D-card bytes;
 actor and comment preserve the decoded native U-card and C-card bytes exactly.

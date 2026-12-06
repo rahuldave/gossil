@@ -432,7 +432,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="IssueLimits" class="level2">
 <h2 class="anchored" data-anchor-id="IssueLimits">struct IssueLimits</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L135" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L143" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> IssueLimits</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Every finite ceiling of one issue ticket call.</p>
 <div class="sd-table">
@@ -498,7 +498,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="IssueRecord" class="level2">
 <h2 class="anchored" data-anchor-id="IssueRecord">enum IssueRecord</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L148" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L156" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> IssueRecord</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The validated record that one creation artifact carries.</p>
 <div class="sd-table">
@@ -525,7 +525,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="IssueTicket" class="level2">
 <h2 class="anchored" data-anchor-id="IssueTicket">struct IssueTicket</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L157" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L165" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> IssueTicket</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One stored issue ticket, as the writer stored it or the reader derived it again.</p>
 <div class="sd-table">
@@ -2200,7 +2200,7 @@ SQL. The checkout then stays <code>recovering</code> or <code>blocked</code>.</p
 </section>
 <section id="LocalOwnerRepository.create_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create_private_issue">LocalOwnerRepository::create_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1078" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1086" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb61"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PrivateIssueRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -2262,7 +2262,7 @@ nothing.</p>
 </section>
 <section id="LocalOwnerRepository.init_private_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.init_private_project">LocalOwnerRepository::init_private_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1118" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1126" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb63"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">init_private_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ProjectInitRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -2321,7 +2321,7 @@ holds a project, and each refusal of
 </section>
 <section id="LocalOwnerRepository.bound_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.bound_project">LocalOwnerRepository::bound_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1147" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1155" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">bound_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2373,7 +2373,7 @@ SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.list_private_issues" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.list_private_issues">LocalOwnerRepository::list_private_issues</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1281" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1289" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb67"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">list_private_issues</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: IssueLimits,
@@ -2422,7 +2422,7 @@ no valid task or project, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.read_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_private_issue">LocalOwnerRepository::read_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1322" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L1330" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb69"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     ticket_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3160,7 +3160,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PrivateIssueRequest" class="level2">
 <h2 class="anchored" data-anchor-id="PrivateIssueRequest">struct PrivateIssueRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L100" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L108" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb97"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PrivateIssueRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Ask for one private task or project ticket. No field grants owner authority.</p>
 <div class="sd-table">
@@ -3272,7 +3272,7 @@ stamp.</p>
 </section>
 <section id="ProjectInitRequest" class="level2">
 <h2 class="anchored" data-anchor-id="ProjectInitRequest">struct ProjectInitRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L111" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L119" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb100"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> ProjectInitRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Ask for the project of <code>issue init</code>, which is one private project creation bound to a checkout.</p>
 <p>No field grants owner authority. The checkout must be the registered checkout of

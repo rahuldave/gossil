@@ -120,10 +120,17 @@ command uses, so it reads the artifact whether Fossil stores it full or as a del
 <p>The <code>tkt-K</code> tag must then have one <code>tagxref</code> row. The RID of that row must name a
 private blob with a local receive record. The proof does not look for another blob with the same
 receipt, because no index reaches such a blob. The full proof refuses a shared receipt.</p>
-<p>No row of the <code>unsent</code>, <code>unclustered</code>, <code>leaf</code>, <code>phantom</code>, <code>orphan</code> or <code>backlink</code> table may name that
-blob. The same holds for an <code>attachment</code> row whose target is K, and for a <code>g_public_receipt</code> row with
-the hash of the blob. No <code>mlink</code> row may have the blob as its <code>mid</code>, <code>fid</code> or <code>pid</code>, and no <code>plink</code> row
-may have it as its <code>pid</code> or <code>cid</code>. No index reaches <code>mlink.pmid</code> or <code>plink.baseid</code>, so the proof does not check them.</p>
+<p>No row of the <code>unclustered</code>, <code>leaf</code>, <code>phantom</code>, <code>orphan</code> or <code>backlink</code> table may name that blob. The
+same holds for an <code>attachment</code> row whose target is K, and for a <code>g_public_receipt</code> row with the hash of
+the blob. No <code>mlink</code> row may have the blob as its <code>mid</code>, and no <code>plink</code> row may have it as its <code>pid</code> or
+<code>cid</code>. No index reaches <code>mlink.pmid</code> or <code>plink.baseid</code>, so the proof does not check them.</p>
+<p>A private file may hold the bytes of the issue artifact. A private commit then uses the artifact as the
+version of the file, as <code>fossil commit</code> does. The <code>mlink</code> rows of the private check-in name the artifact
+as <code>fid</code> or <code>pid</code>, and an <code>unsent</code> row names it. So the proof admits an <code>mlink</code> row with the blob as its
+<code>fid</code> or <code>pid</code> only when its <code>mid</code> is a private check-in. It admits an <code>unsent</code> row that names the blob
+only when such an <code>mlink</code> row names the blob as its <code>fid</code>. The full proof checks those rows against the
+replay of the check-ins.</p>
+<p>A shared commit refuses such a file, so no public check-in names an issue.</p>
 <p>The proof replays the one artifact, which must be a canonical creation with this K. The <code>event</code>, <code>tagxref</code>, <code>ticket</code> and <code>ticketchng</code> rows of the issue must equal the replay.
 So must its typed row in the <code>combined</code> scope. The typed table of the other kind must hold no
 <code>combined</code> row with the Gest ID of the issue.</p>
@@ -324,7 +331,8 @@ changes a byte.</p>
 <p>Most cases of <code>the_issue_proof_refuses_each_row_that_names_its_artifact</code> add one row that names the
 task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</code>, <code>cherrypick</code>, <code>g_gest_notes</code> or
 <code>g_gest_relationships</code> row makes the proof of the task refuse with the message of that nonempty table.
-An <code>mlink</code> row with the artifact as its <code>mid</code>, <code>fid</code> or <code>pid</code> makes it refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
+An <code>mlink</code> row with the artifact as its <code>mid</code>, or as its <code>fid</code> or <code>pid</code> under the root check-in, makes it
+refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
 <code>g_public_receipt</code> row with the hash of the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
 <p>One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.</p>
