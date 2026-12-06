@@ -226,10 +226,11 @@ impl Parents<'_> {
 
 /// Check one recorded check-in against its parents, as replay writes it.
 ///
-/// A check-in must take a later receipt and a later date than the check-in before it
-/// on its line. A private check-in may share the receipt of its included S, when one
-/// shared commit wrote both, and may have the date of its included S, but not an
-/// earlier one. A check-in must change a file against its first parent, unless it is a
+/// A check-in must take a later receipt and a later date than both the check-in before
+/// it on its line and its S. A private check-in that the shared commit of its S
+/// wrote has the receipt and the date of that S instead. That S is its included S, or
+/// for a first private check-in its only parent, when that parent is not the root.
+/// A check-in must change a file against its first parent, unless it is a
 /// private check-in whose included S differs from that of its first parent. It must be the
 /// canonical manifest of its own parents, files, user, comment, date and branch. A
 /// file of the first parent that the check-in leaves out is a removal, as after
@@ -264,16 +265,23 @@ fn check_recorded_commit(
     let primary = parents.primary;
     let shared_part = parents.shared_part();
     // Issue receipts may fall between check-ins, so the chain only increases. A private
-    // check-in may share the receipt of its included S, when one shared commit wrote
-    // both. For the first private check-in, that S is its only parent: a shared commit
-    // writes it when it moves a file of the shared line to the private scope. The root
-    // is no such S.
-    let first_private = parents.private && parents.included.is_none();
-    let receipt_ordered = if first_private && primary.hash != parents.root.hash {
-        commit.receipt >= primary.receipt
+    // check-in that the shared commit of its S wrote has the receipt and the date of
+    // that S. Its S is its included S, or for a first private check-in its only
+    // parent: a shared commit writes such a check-in when it moves a file of the shared
+    // line to the private scope. The root is no such S. Every other check-in is later
+    // than each parent, in its receipt and its date.
+    let shared = match (parents.private, parents.included) {
+        (true, Some(shared)) => Some(shared),
+        (true, None) if primary.hash != parents.root.hash => Some(primary),
+        _ => None,
+    };
+    let paired = shared.is_some_and(|s| commit.receipt == s.receipt);
+    let receipt_ordered = if paired && parents.included.is_none() {
+        true
     } else {
         commit.receipt > primary.receipt
-    } && parents.included.is_none_or(|s| commit.receipt >= s.receipt);
+            && (paired || shared.is_none_or(|s| commit.receipt > s.receipt))
+    };
     if !receipt_ordered {
         return Err(StorageError::state("recording exact receipt sequence"));
     }
@@ -283,16 +291,19 @@ fn check_recorded_commit(
             .and_then(|n| n.checked_add(commit.files.len().checked_mul(512)?))
             .ok_or_else(|| StorageError::state("recording projection capacity overflow"))?,
     )?;
-    // A check-in follows the check-in before it on its line. A private check-in is not
-    // earlier than its included S, and may have its date.
+    // A check-in follows the check-in before it on its line, and its S. A private
+    // check-in that the shared commit of its S wrote has the date of that S.
     let dated = commit.julian.is_finite()
         && commit.julian >= parents.root.julian
-        && if first_private {
-            commit.julian >= primary.julian
-        } else {
-            commit.julian > primary.julian
-        }
-        && parents.included.is_none_or(|s| commit.julian >= s.julian);
+        && match shared.filter(|_| paired) {
+            Some(s) => {
+                commit.julian == s.julian
+                    && (parents.included.is_none() || commit.julian > primary.julian)
+            }
+            None => {
+                commit.julian > primary.julian && shared.is_none_or(|s| commit.julian > s.julian)
+            }
+        };
     if !dated {
         return Err(StorageError::state("recording SQL parent date ordering"));
     }
@@ -336,6 +347,7 @@ fn check_recorded_commit(
         },
         (true, None) => PrivateParents::First {
             shared: parent(primary),
+            paired,
         },
         (true, Some(shared)) => PrivateParents::Later {
             previous: parent(primary),
@@ -2230,7 +2242,9 @@ impl WriteTransaction<'_> {
         let clusters = self.admit_clusters(principal, width, work, parse).await?;
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
-        let facts = replay.finish(&clusters.rids)?;
+        let mut issue_rids: Vec<i64> = issues.facts.iter().map(|issue| issue.rid).collect();
+        issue_rids.sort_unstable();
+        let facts = replay.finish(&clusters.rids, &issue_rids)?;
         // The fingerprint names the newest receipt when a commit or an update wrote it.
         let receipts: BTreeSet<i64> = facts
             .checkins
@@ -2947,7 +2961,7 @@ mod controls {
         let shared = commit(3, 3.0, vec![file("s", 30)]);
         // The private check-in changes p and leaves out the file s of its included S.
         let walked = WalkedCommit {
-            commit: commit(4, 3.0, vec![file("p", 21)]),
+            commit: commit(4, 4.0, vec![file("p", 21)]),
             private: true,
             user: None,
             comment: None,
@@ -2972,9 +2986,11 @@ mod controls {
         );
     }
 
-    /// A first private check-in may share the receipt of its only parent, the S that
-    /// the same shared commit wrote, but not that of the root. A later private
-    /// check-in may keep the tree of the one before it only when it includes a new S.
+    /// A private check-in that the shared commit of its S wrote has the receipt and the
+    /// date of that S. That S is the only parent of a first private check-in, but never
+    /// the root. Every other private check-in is later than its S in both. A later
+    /// private check-in may keep the tree of the one before it only when it includes a
+    /// new S.
     /// # Panics
     /// Panics if a rule refuses an allowed check-in or admits a refused one.
     #[test]
@@ -2985,15 +3001,16 @@ mod controls {
             rid,
             mode: 0,
         };
-        let commit = |rid: i64, receipt, files, parents: &[&RecordedCommit]| RecordedCommit {
-            rid,
-            hash: format!("{rid:064x}"),
-            date: vec![],
-            julian: rid as f64,
-            receipt,
-            files,
-            parents: parents.iter().map(|parent| parent.hash.clone()).collect(),
-        };
+        let commit =
+            |rid: i64, receipt, julian, files, parents: &[&RecordedCommit]| RecordedCommit {
+                rid,
+                hash: format!("{rid:064x}"),
+                date: vec![],
+                julian,
+                receipt,
+                files,
+                parents: parents.iter().map(|parent| parent.hash.clone()).collect(),
+            };
         let check = |walked: RecordedCommit, parents: Parents<'_>| {
             let walked = WalkedCommit {
                 commit: walked,
@@ -3012,15 +3029,18 @@ mod controls {
             .unwrap_err()
             .operation
         };
-        let root = RecordedCommit {
-            julian: 1.0,
-            ..commit(1, 1, vec![], &[])
-        };
-        let shared = commit(2, 5, vec![file("s", 20)], &[&root]);
-        let first = |receipt, primary| {
+        let root = commit(1, 1, 1.0, vec![], &[]);
+        let shared = commit(2, 5, 2.0, vec![file("s", 20)], &[&root]);
+        let first = |receipt, julian, primary| {
             check(
                 // It keeps the withdrawn file w beside the tree of its S.
-                commit(3, receipt, vec![file("s", 20), file("w", 40)], &[primary]),
+                commit(
+                    3,
+                    receipt,
+                    julian,
+                    vec![file("s", 20), file("w", 40)],
+                    &[primary],
+                ),
                 Parents {
                     root: &root,
                     primary,
@@ -3029,18 +3049,29 @@ mod controls {
                 },
             )
         };
-        // The receipt of a non-root S passes, and the check goes on to the cards.
-        assert_eq!(first(5, &shared), "recording actor missing");
-        assert_eq!(first(4, &shared), "recording exact receipt sequence");
-        assert_eq!(first(1, &root), "recording exact receipt sequence");
+        const RECEIPT: &str = "recording exact receipt sequence";
+        const DATE: &str = "recording SQL parent date ordering";
+        // The receipt and the date of a non-root S pass, and the check goes on to the
+        // cards. So do a later receipt and a later date.
+        assert_eq!(first(5, 2.0, &shared), "recording actor missing");
+        assert_eq!(first(6, 3.0, &shared), "recording actor missing");
+        // The receipt of its S with a later date, or a later receipt with the date of
+        // its S, is no check-in that one shared commit wrote.
+        assert_eq!(first(5, 3.0, &shared), DATE);
+        assert_eq!(first(6, 2.0, &shared), DATE);
+        assert_eq!(first(4, 3.0, &shared), RECEIPT);
+        // No shared commit writes a private check-in beside the root.
+        assert_eq!(first(1, 1.0, &root), RECEIPT);
+        assert_eq!(first(2, 1.0, &root), DATE);
         // The private tree is kept, and the included S is new.
-        let previous = commit(3, 5, vec![file("p", 30), file("s", 20)], &[&shared]);
-        let swapped = commit(4, 6, vec![file("p", 30)], &[&shared]);
-        let later = |included: &RecordedCommit| {
+        let previous = commit(3, 5, 3.0, vec![file("p", 30), file("s", 20)], &[&shared]);
+        let swapped = commit(4, 6, 4.0, vec![file("p", 30)], &[&shared]);
+        let later = |receipt, julian, included: &RecordedCommit| {
             check(
                 commit(
                     5,
-                    6,
+                    receipt,
+                    julian,
                     vec![file("p", 30), file("s", 20)],
                     &[&previous, included],
                 ),
@@ -3053,10 +3084,18 @@ mod controls {
             )
         };
         // Two files swap scopes: the new S holds p, and the private tree is the same.
-        assert_eq!(later(&swapped), "recording actor missing");
+        assert_eq!(later(6, 4.0, &swapped), "recording actor missing");
+        // The receipt of the new S needs its date, and a later receipt a later date.
+        assert_eq!(later(6, 5.0, &swapped), DATE);
+        assert_eq!(later(7, 4.0, &swapped), DATE);
+        assert_eq!(later(7, 5.0, &swapped), "recording actor missing");
+        // A paired check-in still follows the check-in before it on its line.
+        let behind = commit(4, 6, 3.0, vec![file("p", 30)], &[&shared]);
+        assert_eq!(later(6, 3.0, &behind), DATE);
+        assert_eq!(later(5, 4.0, &swapped), RECEIPT);
         // The same included S with the same tree is no change.
         assert_eq!(
-            later(&shared),
+            later(7, 5.0, &shared),
             "recording unchanged historical commit unsupported"
         );
     }
@@ -3346,6 +3385,7 @@ mod controls {
                         hash: &empty_hash,
                         date: b"2026-11-20T00:00:00",
                     },
+                    paired: false,
                 },
                 files: &[ManifestFile {
                     path: "a",
@@ -3921,7 +3961,8 @@ mod controls {
             text.lines().filter(|line| line.starts_with("D ")).count(),
             1
         );
-        // A private check-in may have the date of its included S, but not an earlier one.
+        // A private check-in is never earlier than its S. Only the one that the shared
+        // commit of its S wrote has the date of that S.
         let root_date = "2000-01-01T00:00:00";
         let cards: Vec<_> = text
             .lines()

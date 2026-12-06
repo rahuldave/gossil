@@ -1668,10 +1668,25 @@ tip is the last shared check-in, or the empty shared root. A later private check
 previous private check-in, then the tip of the shared line. It holds the files of
 that shared check-in and the private files. The shared head stays unchanged.
 
-Dates must satisfy the [native date grammar](task-ticket.md#date-domain) and be
-strictly later than the first parent under native SQL date conversion. The date
-may equal the date of the shared check-in that a private check-in names second,
-as for the private check-in that a shared commit writes. It is never earlier. Actor, comment
+Dates must satisfy the [native date grammar](task-ticket.md#date-domain). The
+date of a commit must be strictly later than the tip of the shared line and the
+tip of the private line, under native SQL date conversion. A private commit with
+the date of the shared tip exits with status 1, before it reads a file, and gives
+the message `private manifest date must follow all parents`.
+
+A shared commit beside a private line also writes a private check-in, with the
+date of the new shared check-in. So the date of the shared commit must be later
+than the private tip,
+though that tip is not a parent of the shared check-in. The commit refuses an
+earlier or equal date with status 1, before it reads a file, and names the tip:
+
+```text
+shared manifest date must follow the tip of the private line, HASH, of DATE. A shared commit also writes the private check-in that includes it, after that tip. Commit again with a --date-override later than DATE.
+```
+
+Only the private check-in that a shared commit writes has the date and the receipt
+of a shared check-in. `verify` refuses any other private check-in whose
+date or receipt equals that of its shared check-in. Actor, comment
 and date text must be UTF-8 without NUL. A comment may hold `[`, and the
 command stores it as written, as Fossil does. Gossil builds no backlinks yet,
 so the command writes no `backlink` row for a link in the comment.
@@ -1871,6 +1886,10 @@ of a private artifact that is something other than a file version, such as an
 issue, a tag or a private check-in. The commit refuses such a file with status 1,
 even when the artifact is a file version as well. Change the file, then commit
 again.
+
+A private file may hold the bytes of a private issue. A private commit then uses
+the issue artifact as the version of the file, as `fossil commit` does. `verify`,
+`verify --issue` and `task show` still pass.
 
 These flags of `fossil commit` exit with status 69 and name the flag:
 

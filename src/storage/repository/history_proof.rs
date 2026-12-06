@@ -202,16 +202,21 @@ impl Replay {
     ///
     /// A first use that still waits fails at the check-in that owes it, unless the
     /// artifact is the manifest of an older check-in, which the earlier proof counted
-    /// as used, or a cluster that a stock Fossil wrote. A file whose bytes are those of
-    /// a cluster reuses the cluster artifact, as `fossil commit` does, and keeps the
-    /// receive record of the cluster.
+    /// as used, a cluster that a stock Fossil wrote, or an issue. A file whose bytes
+    /// are those of a cluster or an issue reuses that artifact, as `fossil commit`
+    /// does, and keeps its receive record.
     /// # Arguments
     /// * `clusters` - The RID of each cluster, sorted.
+    /// * `issues` - The RID of each issue artifact, sorted.
     /// # Returns
     /// The facts that the comparison of the shared tables needs.
     /// # Errors
     /// Refuses the first failure of the replay, then the first table difference.
-    pub(super) fn finish(mut self, clusters: &[i64]) -> Result<ReplayFacts, StorageError> {
+    pub(super) fn finish(
+        mut self,
+        clusters: &[i64],
+        issues: &[i64],
+    ) -> Result<ReplayFacts, StorageError> {
         let mut checkins: Vec<i64> = self.checkins.iter().map(|(rid, _)| *rid).collect();
         checkins.sort_unstable();
         let waiting = std::mem::take(&mut self.first_use);
@@ -220,7 +225,8 @@ impl Replay {
                 FirstUse::Late(receipt) => self.note(receipt, 0, StorageError::state(FIRST_USE)),
                 FirstUse::Owed(receipt)
                     if checkins.binary_search(&rid).is_err()
-                        && clusters.binary_search(&rid).is_err() =>
+                        && clusters.binary_search(&rid).is_err()
+                        && issues.binary_search(&rid).is_err() =>
                 {
                     self.note(receipt, 0, StorageError::state(FIRST_USE));
                 }
@@ -1482,7 +1488,7 @@ mod controls {
                 replay.use_file(*file, *file_receipt, *receipt);
             }
         }
-        replay.finish(&[])
+        replay.finish(&[], &[])
     }
 
     /// The first use of each file must own its receipt, and each later use must come
@@ -1501,20 +1507,23 @@ mod controls {
         walk(&[(4, 4, &[(10, 2)]), (3, 3, &[]), (2, 2, &[(10, 2)])]).unwrap();
     }
 
-    /// A file whose bytes are those of a cluster keeps the older receipt of the
-    /// cluster, and the proof admits that receipt only for a cluster.
+    /// A file whose bytes are those of a cluster or an issue keeps the older receipt of
+    /// that artifact, and the proof admits that receipt only for a cluster or an issue.
     #[test]
-    fn a_file_may_reuse_a_cluster() {
-        let replay = |clusters: &[i64]| {
+    fn a_file_may_reuse_a_cluster_or_an_issue() {
+        let replay = |clusters: &[i64], issues: &[i64]| {
             let mut replay = fresh();
             replay.checkins.push((3, 3));
             replay.use_file(10, 2, 3);
-            replay.finish(clusters)
+            replay.finish(clusters, issues)
         };
-        replay(&[10]).unwrap();
-        replay(&[4, 10, 11]).unwrap();
-        refuses(replay(&[]), FIRST_USE);
-        refuses(replay(&[11]), FIRST_USE);
+        replay(&[10], &[]).unwrap();
+        replay(&[4, 10, 11], &[]).unwrap();
+        replay(&[], &[10]).unwrap();
+        replay(&[4], &[5, 10, 11]).unwrap();
+        refuses(replay(&[], &[]), FIRST_USE);
+        refuses(replay(&[11], &[]), FIRST_USE);
+        refuses(replay(&[], &[11]), FIRST_USE);
     }
 
     /// A late file artifact fails at its oldest use.
@@ -1530,10 +1539,10 @@ mod controls {
         assert!(replay.card(2, 1, b"Owner").unwrap().is_some());
         assert!(replay.card(2, 2, b"\xff").unwrap().is_none());
         assert!(replay.card(2, 1, b"\xfe").unwrap().is_none());
-        refuses(replay.finish(&[]), "recording actor UTF-8");
+        refuses(replay.finish(&[], &[]), "recording actor UTF-8");
         let mut replay = fresh();
         assert!(replay.card(3, 2, b"\xff").unwrap().is_none());
-        refuses(replay.finish(&[]), "recording comment UTF-8");
+        refuses(replay.finish(&[], &[]), "recording comment UTF-8");
     }
 
     /// A match passes, a difference or a refused read waits, and a latched failure
@@ -1549,10 +1558,10 @@ mod controls {
             settle(true, &mut replay, Err(StorageError::state("latched"))),
             "latched",
         );
-        refuses(replay.finish(&[]), "ceiling");
+        refuses(replay.finish(&[], &[]), "ceiling");
         let mut replay = fresh();
         settle(false, &mut replay, Ok(false)).unwrap();
-        refuses(replay.finish(&[]), DIFFERS);
+        refuses(replay.finish(&[], &[]), DIFFERS);
     }
 
     /// The rows of a page must have the shapes that the proof reads.
@@ -1578,11 +1587,11 @@ mod controls {
         replay.note(2, 1, StorageError::state("actor"));
         replay.note(4, 0, StorageError::state("fourth"));
         replay.differ(StorageError::state("table"));
-        refuses(replay.finish(&[]), "actor");
+        refuses(replay.finish(&[], &[]), "actor");
         let mut replay = fresh();
         replay.differ(StorageError::state("first table"));
         replay.differ(StorageError::state("second table"));
-        refuses(replay.finish(&[]), "first table");
+        refuses(replay.finish(&[], &[]), "first table");
     }
 
     /// The receive records are the root's, then one local record for each owner.

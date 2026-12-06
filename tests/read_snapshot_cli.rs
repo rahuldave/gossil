@@ -310,10 +310,12 @@ fn many_readers_run_at_once_beside_a_held_write_lock() {
 }
 
 #[test]
-/// A read-only owner keeps the state of its open. A commit, a `task create` and an `add` of other
-/// processes run beside it without waiting. The owner still reads one check-in after the root,
-/// two tasks and the old tracked state, and its full proof still passes on that state.
-/// A later owner reads the new state.
+/// A read-only owner keeps the state of its open. A commit, a `task create`, an `add` and a
+/// `scope` of other processes run beside it without waiting. The owner still reads one check-in
+/// after the root, two tasks and the old tracked state, and its full proof still passes on that
+/// state. The three reads of `status`, the changes, the scopes and the moves of scope, all
+/// read that state, so `status` never lists a mix of two states. A later owner reads the new
+/// state.
 /// # Panics
 /// Panics if a writer fails, or an owner reads a mixed or a later state.
 fn a_read_snapshot_keeps_the_old_state_while_others_write() {
@@ -357,10 +359,43 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
             (page.len(), tasks.len(), pending.len(), summary.checkins)
         })
     };
+    // The three reads of `status`: the changes, the chosen scopes and the moves of
+    // scope. The changes read the files on disk, so only their paths stay the same.
+    let status = |owner: &mut LocalOwnerRepository| {
+        runtime.block_on(async {
+            let changes = owner
+                .checkout_changes("work", false, admission, tracking())
+                .await
+                .unwrap();
+            let scopes = owner
+                .path_scopes("work", admission, tracking())
+                .await
+                .unwrap();
+            let moves = owner
+                .scope_moves("work", admission, tracking())
+                .await
+                .unwrap();
+            let paths: Vec<String> = changes.into_iter().map(|change| change.path).collect();
+            let scopes: Vec<String> = scopes
+                .into_iter()
+                .map(|scope| format!("{} {:?}", scope.path, scope.scope))
+                .collect();
+            let moves: Vec<String> = moves
+                .into_iter()
+                .map(|change| format!("{} {:?}>{:?}", change.path, change.recorded, change.chosen))
+                .collect();
+            (paths, scopes, moves)
+        })
+    };
     let mut old = runtime
         .block_on(LocalOwnerRepository::open_read_only(repo(home), admission))
         .unwrap();
     assert_eq!(state(&mut old), (2, 3, 0, 1));
+    // A file recorded in this second is racy, so the first status may list it.
+    let unmoved = (vec!["file Private".to_owned()], Vec::<String>::new());
+    let (paths, scopes, moves) = status(&mut old);
+    assert!(paths.iter().all(|path| path == "file"), "{paths:?}");
+    assert_eq!((scopes, moves), unmoved);
     let view = runtime
         .block_on(old.checkout_view("work", admission))
         .unwrap();
@@ -382,7 +417,27 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
             "added",
         ],
     );
+    ok(
+        home,
+        &[
+            "v",
+            "scope",
+            "--repository",
+            path.to_str().unwrap(),
+            "--checkout",
+            "work",
+            "--scope",
+            "shared",
+            "--path",
+            "file",
+        ],
+    );
     assert_eq!(state(&mut old), (2, 3, 0, 1));
+    // The snapshot sees neither the new path nor the new scope. The file on disk now
+    // holds the bytes of the new check-in, so the snapshot shows its edit.
+    let (paths, scopes, moves) = status(&mut old);
+    assert_eq!((scopes, moves), unmoved);
+    assert_eq!(paths, ["file"]);
     assert_eq!(
         runtime
             .block_on(old.checkout_view("work", admission))
@@ -394,6 +449,15 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
         .block_on(LocalOwnerRepository::open_read_only(repo(home), admission))
         .unwrap();
     assert_eq!(state(&mut new), (3, 4, 1, 2));
+    let (paths, scopes, moves) = status(&mut new);
+    assert!(paths.contains(&"added".to_owned()), "{paths:?}");
+    assert_eq!(
+        (scopes, moves),
+        (
+            vec!["file Shared".to_owned()],
+            vec!["file Private>Shared".to_owned()],
+        )
+    );
 }
 
 /// The tracking ceilings of the test owners.

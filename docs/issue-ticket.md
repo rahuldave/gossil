@@ -150,10 +150,19 @@ The `tkt-K` tag must then have one `tagxref` row. The RID of that row must name 
 private blob with a local receive record. The proof does not look for another blob with the same
 receipt, because no index reaches such a blob. The full proof refuses a shared receipt.
 
-No row of the `unsent`, `unclustered`, `leaf`, `phantom`, `orphan` or `backlink` table may name that
-blob. The same holds for an `attachment` row whose target is K, and for a `g_public_receipt` row with
-the hash of the blob. No `mlink` row may have the blob as its `mid`, `fid` or `pid`, and no `plink` row
-may have it as its `pid` or `cid`. No index reaches `mlink.pmid` or `plink.baseid`, so the proof does not check them.
+No row of the `unclustered`, `leaf`, `phantom`, `orphan` or `backlink` table may name that blob. The
+same holds for an `attachment` row whose target is K, and for a `g_public_receipt` row with the hash of
+the blob. No `mlink` row may have the blob as its `mid`, and no `plink` row may have it as its `pid` or
+`cid`. No index reaches `mlink.pmid` or `plink.baseid`, so the proof does not check them.
+
+A private file may hold the bytes of the issue artifact. A private commit then uses the artifact as the
+version of the file, as `fossil commit` does. The `mlink` rows of the private check-in name the artifact
+as `fid` or `pid`, and an `unsent` row names it. So the proof admits an `mlink` row with the blob as its
+`fid` or `pid` only when its `mid` is a private check-in. It admits an `unsent` row that names the blob
+only when such an `mlink` row names the blob as its `fid`. The full proof checks those rows against the
+replay of the check-ins.
+
+A shared commit refuses such a file, so no public check-in names an issue.
 
 The proof replays the one artifact, which must be a canonical creation with this K. The `event`, `tagxref`, `ticket` and `ticketchng` rows of the issue must equal the replay.
 So must its typed row in the `combined` scope. The typed table of the other kind must hold no
@@ -325,8 +334,8 @@ changes a byte.
 Most cases of `the_issue_proof_refuses_each_row_that_names_its_artifact` add one row that names the
 task, by its artifact or by its Gest ID. A `phantom`, `orphan`, `cherrypick`, `g_gest_notes` or
 `g_gest_relationships` row makes the proof of the task refuse with the message of that nonempty table.
-An `mlink` row with the artifact as its `mid`, `fid` or `pid` makes it refuse with `stored issue rows
-differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a
+An `mlink` row with the artifact as its `mid`, or as its `fid` or `pid` under the root check-in, makes it
+refuse with `stored issue rows differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a
 `g_public_receipt` row with the hash of the artifact and a `combined` project row with the Gest ID of the task.
 
 One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the

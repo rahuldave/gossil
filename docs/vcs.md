@@ -88,7 +88,7 @@ Recorded private check-in: d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3
 user name, and `--comment` says what the check-in changes.
 
 `--date-override` gives the date of the check-in, in UTC. Each check-in must have a later date than
-the check-in before it. This page gives fixed dates, so that its output stays the same in each run. In
+every check-in before it, private or shared. This page gives fixed dates, so that its output stays the same in each run. In
 your own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"`
 does. Then leave out `--date-override` from `gos v init`, which takes the time of the command.
 
