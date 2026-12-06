@@ -174,7 +174,8 @@ drop edits and take the last revert or update back. <a href="cli.html#print-a-re
 recorded file of any version, and <a href="cli.html#show-the-changes-of-files"><code>diff</code></a> shows the changes of files
 as <code>fossil diff</code> does. <a href="cli.html#change-the-scope-of-a-recorded-file"><code>scope</code></a> moves a recorded file
 to the other scope at the next shared commit.</p>
-<p>Sync, branches, merge, the other Gest
+<p><a href="cli.html#list-the-branches"><code>branch</code></a> lists the branches, and each command that takes a version
+also takes a branch or tag name. Sync, new branches and tags, merge, the other Gest
 commands, a server and a user interface remain planned.</p>
 <p><a href="vcs.html">Keep versions of your files</a> walks through the <code>vcs</code> commands from an empty folder.
 See <a href="development-plan.html">development</a> for current limits and contribution steps.</p>
@@ -187,7 +188,8 @@ does. The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">st
 lists each tracked path with its state and stored scope.
 The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
-<code>--hash</code> or when the size and time of the file do not show that it is unchanged.
+<code>--hash</code> or when the size, time, inode and change time of the file do not show
+that it is unchanged.
 <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>

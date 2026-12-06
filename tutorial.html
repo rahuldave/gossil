@@ -120,9 +120,9 @@ Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7
 <code>private</code> tells whether the check-in stays in your repository. <code>gos v info</code> prints the check-in of the checkout and
 the heads of both lines:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v timeline --repository ~/demo/hello.gossil --checkout work
-{&quot;hash&quot;:&quot;dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true}
-{&quot;hash&quot;:&quot;e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the greeting script&quot;,&quot;private&quot;:true}
-{&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false}
+{&quot;hash&quot;:&quot;dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}
+{&quot;hash&quot;:&quot;e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the greeting script&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}
+{&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
 $ gos v info --repository ~/demo/hello.gossil --checkout work
 repository: &quot;~/demo/hello.gossil&quot;
 local-root: &quot;~/demo/hello&quot;
@@ -155,7 +155,7 @@ $ cat agent-notes/plan.md
 - Write a greeting script
 - Take the name from the command line</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v update</code> with no version also goes to the tip. Do not commit while the checkout is at an older
-version. Gossil has no branches yet, so it refuses that commit with <code>would fork</code>.</p>
+version. Gossil cannot make a branch yet, so it refuses that commit with <code>would fork</code>.</p>
 </section>
 <section id="print-an-old-version-of-a-file" class="level2">
 <h2 class="anchored" data-anchor-id="print-an-old-version-of-a-file">Print an old version of a file</h2>
@@ -239,9 +239,9 @@ Recorded private check-in: 4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a2
 The private check-in follows your last private check-in, and holds the shared files and the private files.
 <code>--limit 3</code> keeps the three newest lines of the timeline:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v log --repository ~/demo/hello.gossil --checkout work --limit 3
-{&quot;hash&quot;:&quot;4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:true}
-{&quot;hash&quot;:&quot;c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:false}
-{&quot;hash&quot;:&quot;1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba&quot;,&quot;date&quot;:&quot;2026-12-01T09:03:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Answer the questions&quot;,&quot;private&quot;:true}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+{&quot;hash&quot;:&quot;4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}
+{&quot;hash&quot;:&quot;c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
+{&quot;hash&quot;:&quot;1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba&quot;,&quot;date&quot;:&quot;2026-12-01T09:03:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Answer the questions&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>To see what is public, update to <code>trunk</code>, the tip of the public line. The update removes the private plan
 from the folder, and status lists only the shared files. <code>gos v update</code> with no version then returns to
 the private tip, and writes the plan again:</p>
@@ -263,6 +263,16 @@ updated-from: c23a08f36737f616e2511477bf4343e6cd6c0e97 2026-12-01 09:04:00 UTC
 updated-to:   4cea98a6733a0306a2b53d9788df57d8bcc2056e 2026-12-01 09:04:00 UTC
 changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The public line is the branch <code>trunk</code>, and the private line is a private branch of this repository.
+<code>gos v branch list</code> lists both, with <code>#</code> before a private branch and <code>*</code> before the branch of the
+checkout. <code>gos v branch current</code> prints the branch of the shared check-in of the checkout:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
+ * trunk
+$ gos v branch current --repository ~/demo/hello.gossil --checkout work
+trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Each command that takes a version also takes a branch or tag name, such as <code>trunk</code>. The
+<a href="cli.html#update-or-check-out-a-version">version names</a> of the command reference give the rules.</p>
 </section>
 <section id="share-with-a-team-through-a-stock-fossil-clone" class="level2">
 <h2 class="anchored" data-anchor-id="share-with-a-team-through-a-stock-fossil-clone">Share with a team through a stock Fossil clone</h2>
@@ -276,7 +286,7 @@ hash. A private clone copies them too.</p>
 <li>Run <code>fossil remote off</code> on the clone, so that the clone does not name the Gossil file as its remote.</li>
 <li>Serve the clone with <code>fossil server ~/demo/team.fossil</code>, or push it to the server of your team.</li>
 </ol>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/hello.gossil ~/demo/team.fossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/hello.gossil ~/demo/team.fossil
 Repository cloned into ~/demo/team.fossil
 Rebuilding repository meta-data...
   100.0% complete...
@@ -304,7 +314,7 @@ its recorded history. You must then restore the file from a backup. Before you m
 the clone, keep a backup copy of the Gossil file.</p>
 <p>After each later shared commit, push the new public check-ins into the clone. With <code>--once</code>, the Gossil
 file does not store the clone as its remote:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;\nIt greets NAME.\n&#x27; &gt;&gt; README.md
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;\nIt greets NAME.\n&#x27; &gt;&gt; README.md
 $ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Say what the script does&quot; --date-override 2026-12-01T09:05:00.000
 Recorded shared check-in: d84369414a86f616206bed26ee3ef3e05151fce763d707352ad4922e411ff41e
 Recorded private check-in: 945484c6db6f5b364a41f2ed351ed738669735370b3ebb962631cededc25a154
@@ -327,7 +337,7 @@ way to stop the push back, and why it is weaker.</p>
 <p>After the scope command with the exact path, status shows the scope of the version and the new scope.
 The next shared commit publishes the bytes of the file on disk. The older versions of the plan stay
 private. The push sends 2 artifacts, the shared check-in and the plan:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes  # exit status 1
 scope selection is immutable: &quot;agent-notes/plan.md&quot; already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path agent-notes/plan.md
 $ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes/plan.md
 Selected scopes: 1
@@ -361,14 +371,14 @@ gives the rules.</p>
 <p>The <code>gos i</code> commands follow Gest, a task tracker. <code>gos i init</code> makes one Gest project and binds it to the
 checkout. Run it in the checkout. Each later <code>gos i</code> command finds the repository through the checkout,
 so it needs no <code>--repository</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i init
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i init
   ✓  initialized project  qykszkwv
 
   root  ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos i task create TITLE</code> stores one private task. The short ID in the output is the first 8 letters of
 the ID of the task. <code>gos i task list</code> lists the open tasks, the newest first, and <code>--all</code> adds the tasks
 that are <code>done</code> or <code>cancelled</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task create &quot;Greet a list of names&quot; --description &quot;Read the names from a file, one on each line.&quot; --priority high
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task create &quot;Greet a list of names&quot; --description &quot;Read the names from a file, one on each line.&quot; --priority high
   ✓  created task  tnmyvmzx
 
   title  Greet a list of names
@@ -383,7 +393,7 @@ klyunnqw  done         --    Plan the greeting script
 tnmyvmzx  open         P1    Greet a list of names</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos i task show ID</code> prints one task. Use the short ID of your own run. The <code>ticket</code> line names the
 Fossil ticket that holds the task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task show tnmyvmzx
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task show tnmyvmzx
 id           tnmyvmzxoknqypwtkkpzytlumoxkqvqs
 title        Greet a list of names
 status       open
@@ -406,7 +416,7 @@ the JSON, the input from stdin and the limits of this build.</p>
 <p>Each command above checks only what it reads and writes. <code>gos v verify</code> checks the whole repository. It
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
 verified: 9 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -496,6 +506,12 @@ commands also need <code>--repository</code> and <code>--checkout</code>. <code>
 <td><code>gos v info</code></td>
 </tr>
 <tr>
+<td>List the branches</td>
+<td><code>git branch</code></td>
+<td><code>fossil branch list</code></td>
+<td><code>gos v branch list</code></td>
+</tr>
+<tr>
 <td>Print a file of an old version</td>
 <td><code>git show REV:FILE</code></td>
 <td><code>fossil cat -r REV FILE</code></td>
@@ -545,7 +561,8 @@ commands also need <code>--repository</code> and <code>--checkout</code>. <code>
 <h2 class="anchored" data-anchor-id="not-yet-in-gossil">Not yet in Gossil</h2>
 <p>The features below are planned, and this build does not have them. Look for them in a later release:</p>
 <ul>
-<li><strong>Branches, tags and merge.</strong> Each repository has one private line and one public line, <code>trunk</code>.</li>
+<li><strong>New branches, tags and merge.</strong> Gossil lists the branches and reads branch and tag names, but it
+cannot make a branch or a tag. Each repository has one private line and one public line, <code>trunk</code>.</li>
 <li><strong>Renames.</strong> Remove the old path with <code>gos v rm</code>, and add the new one.</li>
 <li><strong>Sync, clone, pull and push.</strong> Use a stock Fossil clone, as the section on sharing shows.</li>
 <li><strong>The other issue commands.</strong> Gossil runs <code>init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code>. It

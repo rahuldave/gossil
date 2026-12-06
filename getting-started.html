@@ -195,8 +195,8 @@ Edits without a commit do not change these recorded IDs. See the
 recording_gos v log --checkout work --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both commands print the same three compact JSON rows for the revised private
 check-in, the first private check-in and the shared empty root, in that order. Each row ends
-with LF and contains <code>hash</code>, <code>date</code>, <code>actor</code>, <code>comment</code> and <code>private</code>, in that
-order. The no-change retry added no row. Hashes are complete, and the original
+with LF and contains <code>hash</code>, <code>date</code>, <code>actor</code>, <code>comment</code>, <code>private</code>, <code>branch</code> and
+<code>tags</code>, in that order. The no-change retry added no row. Hashes are complete, and the original
 metadata is preserved with standard JSON escaping. The root alone has
 <code>private: false</code>.</p>
 <p>The commands need a complete matching locator. They do not read working-file
