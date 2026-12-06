@@ -79,8 +79,8 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 </tr>
 <tr>
 <td>large-file</td>
-<td>A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, then an update to the shared root and back</td>
-<td>The peak memory of each <code>gos</code> step is under 4 times the largest file, and so is the peak of each update. The update back restores each file</td>
+<td>A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, a <code>gos v cat</code> of the random file, then an update to the shared root and back</td>
+<td>The peak memory of each <code>gos</code> step is under 4 times the largest file, and so is the peak of each update. <code>gos v cat</code> prints the bytes of the file. The update back restores each file</td>
 </tr>
 <tr>
 <td>long-history</td>
@@ -257,7 +257,7 @@ its own, so it does not depend on a line of <code>EXPECTED_FAILURES</code>.</p>
 </tr>
 <tr>
 <td>large-file</td>
-<td>A random file of 10,000,000 bytes, and an update to the shared root and back</td>
+<td>A random file of 10,000,000 bytes, a <code>gos v cat</code> of it, and an update to the shared root and back</td>
 </tr>
 <tr>
 <td>long-history</td>

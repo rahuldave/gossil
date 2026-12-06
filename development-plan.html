@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.36.2:</p>
+<p>Done in 0.37.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -89,8 +89,10 @@ measures the publication of a private file of 100,000,000 bytes stored as a
 delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
 clone. The <a href="capacity.html">capacity page</a> gives the results.</li>
 <li><strong>Reads and proof.</strong> <code>info</code>, <code>timeline</code> and <code>log</code> read the checkout and its
-history. <code>verify</code> replays every check-in and issue and compares each table,
-after <code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
+history. <code>cat</code> prints recorded files of any version of either line, by the
+names of <code>update</code>, and <code>just cat-oracle</code> compares it with <code>fossil cat</code>.
+<code>verify</code> replays every check-in and issue and compares each table, after
+<code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
 commands read one snapshot and write nothing, and each command that opens a
 repository runs once more after a <code>database is locked</code> refusal.</li>
 <li><strong>Issues.</strong> <code>gos i init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code> store and
@@ -104,7 +106,7 @@ read-only Git reader have no command yet.</li>
 an update and a commit with no change after a touch take more than 2 times as
 long as in Fossil, because each parses the manifests in full. A revert of
 1,000 files syncs each file, and takes more than 5 times as long.</li>
-<li><strong>diff and cat.</strong> No command. Only the library line diff exists.</li>
+<li><strong>diff.</strong> No command. Only the library line diff exists.</li>
 <li><strong>Branches and tags.</strong> Each private check-in goes on one fixed private branch.</li>
 <li><strong>Merge.</strong> No command.</li>
 <li><strong>Sync.</strong> No Gossil command pushes, pulls or clones. A stock <code>fossil push</code> of
@@ -481,9 +483,9 @@ invalid UTF-8, corruption and locator refusals. Stdout failure retains its
 original cause and can leave partial output. Logical database and working-tree
 inventories are compared; no physical database byte identity is claimed.</p>
 <p>The native comparison remains 34 owned assertions and zero inherited assertions.
-No broader Fossil parity is claimed. <code>cat</code> remains separate issue 18 work;
-issue 17 remains open. Neither issue is completed by these ancestry commands.
-The later accepted timeline delivery at <code>4250b873</code> completed the <code>v0.8.0</code>
+No broader Fossil parity is claimed. <code>cat</code>, the work of issue 18, came later, in
+0.37.0. Issue 17 remains open. Neither issue is completed by these ancestry commands.</p>
+<p>The later accepted timeline delivery at <code>4250b873</code> completed the <code>v0.8.0</code>
 release. That delivery is separate from the prepared glob source below.</p>
 <p>A later source change makes the commands print one page, 20 entries by default,
 with <code>-n</code>/<code>--limit</code> and <code>--offset</code> as in Fossil. It adds
@@ -520,7 +522,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.36.2, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.37.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree
