@@ -145,7 +145,7 @@ Each path needs an explicit scope choice before recording, and a commit
 records the paths of one scope.
 
 A private commit creates owner-local file history. A commit with `--scope shared`
-records public check-ins on `trunk` beside the private ones, as
+records public check-ins on `trunk` or on a shared branch, beside the private ones, as
 [shared recording](native-storage.md#shared-recording) says.
 Synchronization remains unsupported. Scope selection and private recording were
 first released in `v0.6.0`.

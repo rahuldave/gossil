@@ -5,8 +5,8 @@
 The storage API creates an empty native repository without a checkout. After
 registration, its catalog7 library can track paths, select explicit scopes and
 record the complete private tracked tree through one owned libSQL transaction.
-It also records shared check-ins on `trunk`, beside the private line, as the
-section [shared recording](#shared-recording) says. General artifact
+It also records shared check-ins on `trunk` and on shared branches, beside the
+private line, as the section [shared recording](#shared-recording) says. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
@@ -431,7 +431,7 @@ file of the private scope that is not marked. The private check-in also holds th
 files of the tip of the shared line, so it is a complete snapshot.
 
 Scope is each path's explicit shared or private choice. Private means owner-local history.
-Shared means public history on `trunk`, which the section
+Shared means public history on `trunk` or on a shared branch, which the section
 [shared recording](#shared-recording) describes. Every tracked path must have a
 scope before the recorder can run. A commit records the paths of the scope of the
 request. An edit, an addition or a removal of a path of the other scope stays
@@ -741,15 +741,21 @@ A failed write of the CLI receipt to standard output leaves the recorded history
 ## Shared recording
 
 `commit_private_tracked_files` with `request.scope` set to `PathScope::Shared`
-records a public check-in on `trunk`. `dry_run_tracked_files` takes the same
-arguments, runs the whole commit and rolls its transaction back. It returns the
+records a public check-in on the shared branch of the checkout. That branch is
+`trunk`, unless the checkout is at a check-in of another shared branch, as the
+section [shared branches](#shared-branches) says. `dry_run_tracked_files` takes
+the same arguments, runs the whole commit and rolls its transaction back. It returns the
 outcome of the commit with the view from before it.
 
 A shared check-in has the cards C, D, F, P, U and Z. Its P card names the previous
-shared check-in, or the shared root. It has no T card, so it inherits the branch
-`trunk` from the root. Its tag rows are those of `fossil commit`. They are `branch`
-with the value `trunk` and `sym-trunk`, each with `srcid` 0, `origid` the root and
-the date of the root. It writes one `plink` row, and `mlink` rows with no auxiliary row.
+shared check-in, or the shared root. A check-in of `trunk` has no T card, so it
+inherits the branch `trunk` from the root. Its tag rows are those of
+`fossil commit`. They are `branch` with the value `trunk` and `sym-trunk`, each
+with `srcid` 0, `origid` the root and the date of the root. It writes one `plink`
+row, and `mlink` rows with no auxiliary row.
+
+The section [shared branches](#shared-branches) gives the cards and tag rows of
+a check-in of another shared branch.
 
 The commit writes each new artifact in full, with a row in `unclustered` and in
 `unsent`, and no row in `private`, as `content_put` of Fossil does. The new
@@ -789,7 +795,8 @@ A repository can hold a shared line and a private line beside each other:
   shared line, as a merge in Fossil does.
 
 A commit must start from the tip of the private line, or from the tip of the
-shared line when the private line has no check-in. A commit from any other
+shared line when the private line has no check-in. A shared commit may also start
+from the open leaf of a shared branch other than `trunk`. A commit from any other
 version would fork. A shared commit behind the private tip gives a message that
 names `gos v update tip` and the steps to keep an edit.
 
@@ -819,15 +826,15 @@ tag rows of the private branch. S replaces its parent in `leaf`. L replaces the
 private tip in `leaf`.
 
 Each command finds the tips by branch. It reads the `branch` tag of each row of
-`leaf` from `tagxref`. A branch has at most one leaf in each scope, and the scope
-of a leaf is private when the `private` table holds it. This build writes only
-`trunk`, the private line and private branches. Each command that walks the
-history, such as `timeline`, `update` or `commit`, refuses a leaf of any other
-branch by name, and a leaf with no branch. A branch that stock Fossil makes in
-the repository is such a leaf.
+`leaf` from `tagxref`. `trunk` and the private line each have one leaf. Each
+other branch has at most one open leaf in each scope. The scope of a leaf is
+private when the `private` table holds it. A public leaf of a branch other than
+`trunk` is the leaf of a shared branch.
 
-`status` and the read commands of `branch` walk no history, so they do not
-refuse it. `branch list` lists such a branch, and
+Each command that walks the history, such as `timeline`, `update` or `commit`,
+refuses a public leaf of a `gossil-private/` name, and a leaf with no branch, by
+name. `status` and the read commands of `branch` walk no history, so they do not
+refuse such a leaf. `branch list` lists such a branch, and
 `branch info` prints its leaf.
 
 `fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
@@ -1679,8 +1686,8 @@ A branch has at most one open leaf. So `branch reopen` refuses a closed leaf whe
 another open leaf holds its name. It also refuses two leaves of one name in one
 call.
 
-`branch close` and `branch reopen` write one control artifact. It holds a D card,
-a T card `+closed HASH` or `-closed HASH` for each tip, sorted by tag and then by
+`branch close` and `branch reopen` write one control artifact for the leaves of
+private branches. It holds a D card, a T card `+closed HASH` or `-closed HASH` for each tip, sorted by tag and then by
 hash, a U card and a Z card. Its `event` row has the type `g` and the comment that
 Fossil writes, such as `Edit [HASH16|HASH10]: Mark "Closed".` The tip gets a
 `tagxref` row of the tag `closed`, with the control artifact as its source. The
@@ -1693,6 +1700,36 @@ bytes, the `event` row, and the newest `closed` row of each tip. It refuses a
 control artifact that sets another tag, such as one of `fossil tag add`, and names
 the tag. It refuses a public control artifact that names a private check-in,
 because a clone would hold that hash.
+
+## Shared branches
+
+A check-in of a shared branch other than `trunk` is a public manifest, written as
+`fossil commit --branch NAME` or `fossil branch new` writes one. It holds the
+shared files only. Its P card names one parent, a public check-in. Its native
+rows, its `unclustered` and `unsent` rows and its receipts are those of a shared
+check-in of trunk. Its tag rows are those of a check-in W of a private branch.
+The first check-in sets `branch` and `sym-NAME` and cancels `sym-OLD`, and each
+later one copies the first two.
+
+No check-in of the private line follows a check-in of a shared branch other than
+`trunk`. A W may follow it, and then names it as its base. A check-in of a shared
+branch has no row of `g_checkin_scope`.
+
+`commit --close` adds the card `T +closed *`, after the cards of the branch and
+before the cancel. Its native row is a `closed` row of `tagxref` with the
+check-in as its source, and the value NULL.
+
+A shared branch has at most one open leaf, and so does each private branch. So
+one name may have an open leaf in each scope. `branch close` and `branch reopen`
+write one control artifact for the leaves of each scope. The artifact of the
+shared leaves is public. It is in `unclustered` and `unsent`, and it gets a
+receipt of itself in `g_public_receipt`, with the class of the check-ins. The
+artifact of the private leaves is private, as the previous section says.
+
+`verify` admits a public control artifact only when each hash that it names is a
+check-in of a shared branch other than `trunk`. It proves the `closed` row of
+each check-in that a `+closed` card closes, unless a control artifact set a
+newer row.
 
 ## Schema and remaining work
 

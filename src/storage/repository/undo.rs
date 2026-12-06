@@ -599,7 +599,7 @@ impl LocalOwnerRepository {
             // The undo of a revert stays at the version, and keeps each change of scope.
             let moved = target.hash != current.hash;
             if moved && !moves.is_empty() {
-                let refusal = super::update::unsaved(&[], &moves).replace(super::update::MOVES, UNDO_MOVES);
+                let refusal = super::update::unsaved(&[], (&moves, UNDO_MOVES));
                 return Err(StorageError::state(refusal));
             }
             let target_part = line.shared_part(&mut tx, &self.principal, &target, limits, &mut work, &mut parse).await?;

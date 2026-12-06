@@ -1,16 +1,20 @@
 //! Adapt `gos v branch`, which reads the branches of a repository and writes private
-//! branches.
+//! and shared branches.
 //!
-//! `list`, `current` and `info` read the branches and change nothing. `new`, `close`
-//! and `reopen` write private branches.
+//! `list`, `current` and `info` read the branches and change nothing. `new` writes a
+//! private branch, or a shared one with `--scope shared`. `close` and `reopen` mark the
+//! leaves of both scopes.
 //!
 //! Each subcommand takes explicit repository and checkout selections, as the other
 //! `vcs` commands do, and prints the lines of `fossil branch`. As in Fossil, the options
 //! may come before or after the subcommand. With no subcommand, `branch` lists the open
 //! branches. `list` marks the branch of the checkout with `*` and a private branch with
-//! `#`. `new` makes a private branch, and `close` and `reopen` write one private control
-//! artifact. The subcommands `hide`, `unhide` and `lsh` exit 69, as does a Fossil flag
-//! that this build lacks.
+//! `#`.
+//!
+//! `close` and `reopen` write one public control artifact for the leaves of shared
+//! branches and one private control artifact for the leaves of private branches. The
+//! subcommands `hide`, `unhide` and `lsh` exit 69, as does a Fossil flag that this build
+//! lacks.
 //!
 //! ## Recommendations
 //! Keep the output lines of Fossil, so that a person who knows Fossil reads them.
@@ -23,7 +27,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...";
+const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...";
 
 /// The flags of `fossil branch list` that this build refuses with status 69.
 const REFUSED: &[&str] = &[
@@ -81,6 +85,8 @@ enum Subcommand {
         name: String,
         /// The version name of the basis.
         basis: String,
+        /// True for `--scope shared`, which makes a shared branch.
+        shared: bool,
     },
     /// `close` or `reopen`, with the names.
     Mark {
@@ -184,6 +190,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
     let (mut all, mut closed, mut private_only, mut by_time, mut reverse) =
         (false, false, false, false, false);
     let (mut private, mut verbose, mut nosync, mut scope) = (false, false, false, false);
+    let mut shared = false;
     let mut write = WriteOptions::default();
     let mut positional = Vec::new();
     let mut args = rest.into_iter();
@@ -262,11 +269,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 once(&mut scope)?;
                 match args.next().and_then(|value| value.to_str()) {
                     Some("private") => (),
-                    Some("shared") => {
-                        return Err(Box::new(crate::storage::Unsupported(
-                            "gossil: branch new --scope shared makes a shared branch, which this build lacks; a new branch is private".to_owned(),
-                        )));
-                    }
+                    Some("shared") => shared = true,
                     _ => return Err("--scope requires private or shared".into()),
                 }
             }
@@ -310,7 +313,17 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
         "current" => return Err(format!("branch current takes no name\n{USAGE}").into()),
         "info" => Subcommand::Info(positional),
         "new" => match <[String; 2]>::try_from(positional) {
-            Ok([name, basis]) => Subcommand::New { name, basis },
+            Ok(_) if shared && private => {
+                return Err(format!(
+                    "branch new takes --scope shared or --private, not both\n{USAGE}"
+                )
+                .into());
+            }
+            Ok([name, basis]) => Subcommand::New {
+                name,
+                basis,
+                shared,
+            },
             Err(_) => return Err(format!("branch new takes NAME BASIS\n{USAGE}").into()),
         },
         "close" | "reopen" if positional.is_empty() => {
@@ -415,7 +428,11 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
         options.write.date.as_deref().unwrap_or_default(),
     );
     match &options.subcommand {
-        Subcommand::New { name, basis } => {
+        Subcommand::New {
+            name,
+            basis,
+            shared,
+        } => {
             let (mut owner, view) = if options.write.dry_run {
                 crate::vcs_open::admit_existing_dry(options.repository, options.checkout).await?
             } else {
@@ -429,10 +446,20 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
                 date: date.as_bytes(),
                 dry_run: options.write.dry_run,
             };
-            let outcome = owner
-                .new_private_branch(&view.checkout_id, request, limits)
-                .await?;
-            output = format!("New branch: {}\n", outcome.hash);
+            let outcome = if *shared {
+                owner
+                    .new_shared_branch(&view.checkout_id, request, limits)
+                    .await?
+            } else {
+                owner
+                    .new_private_branch(&view.checkout_id, request, limits)
+                    .await?
+            };
+            // A dry run of a shared branch names what it would publish first.
+            if *shared && options.write.dry_run {
+                output.push_str(&format!("PUBLISH branch {name}\n"));
+            }
+            output.push_str(&format!("New branch: {}\n", outcome.hash));
             if options.write.dry_run {
                 output.push_str("Dry-run mode: rolling back the new branch.\n");
             }
@@ -466,17 +493,17 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
                     output.push_str(&format!("{verb} branch [{name}] {hash}\n"));
                 }
             }
-            match &outcome.saved {
-                None => warnings.push("No tags added - nothing to do.".to_owned()),
-                Some((hash, rid)) => {
-                    if options.write.dry_run && *verbose {
-                        output.push_str("Dry-run mode: will roll back new artifact:\n");
-                        output.push_str(&String::from_utf8_lossy(&outcome.artifact));
-                    }
-                    output.push_str(&format!("Saved new control artifact {hash} (RID {rid}).\n"));
-                    if options.write.dry_run {
-                        output.push_str("Dry-run mode: rolling back new artifact.\n");
-                    }
+            if outcome.saved.is_empty() {
+                warnings.push("No tags added - nothing to do.".to_owned());
+            }
+            for ((hash, rid), artifact) in outcome.saved.iter().zip(&outcome.artifacts) {
+                if options.write.dry_run && *verbose {
+                    output.push_str("Dry-run mode: will roll back new artifact:\n");
+                    output.push_str(&String::from_utf8_lossy(artifact));
+                }
+                output.push_str(&format!("Saved new control artifact {hash} (RID {rid}).\n"));
+                if options.write.dry_run {
+                    output.push_str("Dry-run mode: rolling back new artifact.\n");
                 }
             }
         }

@@ -97,6 +97,9 @@ pub(super) struct Replay {
     pub(super) branch_names: Vec<(i64, String)>,
     /// The receipt of the oldest check-in of the private line, which made its tag.
     first_line: Option<i64>,
+    /// The RID and stored date of each check-in with the card `T +closed *` of
+    /// `commit --close`.
+    closed: Vec<(i64, Value)>,
 }
 
 impl Replay {
@@ -130,6 +133,7 @@ impl Replay {
             scope_rows: 0,
             branch_names: Vec::new(),
             first_line: None,
+            closed: Vec::new(),
         }
     }
 
@@ -266,6 +270,7 @@ impl Replay {
             branch_tag: self.branch_tag,
             scope_rows: self.scope_rows,
             branch_names: self.branch_names,
+            closed: self.closed,
         })
     }
 }
@@ -289,8 +294,10 @@ pub(super) struct ReplayFacts {
     pub(super) branch_tag: Option<i64>,
     /// The count of the rows of `g_checkin_scope` of the check-ins W.
     pub(super) scope_rows: usize,
-    /// The receipt of each first W of a private branch, and the name of its tag.
+    /// The receipt of each first check-in of a branch, and the name of its tag.
     pub(super) branch_names: Vec<(i64, String)>,
+    /// The RID and stored date of each check-in that `commit --close` closed.
+    pub(super) closed: Vec<(i64, Value)>,
 }
 
 /// The facts against which [`WriteTransaction::expect_shared_tables`] checks the
@@ -312,7 +319,7 @@ pub(super) struct SharedTables {
     pub(super) leaves: Vec<Vec<Value>>,
     /// The cluster artifacts that a stock Fossil wrote.
     pub(super) clusters: Clusters,
-    /// The private control artifacts of `branch close` and `branch reopen`.
+    /// The control artifacts of `branch close` and `branch reopen`.
     pub(super) controls: super::private_branch::ControlFacts,
 }
 
@@ -795,6 +802,11 @@ impl WriteTransaction<'_> {
     ) -> Result<(), StorageError> {
         let (rid, receipt, date) = checkin;
         let width = replay.width;
+        // The row of the card `T +closed *` waits for the control artifacts, since a
+        // later reopen replaces it.
+        if branch.close {
+            replay.closed.push((rid, date.clone()));
+        }
         let sym = format!("sym-{}", branch.name);
         // The first W cancels the branch of its parent, which the walk always names.
         let cancel = if branch.start {
@@ -1206,6 +1218,7 @@ impl WriteTransaction<'_> {
         let expect_private = |rid: i64, public_file: bool| {
             rid != tables.shared_rid
                 && !cluster(rid)
+                && controls.public.binary_search(&rid).is_err()
                 && (issue_rids.binary_search(&rid).is_ok()
                     || controls.rids.binary_search(&rid).is_ok()
                     || private_checkins.binary_search(&rid).is_ok()
@@ -1301,7 +1314,7 @@ impl WriteTransaction<'_> {
             .await?;
         let valid = self
             .count_rows(
-                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type='ci') AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid))",
+                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type IN('ci','g')) AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid))",
                 vec![],
                 work,
             )

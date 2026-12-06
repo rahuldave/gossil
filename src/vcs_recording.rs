@@ -1,8 +1,11 @@
 //! Adapt explicit scope selection and the recording of all tracked files for the CLI.
 //!
 //! A commit records a private check-in with `--scope private`, which is the default,
-//! or a public check-in on `trunk` with `--scope shared`. A shared commit in a
-//! repository with a private line also records the private check-in that includes it. `-n`/`--dry-run` runs the commit and rolls it
+//! or a public check-in with `--scope shared`, on `trunk` or on the shared branch of the
+//! checkout. A shared commit on `trunk` in a repository with a private line also
+//! records the private check-in that includes it. `--branch NAME` starts a branch of
+//! the scope of the commit, and `--close` closes the new check-in.
+//! `-n`/`--dry-run` runs the commit and rolls it
 //! back. A positional FILE and each flag of `fossil commit` that this build lacks
 //! exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
@@ -31,7 +34,6 @@ type Error = Box<dyn std::error::Error>;
 /// The flags of `fossil commit` that this build refuses with status 69.
 const COMMIT_REFUSED: &[&str] = &[
     "--tag",
-    "--close",
     "--integrate",
     "--bgcolor",
     "--branchcolor",
@@ -106,8 +108,11 @@ struct Options {
     hash: bool,
     /// `-n`/`--dry-run`: run the commit and roll it back.
     dry_run: bool,
-    /// `--branch NAME`: start a new private branch.
+    /// `--branch NAME`: start a new branch, private for a private commit and shared
+    /// for a shared one.
     branch: Option<String>,
+    /// `--close`: close the branch of the new check-in.
+    close: bool,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -140,6 +145,7 @@ fn options(
     let mut comment_flag: Option<&OsStr> = None;
     let mut all = false;
     let (mut hash, mut dry_run, mut nosync) = (false, false, false);
+    let mut close = false;
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -173,6 +179,10 @@ fn options(
         }
         if arg == "--all-tracked" && commit && !all {
             all = true;
+            continue;
+        }
+        if arg == "--close" && commit && !close {
+            close = true;
             continue;
         }
         if arg == "--hash" && commit && !hash {
@@ -298,6 +308,7 @@ fn options(
         hash,
         dry_run,
         branch,
+        close,
     })
 }
 /// The refusal of a commit that lacks one of its required options.
@@ -376,7 +387,8 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// line each. Then it gives the comment that it would publish as a JSON string, on a
 /// line that starts `Public comment: `.
 /// # Arguments
-/// * `scope` - The scope of the commit.
+/// * `scope` - The scope of the commit, and the name of the new branch of
+///   `--branch`, which a shared commit names first in a `PUBLISH branch NAME` line.
 /// * `kind` - The name of the scope.
 /// * `name` - The hash of the check-in that the commit would record.
 /// * `paired` - The hash of the private check-in that a shared commit would record
@@ -389,7 +401,7 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// # Errors
 /// Refuses a comment that JSON cannot encode, which does not occur for UTF-8 text.
 fn dry_run_report(
-    scope: PathScope,
+    scope: (PathScope, Option<&str>),
     kind: &str,
     name: &str,
     paired: Option<&str>,
@@ -397,8 +409,12 @@ fn dry_run_report(
     comment: &str,
 ) -> Result<String, Error> {
     let (changed, withdrawn) = changed;
+    let (scope, branch) = scope;
     let mut report = String::new();
     if scope == PathScope::Shared {
+        if let Some(branch) = branch {
+            report.push_str(&format!("PUBLISH branch {branch}\n"));
+        }
         for path in changed {
             report.push_str(&format!("PUBLISH {path}\n"));
         }
@@ -503,13 +519,17 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         .ok_or("missing recording date")?
                         .as_bytes(),
                 };
-                let outcome = if let Some(name) = &options.branch {
+                let outcome = if options.branch.is_some() || options.close {
+                    let commit = crate::storage::CommitOptions {
+                        branch: options.branch.as_deref(),
+                        close: options.close,
+                        dry_run: options.dry_run,
+                    };
                     owner
-                        .commit_to_new_branch(
+                        .commit_with_options(
                             &view.checkout_id,
                             request,
-                            name,
-                            options.dry_run,
+                            commit,
                             crate::vcs_open::limits(),
                             limits(),
                         )
@@ -549,7 +569,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                             let comment = options.comment.as_deref().map_or("", String::as_str);
                             (
                                 dry_run_report(
-                                    options.scope,
+                                    (options.scope, options.branch.as_deref()),
                                     kind,
                                     &native_name,
                                     paired.as_deref(),
@@ -1264,7 +1284,7 @@ mod tests {
         let none: Vec<String> = Vec::new();
         assert_eq!(
             dry_run_report(
-                PathScope::Shared,
+                (PathScope::Shared, None),
                 "shared",
                 "abc",
                 None,
@@ -1274,9 +1294,22 @@ mod tests {
             .unwrap(),
             "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
+        // A shared commit that starts a branch names the branch first.
         assert_eq!(
             dry_run_report(
-                PathScope::Private,
+                (PathScope::Shared, Some("feat")),
+                "shared",
+                "abc",
+                None,
+                (&none, &none),
+                "x"
+            )
+            .unwrap(),
+            "PUBLISH branch feat\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
+        );
+        assert_eq!(
+            dry_run_report(
+                (PathScope::Private, Some("feat")),
                 "private",
                 "abc",
                 None,
@@ -1289,7 +1322,7 @@ mod tests {
         let gone = vec!["old".to_owned()];
         assert_eq!(
             dry_run_report(
-                PathScope::Shared,
+                (PathScope::Shared, None),
                 "shared",
                 "abc",
                 Some("def"),

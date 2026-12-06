@@ -12,8 +12,8 @@ one native checkout and publishes its lookup locator without selecting files.
 
 The CLI and library also select explicit path scopes and record a complete private
 tracked tree. Scope assigns a tracked path to shared or owner-local private
-history. A shared commit records a public check-in on `trunk`, beside the private
-check-ins.
+history. A shared commit records a public check-in on `trunk` or on a shared
+branch, beside the private check-ins.
 
 Read the [tutorial](tutorial.md). It follows one working day with the commands of
 this build, from an empty folder to a public check-in and a list of tasks.
@@ -89,8 +89,10 @@ as `fossil diff` does. [`scope`](cli.md#change-the-scope-of-a-recorded-file) mov
 to the other scope at the next shared commit.
 
 [`branch`](cli.md#list-the-branches) lists the branches, and each command that takes a version
-also takes a branch or tag name. Sync, new branches and tags, merge, the other Gest
-commands, a server and a user interface remain planned.
+also takes a branch or tag name. `branch new` and `commit --branch` start a
+[private branch](cli.md#make-a-private-branch), or with `--scope shared` a
+[shared branch](cli.md#make-a-shared-branch). `branch close` and `branch reopen` close and reopen a
+branch. Sync, tags, merge, the other Gest commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
 See [development](development-plan.md) for current limits and contribution steps.

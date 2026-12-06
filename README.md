@@ -9,7 +9,7 @@ and reads recorded ancestry one page at a time.
 
 The CLI and library can select
 path scopes and record the files of each scope. A scope assigns a path to shared
-history on `trunk` or to owner-local private history.
+history on `trunk` or a shared branch, or to owner-local private history.
 
 The library includes bounded compression, content hashes, token escaping,
 artifact checksums, [lexical filename simplification](docs/file-path.md),
@@ -128,13 +128,17 @@ between the versions of the private and the shared line. [`revert`, `undo` and `
 take the last revert or update back. [`cat`](docs/cli.md#print-a-recorded-file) prints a recorded
 file of any version, and [`diff`](docs/cli.md#show-the-changes-of-files) shows the changes of files as
 `fossil diff` does. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
-public check-ins on `trunk`, beside the private check-ins of the same checkout.
+public check-ins on `trunk` or on a shared branch, beside the private check-ins of the same checkout.
 [`scope`](docs/cli.md#change-the-scope-of-a-recorded-file) with the exact path of a recorded file
 moves it to the other scope at the next shared commit.
-[`branch`](docs/cli.md#list-the-branches) lists the branches, and each command that takes a
-version also takes a branch or tag name.
 
-Sync, new branches and tags, merge, the other Gest
+[`branch`](docs/cli.md#list-the-branches) lists the branches, and each command that takes a
+version also takes a branch or tag name. `branch new` and `commit --branch` start a
+[private branch](docs/cli.md#make-a-private-branch), or with `--scope shared` a
+[shared branch](docs/cli.md#make-a-shared-branch). `branch close` and `branch reopen` close
+and reopen a branch.
+
+Sync, tags, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

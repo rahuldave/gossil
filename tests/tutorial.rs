@@ -41,7 +41,8 @@ fn is_fossil(step: &Step) -> bool {
 /// * `steps` - The steps of the page.
 /// # Panics
 /// Panics when the page prints no version, runs no command of one of the verbs, no
-/// shared commit, no refused command, or no publication of a recorded private file.
+/// shared commit, no shared branch, no refused command, or no publication of a recorded
+/// private file.
 fn covers_every_feature(steps: &[Step]) {
     assert!(
         steps
@@ -90,6 +91,9 @@ fn covers_every_feature(steps: &[Step]) {
             .iter()
             .any(|step| step.command.contains("--scope shared") && step.command.contains("commit"))
     );
+    assert!(steps.iter().any(|step| {
+        step.command.starts_with("gos v branch new ") && step.command.contains("--scope shared")
+    }));
     assert!(steps.iter().any(|step| step.status == 1));
     // The page publishes a recorded private file by its exact path, after a folder
     // fails to change its scope, and the shared commit names the file.

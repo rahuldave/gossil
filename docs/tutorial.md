@@ -582,6 +582,54 @@ changes:      1 file modified.
 
 The [VCS guide](vcs.md#keep-work-on-a-private-branch) gives the rules of private branches.
 
+## Share a branch
+
+A shared branch is a public line of work beside `trunk`, for work that your team should see before it is
+done. `gos v branch new NAME BASIS --scope shared` starts one, and each clone and push carries it. Its
+check-ins hold the shared files only, as the check-ins of `trunk` do.
+
+A shared commit on the branch records one shared check-in, and the private line stays on `trunk`. A
+private commit on the branch exits 69, because it would start a private line there. The push sends 3
+artifacts, which are the two check-ins and the new readme:
+
+```text
+$ gos v branch new --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:10:00.000 --scope shared docs trunk
+New branch: 63eb4421f20cb0ad4c81a4e2cfec77dbaf8812747b1921854496a5e637fcc78d
+$ gos v update --repository ~/demo/hello.gossil --checkout work docs
+-------------------------------------------------------------------------------
+checkout:     63eb4421f20cb0ad4c81a4e2cfec77dbaf881274 2026-12-01 09:10:00 UTC
+changes:      None. Already up-to-date.
+ "gos v undo" is available to undo changes to the working checkout.
+$ printf '# Hello\n\nRun python3 hello.py NAME ...\n' > README.md
+$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Name the readme" --date-override 2026-12-01T09:11:00  # exit status 69
+gossil: the checkout is at the shared branch "docs"; a private commit there would start a private line on that branch, which this build lacks. Commit with --scope shared to record on "docs", or with --branch NAME to start a private branch here
+$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Explain the arguments" --date-override 2026-12-01T09:11:00.000
+Recorded shared check-in: 2c55cd4da22c42e1ccb6c5ab0282295bf208768df280d534dc0a4cf28350ee71
+$ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
+Round-trips: 1   Artifacts sent: 3  received: 0
+Push done, wire bytes sent: 1009  received: 301  remote:
+$ fossil branch list -R ~/demo/team.fossil
+   docs
+   trunk
+```
+
+`gos v branch close` of a shared branch writes a public record of the close, as Fossil does, so the next
+push sends it too. `tip` names the tip of the private line, as before:
+
+```text
+$ gos v branch close --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:12:00 docs
+Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 27).
+$ gos v update --repository ~/demo/hello.gossil --checkout work tip
+UPDATE README.md
+-------------------------------------------------------------------------------
+updated-from: 2c55cd4da22c42e1ccb6c5ab0282295bf208768d 2026-12-01 09:11:00 UTC
+updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+```
+
+The [VCS guide](vcs.md#share-a-branch) gives the rules of shared branches.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -590,14 +638,15 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 11 check-ins, 3 issues, 15 tables compared
+verified: 13 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
 ```
 
-The 11 check-ins are the six check-ins of the private line, the two of the private branches and the three
-shared check-ins. The count leaves out the empty check-in of `gos v init`. It also leaves out the record
-of the close, which is not a check-in. The 3 issues are the project and the two tasks.
+The 13 check-ins are the six check-ins of the private line, the two of the private branches, the three
+shared check-ins of `trunk` and the two of the shared branch. The count leaves out the empty check-in of
+`gos v init`. It also leaves out the records of the closes, which are not check-ins. The 3 issues are
+the project and the two tasks.
 
 ## If you know Git or Fossil
 
@@ -615,7 +664,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
-| Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private |
+| Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private, or with `--scope shared` |
 | Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
@@ -633,8 +682,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **Shared branches, tags and merge.** Gossil makes, closes and reopens private branches, and reads
-  branch and tag names. It cannot make a shared branch or a tag, and it cannot merge a branch.
+- **Tags and merge.** Gossil makes, closes and reopens private and shared branches, and reads branch and
+  tag names. It cannot make a tag, and it cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It

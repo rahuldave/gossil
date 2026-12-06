@@ -1,5 +1,9 @@
-//! Make private branches, and close and reopen them, for `gos v branch new`,
+//! Make private and shared branches, and close and reopen them, for `gos v branch new`,
 //! `commit --branch`, `branch close` and `branch reopen`.
+//!
+//! A check-in S of a shared branch other than `trunk` is public, and holds the shared
+//! files only, as `fossil branch new` and `fossil commit --branch` write it. Its first
+//! S has the same T cards as the first W below.
 //!
 //! A check-in W of a private branch holds the tracked files of both scopes as private
 //! content. Its P card names the check-in that it follows and then its base S, or the
@@ -7,10 +11,11 @@
 //! `fossil commit --branch` writes. They are `*branch`, `*sym-NAME` and the cancel of
 //! the branch that it leaves. A later W has no T card and inherits its branch.
 //!
-//! `branch close` and `branch reopen` write one control artifact with a card `+closed`
+//! `branch close` and `branch reopen` write a control artifact with a card `+closed`
 //! or `-closed` for each leaf. Fossil stores that artifact public, and so a clone holds
-//! the hash of a private check-in. Gossil stores it private, because each target of
-//! this build is a W.
+//! the hash of a private check-in. Gossil writes one artifact for each scope. The
+//! public one, with a receipt, is for the leaves of shared branches, and the private
+//! one is for the leaves W of private branches.
 //!
 //! ## Recommendations
 //! Check each new name through [`new_branch_name`], so that a name never reads as a
@@ -19,7 +24,7 @@ use super::recorded_history::{
     BranchParent, Parents, RecordedCommit, Walk, bounded_rows, bounded_scalar, native_name,
     parse_owned_recording_budgeted,
 };
-use super::recording::{BranchCommit, NewCheckIn, PHASES, latest_checkin};
+use super::recording::{BranchCommit, NewCheckIn, PHASES, SharedCommit, latest_checkin};
 use super::recording_deltas::DeltaPlan;
 use super::recording_manifest::{BranchStart, PrivateManifestSpec, PrivateParents, token};
 use super::update::{Line, columns, ensure, text_value};
@@ -72,7 +77,7 @@ pub(super) fn new_branch_name(name: &str) -> Result<(), StorageError> {
         ));
     }
     if name == "trunk" {
-        return refuse("is trunk, the shared branch, which a private branch cannot take");
+        return refuse("is trunk, the branch of every repository, which a new branch cannot take");
     }
     Ok(())
 }
@@ -261,10 +266,13 @@ pub struct BranchMarkOutcome {
     pub marked: Vec<(String, String)>,
     /// Each warning of Fossil, such as `Skipping non-leaf [NAME] HASH`.
     pub warnings: Vec<String>,
-    /// The hash and RID of the control artifact, or `None` when nothing was marked.
-    pub saved: Option<(String, i64)>,
-    /// The bytes of the control artifact.
-    pub artifact: Vec<u8>,
+    /// The hash and RID of each control artifact, or none when nothing was marked.
+    ///
+    /// The public one of the shared leaves comes first, then the private one of the
+    /// private leaves.
+    pub saved: Vec<(String, i64)>,
+    /// The bytes of each control artifact, in the order of `saved`.
+    pub artifacts: Vec<Vec<u8>>,
 }
 
 impl WriteTransaction<'_> {
@@ -305,7 +313,7 @@ impl WriteTransaction<'_> {
         if walk
             .branch_tips
             .iter()
-            .any(|tip| tip.name == name && !tip.closed)
+            .any(|tip| tip.name == name && !tip.closed && tip.private)
         {
             return Err(StorageError::state(format!(
                 "an open branch named \"{name}\" already exists"
@@ -339,7 +347,7 @@ impl WriteTransaction<'_> {
             first.hash == walk.shared.hash || !self.artifact_is_private(&first.hash, work).await?;
         let old = match (&w_branch, public) {
             (Some(branch), _) => branch.clone(),
-            (None, true) => "trunk".to_owned(),
+            (None, true) => self.basis_branch(walk, &first, width, work).await?,
             (None, false) => walk.branch.clone(),
         };
         if old == name {
@@ -347,24 +355,7 @@ impl WriteTransaction<'_> {
                 "the check-in {basis} is on the branch {name:?} already; give the new branch another name"
             )));
         }
-        // Fossil cancels each `sym-` tag of the basis. This build reads no tag other
-        // than the branch, so it refuses a basis with another one before any write.
-        let tagged = bounded_rows(
-            self,
-            "SELECT CAST(t.tagname AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE b.uuid=?1 AND x.tagtype>0 AND t.tagname GLOB 'sym-*' AND t.tagname<>'sym-'||?2 ORDER BY t.tagname LIMIT 1",
-            vec![Value::Text(basis.into()), Value::Text(old.clone())],
-            1,
-            width,
-            work,
-        )
-        .await?;
-        if let Some(row) = tagged.first() {
-            let [tag] = columns(row, "private branch tag shape")?;
-            let tag = text_value(tag, "private branch tag shape")?;
-            return Err(StorageError::unsupported(format!(
-                "gossil: the check-in {basis} carries the tag {tag:?}, which a new branch would cancel; this build reads no such tag"
-            )));
-        }
+        self.refuse_other_tags(basis, &old, width, work).await?;
         let base = if public {
             first.clone()
         } else {
@@ -380,15 +371,243 @@ impl WriteTransaction<'_> {
         })
     }
 
+    /// Add 1 to the generation and to the pending version of the checkout, for a new
+    /// branch that leaves the checkout where it is.
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// * `before` - Its view before the command.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success after the update of the one row.
+    /// # Errors
+    /// Refuses exhausted counters, a changed checkout and SQL failures.
+    async fn advance_branch_counters(
+        &mut self,
+        checkout: &str,
+        before: &CheckoutView,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let generation = i64::try_from(before.generation)
+            .ok()
+            .ok_or(StorageError::state("recording generation"))?;
+        let pending = i64::try_from(before.pending_version)
+            .ok()
+            .ok_or(StorageError::state("recording pending"))?;
+        let next = generation
+            .checked_add(1)
+            .ok_or(StorageError::state("recording generation exhausted"))?;
+        let next_pending = pending
+            .checked_add(1)
+            .ok_or(StorageError::state("recording pending exhausted"))?
+            .max(next.saturating_add(2));
+        let count = self.recording_execute(
+            "UPDATE g_checkout SET generation=?1,pending_version=?2 WHERE checkout_id=?3 AND generation=?4 AND pending_version=?5 AND availability='ready'",
+            vec![Value::Integer(next), Value::Integer(next_pending), Value::Text(checkout.into()), Value::Integer(generation), Value::Integer(pending)],
+            work,
+        )
+        .await?;
+        ensure(count == 1, "recording checkout changed")
+    }
+
+    /// Give the branch of a public basis: `trunk` for the root, and otherwise the
+    /// branch of its `branch` tag.
+    /// # Arguments
+    /// * `walk` - The walk of the tips.
+    /// * `basis` - The public basis.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The name of the branch.
+    /// # Errors
+    /// Refuses a basis with no branch, and SQL failures.
+    async fn basis_branch(
+        &mut self,
+        walk: &Walk,
+        basis: &RecordedCommit,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<String, StorageError> {
+        if basis.hash == walk.shared.hash {
+            return Ok("trunk".to_owned());
+        }
+        self.checkin_branch(basis.rid, width, work)
+            .await?
+            .ok_or(StorageError::state("recording shared branch shape"))
+    }
+
+    /// Give what the first S of a new shared branch builds on, for
+    /// `commit --scope shared --branch` and `branch new --scope shared`.
+    ///
+    /// The S follows the basis, which must be public: the root or an S of any shared
+    /// branch, a leaf or not. Its T card cancels the branch of the basis.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `walk` - The walk of the tips.
+    /// * `basis` - The hash of the basis.
+    /// * `name` - The name of the new branch.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The parent and the cancel of the new S.
+    /// # Errors
+    /// Refuses a name that [`new_branch_name`] refuses, the name of an open shared
+    /// branch, a private basis, the branch of the basis, a basis with another `sym-`
+    /// tag, and the refusals of the reads.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one start of a branch takes its basis, its name and the ledgers"
+    )]
+    pub(super) async fn shared_branch_start(
+        &mut self,
+        principal: &Principal,
+        walk: &Walk,
+        basis: &str,
+        name: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<SharedCommit, StorageError> {
+        new_branch_name(name)?;
+        if walk
+            .branch_tips
+            .iter()
+            .any(|tip| tip.name == name && !tip.closed && !tip.private)
+        {
+            return Err(StorageError::state(format!(
+                "an open branch named \"{name}\" already exists"
+            )));
+        }
+        if basis != walk.shared.hash && self.artifact_is_private(basis, work).await? {
+            return Err(StorageError::state(format!(
+                "a private check-in cannot carry a public name: {basis} is private, so a shared branch from it would publish its hash. Give a shared version as the basis, such as trunk"
+            )));
+        }
+        let width = limits.parser.input_bytes;
+        let parent = if basis == walk.shared.hash {
+            walk.shared.clone()
+        } else if let Some(tip) = walk.commits.iter().find(|tip| tip.commit.hash == basis) {
+            tip.commit.clone()
+        } else {
+            self.recorded_version(principal, basis, limits, work, parse)
+                .await?
+        };
+        let old = self.basis_branch(walk, &parent, width, work).await?;
+        if old == name {
+            return Err(StorageError::state(format!(
+                "the check-in {basis} is on the branch {name:?} already; give the new branch another name"
+            )));
+        }
+        self.refuse_other_tags(basis, &old, width, work).await?;
+        Ok(SharedCommit {
+            name: name.to_owned(),
+            parent,
+            cancel: Some(old),
+        })
+    }
+
+    /// Refuse a basis with a `sym-` tag other than that of its branch, which a new
+    /// branch would cancel. Fossil cancels each such tag. This build reads no tag other
+    /// than the branch, so it refuses the basis before any write.
+    /// # Arguments
+    /// * `basis` - The hash of the basis.
+    /// * `old` - The branch of the basis.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success when the basis has no other `sym-` tag.
+    /// # Errors
+    /// Refuses another tag as unsupported, and SQL failures.
+    async fn refuse_other_tags(
+        &mut self,
+        basis: &str,
+        old: &str,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let tagged = bounded_rows(
+            self,
+            "SELECT CAST(t.tagname AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE b.uuid=?1 AND x.tagtype>0 AND t.tagname GLOB 'sym-*' AND t.tagname<>'sym-'||?2 ORDER BY t.tagname LIMIT 1",
+            vec![Value::Text(basis.into()), Value::Text(old.into())],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        if let Some(row) = tagged.first() {
+            let [tag] = columns(row, "private branch tag shape")?;
+            let tag = text_value(tag, "private branch tag shape")?;
+            return Err(StorageError::unsupported(format!(
+                "gossil: the check-in {basis} carries the tag {tag:?}, which a new branch would cancel; this build reads no such tag"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Find the leaf of the line of a branch that a check-in is on.
+    ///
+    /// Two lines of one name may stand side by side when one is closed. The leaf of
+    /// the line of the check-in is the one whose `branch` row names the same first
+    /// check-in of the branch as the row of the check-in.
+    /// # Arguments
+    /// * `walk` - The walk of the tips.
+    /// * `at` - The hash of the check-in.
+    /// * `name` - The name of its branch.
+    /// * `private` - True for a private branch, false for a shared one.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The leaf. Each line of a branch has one, closed or not.
+    /// # Errors
+    /// Refuses SQL failures, and a line with no leaf, which the walk has proved absent.
+    pub(super) async fn own_leaf(
+        &mut self,
+        walk: &Walk,
+        at: &str,
+        name: &str,
+        private: bool,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<super::recorded_history::BranchTip, StorageError> {
+        const ORIGIN: &str = "SELECT x.origid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE b.uuid=?1 AND x.tagid=8";
+        let origin =
+            |rows: Vec<Vec<Value>>| rows.concat().first().and_then(|v| v.as_integer().copied());
+        let own =
+            origin(bounded_rows(self, ORIGIN, vec![Value::Text(at.into())], 1, width, work).await?);
+        let mut found = None;
+        for tip in walk
+            .branch_tips
+            .iter()
+            .filter(|tip| tip.name == name && tip.private == private)
+        {
+            let leaf = origin(
+                bounded_rows(
+                    self,
+                    ORIGIN,
+                    vec![Value::Text(tip.hash.clone())],
+                    1,
+                    width,
+                    work,
+                )
+                .await?,
+            );
+            if leaf.is_some() && leaf == own {
+                found = Some(tip.clone());
+            }
+        }
+        found.ok_or(StorageError::state("recording branch shape"))
+    }
+
     /// Admit every control artifact that the repository holds, with the rows it gives.
     ///
-    /// Each one is the private control artifact of a `branch close` or `branch reopen`
-    /// of this build: canonical bytes, cards `+closed` or `-closed` that each name a W,
-    /// its `event` row of type `g`, and no publication. A public control artifact that
-    /// names a private check-in would give its hash to a clone, so the method refuses it
-    /// (rule 6 of the branch and tag amendment). The method also refuses a control
-    /// artifact with any other card, such as the tag that `fossil tag add` writes, and
-    /// names its tag.
+    /// Each one is the control artifact of a `branch close` or `branch reopen` of this
+    /// build: canonical bytes, cards `+closed` or `-closed`, and its `event` row of type
+    /// `g`. A private one names only W. A public one names only S of shared branches
+    /// other than `trunk`, and the proof of the tables checks its publication. A public
+    /// control artifact that names a private check-in would give its hash to a clone, so
+    /// the method refuses it (rule 6 of the branch and tag amendment). The method also
+    /// refuses a control artifact with any other card, such as the tag that
+    /// `fossil tag add` writes, and names its tag.
     ///
     /// Each target has the `tagxref` row of tag `closed` of its newest control artifact,
     /// as Fossil's `tag_insert` keeps it.
@@ -460,11 +679,20 @@ impl WriteTransaction<'_> {
                         "the public control artifact {hash} names the private check-in {target}, so a clone would hold that hash; stock fossil branch close writes such an artifact. Restore the repository from a backup"
                     )));
                 }
-                ensure(self.names_w(&target, private_line, work).await?, DIFFERS)?;
+                // A private control artifact names only W, and a public one only S of
+                // shared branches other than `trunk`.
+                let named = if *private == 1 {
+                    self.names_w(&target, private_line, work).await?
+                } else {
+                    self.names_shared_branch(&target, work).await?
+                };
+                ensure(named, DIFFERS)?;
                 targets.push((target, close));
             }
-            // This build writes only private control artifacts.
-            ensure(*private == 1 && !targets.is_empty(), DIFFERS)?;
+            ensure(!targets.is_empty(), DIFFERS)?;
+            if *private != 1 {
+                facts.public.push(*rid);
+            }
             let date = artifact
                 .date_token()
                 .ok_or(StorageError::state(DIFFERS))?
@@ -531,7 +759,9 @@ impl WriteTransaction<'_> {
             ensure(held == expected, DIFFERS)?;
         }
         facts.targets = newest.len();
+        facts.targeted = newest.keys().copied().collect();
         facts.rids.sort_unstable();
+        facts.public.sort_unstable();
         Ok(facts)
     }
 }
@@ -545,6 +775,10 @@ pub(super) struct ControlFacts {
     pub(super) receipts: Vec<i64>,
     /// The count of check-ins that have a row of the tag `closed`.
     pub(super) targets: usize,
+    /// The RID of each public control artifact, sorted.
+    pub(super) public: Vec<i64>,
+    /// The RID of each check-in that a control artifact names.
+    pub(super) targeted: std::collections::BTreeSet<i64>,
 }
 
 impl LocalOwnerRepository {
@@ -601,6 +835,7 @@ impl LocalOwnerRepository {
                         first: manifest_parent(&start.first),
                         base: two.then(|| manifest_parent(&start.base)),
                         start: Some(BranchStart { cancel }),
+                        close: false,
                     },
                     files: &[],
                     actor: request.actor,
@@ -620,6 +855,7 @@ impl LocalOwnerRepository {
                         start: true,
                         rescoped: false,
                         origin: (0, 0.0),
+                        close: false,
                     }),
                 },
                 after,
@@ -636,17 +872,7 @@ impl LocalOwnerRepository {
                 &mut work,
             )
             .await?;
-            let generation = i64::try_from(before.generation).map_err(|_| StorageError::state("recording generation"))?;
-            let pending = i64::try_from(before.pending_version).map_err(|_| StorageError::state("recording pending"))?;
-            let next = generation.checked_add(1).ok_or(StorageError::state("recording generation exhausted"))?;
-            let next_pending = pending.checked_add(1).ok_or(StorageError::state("recording pending exhausted"))?.max(next.saturating_add(2));
-            let count = tx.recording_execute(
-                "UPDATE g_checkout SET generation=?1,pending_version=?2 WHERE checkout_id=?3 AND generation=?4 AND pending_version=?5 AND availability='ready'",
-                vec![Value::Integer(next), Value::Integer(next_pending), Value::Text(checkout.into()), Value::Integer(generation), Value::Integer(pending)],
-                &mut work,
-            )
-            .await?;
-            ensure(count == 1, "recording checkout changed")?;
+            tx.advance_branch_counters(checkout, &before, &mut work).await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             Ok(BranchNewOutcome { hash })
         }
@@ -660,22 +886,129 @@ impl LocalOwnerRepository {
         result
     }
 
-    /// Close or reopen the leaves of private branches with one private control
-    /// artifact, as `fossil branch close` and `branch reopen` do.
+    /// Make a shared branch whose first check-in S holds the tree of a public basis, as
+    /// `fossil branch new NAME BASIS` does.
+    ///
+    /// The basis is the root or an S of any shared branch. The new S is public, with a
+    /// receipt of publication, and its basis manifest becomes a delta of it. The
+    /// checkout does not move. The command adds 1 to the generation and to the pending
+    /// version of the checkout, and keeps its heads and its native keys.
+    /// # Arguments
+    /// * `checkout` - The admitted checkout.
+    /// * `request` - The name, the basis, the user, the date and the dry run.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// The hash of the new S.
+    /// # Errors
+    /// Refuses a name that the branch name rules refuse, and an open shared branch of
+    /// that name. Refuses a private basis, a basis that names no version, and a date that
+    /// does not follow every check-in. Also gives the refusals of the proof of the checkout.
+    pub async fn new_shared_branch(
+        &mut self,
+        checkout: &str,
+        request: BranchNewRequest<'_>,
+        limits: AdmissionLimits,
+    ) -> Result<BranchNewOutcome, StorageError> {
+        let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
+        let limits = AdmissionLimits {
+            content,
+            parser: limits.parser,
+        };
+        let mut tx = self.store.begin_write().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut work).await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut work).await?;
+            let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
+            ensure(&before == request.expected, "branch checkout changed")?;
+            tx.require_recording_empty_tables().await?;
+            tx.require_ready_checkout(checkout).await?;
+            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let index = line.select(&mut tx, Some(request.basis), limits.parser.input_bytes, &mut work).await?;
+            let basis = line.versions[index].hash.clone();
+            let walk = &line.walk;
+            let start = tx.shared_branch_start(&self.principal, walk, &basis, request.name, limits, &mut work, &mut parse).await?;
+            let comment = format!("Create new branch named \"{}\"", htmlize(request.name));
+            let cancel = start.cancel.as_deref();
+            let latest = latest_checkin(&mut tx, &mut work).await?;
+            let after = latest.max(start.parent.julian);
+            let began = super::recording::recording_clock(&mut tx, &mut work).await?;
+            let receipt = tx.recording_receipt(began, &mut work).await?;
+            let commit = NewCheckIn {
+                spec: PrivateManifestSpec {
+                    parents: PrivateParents::Shared {
+                        parent: manifest_parent(&start.parent),
+                        start: Some(BranchStart { cancel }),
+                        close: false,
+                    },
+                    files: &[],
+                    actor: request.actor,
+                    comment: comment.as_bytes(),
+                    date: request.date,
+                    branch: request.name,
+                },
+                files: &start.parent.files,
+                parents: Parents {
+                    root: &walk.shared,
+                    primary: &start.parent,
+                    included: None,
+                    private: false,
+                    branch: Some(BranchParent {
+                        name: request.name,
+                        cancel,
+                        start: true,
+                        rescoped: false,
+                        origin: (0, 0.0),
+                        close: false,
+                    }),
+                },
+                after,
+                receipt,
+            };
+            let mut published = Vec::new();
+            let (_, hash, _) = tx
+                .write_check_in(&self.principal, commit, Some(&mut published), DeltaPlan::default(), limits, &mut work, &mut parse, PHASES)
+                .await?;
+            // The new S gets one receipt of publication, which names itself.
+            for name in &published {
+                tx.recording_execute(
+                    "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?2)",
+                    vec![Value::Text(name.clone()), Value::Text(hash.clone())],
+                    &mut work,
+                )
+                .await?;
+            }
+            tx.advance_branch_counters(checkout, &before, &mut work).await?;
+            tx.check_recording_state(&self.principal, limits, &mut work).await?;
+            Ok(BranchNewOutcome { hash })
+        }
+        .await;
+        let result = tx.record(result);
+        if request.dry_run {
+            tx.rollback().await?;
+        } else {
+            tx.commit().await?;
+        }
+        result
+    }
+
+    /// Close or reopen the leaves of branches, as `fossil branch close` and
+    /// `branch reopen` do.
     ///
     /// Each name resolves as a version name. A check-in that is not a leaf is skipped
     /// with Fossil's warning, and so is a closed leaf for a close and an open leaf for a
-    /// reopen. The checkout does not change.
+    /// reopen. The leaves of shared branches get one public control artifact, and those
+    /// of private branches one private control artifact. The checkout does not change.
     /// # Arguments
     /// * `checkout` - The admitted checkout.
     /// * `request` - The names, the user, the date, close or reopen, and the dry run.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// The marked leaves, the warnings, and the control artifact when one was saved.
+    /// The marked leaves, the warnings, and each control artifact that was saved.
     /// # Errors
-    /// Refuses a name that resolves to no check-in, `trunk` and the private line, a
-    /// public branch, a date that does not follow every check-in and control artifact,
-    /// and the refusals of the proof of the checkout.
+    /// Refuses a name that resolves to no check-in, `trunk` and the private line, a date
+    /// that does not follow every check-in and control artifact, and the refusals of the
+    /// proof of the checkout.
     pub async fn mark_branches(
         &mut self,
         checkout: &str,
@@ -699,7 +1032,8 @@ impl LocalOwnerRepository {
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let width = limits.parser.input_bytes;
             let mut outcome = BranchMarkOutcome::default();
-            let mut targets: Vec<(String, bool)> = Vec::new();
+            // Each leaf, whether the artifact closes it, and whether it is private.
+            let mut targets: Vec<(String, bool, bool)> = Vec::new();
             for name in request.names {
                 let bare = name.strip_prefix("private:").or_else(|| name.strip_prefix("shared:")).unwrap_or(name);
                 if bare == "trunk" || *bare == *line.walk.branch {
@@ -710,17 +1044,19 @@ impl LocalOwnerRepository {
                 let index = line.select(&mut tx, Some(name), width, &mut work).await?;
                 let hash = line.versions[index].hash.clone();
                 let Some(tip) = line.walk.branch_tips.iter().find(|tip| tip.hash == hash) else {
-                    if tx.names_w(&hash, &line.walk.branch, &mut work).await? {
+                    if tx.names_w(&hash, &line.walk.branch, &mut work).await?
+                        || tx.names_shared_branch(&hash, &mut work).await?
+                    {
                         outcome.warnings.push(format!("Skipping non-leaf [{name}] {hash}"));
                         continue;
                     }
-                    if !tx.artifact_is_private(&hash, &mut work).await? {
-                        return Err(StorageError::unsupported(format!(
-                            "gossil: {name:?} names the shared check-in {hash}; closing a shared branch is not supported in this build"
-                        )));
-                    }
+                    let line = if hash == line.walk.shared.hash || !tx.artifact_is_private(&hash, &mut work).await? {
+                        "trunk, because the name trunk selects its tip"
+                    } else {
+                        "the private line, because the name tip selects its tip"
+                    };
                     return Err(StorageError::state(format!(
-                        "Gossil refuses to close or reopen {name:?}, the check-in {hash} of the private line, because the name tip selects its tip"
+                        "Gossil refuses to close or reopen {name:?}, the check-in {hash} of {line}"
                     )));
                 };
                 if request.close && tip.closed {
@@ -735,8 +1071,9 @@ impl LocalOwnerRepository {
                 // name another open leaf, or another leaf of this call, holds.
                 let reopened = |other: &&super::recorded_history::BranchTip| {
                     other.name == tip.name
+                        && other.private == tip.private
                         && other.hash != hash
-                        && (!other.closed || targets.iter().any(|(target, _)| *target == other.hash))
+                        && (!other.closed || targets.iter().any(|(target, _, _)| *target == other.hash))
                 };
                 if !request.close && line.walk.branch_tips.iter().any(|other| reopened(&other)) {
                     return Err(StorageError::state(format!(
@@ -744,18 +1081,24 @@ impl LocalOwnerRepository {
                         tip.name
                     )));
                 }
-                if !targets.iter().any(|(target, _)| *target == hash) {
-                    targets.push((hash.clone(), request.close));
+                if !targets.iter().any(|(target, _, _)| *target == hash) {
+                    targets.push((hash.clone(), request.close, tip.private));
                 }
                 outcome.marked.push(((*name).to_owned(), hash));
             }
             if targets.is_empty() {
                 return Ok(outcome);
             }
-            let artifact = control_artifact(&targets, request.date, request.actor)?;
-            let parsed = parse_owned_recording_budgeted(&mut tx, artifact.clone(), &mut parse, &mut work).await?;
-            let julian = parsed.date().ok_or(StorageError::state("control artifact date"))?;
-            drop(parsed);
+            // One control artifact for each scope, in one transaction: a public one for
+            // the leaves of shared branches, and a private one for those of private
+            // branches, so that no public artifact names a private check-in.
+            let mut groups: Vec<(bool, Vec<(String, bool)>)> = Vec::new();
+            for private in [false, true] {
+                let group: Vec<(String, bool)> = targets.iter().filter(|target| target.2 == private).map(|(hash, close, _)| (hash.clone(), *close)).collect();
+                if !group.is_empty() {
+                    groups.push((private, group));
+                }
+            }
             // A control artifact follows every check-in and every control artifact, so
             // the newest one of each leaf is the one with the latest receipt.
             let latest = bounded_rows(
@@ -768,33 +1111,50 @@ impl LocalOwnerRepository {
             )
             .await?;
             let latest = super::recording::first_date(&latest);
-            if julian <= latest {
-                return Err(StorageError::state(
-                    "the date of the control artifact must follow every check-in and control artifact; give a later --date-override",
-                ));
-            }
-            let name = native_name(&artifact, &mut work)?;
-            let began = super::recording::recording_clock(&mut tx, &mut work).await?;
-            let receipt = tx.recording_receipt(began, &mut work).await?;
-            let rid = tx.recording_put(&self.principal, &name, &artifact, receipt, None, limits, &mut work).await?;
             let user = String::from_utf8(request.actor.to_vec()).map_err(|e| StorageError::caused("control artifact user UTF-8", e))?;
-            tx.recording_execute(
-                "INSERT INTO event(type,mtime,objid,user,comment) VALUES('g',?1,?2,?3,?4)",
-                vec![super::native_stored_date(julian), Value::Integer(rid), Value::Text(user), Value::Text(control_comment(&targets))],
-                &mut work,
-            )
-            .await?;
-            for (target, close) in &targets {
+            for (private, group) in groups {
+                let artifact = control_artifact(&group, request.date, request.actor)?;
+                let parsed = parse_owned_recording_budgeted(&mut tx, artifact.clone(), &mut parse, &mut work).await?;
+                let julian = parsed.date().ok_or(StorageError::state("control artifact date"))?;
+                drop(parsed);
+                if julian <= latest {
+                    return Err(StorageError::state(
+                        "the date of the control artifact must follow every check-in and control artifact; give a later --date-override",
+                    ));
+                }
+                let name = native_name(&artifact, &mut work)?;
+                let began = super::recording::recording_clock(&mut tx, &mut work).await?;
+                let receipt = tx.recording_receipt(began, &mut work).await?;
+                // A public control artifact enters `unclustered` and gets a receipt of
+                // publication, as a shared check-in does.
+                let mut published = Vec::new();
+                let rid = tx.recording_put(&self.principal, &name, &artifact, receipt, (!private).then_some(&mut published), limits, &mut work).await?;
+                for hash in &published {
+                    tx.recording_execute(
+                        "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?1)",
+                        vec![Value::Text(hash.clone())],
+                        &mut work,
+                    )
+                    .await?;
+                }
                 tx.recording_execute(
-                    "REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT 9,?1,?2,b.rid,NULL,?3,b.rid FROM blob b WHERE b.uuid=?4",
-                    vec![Value::Integer(i64::from(*close)), Value::Integer(rid), super::native_stored_date(julian), Value::Text(target.clone())],
+                    "INSERT INTO event(type,mtime,objid,user,comment) VALUES('g',?1,?2,?3,?4)",
+                    vec![super::native_stored_date(julian), Value::Integer(rid), Value::Text(user.clone()), Value::Text(control_comment(&group))],
                     &mut work,
                 )
                 .await?;
+                for (target, close) in &group {
+                    tx.recording_execute(
+                        "REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT 9,?1,?2,b.rid,NULL,?3,b.rid FROM blob b WHERE b.uuid=?4",
+                        vec![Value::Integer(i64::from(*close)), Value::Integer(rid), super::native_stored_date(julian), Value::Text(target.clone())],
+                        &mut work,
+                    )
+                    .await?;
+                }
+                outcome.saved.push((name, rid));
+                outcome.artifacts.push(artifact);
             }
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
-            outcome.saved = Some((name, rid));
-            outcome.artifact = artifact;
             Ok(outcome)
         }
         .await;
