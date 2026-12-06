@@ -194,7 +194,11 @@ The facts are the device, inode, mode, size and times of the leaf, and the
 identity of each directory on its path.</p>
 <p>The final recheck opens each path again
 and compares those facts. It reads no byte a second time, and it holds no
-descriptor between files. A write changes the change time of a file. On a
+descriptor between files. For a file that the system does not let it open, such
+as a file with no read permission, it compares the facts of the directory entry.
+If a file changes after a command reads it, the command refuses the file with
+<code>the file &quot;PATH&quot; changed while gossil read it; nothing was stored; run the command again</code>.
+A write changes the change time of a file. On a
 filesystem with coarse times, such as HFS+ or FAT, a write of the same size in
 the same tick as the capture keeps every fact, and the recheck does not find it.</p>
 <p>The recheck checks the registered root path once before its first file and once
@@ -1321,9 +1325,11 @@ Such a file gets the time 0, so that each later status reads it and finds
 the edit.</li>
 </ol>
 <p>The update finds each edit by the rule of <code>status</code>, so it reads only the files
-that status reads. Status marks a pending addition whose file is missing as
-missing, and not as added. The update still refuses such a path as an addition.
-A file that the update writes gets a time no earlier than the racy stamp, so the
+that status reads. The update saves each file that it replaces for undo, so before
+it writes, it refuses each tracked file that it cannot open, with
+<code>cannot open FULLPATH for reading</code>. Status marks a pending addition whose file is missing as
+missing, and not as added. The update still refuses such a path as an addition.</p>
+<p>A file that the update writes gets a time no earlier than the racy stamp, so the
 next status or commit reads it again. The recorded time of a file that the
 update keeps does not change, unless the record is racy under the old stamp.
 Then the update sets the time 0 before it stores the new stamp.</p>

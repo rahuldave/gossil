@@ -1256,18 +1256,21 @@ for its size.</li>
 the other. One path is new, and the other is new or a tracked path that <code>rm</code>
 has not marked. The refusal names the new path, as in
 <code>aliased tracked path &quot;e/x&quot;</code>.</li>
-<li>A directory that is replaced or cannot be read during the walk, or a file that
-the walk found and that add cannot read. The refusal names the path, as in
-<code>checkout filesystem syscall failed at &quot;d/secret&quot;</code>.</li>
+<li>A directory that is replaced or cannot be read during the walk. The refusal
+names the path, as in <code>checkout filesystem syscall failed at &quot;d/secret&quot;</code>.</li>
 </ul>
+<p>Add tracks a file that it finds and cannot open, as <code>fossil add</code> does, because it
+reads only the facts of the file. A commit of that file then refuses it with
+<code>cannot open FULLPATH for reading</code>, as <code>fossil commit</code> does.</p>
 <p>An empty directory adds nothing, and the command passes.</p>
 <p>A walk opens each directory without following a symlink. It reads each entry with
 one <code>lstat</code>, and looks up four names in each directory below the walked one to find
 another checkout.</p>
 <p>Add then looks up and opens each new file twice from the root.
 The first time, it reads the size, time and mode of the file. The second time,
-before the transaction commits, it checks them again. If add cannot open a file at
-that check, it refuses the add, and the refusal names the path, as in the walk.
+before the transaction commits, it checks them again. For a file that it cannot
+open, add takes these facts from the directory entry. If the file is gone or replaced at that
+check, add refuses the add, and the refusal names the path, as in the walk.
 Add reads no byte of a file.</p>
 <p><code>gos v add</code> of a directory differs from <code>fossil add DIR</code> in these ways:</p>
 <ul>
@@ -1863,7 +1866,11 @@ that no version holds. For each read, it compares the bytes, the exit status and
 the message of a refusal.</p>
 <p>Last, <code>just cat-oracle</code> opens a copy with stock Fossil at each version,
 beside the Gossil checkout at the same version. There it compares <code>cat</code> with no
-version and with <code>prev</code>.</p>
+version and with <code>prev</code>. After one more shared commit, it checks the names <code>tip</code>,
+<code>latest</code> and <code>next</code> as known differences. <code>gos v cat</code> reads <code>tip</code> and <code>latest</code> as
+the private tip, and <code>fossil cat</code> reads <code>tip</code> as the shared tip and knows no
+<code>latest</code>. With no checkout, <code>fossil cat</code> knows no <code>next</code>, and <code>gos v cat</code> refuses
+<code>next</code> at the tip of its line.</p>
 </section>
 <section id="show-the-changes-of-files" class="level2">
 <h2 class="anchored" data-anchor-id="show-the-changes-of-files">Show the changes of files</h2>
@@ -1877,7 +1884,11 @@ that the checkout is at with the working files. <code>--from</code> and <code>--
 <a href="#update-or-check-out-a-version">update</a>, as <code>cat</code> does. <code>--to</code> needs <code>--from</code>, as in
 Fossil.</p>
 <p>A path is relative to the registered root, as in <code>cat</code>. A folder shows the files
-below it, and <code>.</code> shows every file. With no <code>--path</code>, diff shows every file.</p>
+below it, and <code>.</code> shows every file. With no <code>--path</code>, diff shows every file. As in
+Fossil, a path may end in <code>/</code> or start with <code>./</code>, so <code>d/</code> names the folder <code>d</code> and
+<code>./a</code> names the file <code>a</code>. The options <code>--path</code>, <code>--from</code>, <code>--to</code> and <code>--context</code>
+also take the form <code>--name=value</code> of Fossil, such as <code>--context=3</code> or
+<code>--from=prev</code>. <code>--repository</code> and <code>--checkout</code> do not.</p>
 <p>The output is the unified diff of <code>fossil diff</code>, byte for byte:</p>
 <ul>
 <li>Each changed file starts with a line <code>Index: PATH</code> and a line of 66 <code>=</code>. Then come
@@ -1907,12 +1918,29 @@ It holds in memory only the two versions of one file at a time. The line diff ta
 two versions whose sizes add up to at most 2 GiB, and whose lines add up to at most
 1,000,000. Past either limit, diff prints
 <code>cannot compute difference between files this large</code>. Fossil sets no such limit.</p>
-<p>For a tracked file that is now a symlink, diff prints
+<p>For a tracked file that is now a symlink to a file, diff prints
 <code>cannot compute difference between symlink and regular file</code>. Fossil
 follows the symlink, but Gossil opens no symlink in the checkout. Under
 <code>--brief</code>, diff prints <code>CHANGED  PATH</code> for that file, as Fossil does for a
-symlink to other bytes. A directory or a special file in place of a tracked file
-gets the same text, though Fossil refuses it with <code>not an ordinary file</code>.</p>
+symlink to other bytes.</p>
+<p>A directory, a FIFO or a symlink to a directory in place of a tracked file stops
+the diff before it prints anything, as in Fossil. Diff prints
+<code>not an ordinary file: FULLPATH</code> for each such file, then
+<code>abort due to prior errors</code>, and exits 1. <code>FULLPATH</code> is the path of the file under
+the registered root.</p>
+<p>Diff reads only the facts of a file that it cannot open, as Fossil does. In a diff
+against the checkout, such a file shows nothing when it has the size and time of its
+record. Diff must read a changed file of the recorded size to compare it. So diff
+stops at that file with <code>cannot open FULLPATH for reading</code> and exit 1, and prints no
+<code>Index:</code> line for it. A changed file of another size prints its <code>Index:</code> line first, then stops the same
+way. With <code>--from</code>, a file that the checkout does not count as changed but whose
+version differs from the <code>--from</code> version also prints its <code>Index:</code> line, then
+stops.</p>
+<p><code>status</code> lists such a file as edited, or refuses it with the same message
+when it must read the file. <code>update</code>, <code>checkout</code> and <code>revert</code> read each file that
+they replace, so they refuse any tracked file that they cannot open, with the same
+message, before they write. If a file changes while diff or status reads it, the
+command stops with <code>the file &quot;PATH&quot; changed while gossil read it; nothing was stored; run the command again</code>.</p>
 <p>Diff is a <a href="#read-commands-beside-a-writer">read command</a>. It reads one snapshot,
 takes no write lock and writes no row. It prints each file as soon as it has
 compared it.</p>
@@ -1930,7 +1958,22 @@ compared it.</p>
 <tr>
 <td>A <code>--path</code> that matched no changed file, with nothing at the path</td>
 <td>1</td>
-<td><code>not found: &#x27;PATH&#x27;</code>, as in Fossil, after the output of the other files</td>
+<td><code>not found: &#x27;PATH&#x27;</code>, as in Fossil, after the output of the other files. A symlink that leads nowhere counts as nothing</td>
+</tr>
+<tr>
+<td>A <code>--path</code> below a symlink to a folder</td>
+<td>1</td>
+<td>Names the symlink and the path, since Gossil follows no symlink to a folder</td>
+</tr>
+<tr>
+<td>A directory, a FIFO or a symlink to a directory in place of a tracked file</td>
+<td>1</td>
+<td><code>not an ordinary file: FULLPATH</code>, then <code>abort due to prior errors</code>, as in Fossil</td>
+</tr>
+<tr>
+<td>A changed file that diff cannot open</td>
+<td>1</td>
+<td><code>cannot open FULLPATH for reading</code>, as in Fossil</td>
 </tr>
 <tr>
 <td><code>--to</code> with no <code>--from</code></td>
@@ -1957,11 +2000,18 @@ compared it.</p>
 <td>69</td>
 <td>Names the option</td>
 </tr>
+<tr>
+<td><code>--from DIRECTORY</code>, a value with <code>/</code> that names a folder</td>
+<td>69</td>
+<td><code>gossil: diff does not support --from DIRECTORY in this build</code></td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>This build lacks these options of <code>fossil diff</code>:</p>
 <ul>
+<li>another repository: <code>-R REPO</code>. In Gossil, <code>--repository</code> names the
+repository of the checkout.</li>
 <li>other formats: <code>-b</code>/<code>--browser</code>, <code>--by</code>, <code>--html</code>, <code>--json</code>, <code>--tcl</code>, <code>--tk</code>,
 <code>--tclsh</code>, <code>--webpage</code>, <code>-y</code>/<code>--side-by-side</code>, <code>--yy</code>, <code>-W</code>/<code>--width</code>, <code>--dark</code>
 and <code>-n</code>/<code>--linenum</code></li>
@@ -1980,8 +2030,14 @@ compares each pair of versions of both lines and of the shared root, with <code>
 <p>The recipe then opens the copy with stock Fossil at the tip. In both checkouts it
 makes the same edits, a pending addition, a pending removal and a missing file.
 In those checkouts it compares diff against the checkout and against each version, with a path
-filter. It also compares the refusal of a path that matched nothing. Each
-comparison of the recipe covers standard output, standard error and the exit status.</p>
+filter. It also compares the refusal of a path that matched nothing, the spellings
+<code>--context=1</code>, <code>--from=prev</code>, <code>./a</code> and <code>u16/</code>, and a symlink that leads nowhere.</p>
+<p>It then compares a file with no read permission, unchanged and changed, and UTF-16 text with
+an odd final byte or a lone surrogate. Last, it compares a directory, a FIFO and a
+symlink to a directory in place of tracked files. Each comparison of the recipe
+covers standard output, standard error and the exit status, with each checkout root
+written as <code>ROOT</code>. The recipe checks a symlink to a file in place of a tracked file
+as a known difference.</p>
 </section>
 <section id="select-scopes-and-record-private-files" class="level2">
 <h2 class="anchored" data-anchor-id="select-scopes-and-record-private-files">Select scopes and record private files</h2>

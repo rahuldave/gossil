@@ -1341,7 +1341,7 @@ receipt, and not the time of a file that the commit read.</p>
 </section>
 <section id="LocalOwnerRepository.checkout_changes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.checkout_changes">LocalOwnerRepository::checkout_changes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L108" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/edits.rs#L151" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">checkout_changes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1415,7 +1415,7 @@ the ceiling of one file and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.diff_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.diff_files">LocalOwnerRepository::diff_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/file_diff.rs#L446" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/file_diff.rs#L473" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">diff_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2331,7 +2331,7 @@ failed system calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.finish_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.finish_update">LocalOwnerRepository::finish_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L778" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L779" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb63"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">finish_update</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2383,7 +2383,7 @@ SQL. The checkout then stays <code>recovering</code> or <code>blocked</code>.</p
 </section>
 <section id="LocalOwnerRepository.unfinished_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unfinished_update">LocalOwnerRepository::unfinished_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L794" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L795" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unfinished_update</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, checkout: <span class="kw">&amp;</span><span class="dt">str</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="bu">String</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the checkout holds the journal of an unfinished update.</p>
 <section id="errors-25" class="level5">
