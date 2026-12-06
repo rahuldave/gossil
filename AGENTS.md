@@ -91,7 +91,7 @@ of 15,000 ms, or after a `locking protocol` refusal of the WAL. `is_locked`
 tells these refusals apart by the SQLite result codes 5 and 15, not by their
 text.
 
-The read commands `info`, `status`, `timeline`, `log`, `verify`,
+The read commands `info`, `status`, `timeline`, `log`, `cat`, `verify`,
 `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
 read takes no write lock and writes no row. Only a read that closes the last
@@ -239,6 +239,15 @@ through the update journal, which reads bytes that the repository lacks from
 the saved row. A commit and a checkout clear the saved state. Admission checks
 the saved state in `check_undo_state`. `just update-oracle` also compares revert,
 undo and redo with the pinned Fossil.
+
+`cat` in `src/vcs_cat.rs` prints recorded files of a version through
+`cat_files` in `src/storage/repository/file_read.rs`. It reads the lines of
+`update`, selects the version by the names of `update`, with the version of the
+checkout when `-r` is absent, as `fossil cat` does, and reads each `--path` through
+the one chain reader. It refuses a missing file in Fossil's words, and `-o`,
+`--out` and `-R` with status 69. `just cat-oracle` compares it with
+`fossil cat -R` at every version of both lines, and in a stock Fossil checkout
+of a copy.
 
 `tests/fossil_update_revert_cases.rs` maps each case of Fossil's `update.test` and `revert.test` to a test or a deviation.
 
@@ -487,7 +496,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.36.2. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.37.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -1257,7 +1257,7 @@ another, and the Gest schema has none.
 ### One chain reader
 
 Every read of stored content goes through one chain reader. It serves file
-content, manifests, tickets, the timeline, the issue commands and the comparison
+content, manifests, tickets, the timeline, `cat`, the issue commands and the comparison
 of a commit with its parent. The reader:
 
 1. Walks from the target to the first full artifact through the `delta` rows.
@@ -1456,6 +1456,27 @@ Serialization has a third allowance, for one row. That allowance is the total
 decoded ceiling of the CLI, 2^60 bytes, which no row reaches. No
 whole-invocation aggregate budget is claimed. Revision selection, filters and
 broader Fossil timeline behavior remain deferred.
+
+## Read recorded files of a version
+
+`LocalOwnerRepository::cat_files(checkout, request, limits, tracking, out)` reads
+the recorded bytes of files of one version, for `gos v cat`. A `CatRequest` holds
+the version name and the paths. The method selects the version by the names of
+`update`. With no name, it reads the version that the checkout is at, as
+`fossil cat` does.
+
+The method reads each file through the [one chain reader](#one-chain-reader),
+under the ceilings of one artifact. It gives the bytes of each file to `out`
+before it reads the next file, so it holds one file at a time. It reads no
+working file and writes nothing.
+
+The method refuses a path that the version does not hold, in the words of Fossil.
+The message is `no such file: PATH` with no version name, and
+`file PATH does not exist in check-in VERSION` with one. When a later file is
+refused, `out` keeps the bytes of the files before it. A failure of `out` stops
+the read, with that failure as its cause.
+
+The source [cat command](cli.md#print-a-recorded-file) exposes this method.
 
 ## Update journal
 

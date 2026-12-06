@@ -35,7 +35,7 @@ fn guide() -> Vec<Step> {
 /// when its last command is not the stock Fossil read of a clone after a push.
 fn covers_every_feature(steps: &[Step]) {
     // The guide walks init, open, add, scope, commit, edit, status, update to an older
-    // version, update back, revert, undo, redo and verify, then shares through a clone.
+    // version, update back, cat, revert, undo, redo and verify, then shares through a clone.
     for verb in [
         "gos v init ",
         "gos v open ",
@@ -45,6 +45,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v status ",
         "gos v log ",
         "gos v update ",
+        "gos v cat ",
         "gos v revert ",
         "gos v undo ",
         "gos v redo ",

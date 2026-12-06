@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.36.2:
+Done in 0.37.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -99,8 +99,10 @@ Done in 0.36.2:
   delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
   clone. The [capacity page](capacity.md) gives the results.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
-  history. `verify` replays every check-in and issue and compares each table,
-  after `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
+  history. `cat` prints recorded files of any version of either line, by the
+  names of `update`, and `just cat-oracle` compares it with `fossil cat`.
+  `verify` replays every check-in and issue and compares each table, after
+  `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
   commands read one snapshot and write nothing, and each command that opens a
   repository runs once more after a `database is locked` refusal.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
@@ -114,7 +116,7 @@ Remains:
   an update and a commit with no change after a touch take more than 2 times as
   long as in Fossil, because each parses the manifests in full. A revert of
   1,000 files syncs each file, and takes more than 5 times as long.
-- **diff and cat.** No command. Only the library line diff exists.
+- **diff.** No command. Only the library line diff exists.
 - **Branches and tags.** Each private check-in goes on one fixed private branch.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
@@ -556,8 +558,9 @@ original cause and can leave partial output. Logical database and working-tree
 inventories are compared; no physical database byte identity is claimed.
 
 The native comparison remains 34 owned assertions and zero inherited assertions.
-No broader Fossil parity is claimed. `cat` remains separate issue 18 work;
-issue 17 remains open. Neither issue is completed by these ancestry commands.
+No broader Fossil parity is claimed. `cat`, the work of issue 18, came later, in
+0.37.0. Issue 17 remains open. Neither issue is completed by these ancestry commands.
+
 The later accepted timeline delivery at `4250b873` completed the `v0.8.0`
 release. That delivery is separate from the prepared glob source below.
 
@@ -600,7 +603,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.36.2, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.37.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

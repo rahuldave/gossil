@@ -168,6 +168,10 @@ fn reads(home: &Path, ids: &[String]) -> Vec<(Vec<String>, String)> {
         (select("timeline"), "check-in 1".into()),
         (select("log"), "check-in 1".into()),
         (
+            [select("cat"), vec!["--path".into(), "file".into()]].concat(),
+            "content ".into(),
+        ),
+        (
             ["v", "verify", "--repository", &repo]
                 .map(String::from)
                 .to_vec(),

@@ -1419,6 +1419,65 @@ test runs `gos`. The table holds the cases of both files:
   rename. Each ported case runs `gos v undo` after the revert and checks that it
   brings back the files and the status, as the Fossil test does.
 
+## Print a recorded file
+
+`vcs cat` prints the recorded bytes of files of one version, as `fossil cat` does.
+It takes `--repository` and `--checkout` exactly once, `--path PATH` once for each
+file, and `-r` or `--revision VERSION` at most once:
+
+```sh
+/path/to/gos v cat --repository /absolute/history.gossil --checkout work --path notes/plan.md -r prev
+```
+
+With no `-r`, cat reads the version that the checkout is at, as Fossil does. `-r`
+takes the version names of [update](#update-or-check-out-a-version), so cat reads
+any version of either line, or the shared root. `current` names the version of the
+checkout, and `prev` and `next` count from it. As in `update`, `tip` names the tip
+of the private line. So after a shared commit, it differs from the `tip` of
+`fossil cat`.
+
+Run cat from the registered root or a folder below it. From any of those folders,
+a path is the exact recorded name of a file, relative to the registered root. A
+directory is not a file. But `fossil cat` takes a path relative to the current folder.
+
+Cat prints the bytes of each file in the order of the `--path` options, with
+nothing between them, and adds no newline. It reads no working file, so an edit on
+disk does not change what it prints. It reads each file through the one reader of
+stored content, which follows a delta chain of any length, under the ceiling of one
+artifact. It holds one file at a time.
+
+Cat is a [read command](#read-commands-beside-a-writer). It reads one snapshot,
+takes no write lock and writes no row, as `status` does. When the last update of
+the checkout did not finish, cat prints the note of a read command. It then reads
+the version that the checkout row names.
+
+Cat refuses these cases:
+
+| Refusal | Status | Message |
+|---|---|---|
+| A path that the version does not hold, with no `-r` | 1 | `no such file: PATH`, as in Fossil |
+| A path that the version does not hold, with `-r VERSION` | 1 | `file PATH does not exist in check-in VERSION`, as in Fossil |
+| An unknown or ambiguous version name | 1 | The message of `update` |
+| A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
+| No `--path`, or a file named without `--path` | 1 | The usage line |
+| `-o`, `--out` or `-R` of `fossil cat` | 69 | Names the option |
+
+Cat prints each file as soon as it has read it. When cat refuses a later file, it
+has already printed the files before it, as Fossil does. If a write to standard
+output fails, for example on a closed pipe, cat exits 1 and names the cause.
+`fossil cat` with no file prints nothing and exits 0, but `gos v cat` requires at
+least one `--path`.
+
+`just cat-oracle` reads one repository with `gos v cat` and with the pinned
+`fossil cat -R`. It reads each file of each version of both lines and of the shared
+root. It names each version once by its full hash and once by a prefix. It also reads a path
+that no version holds. For each read, it compares the bytes, the exit status and
+the message of a refusal.
+
+Last, `just cat-oracle` opens a copy with stock Fossil at each version,
+beside the Gossil checkout at the same version. There it compares `cat` with no
+version and with `prev`.
+
 ## Select scopes and record private files
 
 Run `scope` and `commit` from the registered root or a descendant. Both require
@@ -1924,7 +1983,7 @@ flag of the list above also exits with status 69 in that form, and names the
 flag, also when the value is not UTF-8. A positional argument that is not UTF-8
 is refused as `FILE`.
 
-`timeline`, `log`, `info`, `verify`, `update`, `checkout`, `revert`, `undo` and
+`timeline`, `log`, `info`, `cat`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across the check-ins of both lines. The `private` field of a timeline
 entry is `false` for each shared check-in.
 
@@ -2088,9 +2147,9 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
-info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
+cat, info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
-Add, rm, status, revert, undo and redo use `gos v`, and the other command usage
+Add, rm, status, revert, undo, redo and cat use `gos v`, and the other command usage
 messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
 
@@ -2147,7 +2206,7 @@ planned version, and not the name that you gave. So `update prev` or
 
 ### Read commands beside a writer
 
-`info`, `status`, `timeline`, `log`, `verify`, `task list` and `task show` write
+`info`, `status`, `timeline`, `log`, `cat`, `verify`, `task list` and `task show` write
 nothing. Each of them opens the repository in one read transaction, which SQLite
 calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
 repository. A commit of another process after the open stays unseen, so a proof
@@ -2292,8 +2351,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
-scope/commit, update, checkout/co, revert, undo, redo, info, timeline/log and
-verify. Rename, sync and Gest record associations remain unsupported.
+scope/commit, update, checkout/co, revert, undo, redo, cat, info, timeline/log and
+verify. Diff, rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

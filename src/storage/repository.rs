@@ -25,6 +25,9 @@ mod recording_deltas;
 pub use reading::RecordedCheckin;
 /// Classify each tracked path as unchanged, edited, added, removed or missing.
 mod edits;
+/// Read the recorded bytes of files of one version, for `cat`.
+mod file_read;
+pub use file_read::CatRequest;
 /// Encode canonical full-tree private manifests within borrowed budgets.
 mod recording_manifest;
 /// Decide from size and modification time whether a tracked file needs a read.
