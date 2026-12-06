@@ -416,10 +416,14 @@ impl LocalOwnerRepository {
                 if let Some((old, row)) = prior.filter(|(old, row)| row.rid == old.rid && row.rid > 0) {
                     let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, stamp, stat.size, stat.mtime));
                     let wanted = |stat: &capture::Stat| row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && !trusted(stat);
-                    let (stat, bytes) = pass.observe_and_read(path, tracking, largest, &mut work, wanted)?;
-                    let same = match bytes {
-                        None => trusted(&stat),
-                        Some(bytes) => native_name(&bytes, &mut work)? == old.hash,
+                    let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted)?;
+                    let same = match read {
+                        capture::Read::Skipped => trusted(&stat),
+                        capture::Read::Bytes(bytes) => native_name(&bytes, &mut work)? == old.hash,
+                        // Fossil reads no file that it trusts, so it commits one that it
+                        // cannot open, and refuses any other.
+                        capture::Read::Denied if trusted(&stat) => true,
+                        capture::Read::Denied => return Err(capture::cannot_open(&pass.full_name(path))),
                     };
                     if same {
                         #[cfg(test)]
@@ -2650,7 +2654,7 @@ mod rollback_controls {
                 .await
                 .unwrap_err();
             RECORDING_EDIT.with(|slot| slot.set(None));
-            assert_eq!(error.operation, "tracking file changed before commit");
+            assert_eq!(error.operation, capture::changed_after_read("b").operation);
             assert_eq!(snapshot(&mut owner).await, before);
             drop(owner);
             let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
@@ -3237,12 +3241,12 @@ mod rollback_controls {
     }
 
     #[tokio::test]
-    /// If add cannot open a file between its observation and the final recheck, it
-    /// refuses the add, and the refusal names the path. Root opens every file, so the
-    /// test runs only for another user.
+    /// If the mode of a file changes between its observation by add and the final
+    /// recheck, the recheck refuses the add, and the refusal names the path. The test
+    /// runs only for a user other than root, as it did when the recheck opened the file.
     /// # Panics
     /// Panics if the add passes, gives another refusal or tracks the file.
-    async fn the_final_recheck_of_add_names_the_path_that_it_cannot_open() {
+    async fn the_final_recheck_of_add_names_a_path_whose_mode_changed() {
         // SAFETY: geteuid reads the effective user of the process and cannot fail.
         let runs = usize::from(unsafe { libc::geteuid() } != 0);
         for _ in 0..runs {
@@ -3266,9 +3270,11 @@ mod rollback_controls {
                 .await;
             super::super::tracking::ADD_OBSERVED.with(|slot| slot.set(None));
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            // The change of mode changes the facts of the file, so the recheck
+            // refuses it before any open.
             assert_eq!(
                 result.unwrap_err().operation,
-                "checkout filesystem syscall failed at \"d/c\""
+                capture::changed_after_read("d/c").operation
             );
             assert_eq!(snapshot(&mut layout.owner).await, before);
         }
@@ -3526,7 +3532,7 @@ mod rollback_controls {
             .await
             .unwrap_err();
         RECORDING_READ.with(|slot| slot.set(None));
-        assert_eq!(error.operation, "tracking file changed before commit");
+        assert_eq!(error.operation, capture::changed_after_read("a").operation);
         assert_eq!(snapshot(&mut owner).await, before);
         std::fs::write(root.join("c"), b"cccc and more").unwrap();
         set_mtime(&root.join("c"), later);

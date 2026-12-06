@@ -372,7 +372,7 @@ impl LocalOwnerRepository {
                 None => None,
             };
             let read_limit = tracking.retained_bytes.min(u64::from(limits.content.max_output_bytes));
-            let states = tx.classify_tracked(checkout, &before.registered_root, false, read_limit, tracking, &mut work).await?;
+            let states = tx.classify_tracked(checkout, &before.registered_root, false, read_limit, tracking, &mut work).await?.openable()?;
             let chosen = choose(&states, request.paths, request.revision.is_some())?;
             let files = |version: &RecordedCommit| -> BTreeMap<String, RecordedFile> {
                 version.files.iter().map(|file| (file.path.clone(), file.clone())).collect()

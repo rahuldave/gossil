@@ -767,7 +767,8 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
             }
         ]
     );
-    // A file that the walk finds and cannot read refuses the add, by its path.
+    // A file that the walk finds and cannot read is added, as `fossil add` adds it,
+    // since add reads only its facts. Its commit then refuses it.
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(root.join("d/secret"), b"secret").unwrap();
     std::fs::set_permissions(
@@ -775,24 +776,17 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         std::fs::Permissions::from_mode(0o000),
     )
     .unwrap();
-    // Root reads a file whatever its mode, so the case cannot arise there.
-    if std::fs::read(root.join("d/secret")).is_err() {
-        let refusal = owner
-            .add_paths("work", &["d"], &options, &last.view, limits(), tracking())
-            .await
-            .unwrap_err()
-            .operation;
-        assert_eq!(
-            refusal,
-            "checkout filesystem syscall failed at \"d/secret\""
-        );
-    }
+    let secret = owner
+        .add_paths("work", &["d"], &options, &last.view, limits(), tracking())
+        .await
+        .unwrap();
+    assert_eq!(secret.added, ["d/secret"]);
     std::fs::remove_file(root.join("d/secret")).unwrap();
     drop(owner);
     assert_eq!(
         rows_by_id(&path).await,
         [
-            "d/a", "d/b/y", "d/z", "z-named", "d/.dot", "top", "d/x.o", "d/x.tmp"
+            "d/a", "d/b/y", "d/z", "z-named", "d/.dot", "top", "d/x.o", "d/x.tmp", "d/secret"
         ]
     );
 }

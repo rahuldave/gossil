@@ -485,20 +485,97 @@ async fn a_commit_with_no_change_moves_the_stamp_only_after_a_read() {
 }
 
 #[tokio::test]
-/// Status refuses a regular file that it cannot read, and names no state for it.
+/// A working file written while diff reads it stops the diff with the path, in words
+/// that speak of no commit, and the diff prints nothing for it.
 /// # Panics
-/// Panics if status passes.
-async fn status_refuses_a_file_that_it_cannot_read() {
+/// Panics if the diff passes or gives another refusal.
+async fn diff_refuses_a_file_written_during_its_read() {
     let mut w = Work::new().await;
     let a = w.root.join("a");
-    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let refused = w
+    std::fs::write(&a, b"an edit of a").unwrap();
+    let path = a.clone();
+    super::super::tracking::capture::BEFORE_READ.with(|slot| {
+        slot.set(Some(Box::new(move || {
+            std::fs::write(&path, b"another edit").unwrap();
+        })))
+    });
+    let request = crate::storage::DiffRequest {
+        from: None,
+        to: None,
+        paths: &[],
+        brief: false,
+        verbose: false,
+        context: 5,
+    };
+    let mut refuse = |_: &[u8]| Err(std::io::Error::other("diff printed"));
+    let result = w
         .owner
-        .checkout_changes("work", false, bounds(), tracking())
+        .diff_files("work", request, bounds(), tracking(), &mut refuse)
         .await;
-    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(refused.is_err());
-    assert_eq!(w.states(false).await.0, [R, R, R]);
+    super::super::tracking::capture::BEFORE_READ.with(|slot| slot.set(None));
+    let error = result.err().unwrap();
+    assert_eq!(
+        error.operation,
+        "the file \"a\" changed while gossil read it; nothing was stored; run the command again"
+    );
+    assert!(!error.operation.contains("commit"));
+    // A diff that had printed would have stopped with the error of the output.
+    assert_eq!(refuse(b"x").unwrap_err().to_string(), "diff printed");
+}
+
+/// Give the refusal of a status, if it refuses.
+/// # Arguments
+/// * `w` - The fixture.
+/// * `hash` - Read every file of the recorded size, as `--hash`.
+/// # Returns
+/// The words of the refusal, or `None` when status passes.
+async fn refusal_of(w: &mut Work, hash: bool) -> Option<String> {
+    w.owner
+        .checkout_changes("work", hash, bounds(), tracking())
+        .await
+        .err()
+        .map(|error| error.operation)
+}
+
+#[tokio::test]
+/// A file that the command cannot open is judged as Fossil judges it, from its size,
+/// time and mode. Status and commit go on when Fossil would not read the file, and
+/// refuse it in Fossil's words when Fossil would. Root opens every file, so the test
+/// runs only for another user.
+/// # Panics
+/// Panics if a state or a refusal differs from Fossil's.
+async fn a_file_that_cannot_be_opened_is_judged_from_its_facts() {
+    use super::super::tracking::capture::as_root;
+    let false = as_root() else { return };
+    let mut w = Work::new().await;
+    let a = w.root.join("a");
+    let mode = |bits| std::fs::set_permissions(&a, std::fs::Permissions::from_mode(bits)).unwrap();
+    let refusal = format!("cannot open {} for reading", a.display());
+    // Unchanged in size and time: nothing reads it, so status and commit go on.
+    mode(0o000);
+    assert_eq!(w.states(false).await, (vec![R, R, R], vec![]));
+    assert_eq!(w.commit(false).await, (false, vec![]));
+    // The executable bit alone is an edit that needs no read.
+    mode(0o100);
+    assert_eq!(w.states(false).await.0, [E, R, R]);
+    mode(0o000);
+    // --hash reads every file, so Fossil stops at it.
+    assert_eq!(refusal_of(&mut w, true).await, Some(refusal.clone()));
+    // A new time with the same size makes Fossil read it.
+    mode(0o644);
+    set_mtime(&a, w.old - Duration::from_secs(10));
+    mode(0o000);
+    assert_eq!(refusal_of(&mut w, false).await, Some(refusal.clone()));
+    // A new size is an edit, and Fossil's status reads each edited file.
+    mode(0o644);
+    std::fs::write(&a, b"a longer edit").unwrap();
+    mode(0o000);
+    assert_eq!(refusal_of(&mut w, false).await, Some(refusal.clone()));
+    let (outcome, read) = w.try_commit(false).await;
+    assert_eq!(outcome.err().map(|error| error.operation), Some(refusal));
+    assert!(read.is_empty(), "{read:?}");
+    mode(0o644);
+    assert_eq!(w.states(false).await.0, [E, R, R]);
 }
 
 #[tokio::test]

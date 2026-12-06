@@ -597,6 +597,12 @@ impl OpenedRoot {
             .last()
             .map_or((0, 0), |facts| (facts.device, facts.inode))
     }
+    /// Give the canonical path of the root.
+    /// # Returns
+    /// The path that the root opened at.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
     /// Reopen the absolute ancestry and compare every retained object identity.
     /// # Errors
     /// Refuses replaced ancestors, a replaced root and filesystem failures.
@@ -632,15 +638,27 @@ impl OpenedRoot {
     pub(super) fn holds(&self, path: &str) -> Result<bool, StorageError> {
         let mut current = self.directory.try_clone().map_err(io)?;
         let (directories, leaf) = path.rsplit_once('/').unwrap_or(("", path));
+        let mut walked = 0;
         for part in directories.split('/').filter(|part| !part.is_empty()) {
+            walked += part.len() + 1;
             let child = name(part.as_bytes())?;
             current = match open_directory(&current, &child) {
                 Ok(next) => next,
-                // Linux gives ENOTDIR for a symlink too, under O_NOFOLLOW, so look at
-                // the entry before calling it a file in place of a directory.
-                Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
+                // Linux gives ENOTDIR for a symlink too, under O_NOFOLLOW, and macOS
+                // gives ELOOP, so look at the entry before calling it a file in place of
+                // a directory.
+                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
                     return match entry_mode(&current, &child) {
-                        Ok(mode) if mode & libc::S_IFMT != libc::S_IFLNK => Ok(false),
+                        Ok(mode) if mode & libc::S_IFMT == libc::S_IFLNK => {
+                            let folder = path.get(..walked - 1).unwrap_or(path);
+                            Err(StorageError::caused(
+                                format!(
+                                    "{folder:?} is a symlink, and gossil follows no symlink to a folder, so it cannot look at {path:?}"
+                                ),
+                                error,
+                            ))
+                        }
+                        Ok(_) if error.raw_os_error() == Some(libc::ENOTDIR) => Ok(false),
                         _ => Err(io(error)),
                     };
                 }
@@ -869,6 +887,30 @@ impl Parent {
         basename: &CStr,
         admit: impl FnOnce(&Facts) -> Result<(), StorageError>,
     ) -> Result<File, StorageError> {
+        match self.regular_or_denied(basename, admit)? {
+            Leaf::Open(file) => Ok(file),
+            Leaf::Denied(_, error) => Err(io(error)),
+        }
+    }
+
+    /// Open a regular leaf as [`Parent::regular`] does, but give its facts when the
+    /// system denies the open, as for a file with no read permission.
+    ///
+    /// Fossil looks at such a file with `stat` alone, and goes on while it needs none of
+    /// its bytes. So a caller that needs only the facts goes on too.
+    /// # Arguments
+    /// * `basename` - Exact NUL-terminated leaf name relative to this parent.
+    /// * `admit` - Takes the facts of the leaf before the open, and refuses a leaf that
+    ///   must not be opened.
+    /// # Returns
+    /// The open file, or the facts of the leaf and the error of the denied open.
+    /// # Errors
+    /// As for [`Parent::regular`], except the denied open.
+    pub(super) fn regular_or_denied(
+        &self,
+        basename: &CStr,
+        admit: impl FnOnce(&Facts) -> Result<(), StorageError>,
+    ) -> Result<Leaf, StorageError> {
         let seen = Facts::from_stat(&entry_stat(&self.directory, basename).map_err(io)?);
         if u64::from(seen.mode) & u64::from(libc::S_IFMT) != u64::from(libc::S_IFREG) {
             return Err(StorageError::state("expected regular checkout leaf"));
@@ -886,7 +928,12 @@ impl Parent {
             )
         };
         if fd < 0 {
-            return Err(io(std::io::Error::last_os_error()));
+            let error = std::io::Error::last_os_error();
+            return if error.kind() == std::io::ErrorKind::PermissionDenied {
+                Ok(Leaf::Denied(seen, error))
+            } else {
+                Err(io(error))
+            };
         }
         // SAFETY: This nonnegative openat result has no prior Rust owner; File takes ownership
         // once and closes it on every subsequent error path.
@@ -900,8 +947,33 @@ impl Parent {
         // The identity is that of the regular file that `fstatat` saw, so the open
         // file is regular too.
         exact_spelling(&file, basename)?;
-        Ok(file)
+        Ok(Leaf::Open(file))
     }
+}
+
+/// A regular leaf that [`Parent::regular_or_denied`] opened, or whose open the system
+/// denied.
+pub(super) enum Leaf {
+    /// The open file.
+    Open(File),
+    /// The facts that `fstatat` gave, and the error of the denied open.
+    Denied(Facts, std::io::Error),
+}
+
+/// Give the kind of the object that a name of an open directory reaches once a final
+/// symlink is followed.
+/// # Arguments
+/// * `parent` - The open directory.
+/// * `child` - The name of the entry.
+/// # Returns
+/// The kind, or `None` when the lookup fails, as for a symlink that leads nowhere.
+pub(super) fn followed_kind(parent: &File, child: &CStr) -> Option<Kind> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the descriptor and the name stay live through the call, and fstatat
+    // writes one whole stat record into the buffer when it returns 0.
+    let result = unsafe { libc::fstatat(parent.as_raw_fd(), child.as_ptr(), stat.as_mut_ptr(), 0) };
+    // SAFETY: fstatat returned 0, so it wrote the whole record.
+    (result == 0).then(|| Kind::of(unsafe { stat.assume_init() }.st_mode))
 }
 /// Read a finite regular file and compare descriptor facts before and after.
 /// # Errors
@@ -1162,6 +1234,49 @@ mod boundary_controls {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(require_read_facts(&after, &Facts::read(&file).unwrap(), 6, 6).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"onetwo");
+    }
+    /// A leaf with no read permission gives its facts and the denied open, and a caller
+    /// that needs the open file gets the error of the open. Any other failure of the open
+    /// is an error. Root opens every file, so the denied open is checked only for
+    /// another user.
+    /// # Panics
+    /// Panics if the open passes or gives other facts.
+    #[test]
+    fn a_denied_open_keeps_the_facts_of_the_leaf() {
+        use super::super::as_root;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("shut");
+        std::fs::write(&path, b"secret").unwrap();
+        let parent = Parent::from_edges(File::open(temp.path()).unwrap(), Vec::new());
+        // Any other failure of the open is an error: here the leaf goes after its stat.
+        let error = parent
+            .regular_or_denied(&name(b"shut").unwrap(), |_| {
+                std::fs::rename(&path, temp.path().join("gone")).unwrap();
+                Ok(())
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.operation, "checkout filesystem syscall failed");
+        std::fs::rename(temp.path().join("gone"), &path).unwrap();
+        let false = as_root() else { return };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let leaf = parent.regular_or_denied(&name(b"shut").unwrap(), |_| Ok(()));
+        assert!(matches!(
+            leaf,
+            Ok(Leaf::Denied(facts, error))
+                if facts.size == 6 && error.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        let error = parent
+            .regular(&name(b"shut").unwrap(), |_| Ok(()))
+            .err()
+            .unwrap();
+        assert_eq!(error.operation, "checkout filesystem syscall failed");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            parent.regular_or_denied(&name(b"shut").unwrap(), |_| Ok(())),
+            Ok(Leaf::Open(_))
+        ));
     }
     /// Refuse a requested basename that differs from the descriptor's actual spelling.
     /// # Panics

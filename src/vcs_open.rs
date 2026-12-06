@@ -215,6 +215,20 @@ pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
+/// Say whether a read command that prints as it reads may run again after a failure.
+///
+/// `cat` and `diff` write each file as they read it. A second attempt after some
+/// output would print that output twice, so they try again only while they have
+/// printed nothing.
+/// # Arguments
+/// * `printed` - Whether the attempt wrote any output.
+/// * `error` - The failure of the attempt.
+/// # Returns
+/// True when nothing was printed and the failure is a lock, as [`is_locked`] says.
+pub(crate) fn retry_unprinted(printed: bool, error: &(dyn std::error::Error + 'static)) -> bool {
+    !printed && is_locked(error)
+}
+
 /// Run one attempt of a command, and run it once more after a lock timeout or a
 /// failure of the WAL locking protocol.
 ///
@@ -710,6 +724,20 @@ mod tests {
         let other =
             crate::storage::StorageError::from(libsql::Error::SqliteFailure(1, LOCKED.into()));
         assert!(!is_locked(&other));
+    }
+
+    /// `cat` and `diff` run again after a lock only while they have printed nothing.
+    /// # Panics
+    /// Panics if a printed attempt or another failure would run again.
+    #[test]
+    fn a_read_that_printed_is_not_retried() {
+        let locked =
+            crate::storage::StorageError::from(libsql::Error::SqliteFailure(5, LOCKED.into()));
+        assert!(retry_unprinted(false, &locked));
+        assert!(!retry_unprinted(true, &locked));
+        let other = std::io::Error::other("other");
+        assert!(!retry_unprinted(false, &other));
+        assert!(!retry_unprinted(true, &other));
     }
 
     /// The parser owns less than [`OWNED_RATIO`] bytes for each byte of a large

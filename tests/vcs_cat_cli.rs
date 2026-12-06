@@ -437,10 +437,49 @@ fn refusals_name_the_cause() {
         "--path",
         "a",
     ]);
-    assert!(!refused(elsewhere, 1).is_empty());
+    assert_eq!(
+        refused(elsewhere, 1),
+        "explicit checkout conflicts with checkout locator\n"
+    );
     // The help names the command.
     let help = ok(c.run(&["v", "cat", "--help"]));
     assert!(help.starts_with("Usage: gossil vcs cat --repository REPO --checkout ID --path PATH"));
+}
+
+/// Run one batch of SQL on a repository through its own connection.
+fn sql(path: &Path, batch: &str) {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(path).build().await.unwrap();
+            database
+                .connect()
+                .unwrap()
+                .execute_batch(batch)
+                .await
+                .unwrap();
+        });
+}
+
+#[test]
+/// Stored bytes that do not hash to the name of the file refuse the cat with the
+/// cause, after the files before it, and change nothing.
+fn cat_refuses_corrupt_content() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.history();
+    let hash = gossil::content_hash::hex(&gossil::content_hash::sha3(b"five\n", 256).unwrap());
+    let wrong = gossil::content_hash::hex(&gossil::compression::pack(b"FIVE\n", -1).unwrap());
+    sql(
+        &c.repo,
+        &format!("UPDATE blob SET content=x'{wrong}' WHERE uuid='{hash}'"),
+    );
+    let before = std::fs::read(&c.repo).unwrap();
+    let out = c.cat(&["--path", "x", "--path", "a"]);
+    assert_eq!(out.stdout, b"ex\n");
+    let error = refused(out, 1);
+    assert!(error.contains("hash mismatch"), "{error}");
+    assert_eq!(std::fs::read(&c.repo).unwrap(), before);
 }
 
 #[test]
@@ -586,5 +625,69 @@ fn stock_fossil_cats_every_version() {
         &["cat", "-R", &repo, "-r", &log[0].0, "a", "bin", "a"],
     );
     same(ours, theirs, "three files");
+    names_after_a_shared_commit(&binary, &c);
     ok(c.run(&["v", "verify", "--repository", &repo]));
+}
+
+/// After a shared commit S, which writes the private check-in L beside it with the
+/// same date, the names `tip`, `latest` and `next` are known differences. `gos` takes
+/// `tip` and `latest` as the private tip L, as `update` does, and Fossil takes `tip` as
+/// S and has no `latest`. Without a checkout, Fossil has no `next`, and `gos` refuses
+/// it at the tip. A file of both check-ins gives the same bytes in both.
+fn names_after_a_shared_commit(binary: &Path, c: &Checkout) {
+    ok(c.verb("checkout", &["tip"]));
+    std::fs::write(c.root.join("README.md"), b"# Shared again\n").unwrap();
+    ok(c.verb(
+        "commit",
+        &[
+            "--scope",
+            "shared",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "again",
+            "--date-override",
+            "2026-11-20T00:00:09.000",
+        ],
+    ));
+    let copy = c.home.join("after-shared.fossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    let copy = copy.to_str().unwrap().to_owned();
+    let theirs = |name: &str, path: &str| {
+        fossil(
+            binary,
+            &c.home,
+            &c.home,
+            &["cat", "-R", &copy, "-r", name, path],
+        )
+    };
+    same(
+        c.cat(&["--path", "README.md", "-r", "tip"]),
+        theirs("tip", "README.md"),
+        "a shared file at tip",
+    );
+    for name in ["tip", "latest"] {
+        assert_eq!(
+            bytes(c.cat(&["--path", "a", "-r", name])),
+            b"five\n",
+            "{name}"
+        );
+    }
+    assert_eq!(
+        refused(theirs("tip", "a"), 1),
+        "file a does not exist in check-in tip\n"
+    );
+    assert_eq!(
+        refused(theirs("latest", "a"), 1),
+        "cannot resolve name: latest\n"
+    );
+    assert_eq!(
+        refused(c.cat(&["--path", "a", "-r", "next"]), 1),
+        "the checkout is at the tip of its line, which has no next version\n"
+    );
+    assert_eq!(
+        refused(theirs("next", "a"), 1),
+        "cannot resolve name: next\n"
+    );
 }

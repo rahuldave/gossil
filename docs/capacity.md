@@ -54,7 +54,7 @@ Each case is one test in `tests/capacity.rs`:
 | Case | Work | Pass condition |
 |---|---|---|
 | own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil. `status` lists each file as recorded, and `verify` counts 6 check-ins |
-| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil. The update writes only the changed file, the update back restores the tip, and the revert restores each edited file |
+| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, a diff from the version before, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil, and the diff at most 5 times. The update writes only the changed file, the update back restores the tip, the diff shows only the changed file, and the revert restores each edited file |
 | large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, a `gos v cat` of the random file, a `gos v diff` of each file after a line is added to its end, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. `gos v cat` prints the bytes of the file. `gos v diff` prints the binary text for the random file and the added line for the text file. The update back restores each file |
 | long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
 | long-history-shared | 50 shared and 50 private files of 2,000 bytes: a shared commit, a private commit, then 1,999 shared commits of one changed shared file each. That makes 2,000 shared and 2,000 private check-ins. Fossil and Git make the same edits, one commit each, so their histories hold 2,000 check-ins | Each condition of long-history. Also each shared commit after the private commit prints both check-ins, and a stock `fossil clone` of the `gos` repository passes `fossil test-integrity`, with the 2,000 shared check-ins and the root and no `private` row |
@@ -411,3 +411,21 @@ the same file did. The diff holds both the recorded version and the working byte
 of the text file of 10,000,000 bytes peaked at 109 MB, about 11 times that file. The ratio is higher
 because the line diff keeps a record for each line of both versions. That peak is still under 4 times
 the largest file of the case.
+
+## Results of the diff step of version 0.38.1
+
+Version 0.38.1 adds a diff step to many-files. After the update back to the tip, `gos v diff -r prev`
+compares the version before with the 20,000 working files. Fossil runs `fossil diff -i --from prev`,
+and Git runs `git diff HEAD~1`. The full tier of that case alone ran on Linux on 6 December 2026, from a
+release build of the source before the commit. The records are in
+`evidence/capacity/2026-12-06T053527Z-linux-7c2a449/`.
+
+| Case | Step | gos | Fossil | Git |
+|---|---|---|---|---|
+| many-files | Diff from the version before, of 20,000 files | 0.49 s, 33 MB | 0.13 s, 17 MB | 0.006 s, 12 MB |
+
+The gos diff took 3.75 times as long as the Fossil diff, under the limit of 5. It checks each file as
+`status` does, and `status` took 0.29 s against 0.10 s in Fossil. In version 0.38.0 the diff joined
+the files of the two versions with the working files, in a time that grows with the square of the
+count. On the same 20,000 files it took 1.6 s, 12 times as long as Fossil. If that slowdown comes back,
+the diff step fails its limit of 5.

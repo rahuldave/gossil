@@ -50,21 +50,42 @@ type Out<'a> = &'a mut dyn FnMut(&[u8]) -> std::io::Result<()>;
 
 /// The files and directories that the command names, and whether each matched.
 struct Filter<'a> {
-    /// Each name and whether a file matched it, or `None` to show every file.
-    names: Option<Vec<(&'a str, bool)>>,
+    /// Each name as given, its simplified path and whether a file matched it, or `None`
+    /// to show every file.
+    names: Option<Vec<(&'a str, String, bool)>>,
 }
 
 impl<'a> Filter<'a> {
-    /// Build the filter of the names, as Fossil's `diff_cmd` does: `.` shows all.
+    /// Build the filter of the names, as Fossil's `diff_cmd` does. Each name is
+    /// simplified as Fossil's `file_tree_name` simplifies it, so `./a` is `a` and `d/` is
+    /// `d`. A name that is `.` once simplified shows all.
     /// # Arguments
-    /// * `paths` - The names.
+    /// * `paths` - The names, relative to the root.
+    /// * `tracking` - The path ceilings.
     /// # Returns
     /// The filter.
-    fn new(paths: &'a [String]) -> Self {
-        let all = paths.is_empty() || paths.iter().any(|p| p == ".");
-        Self {
-            names: (!all).then(|| paths.iter().map(|p| (p.as_str(), false)).collect()),
+    /// # Errors
+    /// Refuses a name that is not a path under the root once simplified.
+    fn new(paths: &'a [String], tracking: TrackingLimits) -> Result<Self, StorageError> {
+        let bounds = crate::file_path::Limits {
+            max_input_bytes: tracking.path_bytes,
+            max_output_bytes: tracking.path_bytes,
+        };
+        let mut names = Vec::with_capacity(paths.len());
+        for path in paths {
+            let simple = crate::file_path::simplify_name(path.as_bytes(), false, bounds)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or(StorageError::state("invalid tracking path"))?;
+            if simple == "." {
+                return Ok(Self { names: None });
+            }
+            capture::checked_path(&simple, tracking)?;
+            names.push((path.as_str(), simple, false));
         }
+        Ok(Self {
+            names: (!names.is_empty()).then_some(names),
+        })
     }
 
     /// Say whether a file is a named file or below a named directory, and mark the
@@ -77,13 +98,13 @@ impl<'a> Filter<'a> {
         let Some(names) = &mut self.names else {
             return true;
         };
-        let found = names.iter_mut().find(|(name, _)| {
-            file == *name
+        let found = names.iter_mut().find(|(_, name, _)| {
+            file == name
                 || (file.len() > name.len()
-                    && file.starts_with(*name)
+                    && file.starts_with(name.as_str())
                     && file.as_bytes()[name.len()] == b'/')
         });
-        found.map(|(_, used)| *used = true).is_some()
+        found.map(|(_, _, used)| *used = true).is_some()
     }
 }
 
@@ -282,12 +303,15 @@ fn work_rows<'a>(
     current: &'a [RecordedFile],
     from: Option<&'a [RecordedFile]>,
 ) -> Vec<WorkRow<'a>> {
-    let recorded = |path: &str| {
-        current
+    // Maps keep the join linear in the count of files, as the indexes of Fossil's query do.
+    let map = |files: &'a [RecordedFile]| {
+        files
             .iter()
-            .find(|file| file.path == path)
-            .map(|file| file.hash.as_str())
+            .map(|file| (file.path.as_str(), file.hash.as_str()))
+            .collect::<std::collections::HashMap<&str, &str>>()
     };
+    let current = map(current);
+    let recorded = |path: &str| current.get(path).copied();
     let Some(from) = from else {
         return changes
             .iter()
@@ -303,18 +327,21 @@ fn work_rows<'a>(
             })
             .collect();
     };
+    let old = map(from);
+    let tracked: std::collections::HashSet<&str> =
+        changes.iter().map(|change| change.path.as_str()).collect();
     let mut rows = Vec::new();
     for change in changes {
         let mine = recorded(&change.path).filter(|_| change.state != TrackedState::Added);
-        match from.iter().find(|file| file.path == change.path) {
-            Some(file) => {
-                if change.state != TrackedState::Unchanged || mine != Some(file.hash.as_str()) {
+        match old.get(change.path.as_str()) {
+            Some(hash) => {
+                if change.state != TrackedState::Unchanged || mine != Some(*hash) {
                     rows.push(WorkRow {
                         path: &change.path,
                         deleted: change.state == TrackedState::Removed,
                         changed: change.state != TrackedState::Unchanged,
                         new: change.state == TrackedState::Added,
-                        old: Some(&file.hash),
+                        old: Some(hash),
                     });
                 }
             }
@@ -328,7 +355,7 @@ fn work_rows<'a>(
         }
     }
     for file in from {
-        if !changes.iter().any(|change| change.path == file.path) {
+        if !tracked.contains(file.path.as_str()) {
             rows.push(WorkRow {
                 path: &file.path,
                 deleted: true,
@@ -454,9 +481,7 @@ impl LocalOwnerRepository {
         if request.to.is_some() && request.from.is_none() {
             return Err(StorageError::state("must use --from if --to is present"));
         }
-        for path in request.paths.iter().filter(|path| *path != ".") {
-            capture::checked_path(path, tracking)?;
-        }
+        let mut filter = Filter::new(request.paths, tracking)?;
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
         let largest = tracking
             .retained_bytes
@@ -470,7 +495,6 @@ impl LocalOwnerRepository {
             brief: request.brief,
             context: request.context,
         };
-        let mut filter = Filter::new(request.paths);
         let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut work)
@@ -559,6 +583,7 @@ impl LocalOwnerRepository {
                     &mut work,
                 )
                 .await?
+                .changes
             } else {
                 Vec::new()
             };
@@ -577,6 +602,21 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+            // Fossil's `vfile_check_signature` refuses each tracked file with a version
+            // that is no longer an ordinary file, before any output and whatever the
+            // named paths.
+            let mut odd = String::new();
+            for change in changes.iter().filter(|c| c.state == TrackedState::Edited) {
+                if !pass.ordinary(&change.path)? {
+                    let full = pass.full_name(&change.path);
+                    odd.push_str(&format!("not an ordinary file: {full}\n"));
+                }
+            }
+            if !odd.is_empty() {
+                return Err(StorageError::state(format!(
+                    "{odd}abort due to prior errors"
+                )));
+            }
             if request.to.is_none() {
                 let (current, from) = if request.from.is_some() {
                     (current.as_slice(), Some(from.as_slice()))
@@ -626,7 +666,20 @@ impl LocalOwnerRepository {
                     let disk = if exists && side != Side::Deleted {
                         let read =
                             pass.observe_and_read(row.path, tracking, largest, &mut work, |_| true);
-                        Some(read?.1.unwrap_or_default())
+                        match read? {
+                            (_, capture::Read::Bytes(bytes)) => Some(bytes),
+                            // Fossil's `file_same_as_blob` reads a changed file only when its
+                            // size is that of the old version, and stops at the read before
+                            // the Index: line. A file of another size, or one that the
+                            // checkout does not count as changed, differs without a read, so
+                            // Fossil prints its Index: line and then stops at the read.
+                            (stat, capture::Read::Skipped | capture::Read::Denied) => {
+                                if !row.changed || usize::try_from(stat.size) != Ok(old.len()) {
+                                    printer.index(row.path)?;
+                                }
+                                return Err(capture::cannot_open(&pass.full_name(row.path)));
+                            }
+                        }
                     } else {
                         None
                     };
@@ -649,9 +702,10 @@ impl LocalOwnerRepository {
                 }
             }
             if let Some(names) = &filter.names {
-                for (name, used) in names {
-                    // Fossil's `file_isdir` is 0 only when nothing is at the path.
-                    if !used && !pass.present(name, tracking)? {
+                for (name, path, used) in names {
+                    // Fossil's `file_isdir` follows a symlink, and is 0 only when nothing
+                    // is at the end of it.
+                    if !used && !pass.found(path, tracking)? {
                         return Err(StorageError::state(format!("not found: '{name}'")));
                     }
                 }
@@ -671,22 +725,40 @@ mod tests {
     //! Check the parts of the diff that need no repository.
     use super::*;
 
-    /// A file matches a name or a directory above it, and `.` matches all.
+    /// A file matches a name or a directory above it, and `.` matches all. Each name is
+    /// simplified as Fossil simplifies it, and keeps its spelling for the refusal.
     #[test]
     fn names_match_files_and_directories() {
-        let names = vec!["d".to_owned(), "a.txt".to_owned()];
-        let mut filter = Filter::new(&names);
+        let limits = crate::storage::TrackingLimits {
+            paths: 10,
+            path_bytes: 64,
+            components: 8,
+            retained_bytes: 1,
+            io_buffer_bytes: 1,
+        };
+        let names = vec!["d/".to_owned(), "./a.txt".to_owned()];
+        let mut filter = Filter::new(&names, limits).unwrap();
         assert!(filter.matches("d/x"));
         assert!(!filter.matches("dx"));
         assert!(!filter.matches("b.txt"));
         assert_eq!(
             filter.names.as_ref().unwrap(),
-            &[("d", true), ("a.txt", false)]
+            &[
+                ("d/", "d".to_owned(), true),
+                ("./a.txt", "a.txt".to_owned(), false)
+            ]
         );
         assert!(filter.matches("a.txt"));
-        let all = vec!["x".to_owned(), ".".to_owned()];
-        assert!(Filter::new(&all).matches("y"));
-        assert!(Filter::new(&[]).matches("y"));
+        for all in [&["x", "."][..], &["./"], &[]] {
+            let all: Vec<String> = all.iter().map(|p| (*p).to_owned()).collect();
+            assert!(Filter::new(&all, limits).unwrap().matches("y"), "{all:?}");
+        }
+        for bad in ["../a", "a/../../b", "/abs", "", ".gossil/x", "e/.."] {
+            let error = Filter::new(&[bad.to_owned()], limits).err().unwrap();
+            assert_eq!(error.operation, "invalid tracking path", "{bad}");
+        }
+        let long = "x".repeat(65);
+        assert!(Filter::new(&[long], limits).is_err());
     }
 
     /// The rows of a version against the working files join both sides, as the three

@@ -496,20 +496,41 @@ fn diff_reads_every_kind_of_file() {
     // Under --brief, it is a changed file, as a symlink that Fossil follows.
     assert_eq!(text(c.diff(&["--brief"])), "CHANGED  bom\nCHANGED  x\n");
     std::fs::remove_file(c.root.join("bom")).unwrap();
-    // A directory in place of a tracked file gets the same text, as the docs say.
+    // A directory, a FIFO or a symlink to a directory in place of a tracked file stops
+    // the diff before any output, with one line for each, whatever the named paths, as
+    // Fossil's `vfile_check_signature` does. A pending addition is not checked.
     std::fs::create_dir(c.root.join("bom")).unwrap();
-    assert_eq!(
-        text(c.diff(&["--path", "bom"])),
-        format!(
-            "{}--- bom\t\n+++ bom\t\ncannot compute difference between symlink and regular file\n",
-            index("bom")
-        )
-    );
-    assert_eq!(
-        text(c.diff(&["--brief", "--path", "bom"])),
-        "CHANGED  bom\n"
-    );
+    std::fs::remove_file(c.root.join("bin")).unwrap();
+    let fifo = std::ffi::CString::new(c.root.join("bin").to_str().unwrap()).unwrap();
+    // SAFETY: the name is a live NUL-terminated path, and mkfifo makes one new FIFO.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+    std::fs::remove_file(c.root.join("long")).unwrap();
+    std::os::unix::fs::symlink("bom", c.root.join("long")).unwrap();
+    std::fs::write(c.root.join("n2"), b"new\n").unwrap();
+    ok(c.verb("add", &["--path", "n2"]));
+    std::fs::remove_file(c.root.join("n2")).unwrap();
+    std::fs::create_dir(c.root.join("n2")).unwrap();
+    for flags in [&[][..], &["--brief", "--path", "a"], &["-r", "prev"]] {
+        let out = c.diff(flags);
+        assert!(out.stdout.is_empty(), "{flags:?}");
+        let root = std::fs::canonicalize(&c.root).unwrap();
+        let root = root.display();
+        assert_eq!(
+            refused(out, 1),
+            format!(
+                "not an ordinary file: {root}/bin\nnot an ordinary file: {root}/bom\nnot an ordinary file: {root}/long\nabort due to prior errors\n"
+            ),
+            "{flags:?}"
+        );
+    }
+    // Two versions read no working file, so they are no refusal.
+    text(c.diff(&["-r", "prev", "--to", "tip"]));
     std::fs::remove_dir(c.root.join("bom")).unwrap();
+    std::fs::remove_file(c.root.join("bin")).unwrap();
+    std::fs::remove_file(c.root.join("long")).unwrap();
+    std::fs::remove_dir(c.root.join("n2")).unwrap();
+    ok(c.verb("rm", &["--path", "n2"]));
+    ok(c.verb("revert", &["--path", "bin", "--path", "long"]));
     // A UTF-8 byte order mark alone changes no line.
     std::fs::write(c.root.join("bom"), b"bom two\n").unwrap();
     std::fs::write(c.root.join("x"), b"ex\n").unwrap();
@@ -546,6 +567,65 @@ fn diff_reads_every_kind_of_file() {
 fn diff_names_files_over_the_limits() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.history();
+    // A working file that diff cannot open is judged from its size and time, as Fossil
+    // does. Unchanged, it shows nothing, and status lists it. Changed, the diff prints
+    // its Index: line, then stops in Fossil's words with status 1, and so does status.
+    // `x` is executable, so it keeps the bit of its owner, which Fossil reads. Root
+    // opens every file, so this part runs only for another user.
+    // SAFETY: geteuid reads the effective user of the process and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let x = c.root.join("x");
+        let mode =
+            |bits| std::fs::set_permissions(&x, std::fs::Permissions::from_mode(bits)).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(100);
+        std::fs::File::options()
+            .write(true)
+            .open(&x)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        ok(c.verb(
+            "commit",
+            &[
+                "--all-tracked",
+                "--user",
+                "tester",
+                "-m",
+                "time",
+                "--date-override",
+                "2026-11-20T00:01:00.000",
+            ],
+        ));
+        mode(0o100);
+        assert_eq!(text(c.diff(&["--path", "x"])), "");
+        assert_eq!(text(c.diff(&["--brief"])), "");
+        assert!(text(c.verb("status", &[])).contains("R\tprivate\t\"x\"\n"));
+        mode(0o755);
+        std::fs::write(&x, b"a longer edit\n").unwrap();
+        mode(0o100);
+        let root = std::fs::canonicalize(&c.root).unwrap();
+        let refusal = format!("cannot open {}/x for reading\n", root.display());
+        let locked = c.diff(&["--path", "x"]);
+        assert_eq!(locked.stdout, index("x").as_bytes());
+        assert_eq!(refused(locked, 1), refusal);
+        let brief = c.diff(&["--brief", "--path", "x"]);
+        assert!(brief.stdout.is_empty());
+        assert_eq!(refused(brief, 1), refusal);
+        let status = c.verb("status", &[]);
+        assert!(status.stdout.is_empty());
+        assert_eq!(refused(status, 1), refusal);
+        // An edit of the recorded size: Fossil reads the file to compare it before the
+        // Index: line, so the diff stops with no output.
+        mode(0o755);
+        let recorded = text(c.verb("cat", &["--path", "x"]));
+        std::fs::write(&x, recorded.to_uppercase()).unwrap();
+        mode(0o100);
+        let locked = c.diff(&["--path", "x"]);
+        assert!(locked.stdout.is_empty());
+        assert_eq!(refused(locked, 1), refusal);
+        mode(0o755);
+    }
     std::fs::write(c.root.join("long"), "x\n".repeat(1_000_001)).unwrap();
     assert_eq!(
         text(c.diff(&["--path", "long"])),
@@ -558,17 +638,6 @@ fn diff_names_files_over_the_limits() {
     assert_eq!(
         text(c.diff(&["-v", "--brief", "--path", "empty"])),
         "MISSING  empty\n"
-    );
-    // A working file that diff cannot open stops it with a message and status 1.
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(c.root.join("x"), b"a longer edit\n").unwrap();
-    std::fs::set_permissions(c.root.join("x"), std::fs::Permissions::from_mode(0o000)).unwrap();
-    let locked = c.diff(&["--path", "x"]);
-    std::fs::set_permissions(c.root.join("x"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(locked.status.code(), Some(1), "{locked:?}");
-    assert!(
-        locked.stdout.is_empty() && !locked.stderr.is_empty(),
-        "{locked:?}"
     );
     // A pending removal shows the old file, whatever now stands at its path.
     let old = String::from_utf8(std::fs::read(c.root.join("a")).unwrap()).unwrap();
@@ -611,6 +680,8 @@ fn refusals_name_the_cause() {
         "-h",
         "--tclsh=x",
         "--command=x",
+        "-R",
+        "-R=x",
     ] {
         let out = c.diff(&[flag]);
         assert!(out.stdout.is_empty(), "{flag}");
@@ -645,6 +716,55 @@ fn refusals_name_the_cause() {
         let error = refused(out, 1);
         assert!(error.contains(words), "{flags:?}: {error}");
     }
+    // `--from` with a name that holds a `/` and names a directory is Fossil's diff of
+    // that directory, which this build lacks.
+    std::fs::create_dir_all(c.root.join("tree/below")).unwrap();
+    for from in ["--from=tree/below", "--from=./tree"] {
+        let out = c.diff(&[from]);
+        assert!(out.stdout.is_empty(), "{from}");
+        assert_eq!(
+            refused(out, 69),
+            "gossil: diff does not support --from DIRECTORY in this build\n"
+        );
+    }
+    // A name with no `/` is a version, even when a directory has the name.
+    let error = refused(c.diff(&["-r", "tree"]), 1);
+    assert!(error.contains("unknown version \"tree\""), "{error}");
+    std::fs::remove_dir_all(c.root.join("tree")).unwrap();
+    // A symlink that leads nowhere is not found, as Fossil's `stat` finds nothing at
+    // its end. A path below a symlinked folder is refused with both names.
+    std::os::unix::fs::symlink("nowhere", c.root.join("dangling")).unwrap();
+    assert_eq!(
+        refused(c.diff(&["--path", "dangling"]), 1),
+        "not found: 'dangling'\n"
+    );
+    std::fs::create_dir(c.root.join("real")).unwrap();
+    std::fs::write(c.root.join("real/x"), b"x\n").unwrap();
+    std::os::unix::fs::symlink("real", c.root.join("linked")).unwrap();
+    assert_eq!(
+        refused(c.diff(&["--path", "linked/x"]), 1),
+        "\"linked\" is a symlink, and gossil follows no symlink to a folder, so it cannot look at \"linked/x\"\n"
+    );
+    // A tracked file below a folder that became a symlink stops diff and status with
+    // the same words.
+    ok(c.verb("add", &["--path", "real/x"]));
+    std::fs::rename(c.root.join("real"), c.root.join("moved")).unwrap();
+    std::os::unix::fs::symlink("moved", c.root.join("real")).unwrap();
+    for verb in ["diff", "status"] {
+        let out = c.verb(verb, &[]);
+        assert!(out.stdout.is_empty(), "{verb}");
+        assert_eq!(
+            refused(out, 1),
+            "\"real\" is a symlink, and gossil follows no symlink to a folder, so it cannot look at \"real/x\"\n",
+            "{verb}"
+        );
+    }
+    std::fs::remove_file(c.root.join("real")).unwrap();
+    std::fs::rename(c.root.join("moved"), c.root.join("real")).unwrap();
+    ok(c.verb("rm", &["--path", "real/x"]));
+    std::fs::remove_dir_all(c.root.join("real")).unwrap();
+    std::fs::remove_file(c.root.join("dangling")).unwrap();
+    std::fs::remove_file(c.root.join("linked")).unwrap();
     // The changes of the named files that exist print before the refusal.
     std::fs::write(c.root.join("a"), b"edited\n").unwrap();
     let out = c.diff(&["--brief", "--path", "a", "--path", "nope"]);
@@ -673,6 +793,49 @@ fn refusals_name_the_cause() {
     assert!(!refused(elsewhere, 1).is_empty());
     let help = ok(c.run(&["v", "diff", "--help"]));
     assert!(help.starts_with("Usage: gossil vcs diff --repository REPO --checkout ID"));
+}
+
+#[test]
+/// Fossil's spellings of the options with a value, `--NAME=VALUE`, and of a path, such
+/// as `d/` and `./a`, give the same output as the plain forms. A path keeps its
+/// spelling in the refusal of a path that matched nothing.
+fn diff_takes_the_spellings_of_fossil() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let hashes = c.history();
+    edit(&c.root);
+    for (joined, plain) in [
+        (&["--context=1"][..], &["-c", "1"][..]),
+        (&["--from=prev", "--to=tip"], &["-r", "prev", "--to", "tip"]),
+        (&["--from", &hashes[0]], &["-r", &hashes[0]]),
+        (
+            &["--path=./a", "--path=long"],
+            &["--path", "a", "--path", "long"],
+        ),
+        (
+            &["--path", "./u16", "--brief"],
+            &["--path", "u16", "--brief"],
+        ),
+        (&["--path", "a//", "-N"], &["--path", "a", "-v"]),
+        (&["--path", "./"], &[]),
+    ] {
+        let ours = text(c.diff(joined));
+        assert!(!ours.is_empty(), "{joined:?}");
+        assert_eq!(ours, text(c.diff(plain)), "{joined:?}");
+    }
+    std::fs::create_dir_all(c.root.join("d")).unwrap();
+    std::fs::write(c.root.join("d/deep"), b"deep\n").unwrap();
+    ok(c.verb("add", &["--path", "d/deep"]));
+    assert_eq!(
+        text(c.diff(&["--path", "d/", "--brief"])),
+        "ADDED    d/deep\n"
+    );
+    assert_eq!(
+        refused(c.diff(&["--path", "nope/"]), 1),
+        "not found: 'nope/'\n"
+    );
+    // Fossil takes one of -v and -N, and refuses the second.
+    let error = refused(c.diff(&["-v", "-N"]), 1);
+    assert!(error.contains("duplicate diff option -N"), "{error}");
 }
 
 #[test]
@@ -845,5 +1008,136 @@ fn stock_fossil_diffs_every_pair_and_the_working_files() {
         fossil(&binary, &c.home, &work, &["diff", "-i", "--to", &log[0]]),
         "--to with no --from",
     );
+    unusual_files(&binary, &c, &work, &log);
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
+}
+
+/// Require what [`same`] requires, with each root written as `ROOT` on stderr, since
+/// Fossil and Gossil name a file by its path under their own checkout.
+fn same_under(ours: Output, theirs: Output, roots: [&Path; 2], what: &str) {
+    let rooted = |output: Output, root: &Path| {
+        let root = std::fs::canonicalize(root).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr)
+            .replace(root.to_str().unwrap(), "ROOT")
+            .into_bytes();
+        Output { stderr, ..output }
+    };
+    same(rooted(ours, roots[0]), rooted(theirs, roots[1]), what);
+}
+
+/// In both checkouts, with the working edits of the oracle: Fossil's spellings of the
+/// options and paths, a symlink that leads nowhere, a file with no read permission,
+/// a directory and a FIFO in place of a tracked file, and UTF-16 with an odd final byte
+/// and with a lone surrogate give the same text, status and refusal in both. A symlink
+/// in place of a tracked file is a known difference: Fossil follows it, and Gossil
+/// prints the text of a symlink.
+fn unusual_files(binary: &Path, c: &Checkout, work: &Path, log: &[String]) {
+    let roots = [c.root.as_path(), work];
+    let both = |ours: &[&str], theirs: &[&str], what: &str| {
+        let mut args = vec!["diff", "-i"];
+        args.extend_from_slice(theirs);
+        same_under(
+            c.diff(ours),
+            fossil(binary, &c.home, work, &args),
+            roots,
+            what,
+        );
+    };
+    for (ours, theirs) in [
+        (&["--context=1"][..], &["--context=1"][..]),
+        (&["--from=prev"], &["--from=prev"]),
+        (
+            &["--from", &log[1], "--to=tip"],
+            &["--from", &log[1], "--to=tip"],
+        ),
+        (&["--path", "./a", "--path", "u16/"], &["./a", "u16/"]),
+        (&["--path", "nope/"], &["nope/"]),
+    ] {
+        both(ours, theirs, &format!("spelling {ours:?}"));
+    }
+    for root in roots {
+        std::os::unix::fs::symlink("nowhere", root.join("dangling")).unwrap();
+    }
+    both(
+        &["--path", "dangling"],
+        &["dangling"],
+        "a symlink that leads nowhere",
+    );
+    // A file with no read permission: unchanged, it shows nothing, and changed, both
+    // print its Index: line and stop. Root opens every file.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &str, bits| {
+        for root in roots {
+            std::fs::set_permissions(root.join(path), std::fs::Permissions::from_mode(bits))
+                .unwrap();
+        }
+    };
+    // SAFETY: geteuid reads the effective user of the process and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        mode("bom", 0o000);
+        both(&[], &[], "an unchanged file with no read permission");
+        mode("bom", 0o644);
+        mode("a", 0o000);
+        both(&[], &[], "a changed file with no read permission");
+        both(&["--brief"], &["--brief"], "--brief and no read permission");
+        mode("a", 0o644);
+        // An edit of the recorded size, which Fossil reads before the Index: line. The
+        // UTF-16 cases below write `u16` again.
+        let mut same_size = c.verb("cat", &["--path", "u16"]).stdout;
+        let last = same_size.len() - 1;
+        same_size[last] ^= 0x01;
+        for root in roots {
+            std::fs::write(root.join("u16"), &same_size).unwrap();
+        }
+        mode("u16", 0o000);
+        both(
+            &[],
+            &[],
+            "an edit of the recorded size with no read permission",
+        );
+        mode("u16", 0o644);
+    }
+    // UTF-16 with an odd final byte, and with a lone surrogate.
+    let mut odd = utf16("hi\nyou\nall\n");
+    odd.push(b'c');
+    let mut lone = utf16("hi\n");
+    lone.extend([0x00, 0xd8, b'\n', 0x00]);
+    for bytes in [odd, lone] {
+        for root in roots {
+            std::fs::write(root.join("u16"), &bytes).unwrap();
+        }
+        both(&["--path", "u16"], &["u16"], &format!("UTF-16 {bytes:?}"));
+    }
+    // A directory, a FIFO and a symlink to a directory in place of tracked files.
+    for root in roots {
+        std::fs::remove_file(root.join("bin")).unwrap();
+        std::fs::create_dir(root.join("bin")).unwrap();
+        std::fs::remove_file(root.join("long")).unwrap();
+        let fifo = std::ffi::CString::new(root.join("long").to_str().unwrap()).unwrap();
+        // SAFETY: the name is a live NUL-terminated path, and mkfifo makes one new FIFO.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        std::fs::remove_file(root.join("bom")).unwrap();
+        std::os::unix::fs::symlink("bin", root.join("bom")).unwrap();
+    }
+    both(&[], &[], "a directory, a FIFO and a symlink to a directory");
+    both(&["--path", "a"], &["a"], "special files and a named path");
+    for root in roots {
+        std::fs::remove_dir(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin"), [0, 1, 3]).unwrap();
+        std::fs::remove_file(root.join("long")).unwrap();
+        std::fs::write(root.join("long"), long_text("edited")).unwrap();
+        std::fs::remove_file(root.join("bom")).unwrap();
+        std::fs::write(root.join("other"), b"other text\n").unwrap();
+        std::os::unix::fs::symlink("other", root.join("bom")).unwrap();
+    }
+    // The known difference: Fossil, with allow-symlinks off, diffs the file at the end
+    // of the symlink, and Gossil follows no symlink.
+    let ours = text(c.diff(&["--path", "bom"]));
+    assert!(
+        ours.ends_with("cannot compute difference between symlink and regular file\n"),
+        "{ours}"
+    );
+    let theirs = fossil(binary, &c.home, work, &["diff", "-i", "bom"]);
+    let stdout = String::from_utf8_lossy(&theirs.stdout);
+    assert!(stdout.contains("+other text\n"), "{theirs:?}");
 }

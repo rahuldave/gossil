@@ -628,7 +628,8 @@ impl LocalOwnerRepository {
                     tracking,
                     &mut work,
                 )
-                .await?;
+                .await?
+                .openable()?;
             let root = tx
                 .open_tracking_root(checkout, &before.registered_root, &mut work)
                 .await?;

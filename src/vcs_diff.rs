@@ -37,6 +37,7 @@ const REFUSED: &[&str] = &[
     "--exec-rel-paths",
     "-h",
     "--versions",
+    "-R",
     "--html",
     "-w",
     "--ignore-all-space",
@@ -86,21 +87,21 @@ struct Options {
     verbose: bool,
 }
 
+/// The options of `diff` that take a value, which Fossil's `find_option` also takes as
+/// `--NAME=VALUE`.
+const VALUED: &[&str] = &["--path", "--from", "--to", "--context"];
+
 /// Take the UTF-8 value of an option.
 /// # Arguments
-/// * `args` - The rest of the arguments.
+/// * `value` - The value, or `None` when the arguments ended.
 /// * `flag` - The option, for the refusal.
 /// * `what` - The name of the value, for the refusal.
 /// # Returns
 /// The value.
 /// # Errors
 /// Refuses a missing value and one that is not UTF-8.
-fn value<'a>(
-    args: &mut impl Iterator<Item = &'a OsString>,
-    flag: &str,
-    what: &str,
-) -> Result<String, Error> {
-    let value = args.next().ok_or(format!("{flag} requires {what}"))?;
+fn value(value: Option<&OsString>, flag: &str, what: &str) -> Result<String, Error> {
+    let value = value.ok_or(format!("{flag} requires {what}"))?;
     Ok(value
         .to_str()
         .ok_or(format!("{flag} {what} must be UTF-8"))?
@@ -120,7 +121,10 @@ fn value<'a>(
 fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> {
     let (mut repository, mut checkout, mut from, mut to, mut context) =
         (None, None, None, None, None);
-    let (mut brief, mut verbose, mut internal, mut unified) = (false, false, false, false);
+    let (mut brief, mut internal, mut unified) = (false, false, false);
+    // Fossil's `diff_options` takes one of `-v`, `--verbose`, `-N` and `--new-file`, and
+    // refuses a second.
+    let mut verbose = false;
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -130,21 +134,28 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
             ))));
         }
         let text = arg.to_str().ok_or("diff arguments must be UTF-8")?;
+        // Fossil's `find_option` also takes `--NAME=VALUE` for an option with a value.
+        let (text, attached) = match text.split_once('=') {
+            Some((name, rest)) if VALUED.contains(&name) => (name, Some(OsString::from(rest))),
+            _ => (text, None),
+        };
+        let mut next = || match &attached {
+            Some(value) => Some(value.clone()),
+            None => args.next().cloned(),
+        };
         match text {
             "--repository" if repository.is_none() => {
-                repository = Some(PathBuf::from(
-                    args.next().ok_or("--repository requires REPO")?,
-                ));
+                repository = Some(PathBuf::from(next().ok_or("--repository requires REPO")?));
             }
             "--checkout" if checkout.is_none() => {
-                let id = value(&mut args, "--checkout", "ID")?;
+                let id = value(next().as_ref(), "--checkout", "ID")?;
                 if id.is_empty() || id.len() > 1024 || id.contains('\0') {
                     return Err("checkout identity limit or spelling".into());
                 }
                 checkout = Some(id);
             }
             "--path" => {
-                let path = value(&mut args, "--path", "PATH")?;
+                let path = value(next().as_ref(), "--path", "PATH")?;
                 if path.len() > limits.path_bytes {
                     return Err("tracking path limit".into());
                 }
@@ -153,9 +164,13 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
                 }
                 paths.push(path);
             }
-            "-r" | "--from" if from.is_none() => from = Some(value(&mut args, text, "VERSION")?),
-            "--to" if to.is_none() => to = Some(value(&mut args, text, "VERSION")?),
-            "-c" | "--context" if context.is_none() => context = Some(value(&mut args, text, "N")?),
+            "-r" | "--from" if from.is_none() => {
+                from = Some(value(next().as_ref(), text, "VERSION")?)
+            }
+            "--to" if to.is_none() => to = Some(value(next().as_ref(), text, "VERSION")?),
+            "-c" | "--context" if context.is_none() => {
+                context = Some(value(next().as_ref(), text, "N")?);
+            }
             "--brief" if !brief => brief = true,
             "-v" | "--verbose" | "-N" | "--new-file" if !verbose => verbose = true,
             // Gossil has no external diff program, so the internal diff is the only one.
@@ -182,6 +197,29 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
     })
 }
 
+/// Refuse `--from` with the name of a directory, as Fossil's `diff_cmd` takes it.
+///
+/// In Fossil, a `--from` name with a `/` that names a directory diffs that directory
+/// against the checkout. This build lacks that diff.
+/// # Arguments
+/// * `from` - The value of `--from`, when there is one.
+/// # Returns
+/// Success when the value is not such a name.
+/// # Errors
+/// Refuses the name with [`crate::storage::Unsupported`], which exits 69.
+fn refuse_directory(from: Option<&str>) -> Result<(), Error> {
+    // Gossil has no branch, so no tag can take the name, as Fossil's check allows.
+    if let Some(from) = from
+        && from.contains('/')
+        && std::fs::metadata(from).is_ok_and(|meta| meta.is_dir())
+    {
+        return Err(Box::new(crate::storage::Unsupported(
+            "gossil: diff does not support --from DIRECTORY in this build".into(),
+        )));
+    }
+    Ok(())
+}
+
 /// Run `diff`.
 ///
 /// The text goes to standard output as it comes, so a refusal after some files, such
@@ -198,6 +236,7 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
 pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
     let tracking = crate::vcs_open::tracking_limits();
     let options = options(args, tracking)?;
+    refuse_directory(options.from.as_deref())?;
     let printed = Cell::new(false);
     let attempt = || {
         let options = options.clone();
@@ -235,7 +274,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
     tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-            !printed.get() && crate::vcs_open::is_locked(&**error)
+            crate::vcs_open::retry_unprinted(printed.get(), &**error)
         }))
 }
 
@@ -332,9 +371,17 @@ mod tests {
                 "duplicate diff option --unified",
             ),
             (&["--frob"], "unknown or duplicate diff option --frob"),
+            (&["--brief=1"], "unknown or duplicate diff option --brief=1"),
+            (&["-r=x"], "unknown or duplicate diff option -r=x"),
             (
-                &["--context=3"],
-                "unknown or duplicate diff option --context=3",
+                &["-c", "1", "--context=2"],
+                "duplicate diff option --context",
+            ),
+            (&["--from=a", "-r", "b"], "duplicate diff option -r"),
+            (&["--to=a", "--to=b"], "duplicate diff option --to"),
+            (
+                &["--repository=r"],
+                "unknown or duplicate diff option --repository=r",
             ),
             (&["--checkout", "d"], "duplicate"),
             (&["--repository", "s"], "duplicate"),
@@ -343,6 +390,26 @@ mod tests {
             assert!(!crate::storage::unsupported(&*error), "{extra:?}");
             assert!(error.to_string().contains(words), "{extra:?}: {error}");
         }
+        // Fossil's `--NAME=VALUE` form of each option with a value, which keeps any
+        // later `=` in the value.
+        let joined = options(
+            &with(&[
+                "--from=prev",
+                "--to=tip",
+                "--context=3",
+                "--path=a=b",
+                "--path=",
+            ]),
+            limits,
+        )
+        .unwrap();
+        assert_eq!(
+            (joined.from.as_deref(), joined.to.as_deref(), joined.context),
+            (Some("prev"), Some("tip"), 3)
+        );
+        assert_eq!(joined.paths, ["a=b", ""]);
+        let error = options(&with(&["-R=x"]), limits).unwrap_err();
+        assert!(crate::storage::unsupported(&*error), "{error}");
         let missing = options(&args(&["--checkout", "c"]), limits).unwrap_err();
         assert!(missing.to_string().contains("--repository REPO"));
         let missing = options(&args(&["--repository", "r"]), limits).unwrap_err();
@@ -370,5 +437,27 @@ mod tests {
         }
         let error = options(&[invalid()], limits).unwrap_err();
         assert_eq!(error.to_string(), "diff arguments must be UTF-8");
+    }
+
+    /// `--from` with a name that holds a `/` and names a directory is Fossil's diff of
+    /// that directory, which this build refuses with status 69. Any other name is a
+    /// version.
+    #[test]
+    fn a_directory_for_from_is_refused_as_unsupported() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("tree");
+        std::fs::create_dir(&folder).unwrap();
+        let file = temp.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let error = refuse_directory(folder.to_str()).unwrap_err();
+        assert!(crate::storage::unsupported(&*error), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "gossil: diff does not support --from DIRECTORY in this build"
+        );
+        let missing = temp.path().join("nowhere");
+        for name in [None, Some("tip"), file.to_str(), missing.to_str()] {
+            assert!(refuse_directory(name).is_ok(), "{name:?}");
+        }
     }
 }

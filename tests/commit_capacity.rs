@@ -473,7 +473,12 @@ fn an_unreadable_file_in_the_middle_changes_no_byte() {
     let fault = home.join("root").join(&names[99]);
     let before = every_byte(home);
     std::fs::set_permissions(&fault, std::fs::Permissions::from_mode(0o000)).unwrap();
-    refused(commit(home, 22), "checkout filesystem syscall failed");
+    // The refusal names the file by its full path, as `fossil commit` does.
+    let full = std::fs::canonicalize(&fault).unwrap();
+    refused(
+        commit(home, 22),
+        &format!("cannot open {} for reading", full.display()),
+    );
     std::fs::set_permissions(&fault, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(every_byte(home), before);
     ok(commit(home, 22));
