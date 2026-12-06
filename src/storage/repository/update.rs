@@ -2116,6 +2116,56 @@ mod tests {
         ]
     }
 
+    /// A refusal with both an edit and a change of scope lists the edit lines, then the
+    /// `SCOPE` lines, then the way out of an edit and the way out of a change of scope.
+    #[test]
+    fn unsaved_lists_edits_then_moves_then_both_ways_out() {
+        use super::super::{PathScope, ScopeMove};
+        let edits = ["  EDITED   a.txt".to_owned(), "  MISSING  b.txt".to_owned()];
+        let moves = [
+            ScopeMove {
+                path: "c.txt".into(),
+                recorded: PathScope::Private,
+                chosen: PathScope::Shared,
+            },
+            ScopeMove {
+                path: "d.txt".into(),
+                recorded: PathScope::Shared,
+                chosen: PathScope::Private,
+            },
+        ];
+        assert_eq!(
+            unsaved(&edits, &moves),
+            format!(
+                "there are unsaved changes in the current check-out:\n  EDITED   a.txt\n  MISSING  b.txt\n  SCOPE    c.txt (private>shared)\n  SCOPE    d.txt (shared>private)\n{EDITS}\n{MOVES}"
+            )
+        );
+    }
+
+    /// A suggested command writes a plain path as it is, and quotes any other path, so
+    /// that the shell reads each one back as the same single word.
+    #[test]
+    fn shell_word_quotes_a_path_that_the_shell_would_split() {
+        use super::super::recording::shell_word;
+        assert_eq!(
+            shell_word("src/a-b_c.d+e,f:g@h%i=j"),
+            "src/a-b_c.d+e,f:g@h%i=j"
+        );
+        assert_eq!(shell_word("my notes"), "'my notes'");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word(""), "''");
+        for path in [
+            "my notes", "it's", "$HOME", "a;b", "*", "x\ny", "café", "-n", "",
+        ] {
+            let script = format!("printf %s {}", shell_word(path));
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            assert_eq!(output.stdout, path.as_bytes(), "{path:?}");
+        }
+    }
+
     /// Each name selects its version, and each refusal names what works.
     #[test]
     fn names_select_versions_of_the_line() {

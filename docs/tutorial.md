@@ -46,12 +46,12 @@ cd gossil
 cargo install --locked --path .
 ```
 
-The folder `~/.cargo/bin` must be on your `PATH`. Check that the shell finds `gos`. The first line of
-its help gives the version:
+The folder `~/.cargo/bin` must be on your `PATH`. Check that the shell finds `gos`, and print its
+version:
 
 ```text
-$ gos --help | head -1
-gossil 0.36.0: Fossil version-control mechanisms on libSQL
+$ gos --version
+gossil 0.36.2
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -338,8 +338,11 @@ the script and the readme, and not the plan.
 
 Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on by
 default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil file.
-Gossil then refuses that repository, and you must restore it from a backup. Keep a backup copy of the
-Gossil file before you share it.
+
+Gossil cannot read a check-in that it did not record. `gos v status`, `gos v info` and `gos i task list`
+still run on that file, but `gos v commit`, `timeline`, `log` and `verify` refuse it with an error about
+its recorded history. You must then restore the file from a backup. Before you make
+the clone, keep a backup copy of the Gossil file.
 
 After each later shared commit, push the new public check-ins into the clone. With `--once`, the Gossil
 file does not store the clone as its remote:

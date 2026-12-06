@@ -756,7 +756,8 @@ pub(super) fn root() -> String {
         "gossil {}: Fossil version-control mechanisms on libSQL\n\n\
          Usage: gossil GROUP COMMAND [ARGUMENTS]\n\
          \x20      gos GROUP COMMAND [ARGUMENTS]\n\n\
-         gos is a short name for gossil. Both run the same program.\n\n\
+         gos is a short name for gossil. Both run the same program.\n\
+         Run \"gossil --version\" or \"gossil -V\" to print the version.\n\n\
          Groups:\n\
          \x20 vcs, v              Repositories, checkouts, private history and diagnostics\n\
          \x20 issue, i            Gest commands; init, task create, task list and task show run, and the others are not available in this build\n\n\
@@ -781,6 +782,13 @@ pub(super) fn root() -> String {
     issue_tree(&mut out, ISSUE_COMMANDS, 0);
     out.push_str(ISSUE_FOOTER);
     out
+}
+
+/// Give the answer of `gossil --version` and `gossil -V`.
+/// # Returns
+/// `gossil` and the version of the crate, with a final newline.
+pub(super) fn version() -> String {
+    format!("gossil {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// The phrase that every refusal and help of the issue group uses.

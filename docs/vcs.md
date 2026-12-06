@@ -29,7 +29,7 @@ cargo install --locked --path .
 ```
 
 The folder `~/.cargo/bin` must be on your `PATH`. The command `gos --help` then lists the groups of
-commands.
+commands, and `gos --version` prints the version.
 
 ## Read the examples
 
@@ -330,8 +330,8 @@ check-in. Its files are the shared files, and not `notes.txt`.
 Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil
 repository file. Gossil cannot read a check-in that it did not record. `gos v commit` and
-`gos v verify` then refuse the repository, and you must restore it from a backup. Before you share
-the Gossil repository file, keep a backup copy of it.
+`gos v verify` then refuse the repository, and you must restore it from a backup. Before you make the
+clone, keep a backup copy of the Gossil repository file.
 
 `fossil settings autosync off -R ~/demo/team.fossil` also stops the push of each commit. But the clone
 still names the Gossil repository file, so a later `fossil sync` still pushes to it. A teammate who

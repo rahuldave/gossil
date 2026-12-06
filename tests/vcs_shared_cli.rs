@@ -599,6 +599,39 @@ fn refusals_name_the_cause_and_change_nothing() {
         );
         assert_eq!(snapshot(&c.repo), before, "{named}");
     }
+    // A refused flag with a value that is not UTF-8, and a FILE that is not UTF-8, exit
+    // 69 too.
+    for (raw, named) in [
+        (b"--branch=\xff".as_slice(), "--branch"),
+        (b"notes\xff.txt".as_slice(), "FILE"),
+    ] {
+        use std::os::unix::ffi::OsStrExt;
+        let repo = c.repo.to_str().unwrap();
+        let output = Command::new(c.binary)
+            .env("HOME", &c.home)
+            .env("XDG_CONFIG_HOME", &c.home)
+            .env("XDG_DATA_HOME", &c.home)
+            .current_dir(&c.root)
+            .args([
+                c.group,
+                "commit",
+                "--repository",
+                repo,
+                "--checkout",
+                "work",
+            ])
+            .args(["--scope", "shared", "--all-tracked", "--user", "tester"])
+            .args(["-m", "raw", "--date-override", "2026-11-20T00:00:01.000"])
+            .arg(std::ffi::OsStr::from_bytes(raw))
+            .output()
+            .unwrap();
+        let error = refused(output, 69);
+        assert!(
+            error.contains(&format!("does not support {named} ")),
+            "{error}"
+        );
+        assert_eq!(snapshot(&c.repo), before, "{named}");
+    }
     // A path with no scope stops the commit with status 1, as before.
     std::fs::write(c.root.join("u"), b"unscoped\n").unwrap();
     ok(c.verb("add", &["--path", "u"]));
@@ -631,7 +664,11 @@ fn refusals_name_the_cause_and_change_nothing() {
     let before = snapshot(&c.repo);
     let error = refused(c.commit("private", 2, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
-    assert!(error.contains(&first), "{error}");
+    // With no private line, the commit starts from the tip of the shared line.
+    assert!(
+        error.contains(&format!("the tip of the shared line is {first}.")),
+        "{error}"
+    );
     assert_eq!(snapshot(&c.repo), before);
     // A directory never changes the stored scope of a recorded file.
     let p = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
@@ -665,9 +702,14 @@ fn refusals_name_the_cause_and_change_nothing() {
         error.contains("copy the file aside, drop the edit with gos v revert --path PATH, run gos v update tip,"),
         "{error}"
     );
+    // The checkout is on the shared line, and a private commit starts from the tip of
+    // the private line, which the refusal names as such.
     let error = refused(p.commit("private", 2, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
-    assert!(error.contains(&tip), "{error}");
+    assert!(
+        error.contains(&format!("the tip of the private line is {tip}.")),
+        "{error}"
+    );
     assert_eq!(snapshot(&p.repo), before);
     // An update alone refuses the pending addition, so the way out starts with revert.
     let error = refused(p.verb("update", &["tip"]), 1);
@@ -2358,6 +2400,98 @@ fn a_marked_file_and_a_move_are_refused_together() {
     let status = ok(c.verb("status", &[]));
     assert!(status.contains("R\tshared>private\t\"a\""), "{status}");
     c.verify();
+}
+
+#[test]
+/// A private file that moves to the shared scope and is then marked by rm is refused by
+/// both commits. The scope that would move it back is refused too, and names the revert
+/// that keeps the file and its move. Each suggested command quotes a path with a space,
+/// and following the steps removes the file with a private commit. A file of the shared
+/// tip that moves to private and is marked gets the same refusal the other way.
+fn a_marked_private_file_that_moves_to_shared_is_refused() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    // A shared check-in first, so the refusal reads a shared tip that does not hold
+    // the private file.
+    let shared = [("s".to_owned(), b"shared\n".to_vec(), false)];
+    c.stage(&[], &shared, "shared");
+    ok(c.commit("shared", 1, &[]));
+    let notes = [("my notes".to_owned(), b"plans\n".to_vec(), false)];
+    c.stage(&shared, &[shared[0].clone(), notes[0].clone()], "private");
+    ok(c.commit("private", 2, &[]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "my notes"]));
+    ok(c.verb("rm", &["--path", "my notes"]));
+    let before = snapshot(&c.repo);
+    for scope in ["shared", "private"] {
+        let error = refused(c.commit(scope, 3, &[]), 1);
+        assert!(
+            error.starts_with("\"my notes\" is marked for removal and moves to the shared scope, so no commit can record both. Run gos v revert --path 'my notes', which keeps the file and its move. To remove the file instead, then run gos v scope --scope private --path 'my notes' and gos v rm --path 'my notes'"),
+            "{scope}: {error}"
+        );
+        assert_eq!(snapshot(&c.repo), before, "{scope}");
+    }
+    // The scope that would undo the move names the file as one that moves, and not as
+    // one that the next private commit removes.
+    let error = refused(
+        c.verb("scope", &["--scope", "private", "--path", "my notes"]),
+        1,
+    );
+    assert_eq!(
+        error,
+        "\"my notes\" is marked for removal and moves to the shared scope, so no commit removes it and its scope cannot change. Run gos v revert --path 'my notes', which keeps the file and its move, then gos v scope --scope private --path 'my notes'; nothing was changed\n"
+    );
+    assert_eq!(snapshot(&c.repo), before);
+    // Each step of the way out works.
+    ok(c.verb("revert", &["--path", "my notes"]));
+    let status = ok(c.verb("status", &[]));
+    assert!(
+        status.contains("R\tprivate>shared\t\"my notes\""),
+        "{status}"
+    );
+    ok(c.verb("scope", &["--scope", "private", "--path", "my notes"]));
+    ok(c.verb("rm", &["--path", "my notes"]));
+    let out = ok(c.commit("private", 3, &[]));
+    assert!(out.starts_with("Recorded private check-in: "), "{out}");
+    assert_eq!(std::fs::read(c.root.join("my notes")).unwrap(), b"plans\n");
+    c.verify();
+    // The other way: a file of the shared tip moves to private and is marked. The
+    // scope back to shared names the private move and the way out.
+    ok(c.verb("scope", &["--scope", "private", "--path", "s"]));
+    ok(c.verb("rm", &["--path", "s"]));
+    let before = snapshot(&c.repo);
+    let error = refused(c.verb("scope", &["--scope", "shared", "--path", "s"]), 1);
+    assert_eq!(
+        error,
+        "\"s\" is marked for removal and moves to the private scope, so no commit removes it and its scope cannot change. Run gos v revert --path s, which keeps the file and its move, then gos v scope --scope shared --path s; nothing was changed\n"
+    );
+    assert_eq!(snapshot(&c.repo), before);
+    ok(c.verb("revert", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    let status = ok(c.verb("status", &[]));
+    assert!(status.contains("R\tshared\t\"s\""), "{status}");
+    c.verify();
+}
+
+#[test]
+/// With no shared check-in, a private file that moves to the shared scope and is then
+/// marked by rm is named as a file that moves. The scope that would move it back is
+/// refused, and names the revert that keeps the file and its move.
+fn a_marked_move_is_named_before_any_shared_check_in() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let notes = [("my notes".to_owned(), b"plans\n".to_vec(), false)];
+    c.stage(&[], &notes, "private");
+    ok(c.commit("private", 1, &[]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "my notes"]));
+    ok(c.verb("rm", &["--path", "my notes"]));
+    let before = snapshot(&c.repo);
+    let error = refused(
+        c.verb("scope", &["--scope", "private", "--path", "my notes"]),
+        1,
+    );
+    assert_eq!(
+        error,
+        "\"my notes\" is marked for removal and moves to the shared scope, so no commit removes it and its scope cannot change. Run gos v revert --path 'my notes', which keeps the file and its move, then gos v scope --scope private --path 'my notes'; nothing was changed\n"
+    );
+    assert_eq!(snapshot(&c.repo), before);
 }
 
 #[test]

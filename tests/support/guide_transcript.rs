@@ -5,7 +5,8 @@
 //! fixture home with the user name `me`, and compares the output with the guide. A
 //! command that ends with `# exit status N` must exit with that status, and every other
 //! command with status 0. A command `cd DIR` changes the folder of the commands after it.
-//! Each command reads an empty stdin.
+//! A relative `DIR` starts at the folder of the commands before it. Each command reads an
+//! empty stdin, and gets the `TMPDIR` of the test, if it has one.
 //!
 //! The output of a run differs from the guide in some values, and [`Masker`] hides only
 //! those values:
@@ -165,8 +166,11 @@ fn mask_line(line: &str) -> String {
         None => line.to_owned(),
     };
     if let Some((head, rest)) = line.split_once("gossil ") {
-        let version = rest.find(|c: char| !c.is_ascii_digit() && c != '.');
-        if let Some(end) = version.filter(|end| *end > 0 && rest[..*end].contains('.')) {
+        // The version ends at the first other character, or at the end of the line.
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        if rest.starts_with(|c: char| c.is_ascii_digit()) && rest[..end].contains('.') {
             line = format!("{head}gossil VERSION{}", &rest[end..]);
         }
     }
@@ -325,6 +329,21 @@ fn words(text: &str) -> Vec<(&str, bool)> {
     parts
 }
 
+/// Give the folder that `cd DIR` moves to.
+/// # Arguments
+/// * `cwd` - The folder of the commands before it.
+/// * `home` - The fixture home, which stands for `~`.
+/// * `dir` - The folder that the command names.
+/// # Returns
+/// `dir` below `home` when it starts with `~/`, `dir` itself when it is absolute, and
+/// otherwise `dir` below `cwd`.
+pub fn next_folder(cwd: &Path, home: &Path, dir: &str) -> PathBuf {
+    match dir.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => cwd.join(dir),
+    }
+}
+
 /// Run each command of a guide, and compare its output and its status.
 /// # Arguments
 /// * `steps` - The commands.
@@ -340,10 +359,7 @@ pub fn run(steps: &[Step], home: &Path, path: &[&Path]) {
     let search = search.join(":");
     for step in steps {
         if let Some(dir) = step.command.strip_prefix("cd ") {
-            cwd = match dir.strip_prefix("~/") {
-                Some(rest) => home.join(rest),
-                None => PathBuf::from(dir),
-            };
+            cwd = next_folder(&cwd, home, dir);
             assert!(step.output.is_empty(), "{}", step.command);
             continue;
         }
@@ -365,6 +381,10 @@ pub fn run(steps: &[Step], home: &Path, path: &[&Path]) {
         // A run with coverage writes the profile of each executable where `LLVM_PROFILE_FILE` says.
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
+        }
+        // A command writes its scratch files where the test does, and not in `/tmp`.
+        if let Some(scratch) = std::env::var_os("TMPDIR") {
+            command.env("TMPDIR", scratch);
         }
         let output = command.output().unwrap();
         let mut text = String::from_utf8(output.stdout).unwrap();

@@ -413,6 +413,103 @@ async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() 
 }
 
 #[tokio::test]
+/// A commit with no change that reads every file and finds no new time stores no time,
+/// writes only the racy stamp, and leaves the checkout view as it was.
+/// # Panics
+/// Panics if the commit records a check-in or changes another row.
+async fn nochange_with_no_new_time_changes_only_the_stamp() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    let before = snapshot(&f.repo).await;
+    let outcome = f
+        .owner
+        .commit_private_tracked_files(
+            "work",
+            PrivateRecordingRequest {
+                hash_every_file: true,
+                expected: &f.view,
+                paths: &["a", "b"],
+                scope: PathScope::Private,
+                actor: b"Owner",
+                comment: b"no change",
+                date: b"2026-11-20T00:00:02",
+            },
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        PrivateRecordingOutcome::NoChange { view } if view == f.view
+    ));
+    assert_eq!(
+        without_stamp(snapshot(&f.repo).await),
+        without_stamp(before)
+    );
+    assert_eq!(
+        rows(
+            &f.repo,
+            "SELECT count(*) FROM g_vvar WHERE name='racy-stamp'"
+        )
+        .await,
+        vec![vec![Value::Integer(1)]]
+    );
+}
+
+#[tokio::test]
+/// A commit of each scope refuses an empty, NUL or non-UTF-8 actor, and a NUL or
+/// non-UTF-8 comment, with a message that names its scope, and changes no table.
+/// # Panics
+/// Panics if a request passes, names another scope or changes a table.
+async fn bad_actor_or_comment_refusal_names_the_scope() {
+    let mut f = Fixture::new().await;
+    f.private(&["a", "b"]).await;
+    let before = snapshot(&f.repo).await;
+    let good: (&[u8], &[u8]) = (b"Owner", b"valid");
+    let requests: [(&[u8], &[u8]); 5] = [
+        (b"", good.1),
+        (b"Ow\0ner", good.1),
+        (b"\xff", good.1),
+        (good.0, b"com\0ment"),
+        (good.0, b"\xfe\xff"),
+    ];
+    for (scope, name) in [
+        (PathScope::Private, "private"),
+        (PathScope::Shared, "shared"),
+    ] {
+        for (actor, comment) in requests {
+            let error = f
+                .owner
+                .commit_private_tracked_files(
+                    "work",
+                    PrivateRecordingRequest {
+                        hash_every_file: false,
+                        expected: &f.view,
+                        paths: &["a", "b"],
+                        scope,
+                        actor,
+                        comment,
+                        date: b"2026-11-20T00:00:01",
+                    },
+                    limits(),
+                    tracking(),
+                )
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(
+                error.to_string(),
+                format!("unsupported {name} recording request"),
+                "{actor:?} {comment:?}"
+            );
+        }
+    }
+    assert_eq!(snapshot(&f.repo).await, before);
+}
+
+#[tokio::test]
 /// Metadata and mtime-only requests are checked while preserving complete database state.
 /// # Arguments
 /// No arguments.

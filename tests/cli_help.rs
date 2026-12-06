@@ -46,6 +46,27 @@ fn run(binary: &str, dir: &std::path::Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// `--version` and `-V` print `gossil` and the version of the crate on stdout, and exit 0,
+/// for both executables. Beside another word, they are an unknown command.
+#[test]
+fn version_flag_prints_the_crate_version() {
+    for binary in binaries() {
+        let temp = tempfile::tempdir().unwrap();
+        for flag in ["--version", "-V"] {
+            let out = run(binary, temp.path(), &[flag]);
+            assert_eq!(out.status.code(), Some(0), "{flag}");
+            assert!(out.stderr.is_empty(), "{flag}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("gossil {}\n", env!("CARGO_PKG_VERSION"))
+            );
+            let out = run(binary, temp.path(), &[flag, "v"]);
+            assert_eq!(out.status.code(), Some(2), "{flag} v");
+        }
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}
+
 /// No arguments, `--help`, `-h` and `help` print the product help on stdout, exit 0
 /// and leave the directory empty, for both executables.
 #[test]

@@ -418,6 +418,10 @@ jobs:
             ~/.cargo/git/db
             target/
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      # just setup built the pinned Fossil, so run the stock Fossil steps of the tutorial and of docs/vcs.md, which
+      # just check leaves out. The step runs after the save of the cache, so its build is never saved.
+      - name: Run the guides with stock Fossil
+        run: just tutorial-fossil
   release:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     needs: check

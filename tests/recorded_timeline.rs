@@ -491,7 +491,7 @@ async fn root_only_is_one_exact_native_checkin_and_preserves_every_surface() {
 }
 
 #[tokio::test]
-/// Keep full ancestry current first despite edits, deleted files, pending paths and reopen.
+/// Keep full ancestry newest first despite edits, deleted files, pending paths and reopen.
 /// # Panics
 /// Panics if history reads working files, drops ancestors, changes bytes or mutates state.
 async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reopen() {

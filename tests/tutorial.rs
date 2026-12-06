@@ -16,7 +16,7 @@
 #[path = "support/guide_transcript.rs"]
 mod guide_transcript;
 
-use guide_transcript::{Masker, Step, run, steps};
+use guide_transcript::{Masker, Step, next_folder, run, steps};
 use std::path::{Path, PathBuf};
 
 /// Read the steps of the tutorial.
@@ -40,9 +40,15 @@ fn is_fossil(step: &Step) -> bool {
 /// # Arguments
 /// * `steps` - The steps of the page.
 /// # Panics
-/// Panics when the page runs no command of one of the verbs, no shared commit, no
-/// refused command, or no publication of a recorded private file.
+/// Panics when the page prints no version, runs no command of one of the verbs, no
+/// shared commit, no refused command, or no publication of a recorded private file.
 fn covers_every_feature(steps: &[Step]) {
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.command == "gos --version" && step.output.starts_with("gossil ")),
+        "the tutorial prints no version"
+    );
     let verbs = [
         "gos v init ",
         "gos v open ",
@@ -199,5 +205,82 @@ fn the_mask_hides_the_values_of_one_run() {
     assert_eq!(
         page.translate("gos i task show tnmyvmzx", &run),
         "gos i task show qqkkrsvm"
+    );
+}
+
+#[test]
+/// Two Gest IDs get two names. A word that is not an ID, a time without its `Z` and a
+/// version without a dot stay as they are.
+fn the_mask_names_only_ids_times_and_versions() {
+    let mut page = Masker::default();
+    assert_eq!(
+        page.mask("tnmyvmzx qqkkrsvm tnmyvmzx\n"),
+        "G1:8 G2:8 G1:8\n"
+    );
+    for text in [
+        "tnmyvmz\n",
+        "tnmyvmzxk\n",
+        "abghijkm\n",
+        "TNMYVMZX\n",
+        "2026-11-25T12:21:52.339358\n",
+        "gossil 1 works\n",
+        "gossil .\n",
+    ] {
+        assert_eq!(page.mask(text), text, "{text:?}");
+    }
+    assert_eq!(page.mask("gossil 0.36.2\n"), "gossil VERSION\n");
+}
+
+#[test]
+/// A command of the page runs with the hash and the full ID of the run that have the
+/// same names, cut to the length that the page shows.
+fn translate_gives_the_values_of_the_run() {
+    let id = "tnmyvmzxoknqypwtkkpzytlumoxkqvqs";
+    let other = "qqkkrsvmoknqypwtkkpzytlumoxkqvqs";
+    let mut page = Masker::default();
+    page.mask(&format!("hash 0123456789abcdef id {id}\n"));
+    let mut run = Masker::default();
+    run.mask(&format!("hash fedcba9876543210 id {other}\n"));
+    assert_eq!(
+        page.translate("gos v update 0123456789", &run),
+        "gos v update fedcba9876"
+    );
+    assert_eq!(
+        page.translate(&format!("gos i task show {id}"), &run),
+        format!("gos i task show {other}")
+    );
+    assert_eq!(
+        page.translate("gos i task show tnmyvmzx", &run),
+        "gos i task show qqkkrsvm"
+    );
+    // A word that is neither, or a hash in capitals, stays as it is.
+    assert_eq!(
+        page.translate("echo ABCDEF0123 ab", &run),
+        "echo ABCDEF0123 ab"
+    );
+}
+
+#[test]
+/// Translate panics on an ID or a hash that no earlier output of the page showed.
+fn translate_panics_on_a_value_of_no_earlier_output() {
+    let page = Masker::default();
+    let run = Masker::default();
+    for command in ["gos i task show tnmyvmzx", "gos v update 0123456789"] {
+        let result = std::panic::catch_unwind(|| page.translate(command, &run));
+        assert!(result.is_err(), "{command}");
+    }
+}
+
+#[test]
+/// `cd` moves to a folder below the home for `~/`, to an absolute folder, or to a
+/// folder below the current one.
+fn cd_starts_a_relative_folder_at_the_current_one() {
+    let home = Path::new("/home/me");
+    let cwd = Path::new("/home/me/demo");
+    assert_eq!(next_folder(cwd, home, "~/x"), PathBuf::from("/home/me/x"));
+    assert_eq!(next_folder(cwd, home, "/srv"), PathBuf::from("/srv"));
+    assert_eq!(
+        next_folder(cwd, home, "hello"),
+        PathBuf::from("/home/me/demo/hello")
     );
 }

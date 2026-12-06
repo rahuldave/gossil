@@ -137,16 +137,22 @@ fn options(
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if commit && let Some(text) = arg.to_str() {
+        if commit {
             // Fossil also takes a flag as `--name=value`, so refuse that form by its name.
-            let name = match text.split_once('=') {
-                Some((name, _)) if text.starts_with('-') => name,
-                _ => text,
+            // The name comes from the raw bytes, so a value that is not UTF-8 is refused
+            // by the name of its flag too.
+            let bytes = arg.as_encoded_bytes();
+            let flag = bytes.starts_with(b"-");
+            let name = match bytes.iter().position(|byte| *byte == b'=') {
+                Some(end) if flag => &bytes[..end],
+                _ => bytes,
             };
-            if COMMIT_REFUSED.contains(&name) || name == "--private" {
+            if let Ok(name) = std::str::from_utf8(name)
+                && (COMMIT_REFUSED.contains(&name) || name == "--private")
+            {
                 return Err(unsupported(name));
             }
-            if !text.starts_with('-') {
+            if !flag {
                 // Each commit records every tracked path of its scope.
                 return Err(unsupported("FILE"));
             }
@@ -1162,6 +1168,34 @@ mod tests {
             error.to_string().contains("does not support FILE "),
             "{error}"
         );
+        // A value or a FILE that is not UTF-8 is refused by the name of its flag, or as
+        // a FILE, and not as an unknown option.
+        {
+            use std::os::unix::ffi::OsStringExt;
+            for (raw, named) in [
+                (b"--branch=\xff".to_vec(), "--branch"),
+                (b"--private=\xfe\xff".to_vec(), "--private"),
+                (b"a\xff".to_vec(), "FILE"),
+                (b"\xff=--tag".to_vec(), "FILE"),
+            ] {
+                let mut values = args(&base);
+                values.push(OsString::from_vec(raw));
+                let error = options(&values, true).err().unwrap();
+                assert!(crate::storage::unsupported(&*error), "{named}");
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("does not support {named} ")),
+                    "{error}"
+                );
+            }
+            // A flag whose name is not UTF-8 is an unknown option, as before.
+            let mut values = args(&base);
+            values.push(OsString::from_vec(b"--\xff=x".to_vec()));
+            let error = options(&values, true).err().unwrap();
+            assert!(!crate::storage::unsupported(&*error));
+            assert_eq!(error.to_string(), "unknown or duplicate recording option");
+        }
         let mut private = base.clone();
         private.push("--private");
         assert!(
