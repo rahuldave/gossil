@@ -89,7 +89,7 @@ catalog-interop:
         echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
         exit 5
     fi
-    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test catalog_line stock_fossil_checks_a_new_catalog6_repository -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test catalog_line stock_fossil_checks_a_new_catalog7_repository -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_ticket stock_fossil_reads_check_ins_and_issues_together -- --ignored --exact
 
 # Check stored private issue tickets, alone, beside check-ins, after gos i init and with `[` in their text and in a comment, with the pinned Fossil reference: test-integrity, ticket show, timeline, the rows of a ticket rebuild, and the backlink rows of a private clone, a rebuild and a ticket configuration import; exit 5 means not-run.
@@ -240,6 +240,17 @@ cat-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_cat_cli stock_fossil_cats_every_version -- --ignored --exact
+
+# Compare branch and tag names, gos v branch and the timeline fields with the pinned Fossil reference; exit 5 means not-run.
+branch-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_reads_the_same_names -- --ignored --exact
 
 # Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.
 diff-oracle:

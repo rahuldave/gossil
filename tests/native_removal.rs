@@ -642,7 +642,7 @@ async fn verify_refuses_forged_removals() {
             "recording unsupported tracked state",
         ),
         (
-            "INSERT INTO g_vfile SELECT checkout_id,4,vid,0,1,0,0,0,0,mtime,'e',NULL,NULL FROM g_vfile WHERE pathname='b'",
+            "INSERT INTO g_vfile SELECT checkout_id,4,vid,0,1,0,0,0,0,mtime,'e',NULL,NULL,NULL,NULL FROM g_vfile WHERE pathname='b'",
             "recording tracked/manifest mismatch",
         ),
     ] {

@@ -815,6 +815,8 @@ mod checkout_config;
 mod checkout_locator;
 /// Shared implementation for both product executable names.
 pub mod product;
+/// List the branches and name the branch of a checkout with `branch`.
+mod vcs_branch;
 /// Print recorded files of a version with `cat`.
 mod vcs_cat;
 /// Show the changes of tracked files with `diff`.

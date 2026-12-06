@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog6 boundary.
+//! Admit this family only together with the immutable catalog7 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -707,6 +707,23 @@ fn walk_receipt_ordered(
     ordered
         .then_some(())
         .ok_or(StorageError::state("recording exact receipt sequence"))
+}
+
+/// Refuse a leaf on a branch other than `trunk` and the private line.
+/// # Arguments
+/// * `hash` - The hash of the leaf.
+/// * `branch` - Its branch, or `None` when it has no `branch` tag.
+/// * `private` - True when the leaf is private.
+/// # Returns
+/// The refusal, which names the branch and the check-in.
+fn other_branch(hash: &str, branch: Option<&str>, private: bool) -> String {
+    let scope = if private { "private" } else { "shared" };
+    match branch {
+        Some(branch) => format!(
+            "the {scope} check-in {hash} is a leaf of the branch {branch:?}; this build reads only trunk and the private line"
+        ),
+        None => format!("recording {scope} line has a leaf with no branch"),
+    }
 }
 
 /// Give the only parent of a check-in of the shared line.
@@ -1468,32 +1485,42 @@ impl WriteTransaction<'_> {
         Ok(version)
     }
 
-    /// Find the tip of each line: the one leaf of the shared line other than the
-    /// shared root, and the one leaf of the private line.
+    /// Find the tip of each line.
+    ///
+    /// The tip of the shared line is its one leaf other than the shared root, and the
+    /// tip of the private line is its one leaf.
     ///
     /// The root is a leaf until the first check-in of the shared line follows it, as in
     /// Fossil, since no check-in of its branch follows it before. Each commit keeps the
     /// `leaf` table, as Fossil does, and the full proof checks it against the replay of
     /// the history.
+    ///
+    /// The tips are read by branch, from the `branch` tag of each leaf in `tagxref`. A
+    /// branch name has at most one leaf in each scope (rule 4 of the branch and tag
+    /// amendment). This build writes only `trunk` and the private line, so it refuses
+    /// a leaf of any other branch, such as one that stock Fossil wrote, by name.
     /// # Arguments
     /// * `shared_rid` - The RID of the shared root.
+    /// * `private_branch` - The name of the private line, `gossil-private/<server-code>`.
     /// * `width` - The ceiling of one value.
     /// * `work` - The operation ledger.
     /// # Returns
     /// The hash of the tip of the shared line and of the private line, each `None`
     /// before the first check-in of its line.
     /// # Errors
-    /// Refuses two leaves of one line, a malformed hash and SQL failures.
+    /// Refuses two leaves of one branch in one scope, a leaf with no branch or of
+    /// another branch, a malformed hash and SQL failures.
     pub(super) async fn line_tips(
         &mut self,
         shared_rid: i64,
+        private_branch: &str,
         width: usize,
         work: &mut Budget,
     ) -> Result<(Option<String>, Option<String>), StorageError> {
         const SHAPE: &str = "recording tip shape";
         let rows = bounded_rows(
             self,
-            "SELECT CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid) FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 ORDER BY l.rid LIMIT 3",
+            "SELECT CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid),(SELECT CAST(x.value AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' WHERE x.rid=l.rid AND x.tagtype>0) FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 ORDER BY l.rid LIMIT 3",
             vec![Value::Integer(shared_rid)],
             3,
             width,
@@ -1502,14 +1529,26 @@ impl WriteTransaction<'_> {
         .await?;
         let (mut shared, mut private) = (None, None);
         for row in &rows {
-            let [hash, flag] = columns(row, SHAPE)?;
+            let [hash, flag, branch] = columns(row, SHAPE)?;
             let hash = text_value(hash, SHAPE)?;
-            // The flag is the value of EXISTS, 0 or 1.
-            let (slot, line) = if matches!(flag, Value::Integer(1)) {
-                (&mut private, "private")
-            } else {
-                (&mut shared, "shared")
+            let branch = match branch {
+                Value::Null => None,
+                value => Some(text_value(value, SHAPE)?),
             };
+            // The flag is the value of EXISTS, 0 or 1.
+            let is_private = matches!(flag, Value::Integer(1));
+            let (slot, line, expected) = if is_private {
+                (&mut private, "private", private_branch)
+            } else {
+                (&mut shared, "shared", "trunk")
+            };
+            if branch.as_deref() != Some(expected) {
+                return Err(StorageError::state(other_branch(
+                    &hash,
+                    branch.as_deref(),
+                    is_private,
+                )));
+            }
             if slot.is_some() {
                 return Err(StorageError::state(format!(
                     "recording {line} line has two tips"
@@ -1653,7 +1692,9 @@ impl WriteTransaction<'_> {
     ///
     /// For each check-in, the walk keeps its identity, date, receipt, files, parents,
     /// user and comment. It drops each manifest and its parse once it has them, and
-    /// keeps only the length of the manifest. With [`Reach::Proof`] it checks each
+    /// keeps only the length of the manifest.
+    ///
+    /// With [`Reach::Proof`] the walk checks each
     /// check-in against its parents through [`check_recorded_commit`] as soon as it has
     /// read them, then replays it through [`WriteTransaction::replay_checkin`], and drops
     /// it unless it is the tip of its line. It reads the included S of a private
@@ -1664,9 +1705,9 @@ impl WriteTransaction<'_> {
     /// skips, and checks no check-in against its parents.
     ///
     /// The proof also checks that the receipts fall in the order of the walk, with one
-    /// receipt for a private check-in and the included S that one shared commit wrote,
-    /// that each included S is on the shared line, and that each private check-in
-    /// includes the S of the one before it or a later one.
+    /// receipt for a private check-in and the included S that one shared commit wrote.
+    /// Then it checks that each included S is on the shared line, and that each private
+    /// check-in includes the S of the one before it or a later one.
     ///
     /// The walk reads the identity of each file of a check-in that it checks, and no
     /// file content. The proof reads every stored artifact once, before the walk,
@@ -1674,16 +1715,18 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog7 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
     /// * `parse` - Caller-owned parser compartments.
     /// * `reach` - How much of the two lines to read.
     /// # Returns
-    /// The shared root, the branch, the checkout facts, the facts of each check-in
-    /// kept, oldest first, the count of check-ins read, the replay of the proof, the
-    /// count of newest check-ins skipped, and whether the walk reached the shared root.
+    /// The walk gives these values:
+    /// - the shared root, the branch and the checkout facts
+    /// - the facts of each check-in kept, oldest first
+    /// - the count of check-ins read, and the replay of the proof
+    /// - the count of newest check-ins skipped, and whether the walk reached the shared root
     /// # Errors
     /// Rejects a malformed manifest or parent, a cycle, more check-ins than the
     /// generation, a check-in that [`check_recorded_commit`] refuses, receipts out of
@@ -1752,7 +1795,7 @@ impl WriteTransaction<'_> {
         let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
-        let tips = self.line_tips(srid, width, work).await?;
+        let tips = self.line_tips(srid, &branch, width, work).await?;
         let mut walk = Walk {
             shared,
             shared_cards,
@@ -2196,7 +2239,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog6 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog7 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -2427,7 +2470,7 @@ impl WriteTransaction<'_> {
                 "recording checkout heads differ from the selected version",
             ));
         }
-        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL)",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
+        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL))",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
         if bad != 0 {
             return Err(StorageError::state("recording unsupported tracked state"));
         }
@@ -2652,6 +2695,26 @@ impl WriteTransaction<'_> {
         let (actor, comment) = artifact.into_user_and_comment();
         let previous = parents.primary;
         let root = parents.root;
+        // Fossil's crosslink copies each propagating tag of the primary parent to the
+        // child. This build writes only the tags of the branch, so it refuses a parent
+        // with another propagating tag, which stock Fossil can add, before any write.
+        let carried = bounded_rows(
+            self,
+            "SELECT CAST(t.tagname AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=?1 AND x.tagtype=2 AND t.tagname<>'branch' AND t.tagname<>'sym-'||coalesce((SELECT b.value FROM tagxref b JOIN tag bt ON bt.tagid=b.tagid AND bt.tagname='branch' WHERE b.rid=?1 AND b.tagtype>0),'') ORDER BY t.tagname LIMIT 1",
+            vec![Value::Integer(previous.rid)],
+            1,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        if let Some(row) = carried.first() {
+            let [name] = columns(row, "recording propagating tag shape")?;
+            let name = text_value(name, "recording propagating tag shape")?;
+            return Err(StorageError::unsupported(format!(
+                "gossil: the parent check-in {} carries the propagating tag {name:?}, which this build cannot carry to a new check-in",
+                previous.hash
+            )));
+        }
         self.recording_execute(
             "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES(?1,?2,1,?3,NULL)",
             vec![

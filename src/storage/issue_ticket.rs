@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 6 repository.
+//! Store and replay private Gest task and project tickets in a catalog 7 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -868,7 +868,9 @@ impl WriteTransaction<'_> {
     /// The proof checks that each table that the full proof keeps empty in every repository has no
     /// row, with one fixed query per table. The `tkt-K` tag must have one `tagxref` row, whose RID names a private blob
     /// with a local receive record. The artifact must be one canonical
-    /// creation with this K. No row that [`ISSUE_ROWS`] counts may name the artifact,
+    /// creation with this K.
+    ///
+    /// No row that [`ISSUE_ROWS`] counts may name the artifact,
     /// its hash or the ticket. The `event`, `tagxref`, `ticket`,
     /// `ticketchng` and `combined` typed rows of the issue must equal the replay, and
     /// the other kind may hold no `combined` row with its Gest ID. A task needs a
@@ -878,7 +880,7 @@ impl WriteTransaction<'_> {
     /// The proof replays only this one artifact, and reads the rows of this issue by
     /// an index or a primary key, so its cost does not grow with the repository. The
     /// proof does not see a row that no index of the
-    /// issue reaches, such as a second blob with the same receipt, an `mlink` row
+    /// issue reaches. Such a row is a second blob with the same receipt, an `mlink` row
     /// whose `pmid` is the artifact, a `plink` row whose `baseid` is the artifact, or a
     /// typed row in another scope. Only the full proof refuses those.
     /// # Arguments
@@ -891,10 +893,10 @@ impl WriteTransaction<'_> {
     /// The ticket ID, native name and record of the issue.
     /// # Errors
     /// Refuses a row in one of the tables that must stay empty with `unsupported nonempty
-    /// catalog6 table:` and its name, an unknown ticket ID with `issue ticket not found`,
-    /// every difference with [`DIFFERS`] or `recording native projection differs`, a task without its
-    /// project with [`NO_PROJECT`], an artifact that is not a canonical creation,
-    /// exhausted ceilings and SQL failures.
+    /// catalog7 table:` and its name. Refuses an unknown ticket ID with `issue ticket not found`,
+    /// and every difference with [`DIFFERS`] or `recording native projection differs`.
+    /// Refuses a task without its project with [`NO_PROJECT`]. Also refuses an artifact
+    /// that is not a canonical creation, exhausted ceilings and SQL failures.
     pub(super) async fn prove_issue(
         &mut self,
         principal: &Principal,

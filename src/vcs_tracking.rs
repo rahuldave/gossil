@@ -328,8 +328,8 @@ where
                     .into(),
                 );
             }
-            // Status reads a file only when its size and time do not show that it is
-            // unchanged, or with --hash. Add and rm list after their write without a read.
+            // Status reads a file only when its size, time, inode and change time do not
+            // show that it is unchanged, or with --hash. Add and rm list after their write without a read.
             let changes = owner
                 .checkout_changes(
                     &view.checkout_id,

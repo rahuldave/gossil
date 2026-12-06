@@ -124,6 +124,10 @@ struct JsonRow<'a> {
     comment: &'a str,
     /// Native private visibility; false only for the final shared root.
     private: bool,
+    /// The branch of the check-in, or `null` when it has none.
+    branch: Option<&'a str>,
+    /// The name of each `sym-` tag of the check-in, sorted by bytes.
+    tags: &'a [String],
 }
 impl<'a> JsonRow<'a> {
     /// Borrow exact native bytes after strict UTF-8 conversion of every byte field.
@@ -140,6 +144,8 @@ impl<'a> JsonRow<'a> {
             actor: std::str::from_utf8(&row.actor)?,
             comment: std::str::from_utf8(&row.comment)?,
             private: row.private,
+            branch: row.branch.as_deref(),
+            tags: &row.tags,
         })
     }
 }
@@ -147,17 +153,21 @@ impl<'a> JsonRow<'a> {
 /// Accumulate one checked worst-case row bound including exact fixed JSON syntax.
 /// # Arguments
 /// * `previous` - Complete bound already required by preceding rows.
-/// * `source` - Summed hash/date/actor/comment UTF-8 source bytes, each counted once.
+/// * `source` - Summed hash/date/actor/comment/branch/tag UTF-8 source bytes, each
+///   counted once.
 /// * `private` - Selects true (four bytes) or false (five bytes).
+/// * `tags` - The count of tags, each with two quotes and at most one comma.
 /// # Returns
 /// Updated bound using six output bytes per source byte, exact syntax and one LF.
 /// # Errors
 /// Refuses multiplication/addition overflow or a capacity exceeding `isize::MAX`.
-fn row_bound(previous: usize, source: usize, private: bool) -> Result<usize, Error> {
-    let fixed = if private { 61 } else { 62 };
+fn row_bound(previous: usize, source: usize, private: bool, tags: usize) -> Result<usize, Error> {
+    // `,"branch":` and `null` or two quotes, then `,"tags":[` and `]`.
+    let fixed = if private { 61 } else { 62 } + 10 + 4 + 10;
     previous
         .checked_add(source.checked_mul(6).ok_or("timeline JSON size overflow")?)
         .and_then(|value| value.checked_add(fixed))
+        .and_then(|value| value.checked_add(tags.checked_mul(3)?))
         .filter(|value| *value <= isize::MAX as usize)
         .ok_or_else(|| "timeline JSON size overflow".into())
 }
@@ -182,14 +192,16 @@ fn output_bound(rows: &[RecordedCheckin], limit: usize) -> Result<usize, Error> 
             row.date.len(),
             row.actor.len(),
             row.comment.len(),
+            row.branch.map_or(0, str::len),
         ]
         .into_iter()
+        .chain(row.tags.iter().map(String::len))
         .try_fold(0_usize, usize::checked_add)
         .ok_or("timeline JSON source size overflow")?;
-        if row_bound(0, source, row.private)? > limit {
+        if row_bound(0, source, row.private, row.tags.len())? > limit {
             return Err("timeline JSON output limit".into());
         }
-        total = row_bound(total, source, row.private)?;
+        total = row_bound(total, source, row.private, row.tags.len())?;
     }
     Ok(total)
 }
@@ -294,6 +306,8 @@ mod tests {
             actor: b"U".to_vec(),
             comment: b"C".to_vec(),
             private,
+            branch: None,
+            tags: Vec::new(),
         }
     }
 
@@ -505,34 +519,47 @@ mod tests {
     /// # Panics
     /// Panics on a wrong fixed overhead, double-counted hash, reset ledger or permissive cap.
     fn independent_fixed_overhead_exact_one_under_per_row_and_zero() {
-        let true_skeleton =
-            b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":true}\n";
-        let false_skeleton =
-            b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":false}\n";
-        assert_eq!(true_skeleton.len(), 61);
-        assert_eq!(false_skeleton.len(), 62);
+        let true_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":true,\"branch\":null,\"tags\":[]}\n";
+        let false_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":false,\"branch\":null,\"tags\":[]}\n";
+        assert_eq!(true_skeleton.len(), 85);
+        assert_eq!(false_skeleton.len(), 86);
         let rows = [row(true), row(false)];
         // Four one-byte source values per row: 6*(1+1+1+1) + literal syntax.
         let expected = 2 * 6 * 4 + true_skeleton.len() + false_skeleton.len();
-        assert_eq!(output_bound(&rows, expected).unwrap(), 171);
+        assert_eq!(output_bound(&rows, expected).unwrap(), 219);
         // The cap bounds each row, and the page bounds the count of rows.
-        assert_eq!(output_bound(&rows, 86).unwrap(), 171);
-        assert!(output_bound(&rows, 85).is_err());
-        assert!(output_bound(&[row(true)], 85).is_ok());
+        assert_eq!(output_bound(&rows, 110).unwrap(), 219);
+        assert!(output_bound(&rows, 109).is_err());
+        assert!(output_bound(&[row(true)], 109).is_ok());
         let output = serialize(&rows, expected).unwrap();
-        assert_eq!(output, b"{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":true}\n{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":false}\n");
+        assert_eq!(output, b"{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":true,\"branch\":null,\"tags\":[]}\n{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":false,\"branch\":null,\"tags\":[]}\n");
         assert_eq!(
             output.capacity(),
             expected,
             "serialization must fit its single reservation"
         );
-        assert_eq!(serialize(&rows, 86).unwrap(), output);
-        assert!(serialize(&rows, 85).is_err());
+        assert_eq!(serialize(&rows, 110).unwrap(), output);
+        assert!(serialize(&rows, 109).is_err());
         assert_eq!(output_bound(&[], 0).unwrap(), 0);
         assert!(serialize(&[], 0).unwrap().is_empty());
-        assert!(row_bound(0, usize::MAX, false).is_err());
-        assert!(row_bound(usize::MAX, 0, true).is_err());
-        assert!(row_bound(0, isize::MAX as usize / 6, false).is_err());
+        // A branch and tags count their bytes six times and three bytes of syntax for
+        // each tag, so the output fits its bound.
+        let mut named = row(false);
+        named.branch = Some("trunk".into());
+        named.tags = vec!["trunk".into(), "v1".into()];
+        let bound = output_bound(std::slice::from_ref(&named), usize::MAX).unwrap();
+        assert_eq!(bound, 6 * (4 + 5 + 5 + 2) + 86 + 6);
+        let output = serialize(std::slice::from_ref(&named), bound).unwrap();
+        assert!(output.len() <= bound);
+        assert!(
+            output.ends_with(
+                b",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\",\"v1\"]}\n"
+            )
+        );
+        assert!(row_bound(0, usize::MAX, false, 0).is_err());
+        assert!(row_bound(usize::MAX, 0, true, 0).is_err());
+        assert!(row_bound(0, isize::MAX as usize / 6, false, 0).is_err());
+        assert!(row_bound(0, 0, false, usize::MAX).is_err());
     }
 
     #[test]
@@ -546,13 +573,13 @@ mod tests {
         let actor_pointer = row.actor.as_ptr();
         let comment_pointer = row.comment.as_ptr();
         // h1 + D1 + nine control bytes + é2/雪3/quote1/backslash1 =18.
-        let expected_bound = 6 * 18 + 61;
+        let expected_bound = 6 * 18 + 85;
         assert_eq!(
             output_bound(std::slice::from_ref(&row), expected_bound).unwrap(),
-            169
+            193
         );
         let output = serialize(std::slice::from_ref(&row), expected_bound).unwrap();
-        assert_eq!(output, "{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\",\"comment\":\"é雪\\\"\\\\\",\"private\":true}\n".as_bytes());
+        assert_eq!(output, "{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\",\"comment\":\"é雪\\\"\\\\\",\"private\":true,\"branch\":null,\"tags\":[]}\n".as_bytes());
         assert_eq!(row.actor.as_ptr(), actor_pointer);
         assert_eq!(row.comment.as_ptr(), comment_pointer);
         assert_eq!(output.capacity(), expected_bound);

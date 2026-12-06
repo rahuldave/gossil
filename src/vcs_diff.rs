@@ -208,7 +208,8 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
 /// # Errors
 /// Refuses the name with [`crate::storage::Unsupported`], which exits 69.
 fn refuse_directory(from: Option<&str>) -> Result<(), Error> {
-    // Gossil has no branch, so no tag can take the name, as Fossil's check allows.
+    // Fossil reads such a name as a tag when the tag `sym-NAME` exists. Gossil makes no
+    // tag, but a tag that stock Fossil adds can hold a `/`, and this check refuses it.
     if let Some(from) = from
         && from.contains('/')
         && std::fs::metadata(from).is_ok_and(|meta| meta.is_dir())

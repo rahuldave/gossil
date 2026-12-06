@@ -23,6 +23,9 @@ mod recording_admission;
 /// Deltify the old versions that a check-in replaces, in the order of `fossil commit`.
 mod recording_deltas;
 pub use reading::RecordedCheckin;
+/// List the branches, and name the branch of a checkout, for `branch`.
+mod branches;
+pub use branches::{BranchEntry, BranchInfo, BranchListRequest, BranchState};
 /// Classify each tracked path as unchanged, edited, added, removed or missing.
 mod edits;
 /// Show the changes of tracked files, for `diff`.
@@ -33,7 +36,7 @@ mod file_read;
 pub use file_read::CatRequest;
 /// Encode canonical full-tree private manifests within borrowed budgets.
 mod recording_manifest;
-/// Decide from size and modification time whether a tracked file needs a read.
+/// Decide from size, modification time, inode and change time whether a tracked file needs a read.
 mod signature;
 pub use edits::{TrackedChange, TrackedState};
 mod tracking;
@@ -41,6 +44,8 @@ mod tracking;
 mod undo;
 /// Move the checkout to another version, and write its files through the journal.
 mod update;
+/// Read the name of a version, which is a keyword, a hash prefix, or a branch or tag name.
+mod version_name;
 pub use path_scope::{PathScope, PathScopeSelection, ScopeMove, ScopeOutcome};
 pub use recording::{PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use tracking::{
@@ -76,7 +81,7 @@ pub use verification::{IssueMatch, VerifySummary};
 /// Fixed scalar predicates bound returned data, not total SQLite scan work.
 /// The admitted root cannot produce other artifact types or a current file/merge selection.
 /// Catalog1 historical rows, diagnostics, opaque content and target-only references retain no root authority.
-/// Catalog6 admission separately requires an exact zero-or-one registration and one native root.
+/// Catalog7 admission separately requires an exact zero-or-one registration and one native root.
 const ROOT_PROJECTION_CONFLICTS: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM plink WHERE pid=?1 OR cid=?1 OR baseid=?1),",
     "EXISTS(SELECT 1 FROM mlink WHERE mid=?1 OR fid=?1 OR pmid=?1 OR pid=?1),",
@@ -106,14 +111,14 @@ const ROOT_PROJECTION_FLAGS: usize = 21;
 /// Finite content and parser bounds for complete supported repository admission.
 #[derive(Clone, Copy)]
 pub struct AdmissionLimits {
-    /// Envelope, reconstruction and cumulative work bounds, including catalog6 metadata and history.
+    /// Envelope, reconstruction and cumulative work bounds, including catalog7 metadata and history.
     pub content: Limits,
-    /// Structural parser bounds, shared across root and private manifest validation in catalog6.
+    /// Structural parser bounds, shared across root and private manifest validation in catalog7.
     pub parser: crate::artifact::ParseLimits,
 }
 /// What a later command checks against the admission of the open.
 ///
-/// For catalog6, only `content_limits` is set. Each catalog6 command checks the facts
+/// For catalog7, only `content_limits` is set. Each catalog7 command checks the facts
 /// that it reads in its own transaction, so it needs no snapshot. Catalog1 keeps the
 /// snapshot and the counters. Its private content operations check only the
 /// principal, so the snapshot refuses a repository that changed after the open.
@@ -124,12 +129,12 @@ struct AdmissionProof {
     total_changes: u64,
     /// Exact durable policy, checkout and supported root authority rows, for catalog1.
     authority: Vec<Vec<Vec<Value>>>,
-    /// The caller's content limits, set only for catalog6.
+    /// The caller's content limits, set only for catalog7.
     content_limits: Option<Limits>,
 }
 
 impl AdmissionProof {
-    /// Give the admission of a catalog6 repository.
+    /// Give the admission of a catalog7 repository.
     /// # Arguments
     /// * `limits` - The caller's content limits.
     /// # Returns
@@ -272,7 +277,7 @@ impl LocalOwnerRepository {
     /// * `path` - New literal native filename; keep its namespace stable through engine cleanup.
     /// * `options` - Explicit administrator, password, date, hash policy and finite limits.
     /// # Returns
-    /// An admitted owner of the canonical empty catalog6 repository.
+    /// An admitted owner of the canonical empty catalog7 repository.
     /// Initialization stores no file tree. [`Self::register_checkout`] can register one existing directory; then explicitly track paths and select private scopes before [`Self::commit_private_tracked_files`].
     /// No environment variables, preference database or templates supply defaults.
     /// # Examples
@@ -339,11 +344,11 @@ impl LocalOwnerRepository {
         )
         .await
     }
-    /// Construct either the existing bound catalog1 or the unbound native catalog6.
+    /// Construct either the existing bound catalog1 or the unbound native catalog7.
     /// # Arguments
     /// * `path` - Exclusively created literal destination.
     /// * `options` - Canonical root fields and optional bound checkout fields.
-    /// * `native` - Implemented native settings, selecting unbound catalog6 when present.
+    /// * `native` - Implemented native settings, selecting unbound catalog7 when present.
     /// # Returns
     /// A complete admitted owner.
     /// # Errors
@@ -412,7 +417,7 @@ impl LocalOwnerRepository {
                 .await?;
         let mut tx = store.begin_write().await?;
         let result = async {
-            if native.is_some() { tx.install_schema_catalog6().await?; } else { tx.install_schema().await?; }
+            if native.is_some() { tx.install_schema_newest().await?; } else { tx.install_schema().await?; }
             let date_token = if let Some(native) = native { tx.initial_date(native.date).await? } else { String::from_utf8(options.date.to_vec()).map_err(|e| StorageError::caused("native date UTF-8", e))? };
             let bytes = empty_root_bytes(date_token.as_bytes(), options.user, root_ceiling)?;
             #[cfg(test)]
@@ -493,9 +498,9 @@ impl LocalOwnerRepository {
     ///
     /// The durable repository and owner identities are read from this file rather
     /// than accepted as caller-selected capability strings.
-    /// Supports bound catalog1 and the exact catalog6 initialized, tracked and private recorded-history family with zero or one checkout registration, without migration.
-    /// A marker of an older Gossil catalog (2, 4 or 5) is refused before any effect, with the three-line message of CAT-07 that names `path`.
-    /// Catalog6 requires the immutable shared root and exact supported registration, tracking, scope and native history projections; unrelated local tables remain empty.
+    /// Supports bound catalog1 and the exact catalog7 initialized, tracked and private recorded-history family with zero or one checkout registration, without migration.
+    /// A marker of an older Gossil catalog (2, 4, 5 or 6) is refused before any effect, with the three-line message of CAT-07 that names `path`.
+    /// Catalog7 requires the immutable shared root and exact supported registration, tracking, scope and native history projections; unrelated local tables remain empty.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.
     /// * `admission_limits` - Explicit finite root decode and parser budgets.
@@ -630,7 +635,7 @@ impl LocalOwnerRepository {
     /// ```
     /// # Errors
     /// Rejects policy, hash, size, codec and limit errors, or required unresolved crosslinks.
-    /// Private writes are unsupported for the empty-root catalog6 scope.
+    /// Private writes are unsupported for the empty-root catalog7 scope.
     pub async fn put_private_file_content(
         &mut self,
         native_name: &str,
@@ -652,7 +657,7 @@ impl LocalOwnerRepository {
                 != vec![vec![Value::Integer(1)]]
             {
                 return Err(StorageError::state(
-                    "private writes unsupported for empty catalog6 scope",
+                    "private writes unsupported for empty catalog7 scope",
                 ));
             }
             Ok(())
@@ -762,7 +767,7 @@ async fn precheck_catalog(path: &Path) -> Result<(), StorageError> {
 ///
 /// Each is refused before any effect (CAT-07). Catalog 3 was never defined, so its
 /// marker is unknown, as is every marker above [`NEWEST_CATALOG`].
-const OLDER_CATALOGS: [i64; 3] = [2, 4, 5];
+const OLDER_CATALOGS: [i64; 4] = [2, 4, 5, 6];
 
 /// Decode the fixed-size supported-catalog aggregate without owning raw markers.
 /// # Arguments
@@ -809,7 +814,7 @@ impl super::WriteTransaction<'_> {
 
     /// Capture durable authority metadata without reading any content envelope.
     /// # Returns
-    /// Owned exact durable authority rows, including catalog6 checkout keys and native receive records.
+    /// Owned exact durable authority rows, including catalog7 checkout keys and native receive records.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors.
     async fn authority_snapshot(&mut self) -> Result<Vec<Vec<Vec<Value>>>, StorageError> {
@@ -856,12 +861,12 @@ impl super::WriteTransaction<'_> {
     }
     /// Capture authority and connection counters after successful validation.
     /// # Arguments
-    /// * `limits` - Finite admission ceilings for the bounded catalog6 authority snapshot.
+    /// * `limits` - Finite admission ceilings for the bounded catalog7 authority snapshot.
     /// # Returns
     /// The sealed authority snapshot and current connection counters.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors while capturing authority.
-    /// For catalog6, also rejects invalid limits, exhausted work, invalid authority
+    /// For catalog7, also rejects invalid limits, exhausted work, invalid authority
     /// metadata, allocation failures and failed provider observations.
     async fn capture_admission(
         &mut self,
@@ -882,7 +887,7 @@ impl super::WriteTransaction<'_> {
     }
     /// Check the owner before each operation, by the rule of its catalog.
     ///
-    /// Catalog 6 runs the checks of each command, which read nothing that grows with
+    /// Catalog 7 runs the checks of each command, which read nothing that grows with
     /// the history. Catalog 1 keeps its snapshot of the authority rows and the change
     /// counters. Its operations do not check what they read, so they rely on the
     /// full proof at open, and any later change requires explicit readmission.
@@ -954,7 +959,7 @@ impl super::WriteTransaction<'_> {
         }.await;
         self.record(result)
     }
-    /// Refuse every unimplemented local/native state in the unregistered catalog6 scope.
+    /// Refuse every unimplemented local/native state in the unregistered catalog7 scope.
     ///
     /// The repository holds the native empty root at RID 1 and receipt 1, and any
     /// number of private issue creations. Every other row is refused.
@@ -971,7 +976,7 @@ impl super::WriteTransaction<'_> {
     /// # Errors
     /// Rejects populated tables, extra native history, issue rows that differ from
     /// replay and unexplained receipts.
-    async fn validate_empty_catalog6(
+    async fn validate_empty_catalog7(
         &mut self,
         root: &str,
         principal: &Principal,
@@ -988,13 +993,17 @@ impl super::WriteTransaction<'_> {
             != vec![vec![Value::Integer(1)]]
         {
             return Err(StorageError::state(
-                "unsupported catalog6 owner cardinality",
+                "unsupported catalog7 owner cardinality",
             ));
         }
         self.prove_content_storage(work).await?;
-        /// Complete local and native table inventory that must be empty for catalog6 admission.
+        /// Complete local and native table inventory that must be empty for catalog7 admission.
         const EMPTY_TABLES: &[(&str, &str)] = &[
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
+            (
+                "g_checkin_scope",
+                "SELECT EXISTS(SELECT 1 FROM g_checkin_scope)",
+            ),
             (
                 "g_checkout_project",
                 "SELECT EXISTS(SELECT 1 FROM g_checkout_project)",
@@ -1157,7 +1166,7 @@ impl super::WriteTransaction<'_> {
             // SQL literals enumerate the fixed reviewed schema inventory above.
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
                 return Err(StorageError::state(format!(
-                    "unsupported nonempty catalog6 table: {table}"
+                    "unsupported nonempty catalog7 table: {table}"
                 )));
             }
         }
@@ -1720,21 +1729,21 @@ mod tests {
         let cases = [
             (vec![], None),
             (vec![(Value::Integer(1), Value::Integer(1))], Some(1)),
-            (vec![(Value::Integer(1), Value::Integer(6))], Some(6)),
-            (vec![(Value::Integer(1), Value::Text("6".into()))], None),
-            (vec![(Value::Integer(1), Value::Blob(b"6".to_vec()))], None),
-            (vec![(Value::Integer(1), Value::Real(6.0))], None),
+            (vec![(Value::Integer(1), Value::Integer(7))], Some(7)),
+            (vec![(Value::Integer(1), Value::Text("7".into()))], None),
+            (vec![(Value::Integer(1), Value::Blob(b"7".to_vec()))], None),
+            (vec![(Value::Integer(1), Value::Real(7.0))], None),
             (vec![(Value::Integer(1), Value::Null)], None),
             (vec![(Value::Integer(1), Value::Integer(3))], None),
-            (vec![(Value::Integer(1), Value::Integer(7))], None),
+            (vec![(Value::Integer(1), Value::Integer(8))], None),
             (vec![(Value::Integer(1), Value::Text("4".into()))], None),
-            (vec![(Value::Integer(0), Value::Integer(6))], None),
+            (vec![(Value::Integer(0), Value::Integer(7))], None),
             (vec![(Value::Integer(0), Value::Integer(4))], None),
-            (vec![(Value::Text("1".into()), Value::Integer(6))], None),
+            (vec![(Value::Text("1".into()), Value::Integer(7))], None),
             (
                 vec![
-                    (Value::Integer(1), Value::Integer(6)),
-                    (Value::Integer(2), Value::Integer(6)),
+                    (Value::Integer(1), Value::Integer(7)),
+                    (Value::Integer(2), Value::Integer(7)),
                 ],
                 None,
             ),
@@ -3565,7 +3574,7 @@ mod tests {
     /// Catalog dispatch refuses malformed aggregate shapes without inspecting raw identities.
     #[test]
     fn catalog_scalar_decoder_accepts_only_one_supported_marker() {
-        for version in [1, 6] {
+        for version in [1, 7] {
             assert_eq!(
                 supported_catalog_from_rows(&[vec![
                     Value::Integer(1),
@@ -3577,7 +3586,7 @@ mod tests {
             );
         }
         // One marker of an older Gossil catalog is an older-catalog refusal (CAT-07).
-        for version in [2, 4, 5] {
+        for version in [2, 4, 5, 6] {
             let error = supported_catalog_from_rows(&[vec![
                 Value::Integer(1),
                 Value::Integer(1),
@@ -3590,13 +3599,13 @@ mod tests {
             );
             assert_eq!(
                 error.operation,
-                format!("repository is at catalog {version}, and this build needs catalog 6")
+                format!("repository is at catalog {version}, and this build needs catalog 7")
             );
             let named = error.naming_repository(Path::new("/r/old.gossil"));
             assert_eq!(
                 named.operation,
                 format!(
-                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 6.\n\
+                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 7.\n\
                      Gossil has no upgrade path before its first real release.\n\
                      Create a new repository with gos v init."
                 )
@@ -3619,7 +3628,7 @@ mod tests {
             vec![vec![
                 Value::Integer(1),
                 Value::Integer(1),
-                Value::Integer(7),
+                Value::Integer(8),
             ]],
             vec![vec![
                 Value::Integer(2),
@@ -3634,9 +3643,9 @@ mod tests {
         }
     }
 
-    /// The empty-root guard of catalog 6 refuses a row in each of the three audit tables, and a catalog with no owner.
+    /// The empty-root guard of catalog 7 refuses a row in each of the three audit tables, and a catalog with no owner.
     #[tokio::test]
-    async fn empty_catalog6_guard_refuses_each_audit_table_row() {
+    async fn empty_catalog7_guard_refuses_each_audit_table_row() {
         for (table, sql) in [
             (
                 "transactions",
@@ -3675,7 +3684,7 @@ mod tests {
                 tx.execute(statement).await.unwrap();
             }
             assert_eq!(
-                tx.validate_empty_catalog6(
+                tx.validate_empty_catalog7(
                     "root",
                     &owner.principal,
                     limits,
@@ -3685,13 +3694,13 @@ mod tests {
                 .await
                 .unwrap_err()
                 .operation,
-                format!("unsupported nonempty catalog6 table: {table}")
+                format!("unsupported nonempty catalog7 table: {table}")
             );
             // The guard checks the owner first, so with no owner it fails before any table check runs.
             if table == "transactions" {
                 tx.execute("DELETE FROM g_local_owner").await.unwrap();
                 assert_eq!(
-                    tx.validate_empty_catalog6(
+                    tx.validate_empty_catalog7(
                         "root",
                         &owner.principal,
                         limits,
@@ -3701,15 +3710,15 @@ mod tests {
                     .await
                     .unwrap_err()
                     .operation,
-                    "unsupported catalog6 owner cardinality"
+                    "unsupported catalog7 owner cardinality"
                 );
             }
             tx.rollback().await.unwrap();
         }
     }
-    /// The plain policy route checks the checkout count of catalog 6, as the metered route does.
+    /// The plain policy route checks the checkout count of catalog 7, as the metered route does.
     #[tokio::test]
-    async fn plain_policy_refuses_a_catalog6_checkout_count_without_registrations() {
+    async fn plain_policy_refuses_a_catalog7_checkout_count_without_registrations() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("repository");
         let mut limits = admission_limits();
@@ -3739,13 +3748,13 @@ mod tests {
                 .await
                 .unwrap_err()
                 .operation,
-            "unsupported populated catalog6 checkout scope"
+            "unsupported populated catalog7 checkout scope"
         );
         tx.rollback().await.unwrap_err();
     }
-    /// Legacy internal entries route catalog6 through bounded admission and preserve proof equality.
+    /// Legacy internal entries route catalog7 through bounded admission and preserve proof equality.
     #[tokio::test]
-    async fn catalog6_internal_admission_entries_use_recording_validation_and_exact_proof() {
+    async fn catalog7_internal_admission_entries_use_recording_validation_and_exact_proof() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("repository");
         let mut limits = admission_limits();
@@ -3791,7 +3800,7 @@ mod tests {
         tx.validate_initial_repository(&owner.principal, limits)
             .await
             .unwrap();
-        // A catalog6 admission keeps no snapshot, only the caller's limits.
+        // A catalog7 admission keeps no snapshot, only the caller's limits.
         let proof = tx.capture_admission(limits).await.unwrap();
         assert!(proof.content_limits.is_some());
         assert!(proof.authority.is_empty() && proof.data_version.is_empty());

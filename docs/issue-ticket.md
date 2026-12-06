@@ -10,7 +10,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 6, the newest catalog of Gossil storage.
+project. The repository must be at catalog 7, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 
@@ -136,7 +136,7 @@ repository names the issue. Only the full proof, `gos v verify` without `--issue
 
 It then checks that each table that the full proof keeps empty in every repository has no row, for example
 `cherrypick`, `g_gest_notes` and `g_gest_relationships`. The check takes one fixed query per table. A row
-in one of these tables makes the proof refuse with `unsupported nonempty catalog6 table:` and the name
+in one of these tables makes the proof refuse with `unsupported nonempty catalog7 table:` and the name
 of the table. A repository with no checkout must also keep `unsent`, `filename`, `mlink`, `plink`,
 `g_path_scope`, `g_project_binding` and `g_checkout_project` empty. The proof does not check those
 seven whole tables. It refuses only an `unsent`, `mlink` or `plink` row that names the issue, as the next
@@ -227,7 +227,7 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 | `fossil push` to a clone | Sends no private artifact. The repository keeps an empty `backlink`, and `gos v verify` passes. |
 | `fossil clone --private` | The clone holds one `backlink` row for each hash link of the comment and of the ticket. |
 | `fossil rebuild` of a copy | Fills `backlink` and drops the Gossil tables. Gossil refuses the copy with status 78. |
-| `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported nonempty catalog6 table: backlink`. |
+| `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported nonempty catalog7 table: backlink`. |
 
 The command of the last row is an administrative command. So is `fossil test-ticket-rebuild`, which
 writes the same rows. Both commands make `gos v verify` refuse the repository even when no ticket

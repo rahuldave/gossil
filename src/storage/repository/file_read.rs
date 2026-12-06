@@ -97,7 +97,14 @@ impl LocalOwnerRepository {
             tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
-            let index = line.select(Some(request.version.unwrap_or("current")))?;
+            let index = line
+                .select(
+                    &mut tx,
+                    Some(request.version.unwrap_or("current")),
+                    limits.parser.input_bytes,
+                    &mut work,
+                )
+                .await?;
             let version = line
                 .version(
                     &mut tx,

@@ -17,7 +17,7 @@ fn limits() -> AdmissionLimits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
             max_total_stored_bytes: 8192,
-            // Catalog6 admission charges exact schema/authority and complete operation work.
+            // Catalog7 admission charges exact schema/authority and complete operation work.
             max_total_decoded_bytes: 16777216,
         },
         parser: ParseLimits {

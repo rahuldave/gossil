@@ -88,7 +88,8 @@ recorded file of any version, and [`diff`](cli.md#show-the-changes-of-files) sho
 as `fossil diff` does. [`scope`](cli.md#change-the-scope-of-a-recorded-file) moves a recorded file
 to the other scope at the next shared commit.
 
-Sync, branches, merge, the other Gest
+[`branch`](cli.md#list-the-branches) lists the branches, and each command that takes a version
+also takes a branch or tag name. Sync, new branches and tags, merge, the other Gest
 commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
@@ -102,7 +103,8 @@ does. The [status command](cli.md#add-explicit-paths-and-inspect-pending-additio
 lists each tracked path with its state and stored scope.
 The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
-`--hash` or when the size and time of the file do not show that it is unchanged.
+`--hash` or when the size, time, inode and change time of the file do not show
+that it is unchanged.
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
 Add alone chooses neither shared nor private scope and stores no file bytes.
 

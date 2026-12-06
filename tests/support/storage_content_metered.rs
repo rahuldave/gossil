@@ -197,7 +197,7 @@ async fn policy_cost(path: &Path) -> SqlWork {
 }
 
 /// CONTENT-01: a private put reads back after reopen with its exact size and private
-/// membership, and the product admission of catalog 6 opens no shared view of it.
+/// membership, and the product admission of catalog 7 opens no shared view of it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_private_put_reads_back_after_reopen_and_opens_no_shared_view() {
     let temp = tempfile::tempdir().unwrap();
@@ -528,7 +528,7 @@ async fn principal_and_policy_refusals_latch_and_discard_earlier_writes() {
             "populated checkout count",
             &["UPDATE g_storage SET checkout_count=1"],
             principal(),
-            "unsupported populated catalog6 checkout scope",
+            "unsupported populated catalog7 checkout scope",
         ),
         (
             "missing native marker",
@@ -613,7 +613,7 @@ async fn an_older_catalog_is_refused_before_any_effect() {
     };
     drop(LocalOwnerRepository::create(&path, options).await.unwrap());
     let before = snapshot_of(&path).await;
-    let message = "repository catalog 1 is not the newest catalog 6";
+    let message = "repository catalog 1 is not the newest catalog 7";
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let refused = tx

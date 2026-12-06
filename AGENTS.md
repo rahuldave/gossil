@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 6 repository and reads it again; its guide is
+  creation in a catalog 7 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -119,8 +119,8 @@ or reopens that checkout and publishes or reconstructs its owner-local locator.
 It requires explicit repository and checkout selection, with `--root` for first
 registration. It selects no files.
 
-New repositories start at catalog 6, the newest catalog. Every command refuses a
-repository at catalog 2, 4 or 5 with exit 78 and a message to create a new
+New repositories start at catalog 7, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5 or 6 with exit 78 and a message to create a new
 repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -128,13 +128,13 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore the repository from a backup.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog6. The metered private put admits
-only catalog6, and the issue ticket writer is its one caller. A fresh open
+Generic private content writes refuse catalog7. The metered private put admits
+only catalog7, and the issue ticket writer is its one caller. A fresh open
 admits the private ticket rows and the project binding that it writes.
 
 The private recording library requires the complete tracked set, explicit
-scopes and all seven expected checkout facts. Like Fossil, it does not
-read a file whose size and time match its checkout record, unless the record is
+scopes and all seven expected checkout facts. Like Git, it does not read a
+file whose size, time, inode and change time match its checkout record, unless the record is
 racy or `--hash` is given. It reads, hashes and stores each other file one at a
 time, under ceilings for each file, artifact and row,
 leaves the shared line as it is, and admits exact
@@ -142,8 +142,13 @@ private history projections. Working files remain unchanged. CLI status
 prints A, R, E (edited), D (pending removal) or ! (missing) and the actual scope.
 
 `checkout_changes` in `src/storage/repository/edits.rs` is the one check for
-edits, and it writes nothing. It reads a file only when its size and time do not
-show whether it changed, when the record is racy, or with `--hash`. Status takes
+edits, and it writes nothing. It reads a file only when its size, time, inode and
+change time do not show whether it changed, when the record is racy, or with
+`--hash`.
+
+`g_vfile` and `g_undo_vfile` keep the inode and the change time, as Git's index
+does, and `src/storage/repository/signature.rs` holds the rule. A file that a
+command cannot open is judged by size and time alone, as in Fossil. Status takes
 `--hash`. A commit with no change stores the new time of each file that it read.
 It also stores the racy stamp in the row `racy-stamp` of `g_vvar`, which
 admission accepts beside the three native keys. Each command that writes
@@ -281,7 +286,21 @@ It also moves the feature out of the section "Not yet in Gossil".
 Keep the detail in `docs/vcs.md`, `docs/issues.md` and `docs/cli.md`, and link to
 them from the tutorial.
 
-Broader crosslinks, branches, merge,
+Version names: `src/storage/repository/version_name.rs` reads each name of a
+version, for update, checkout, cat, diff and revert. It takes the keywords, a hash
+prefix, a branch or tag name, and the prefixes `private:`, `shared:` and `tag:`. A
+plain name that both scopes hold is refused. Dates and every other prefix exit 69.
+`branch list`, `branch current` and `branch info`, in `src/vcs_branch.rs` and
+`src/storage/repository/branches.rs`, read the branches as `fossil branch` does.
+
+The timeline gives the `branch` and `tags` of each check-in. `line_tips` in
+`recorded_history.rs` finds one tip for each branch and scope, and refuses a leaf
+of any branch other than `trunk` and the private line. Catalog 7 adds the table
+`g_checkin_scope`, which stays empty. `just branch-oracle` compares the names with
+the pinned Fossil. The design is the branch and tag amendment of the
+specification, and this build is its slice 1.
+
+Broader crosslinks, new branches and tags, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -508,7 +527,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.38.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.39.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

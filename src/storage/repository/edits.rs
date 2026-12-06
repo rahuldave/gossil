@@ -2,10 +2,10 @@
 //!
 //! The check is the one that `status` runs. Update, checkout and revert run it
 //! before they write a working file.
-//! The check reads the size and the whole-second time of each file. It reads
-//! and hashes a file only when its size equals the record, and then only when
-//! its time differs, when the record is racy, or with `--hash`. See the module
-//! `signature`.
+//! The check reads the size, the whole-second time, the inode and the change time of
+//! each file. It reads and hashes a file only when its size equals the record, and
+//! then only when its time, inode or change time differs, when the record is racy, or
+//! with `--hash`. See the module `signature`.
 //!
 //! The racy rule counts from the racy stamp of the checkout. The racy stamp is the second
 //! at which the last command that wrote the times of `g_vfile` began. Commit, update,
@@ -107,6 +107,8 @@ struct Record<'a> {
     size: i64,
     /// The recorded time, `g_vfile.mtime`, in whole seconds.
     mtime: i64,
+    /// The recorded inode and change time, `g_vfile.inode` and `g_vfile.ctime`.
+    identity: Option<signature::Identity>,
     /// The recorded executable flag, `g_vfile.isexe`.
     mode: i64,
     /// The hash of the recorded version, `blob.uuid`.
@@ -118,7 +120,7 @@ impl LocalOwnerRepository {
     /// missing, and change nothing.
     ///
     /// It reads one file at a time. It reads only a file whose size equals its record
-    /// while its time does not, or whose record is racy. With `hash_every_file`, as `fossil
+    /// while its time, inode or change time does not, or whose record is racy. With `hash_every_file`, as `fossil
     /// status --hash`, it reads every file of the recorded size. A file of another size
     /// is edited without a read.
     ///
@@ -222,7 +224,7 @@ impl WriteTransaction<'_> {
         // vfile_check_signature joins vfile to blob. An added path has no version.
         let rows = bounded_rows(
             self,
-            "SELECT CAST(v.pathname AS BLOB),v.deleted,v.rid,v.isexe,v.mtime,b.size,b.uuid FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
+            "SELECT CAST(v.pathname AS BLOB),v.deleted,v.rid,v.isexe,v.mtime,b.size,b.uuid,v.inode,v.ctime FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
             vec![Value::Text(checkout.into())],
             tracking.paths,
             tracking.path_bytes.saturating_add(256),
@@ -258,6 +260,7 @@ impl WriteTransaction<'_> {
                 let record = Record {
                     size,
                     mtime: row.mtime,
+                    identity: row.identity,
                     mode: row.mode,
                     hash,
                 };
@@ -481,6 +484,8 @@ struct TrackedRow<'a> {
     mode: i64,
     /// The recorded whole-second time.
     mtime: i64,
+    /// The recorded inode and change time, or `None` when the row has none.
+    identity: Option<signature::Identity>,
     /// The size and hash of the recorded version, when the row has one.
     version: Option<(i64, &'a str)>,
 }
@@ -488,18 +493,20 @@ struct TrackedRow<'a> {
 impl<'a> TrackedRow<'a> {
     /// Read the values of one row of the query of [`WriteTransaction::classify_tracked`].
     /// # Arguments
-    /// * `row` - The path as a blob, `deleted`, `rid`, `isexe`, `mtime`, and the size and
-    ///   hash of the joined `blob` row.
+    /// * `row` - The path as a blob, `deleted`, `rid`, `isexe`, `mtime`, the size and
+    ///   hash of the joined `blob` row, and `inode` and `ctime`.
     /// # Returns
     /// The row, or `None` when a value has another type or the path is not UTF-8.
     fn read(row: &'a [Value]) -> Option<Self> {
-        let [path, deleted, rid, mode, mtime, size, hash] = <&[Value; 7]>::try_from(row).ok()?;
+        let [path, deleted, rid, mode, mtime, size, hash, inode, ctime] =
+            <&[Value; 9]>::try_from(row).ok()?;
         Some(Self {
             path: String::from_utf8(path.as_blob()?.clone()).ok()?,
             deleted: *deleted.as_integer()?,
             rid: *rid.as_integer()?,
             mode: *mode.as_integer()?,
             mtime: *mtime.as_integer()?,
+            identity: signature::Identity::read(inode, ctime).ok()?,
             version: size
                 .as_integer()
                 .copied()
@@ -563,12 +570,12 @@ struct Check {
 ///
 /// A path whose last component, the leaf, is not a regular file is edited, so that update
 /// and checkout refuse to write over it. A file whose executable bit or size differs is
-/// edited without a read. A file whose size and time equal a record that is not racy is
-/// unchanged without a read, unless every file is hashed. Any other file is read, and its
+/// edited without a read. A file whose size, time, inode and change time equal a record
+/// that is not racy is unchanged without a read, unless every file is hashed. Any other file is read, and its
 /// SHA3-256 name is compared with the recorded name, as commit compares it. So a file
 /// whose version has a SHA1 name is edited.
 ///
-/// A file that the system does not let the command open is judged as Fossil's
+/// The command judges a file that the system does not let it open as Fossil's
 /// `vfile_check_signature` judges it, from its facts alone, with no racy rule. When
 /// Fossil would read it, for a size or a time that differs from the record or for
 /// `--hash`, it is edited and unreadable, and `fossil status` stops at it. Otherwise it
@@ -600,9 +607,13 @@ fn file_state(
                 || !signature::unchanged(
                     record.size,
                     record.mtime,
+                    record.identity,
                     check.stamp,
-                    stat.size,
-                    stat.mtime,
+                    signature::Signature {
+                        size: stat.size,
+                        mtime: stat.mtime,
+                        identity: stat.identity,
+                    },
                 ))
     };
     let (stat, read) =

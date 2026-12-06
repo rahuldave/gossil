@@ -90,7 +90,7 @@ synchronized in the source successor, but this checkpoint does not qualify it.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.38.1, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.39.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate. Complete gates on the final frozen tree,
 accepted-parent checks, independent review, release and exact merged installation

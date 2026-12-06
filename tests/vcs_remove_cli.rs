@@ -776,11 +776,12 @@ fn status_prints_e_for_an_edit_and_hash_reads_every_file() {
             c.states_with(&["--hash"]),
             pairs(&[("R", "a"), ("R", "b"), ("R", "c")])
         );
-        // An edit of another size, and one of the same size that keeps the time.
+        // An edit of another size, and one of the same size that keeps the time. The
+        // write moves the change time of b, so status reads it, where Fossil does not.
         c.write("a", b"longer");
         c.write("b", b"SAME");
         set_mtime("b");
-        assert_eq!(c.states(), pairs(&[("E", "a"), ("R", "b"), ("R", "c")]));
+        assert_eq!(c.states(), pairs(&[("E", "a"), ("E", "b"), ("R", "c")]));
         assert_eq!(
             c.states_with(&["--hash"]),
             pairs(&[("E", "a"), ("E", "b"), ("R", "c")])

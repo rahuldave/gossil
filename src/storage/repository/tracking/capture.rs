@@ -36,6 +36,14 @@ pub(in crate::storage::repository) struct Observed {
 }
 
 impl Captured {
+    /// Give the inode and the change time of the file that the capture read.
+    /// # Returns
+    /// The identity, or `None` when the change time does not fit.
+    pub(in crate::storage::repository) fn identity(
+        &self,
+    ) -> Option<crate::storage::repository::signature::Identity> {
+        self.facts.identity()
+    }
     /// Drop the bytes and the descriptors, and keep the facts for the final recheck.
     /// # Returns
     /// The facts of the leaf and of each directory on its path.
@@ -247,6 +255,9 @@ pub(in crate::storage::repository) struct Stat {
     pub(in crate::storage::repository) mtime: i64,
     /// Native executable flag.
     pub(in crate::storage::repository) mode: i64,
+    /// The inode and the change time, which a rename into place changes.
+    pub(in crate::storage::repository) identity:
+        Option<crate::storage::repository::signature::Identity>,
     /// The facts that the final recheck compares, as for a capture.
     pub(in crate::storage::repository) observed: Observed,
 }
@@ -956,6 +967,7 @@ impl<'a> Pass<'a> {
             size: facts.size,
             mtime: facts.mtime,
             mode: i64::from(facts.mode & 0o111 != 0),
+            identity: facts.identity(),
             observed: Observed {
                 edges: parent.identities(),
                 facts,
@@ -1010,6 +1022,7 @@ impl<'a> Pass<'a> {
             size: facts.size,
             mtime: facts.mtime,
             mode: i64::from(facts.mode & 0o111 != 0),
+            identity: facts.identity(),
             observed: Observed {
                 edges: parent.identities(),
                 facts,

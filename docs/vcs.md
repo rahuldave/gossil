@@ -120,13 +120,14 @@ Index: notes.txt
 
 ```
 
-`status`, `commit` and `diff` do not read a file whose size and modified time match the last check-in.
-They read only the other files. So they do not see an edit when another file of the same size and the
-same modified time replaces a tracked file, for example through `mv`. Fossil has the same limit. `gos v status
---hash` and `gos v commit --hash` read every file and find the edit.
+`status`, `commit` and `diff` do not read a file whose size, modified time, inode and change time
+match the last check-in. They read only the other files. The inode is the number of the file in its
+file system, and the change time is the time of the last change to the file or to its attributes.
 
-`gos v diff` takes no `--hash`, and prints nothing for such a file. The fix comes with the next
-repository format.
+So when `mv` puts another file of the same size and the same modified time in place, the inode and the
+change time differ, and the commands read the file and see the edit. Fossil checks only the size and
+the modified time, and misses that edit. Git checks all four, as Gossil does. `gos v status --hash` and
+`gos v commit --hash` read every file.
 
 Record the edit:
 
@@ -139,9 +140,9 @@ Recorded private check-in: 518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb1
 
 ```text
 $ gos v log --repository ~/demo/demo.gossil --checkout work
-{"hash":"518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb16892a1bd819","date":"2026-12-01T09:02:00","actor":"me","comment":"Add bread","private":true}
-{"hash":"d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3640a617c7b0","date":"2026-12-01T09:01:00","actor":"me","comment":"Start the notes","private":true}
-{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false}
+{"hash":"518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb16892a1bd819","date":"2026-12-01T09:02:00","actor":"me","comment":"Add bread","private":true,"branch":"gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b","tags":["gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b"]}
+{"hash":"d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3640a617c7b0","date":"2026-12-01T09:01:00","actor":"me","comment":"Start the notes","private":true,"branch":"gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b","tags":["gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b"]}
+{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
 ```
 
 ## Go back to the first version
@@ -162,7 +163,7 @@ $ cat notes.txt
 Buy milk
 ```
 
-Do not commit an edit while the checkout is at an older version. Gossil has no branches yet, so it
+Do not commit an edit while the checkout is at an older version. Gossil cannot make a branch yet, so it
 refuses such a commit with `would fork`. The message says how to keep the edit.
 
 ## Return to the newest version
@@ -343,6 +344,25 @@ and the private check-in keeps it. Each earlier shared check-in, and each clone 
 file. Until the shared commit, `gos v update` refuses the change as unsaved. To drop the change, run
 `gos v scope` again with the old scope.
 
+## List the branches
+
+The shared check-ins are on the branch `trunk`, and the private check-ins are on the private line of
+this repository. `gos v branch list` lists both, as `fossil branch list` does. A `#` marks a private
+branch, and a `*` marks the branch of the checkout. `gos v branch current` prints the branch of the
+shared check-in of the checkout:
+
+```text
+$ gos v branch list --repository ~/demo/demo.gossil --checkout work
+#  gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b
+ * trunk
+$ gos v branch current --repository ~/demo/demo.gossil --checkout work
+trunk
+```
+
+Each command that takes a version also takes a branch or tag name, such as `trunk` or the name of the
+private line. When a private check-in and a shared check-in have the same name, give `private:NAME` or
+`shared:NAME`. Gossil cannot make a branch or a tag yet.
+
 ## Share files with a team
 
 Gossil cannot sync yet, so stock Fossil 2.29 carries the shared check-ins to your team. The commands
@@ -416,7 +436,7 @@ $ fossil timeline -R ~/demo/team.fossil
 
 ## Features that Gossil lacks
 
-Gossil has no branches, tags, renames or merges. It cannot sync, so it cannot send check-ins to
+Gossil cannot make branches or tags yet, and it has no renames or merges. It cannot sync, so it cannot send check-ins to
 another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows. An update
 cannot keep an edit. To keep an edit and still move to another version, commit it first. The

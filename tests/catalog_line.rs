@@ -1,6 +1,7 @@
-//! Check the catalog line through fresh processes: creation at catalog 6, its
-//! fingerprint, the refusal of older and unknown markers, and the native
-//! `ticket-table` setting.
+//! Check the catalog line through fresh processes.
+//!
+//! The tests check the creation at catalog 7, its fingerprint, the refusal of older
+//! and unknown markers, and the native `ticket-table` setting.
 //!
 //! ## Recommendations
 //! Make every admitted fixture through the product. A refusal fixture may write an
@@ -10,9 +11,9 @@ use std::{
     process::{Command, Output},
 };
 
-/// The registered raw schema fingerprint of catalog 6, as `src/storage/schema.rs` holds it.
-const CATALOG6_FINGERPRINT: &str =
-    "0cb960d2106b8d59368148fe029764533adaf8ca799842587259e2abc9358631";
+/// The registered raw schema fingerprint of catalog 7, as `src/storage/schema.rs` holds it.
+const CATALOG7_FINGERPRINT: &str =
+    "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66";
 
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
@@ -148,9 +149,9 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-/// CAT-T01 and CAT-T02: every creating command makes catalog 6 with the registered
+/// CAT-T01 and CAT-T02: every creating command makes catalog 7 with the registered
 /// fingerprint, the three empty audit tables and the `ticket-table` setting.
-fn init_and_new_create_catalog6_with_the_registered_fingerprint() {
+fn init_and_new_create_catalog7_with_the_registered_fingerprint() {
     for binary in [env!("CARGO_BIN_EXE_gos"), env!("CARGO_BIN_EXE_gossil")] {
         for verb in ["init", "new"] {
             let (_temp, repo) = create(binary, verb);
@@ -159,9 +160,9 @@ fn init_and_new_create_catalog6_with_the_registered_fingerprint() {
                     &repo,
                     "SELECT storage_version,checkout_count FROM g_storage"
                 ),
-                vec![vec![libsql::Value::Integer(6), libsql::Value::Integer(0)]]
+                vec![vec![libsql::Value::Integer(7), libsql::Value::Integer(0)]]
             );
-            assert_eq!(fingerprint(&repo), CATALOG6_FINGERPRINT);
+            assert_eq!(fingerprint(&repo), CATALOG7_FINGERPRINT);
             for table in ["transactions", "transaction_events", "g_command_audit"] {
                 assert_eq!(
                     rows(&repo, &format!("SELECT count(*) FROM {table}")),
@@ -177,7 +178,7 @@ fn init_and_new_create_catalog6_with_the_registered_fingerprint() {
                 storage[0][0]
                     .as_text()
                     .unwrap()
-                    .contains("CHECK(storage_version=6)")
+                    .contains("CHECK(storage_version=7)")
             );
             let ticket = ticket_table(&repo);
             assert!(ticket.contains("\"gest_id\" TEXT"), "{ticket}");
@@ -377,15 +378,15 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
 }
 
 /// The three lines of CAT-07, with REPO in place of the repository path.
-const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 6.\n\
+const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 7.\n\
 Gossil has no upgrade path before its first real release.\n\
 Create a new repository with gos v init.\n";
 
 #[test]
-/// CAT-T03: catalogs 4 and 5 are refused by every command family before any effect,
+/// CAT-T03: catalogs 4, 5 and 6 are refused by every command family before any effect,
 /// with exit 78 and the message of CAT-07.
 fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
-    for catalog in [4, 5] {
+    for catalog in [4, 5, 6] {
         refuse_every_family(
             env!("CARGO_BIN_EXE_gos"),
             &format!(
@@ -411,7 +412,7 @@ fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
 fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     for marker in [
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=3",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=x'36'",
         "DELETE FROM g_storage",
     ] {
@@ -425,7 +426,7 @@ fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     }
 }
 
-/// Run `verify` and `open` on a file that is not at catalog 6 and not in WAL mode, and
+/// Run `verify` and `open` on a file that is not at catalog 7 and not in WAL mode, and
 /// require that each keeps every byte of it.
 ///
 /// Open switches a file to WAL, which writes bytes 18 and 19 of its header, so the
@@ -567,7 +568,7 @@ fn fossil_run(fossil: &std::ffi::OsStr, args: &[&std::ffi::OsStr]) -> Vec<u8> {
 #[ignore = "requires explicit pinned native Fossil; run just catalog-interop"]
 /// A new repository passes stock `fossil test-integrity`, and stock `fossil rebuild`
 /// of a copy keeps the Gest ticket columns because of the `ticket-table` setting.
-fn stock_fossil_checks_a_new_catalog6_repository() {
+fn stock_fossil_checks_a_new_catalog7_repository() {
     use std::ffi::OsStr;
     let fossil =
         std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable");
@@ -645,7 +646,7 @@ fn verify_refuses(binary: &str, home: &Path, repo: &Path, message: &str) {
 fn audit_table_rows_are_refused_with_and_without_a_registration() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (table, sql) in AUDIT_ROWS {
-        let message = format!("unsupported nonempty catalog6 table: {table}");
+        let message = format!("unsupported nonempty catalog7 table: {table}");
         let (temp, repo) = create(binary, "init");
         write(&repo, sql);
         verify_refuses(binary, temp.path(), &repo, &message);

@@ -116,6 +116,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["branch"],
+        usage: "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...",
+        summary: "List the branches, mark the branch of the checkout, and show the open leaf of a branch, as fossil branch does",
+        own_help: true,
+    },
+    VcsCommand {
         names: &["verify"],
         usage: "Usage: gossil vcs verify --repository REPO [--issue ID]",
         summary: "Prove the history and the tickets of the repository, changing nothing",
@@ -739,7 +745,7 @@ pub(super) fn is_vcs_command(name: &OsStr) -> bool {
 /// * `name` - A command name or alias that [`is_vcs_command`] accepts.
 ///
 /// # Returns
-/// True for `init`, `new`, `info`, `timeline`, `log` and `verify`, whose modules answer
+/// True for `init`, `new`, `info`, `branch`, `timeline`, `log` and `verify`, whose modules answer
 /// `--help` and `-h` themselves; false for every other name.
 pub(super) fn owns_help(name: &OsStr) -> bool {
     find(name).is_some_and(|command| command.own_help)

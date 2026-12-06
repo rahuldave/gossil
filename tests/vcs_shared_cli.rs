@@ -462,7 +462,10 @@ fn shared_commits_move_trunk_through_every_alias() {
         assert_eq!(entries.len(), 4, "{timeline}");
         for (entry, hash) in entries.iter().zip(hashes.iter().rev().chain([&root])) {
             assert!(entry.contains(&format!("\"hash\":\"{hash}\"")), "{entry}");
-            assert!(entry.ends_with("\"private\":false}"), "{entry}");
+            assert!(
+                entry.ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}"),
+                "{entry}"
+            );
         }
         let [v1, _, v3] = versions();
         // Back to the first check-in by name, to the root, and to trunk.

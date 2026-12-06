@@ -3,16 +3,16 @@
 [API: `LocalOwnerRepository`](api/storage.qmd#LocalOwnerRepository) gives the exact contract.
 
 The storage API creates an empty native repository without a checkout. After
-registration, its catalog6 library can track paths, select explicit scopes and
+registration, its catalog7 library can track paths, select explicit scopes and
 record the complete private tracked tree through one owned libSQL transaction.
 It also records shared check-ins on `trunk`, beside the private line, as the
 section [shared recording](#shared-recording) says. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog6 starts without a checkout
+and supports bounded private content bytes. Catalog7 starts without a checkout
 and supports one later registration. Generic catalog1 content writes remain
-separate from catalog6 recording.
+separate from catalog7 recording.
 
 ## Initialize without a checkout
 
@@ -23,7 +23,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 [`vcs init` CLI adapter](cli.md#initialize-a-repository) supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog6 contract; it does not bind a checkout.
+environment. It uses this strict catalog7 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
@@ -38,10 +38,10 @@ init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.
 
-This constructor installs catalog6 with `checkout_count=0`. Its only nonempty
+This constructor installs catalog7 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner` and `g_public_receipt`.
 [Check a repository](#check-a-repository) says what open, each command and
-`gos v verify` check in a catalog6 repository.
+`gos v verify` check in a catalog7 repository.
 
 The full proof of `gos v verify` authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
@@ -57,14 +57,14 @@ checks each row of a ticket against the artifact of that ticket, as the
 
 No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the `storage_version` value of `g_storage`, names catalog2,
-catalog4 or catalog5. The message names the catalog found and catalog6, and the CLI exits 78.
+catalog4, catalog5 or catalog6. The message names the catalog found and catalog7, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.
 
-Open refuses an unknown marker, such as 3 or 7, and a missing marker
+Open refuses an unknown marker, such as 3 or 8, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog6.
+Generic private content writes through this handle refuse catalog7.
 
 The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
@@ -78,7 +78,7 @@ Templates, global preferences and project display fields are outside this API.
 After checkout-free initialization, call
 `LocalOwnerRepository::register_checkout(checkout_id, root, limits)` to register
 one existing directory against the initial empty root. This API supports only
-catalog6 with no existing registration. It refuses catalog1 and a second
+catalog7 with no existing registration. It refuses catalog1 and a second
 registration, including a retry with the same ID or an alias of the same root.
 
 Supply a nonempty, NUL-free checkout ID of at most 1024 UTF-8 bytes. Supply an
@@ -134,11 +134,11 @@ with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.
 
-Reopen accepts exactly zero or one such catalog6 registration. It checks the
+Reopen accepts exactly zero or one such catalog7 registration. It checks the
 checkout and owner rows against `checkout_count`, and the three native keys
 against the head of the checkout. The full proof of `gos v verify` checks the
 supported recording history. Generic private content writes still refuse
-catalog6.
+catalog7.
 
 ## Track native pending additions
 
@@ -209,7 +209,7 @@ paths, marked or not, and `path_scopes` reads only explicit scope choices.
 `PendingAdd::executable` records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.
 
-Only this producer's exact catalog6 state is admitted. New `g_vfile` rows use
+Only this producer's exact catalog7 state is admitted. New `g_vfile` rows use
 the current combined-head `vid`, or the initial root before recording. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
@@ -486,7 +486,7 @@ card, which Fossil accepts.
 shared head, combined head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.
 
-Catalog1 stores loose private content bytes without a file tree. Catalog6
+Catalog1 stores loose private content bytes without a file tree. Catalog7
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
@@ -524,7 +524,8 @@ recorded version for the size, as Fossil does. A path with `rid=0`, an addition,
 is always read. A file whose size differs from `blob.size` is read.
 
 A file whose size and whole-second `st_mtime` equal `blob.size` and
-`g_vfile.mtime` is not read, unless it is racy by the guard below. Its hash, RID and size come from
+`g_vfile.mtime`, and whose inode and change time equal `g_vfile.inode` and
+`g_vfile.ctime`, is not read, unless it is racy by the guard below. Its hash, RID and size come from
 the parent check-in, and its mode comes from the status of the file. Any other
 file is read and hashed. When the recorder does not read a file, it does not
 check the file against the ceiling of one file again. The size of the file
@@ -594,12 +595,20 @@ first look and the end of the transaction, read or not.
 
 A commit with no change rechecks each file that it read, as the next paragraphs say.
 
+Fossil checks only the size and the time. Git's `ie_match_stat` also checks the
+inode and the change time, and so does Gossil. A file put in place by a rename,
+or written and then given its old time, has a new inode or a new change time. So
+the recorder reads it. When a row has no inode and no change time, the recorder reads the file.
+
+The recorder judges a file that it cannot open by Fossil's rule of size and time
+alone. The commit then keeps the inode and the change time of its row, so the
+next command reads the file once it can.
+
 A check-in sets `vid` on every row in one statement. It writes `rid`, `mrid`,
 `isexe` and `mtime` only for the rows whose values change, and it selects each
-such row by its key. `g_vfile.mtime` stays in whole seconds, as Fossil stores
-it. The format of the rows does not change. So a repository of an earlier
-Gossil build needs no change, and `verify` and a fresh open accept every state
-that a commit writes.
+such row by its key, with `inode` and `ctime` beside `mtime`. `g_vfile.mtime`
+stays in whole seconds, as Fossil stores it. `verify` and a fresh open accept
+every state that a commit writes.
 
 A commit that returns `NoChange` builds and parses a manifest with no F card, to
 check the actor, the comment and the date. It then writes `mtime` of each row
@@ -615,12 +624,14 @@ row, so it needs no recheck. The cost of the recheck follows the count of the
 files read.
 
 After the commit ends, a rename can put in place a file with the same size and the
-same stored second. The new file then matches both facts of the record, so the
-next status or commit trusts it, and only `--hash` finds the edit. Fossil has the
-same limit, after its status and after each commit, and so does Gossil after a
-commit that records a check-in. Git also compares the inode and the change time, and Gossil does not
-yet. Fossil also writes the new time at `status`. Gossil's status writes
-nothing.
+same stored second. The new file matches both facts that Fossil compares, so
+Fossil trusts it, and only `--hash` finds the edit. Gossil, like Git, also
+compares the inode and the change time, so it reads that file and finds the edit.
+
+A `chmod`, or a `touch` back to the recorded time, also moves the change time, so
+the next status reads the file. It stays `R` when its bytes did not change, and
+the next commit with no change stores its new inode and change time. Fossil also
+writes the new time at `status`. Gossil's status writes nothing.
 
 A request explicitly supplies all tracked paths and the current view:
 
@@ -694,7 +705,7 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog6 recording stores each new version in full. Then it stores the old
+Catalog7 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 [delta storage](#delta-storage) gives the rules.
 
@@ -801,6 +812,13 @@ changed against S. A file that the merge adds gets the parent -1.
 L has the three
 tag rows of the private branch. S replaces its parent in `leaf`. L replaces the
 private tip in `leaf`.
+
+Each command finds the tips by branch. It reads the `branch` tag of each row of
+`leaf` from `tagxref`. A branch has at most one leaf in each scope, and the scope
+of a leaf is private when the `private` table holds it. This build writes only
+`trunk` and the private line, so it refuses a leaf of any other branch by name,
+and a leaf with no branch. A branch that stock Fossil makes in the repository is
+such a leaf.
 
 `fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
 a child of one date get that fudge in a rebuild. `fossil commit` writes no fudge,
@@ -922,7 +940,7 @@ do not extend the supported public graph or implement their corresponding
 product operations.
 
 `AdmissionLimits` bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog6 open checks only the facts
+validates its root. Catalog7 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -940,7 +958,7 @@ an unsupported general graph cannot grant shared access.
 
 ## Check a repository
 
-Gossil checks a catalog6 repository in three places, which are open, each
+Gossil checks a catalog7 repository in three places, which are open, each
 command and `gos v verify`.
 
 1. **Open** checks only the facts whose cost does not grow with the history.
@@ -1187,7 +1205,7 @@ page, besides the page cache.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Each catalog6 command
+the `blob` row of the target holds the compressed delta. Each catalog7 command
 reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
@@ -1378,7 +1396,7 @@ Open makes none of these checks, so its cost does not grow with the history.
 ## Read recorded checkout ancestry
 
 `LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)`
-returns one page of the ancestry of an explicit existing catalog6 checkout, as a
+returns one page of the ancestry of an explicit existing catalog7 checkout, as a
 `Vec<RecordedCheckin>`. The page skips the newest `offset` entries and then holds
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
@@ -1617,10 +1635,19 @@ the scope of the line of that version.
 
 ## Schema and remaining work
 
-Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog6
-substitutes `adapter-catalog6.sql` for the catalog1 adapter. That file adds the
+Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog7
+substitutes `adapter-catalog7.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
-which stay empty in this build. Initialization also stores the SQL of the
+which stay empty in this build. It also adds `g_checkin_scope`, which maps a
+check-in and a path to the scope of that file in the check-in, for the shared
+branches of a later version. The table stays empty in this build, and `verify`
+and each write command refuse a row in it.
+
+Catalog7 also substitutes `checkout-catalog7.sql` for `checkout.sql`. It adds the
+columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
+of each file and its change time in nanoseconds, as the status of the file gives
+them, and a row holds both or neither. A repository at catalog 6 has neither column, and
+each command refuses it with exit 78. Initialization also stores the SQL of the
 installed ticket tables in the native `ticket-table` setting. A stock
 `fossil rebuild` recreates the ticket tables from that setting, so they keep
 their Gest columns.
@@ -1634,7 +1661,7 @@ it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.
 
 The [issue ticket writer](issue-ticket.md) stores one private task or project
-ticket in a catalog 6 repository. `open` admits a repository that holds such
+ticket in a catalog 7 repository. `open` admits a repository that holds such
 tickets beside private check-ins, and the project binding that `issue init` writes.
 
 `LocalOwnerRepository::verify` runs the full proof on demand, and
@@ -1666,7 +1693,7 @@ native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
-for the record readers of catalog 6, which are not built yet.
+for the record readers of catalog 7, which are not built yet.
 
 ## Recommendations
 

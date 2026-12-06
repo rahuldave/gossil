@@ -395,7 +395,10 @@ fn refusals_name_the_cause() {
             "cat names each file with --path PATH, not \"a\"",
         ),
         (&[], "cat requires --path PATH"),
-        (&["--path", "a", "-r", "zzzz"], "unknown version \"zzzz\""),
+        (
+            &["--path", "a", "-r", "zzzz"],
+            "no check-in has the branch or tag name \"zzzz\"",
+        ),
         (
             &["--path", "a", "-r", "abcdef0123"],
             "no version of the line of this checkout matches",

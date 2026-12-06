@@ -591,9 +591,14 @@ fn fossil_changes(text: &str) -> Vec<(String, String)> {
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just commit-oracle"]
 /// The same 1,000 files and the same edits in `gos` and in the pinned Fossil give the
 /// same changed set in `gos v status` and in `fossil changes` and `fossil status`, with
-/// and without `--hash`. The edits are one of the same size and one of another size,
-/// a change of the time alone, a change of the executable bit, an edit of the same size
-/// that keeps the recorded time, a missing file, a removal and an addition.
+/// and without `--hash`.
+///
+/// The edits are these:
+/// - an edit of the same size, and one of another size
+/// - a change of the time alone, and a change of the executable bit
+/// - an edit of the same size that keeps the recorded time
+/// - a chmod, a touch back, and a rename that puts the same bytes in place
+/// - a missing file, a removal and an addition
 /// # Panics
 /// Panics if the changed sets differ.
 fn stock_fossil_finds_the_same_edits() {
@@ -665,10 +670,24 @@ fn stock_fossil_finds_the_same_edits() {
     both(&names[4], &|path| {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     });
-    // An edit of the same size that keeps the recorded time: only a hash finds it.
+    // An edit of the same size that keeps the recorded time: Fossil finds it only with
+    // a hash, and Gossil finds it by its change time, as Git does. A mapped case.
     both(&names[5], &|path| {
         std::fs::write(path, content(9002, 100)).unwrap();
         set_mtime(path, old);
+    });
+    // A chmod that keeps the executable bit, a touch back to the recorded time, and a
+    // rename into place of the same bytes with the recorded time. Each changes the
+    // change time, and the rename the inode, but not the bytes: neither lists them.
+    both(&names[8], &|path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o664)).unwrap();
+    });
+    both(&names[9], &|path| set_mtime(path, old));
+    both(&names[10], &|path| {
+        let staged = path.with_extension("staged");
+        std::fs::copy(path, &staged).unwrap();
+        set_mtime(&staged, old);
+        std::fs::rename(&staged, path).unwrap();
     });
     // A missing file.
     both(&names[6], &|path| std::fs::remove_file(path).unwrap());
@@ -692,11 +711,11 @@ fn stock_fossil_finds_the_same_edits() {
         ("D", &names[7]),
         ("A", "new.txt"),
     ]);
-    assert_eq!(gos_changes(home, &[]), expected);
     assert_eq!(fossil_changes(&fossil(&["changes"])), expected);
     assert_eq!(fossil_changes(&fossil(&["status"])), expected);
     let mut hashed = expected.clone();
     hashed.insert(3, ("E".to_owned(), names[5].clone()));
+    assert_eq!(gos_changes(home, &[]), hashed);
     assert_eq!(gos_changes(home, &["--hash"]), hashed);
     assert_eq!(fossil_changes(&fossil(&["changes", "--hash"])), hashed);
     assert_eq!(fossil_changes(&fossil(&["status", "--hash"])), hashed);

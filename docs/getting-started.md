@@ -251,8 +251,8 @@ recording_gos v log --checkout work --repository "$recording_trial/history.gossi
 
 Both commands print the same three compact JSON rows for the revised private
 check-in, the first private check-in and the shared empty root, in that order. Each row ends
-with LF and contains `hash`, `date`, `actor`, `comment` and `private`, in that
-order. The no-change retry added no row. Hashes are complete, and the original
+with LF and contains `hash`, `date`, `actor`, `comment`, `private`, `branch` and
+`tags`, in that order. The no-change retry added no row. Hashes are complete, and the original
 metadata is preserved with standard JSON escaping. The root alone has
 `private: false`.
 

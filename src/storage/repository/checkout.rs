@@ -121,7 +121,7 @@ impl LocalOwnerRepository {
     /// # Returns
     /// Authenticated persisted registration after a checked commit and admission refresh.
     /// # Errors
-    /// Refuses catalog1, occupied catalog6, a changed owner, invalid roots, unsupported state,
+    /// Refuses catalog1, occupied catalog7, a changed owner, invalid roots, unsupported state,
     /// resource limits and provider failures. A failed operation never refreshes authority.
     /// # Examples
     /// ```no_run
@@ -401,7 +401,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for exact catalog6.
+    /// Success only for exact catalog7.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {
@@ -413,7 +413,7 @@ impl WriteTransaction<'_> {
             .await?
             != vec![vec![Value::Integer(NEWEST_CATALOG)]]
         {
-            return Err(StorageError::state("native checkout requires catalog6"));
+            return Err(StorageError::state("native checkout requires catalog7"));
         }
         Ok(())
     }

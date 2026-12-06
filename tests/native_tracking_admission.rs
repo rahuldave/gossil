@@ -20,7 +20,7 @@ fn limits() -> AdmissionLimits {
             max_stored_bytes: 4096,
             max_output_bytes: 4096,
             max_total_stored_bytes: 8192,
-            // Catalog6 admission charges exact schema/authority and complete operation work.
+            // Catalog7 admission charges exact schema/authority and complete operation work.
             max_total_decoded_bytes: 16777216,
         },
         parser: ParseLimits {
@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=6")
+            Some("CHECK constraint failed: storage_version=7")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {
@@ -264,7 +264,7 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
     mutations.push("UPDATE g_checkout_owner SET owner_id='other'".into());
     mutations.push("UPDATE g_checkout SET checkout_id='other'".into());
     for name in ["FIRST", "first/child"] {
-        mutations.push(format!("INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'{name}',origname,mhash FROM g_vfile"));
+        mutations.push(format!("INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'{name}',origname,mhash,inode,ctime FROM g_vfile"));
     }
     mutations.push("DELETE FROM g_checkout_owner".into());
     mutations.push("DELETE FROM g_vvar".into());
@@ -388,7 +388,7 @@ async fn zero_registration_rejects_fabricated_tracking_rows() {
     let c = db.connect().unwrap();
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     c.execute(
-        "INSERT INTO g_vfile VALUES('work',1,1,0,0,0,0,0,0,0,'first',NULL,NULL)",
+        "INSERT INTO g_vfile VALUES('work',1,1,0,0,0,0,0,0,0,'first',NULL,NULL,NULL,NULL)",
         (),
     )
     .await
@@ -442,7 +442,7 @@ async fn catalog1_never_admits_native_pending_additions() {
             .await
             .unwrap_err()
             .operation,
-        "native checkout requires catalog6"
+        "native checkout requires catalog7"
     );
     assert_eq!(
         owner
@@ -450,7 +450,7 @@ async fn catalog1_never_admits_native_pending_additions() {
             .await
             .unwrap_err()
             .operation,
-        "native checkout requires catalog6"
+        "native checkout requires catalog7"
     );
     drop(owner);
     drop(LocalOwnerRepository::open(&path, bounds).await.unwrap());

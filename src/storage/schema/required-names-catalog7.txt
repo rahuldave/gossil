@@ -22,6 +22,7 @@ filename
 forumpost
 forumthread
 g_admission
+g_checkin_scope
 g_checkout
 g_checkout_owner
 g_checkout_owner_owner

@@ -366,7 +366,7 @@ impl LocalOwnerRepository {
             tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let target = match request.revision {
                 Some(name) => {
-                    let index = line.select(Some(name))?;
+                    let index = line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?;
                     Some(line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?)
                 }
                 None => None,
@@ -724,9 +724,9 @@ impl LocalOwnerRepository {
             // to the saved table with negative IDs first, since the saved table has no key.
             for sql in [
                 "UPDATE g_file_undo SET redoflag=NOT redoflag WHERE checkout_id=?1",
-                "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT checkout_id,-id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash FROM g_vfile WHERE checkout_id=?1",
+                "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,-id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_vfile WHERE checkout_id=?1",
                 "DELETE FROM g_vfile WHERE checkout_id=?1",
-                "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
+                "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
                 // A restored pending addition has no scope, because the revert dropped
@@ -856,7 +856,7 @@ impl WriteTransaction<'_> {
         // The saved rows keep no racy time, since a later stamp would trust them.
         self.forget_racy_times(checkout, work).await?;
         self.recording_execute(
-            "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash FROM g_vfile WHERE checkout_id=?1",
+            "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_vfile WHERE checkout_id=?1",
             vec![Value::Text(checkout.into())],
             work,
         )
@@ -1330,7 +1330,7 @@ impl WriteTransaction<'_> {
                         .is_ok_and(|rid| rid > 0 && rid.to_string() == *version) =>
             {
                 (
-                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id IS NOT ?1 OR typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob')) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
+                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id IS NOT ?1 OR typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob')) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL)) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
                     vec![Value::Text(checkout.into())],
                 )
             }

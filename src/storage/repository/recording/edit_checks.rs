@@ -1,7 +1,7 @@
 //! Check the edits that status finds and the commit with no change at each racy case.
 //!
-//! An edited file whose size and time still match its record counts as unchanged, and
-//! the next commit or update loses the edit. So each case sets the times by hand. The
+//! An edited file whose size, time, inode and change time still match its record counts
+//! as unchanged, and the next commit or update loses the edit. So each case sets the times by hand. The
 //! cases are an edit of the same size, a change of the time alone, and an edit in the
 //! second of the racy stamp. Other cases change the executable bit, set a time back, or
 //! use `--hash`.
@@ -277,8 +277,8 @@ fn v(names: &[&str]) -> Vec<String> {
 }
 
 #[tokio::test]
-/// Status finds each kind of edit, reads a file only when its size and time do not
-/// settle it, and writes nothing.
+/// Status finds each kind of edit, reads a file only when its size, time, inode and
+/// change time do not settle it, and writes nothing.
 /// # Panics
 /// Panics if a state, a read or a stored value is wrong.
 async fn status_finds_each_edit_and_writes_nothing() {
@@ -308,9 +308,10 @@ async fn status_finds_each_edit_and_writes_nothing() {
     set_mtime(&w.root.join("a"), w.old - Duration::from_secs(50));
     assert_eq!(w.states(false).await.0, [E, R, E]);
     // An edit of the same size whose time is set back to the record itself keeps both
-    // facts, as in Fossil, so only --hash finds it.
+    // facts, which is all that Fossil reads. Its change time moved, as Git reads it, so
+    // status reads the file and finds the edit without --hash.
     set_mtime(&w.root.join("a"), w.old);
-    assert_eq!(w.states(false).await.0, [R, R, E]);
+    assert_eq!(w.states(false).await, (vec![E, R, E], v(&["a", "b"])));
     assert_eq!(w.states(true).await, (vec![E, R, E], v(&["a", "b"])));
 }
 
@@ -383,8 +384,9 @@ async fn a_commit_with_no_change_stores_the_time_of_a_touched_file() {
     std::fs::write(w.root.join("a"), b"AAAA").unwrap();
     set_mtime(&w.root.join("a"), touched);
     assert_eq!(w.states(true).await.0, [E, R, R]);
-    // Without --hash the edit keeps the stored size and time, as in Fossil.
-    assert_eq!(w.states(false).await.0, [R, R, R]);
+    // The edit keeps the stored size and time, which is all that Fossil reads. Its
+    // change time moved, so status finds it without --hash.
+    assert_eq!(w.states(false).await, (vec![E, R, R], v(&["a"])));
     set_mtime(&w.root.join("a"), touched + Duration::from_secs(1));
     assert_eq!(w.states(false).await.0, [E, R, R]);
     assert_eq!(w.commit(false).await, (true, v(&["a"])));
@@ -551,10 +553,16 @@ async fn a_file_that_cannot_be_opened_is_judged_from_its_facts() {
     let a = w.root.join("a");
     let mode = |bits| std::fs::set_permissions(&a, std::fs::Permissions::from_mode(bits)).unwrap();
     let refusal = format!("cannot open {} for reading", a.display());
-    // Unchanged in size and time: nothing reads it, so status and commit go on.
+    // Unchanged in size and time: Fossil would not read it, so status and commit go on,
+    // though the change of mode moved its change time.
     mode(0o000);
     assert_eq!(w.states(false).await, (vec![R, R, R], vec![]));
     assert_eq!(w.commit(false).await, (false, vec![]));
+    // The commit keeps the recorded identity of a file that it could not read, so the
+    // file is read once it can be opened.
+    mode(0o644);
+    assert_eq!(w.states(false).await, (vec![R, R, R], v(&["a"])));
+    mode(0o000);
     // The executable bit alone is an edit that needs no read.
     mode(0o100);
     assert_eq!(w.states(false).await.0, [E, R, R]);

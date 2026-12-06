@@ -71,7 +71,7 @@ fn stored_version(rows: &[Vec<Value>], admitted: &[i64]) -> Result<i64, StorageE
     }
 }
 
-/// Require the checkout count of catalog 6 to be zero or one, and to equal the registrations.
+/// Require the checkout count of catalog 7 to be zero or one, and to equal the registrations.
 ///
 /// # Arguments
 /// * `rows` - Materialized rows of [`CHECKOUT_INVENTORY`].
@@ -91,7 +91,7 @@ fn check_inventory(rows: &[Vec<Value>]) -> Result<(), StorageError> {
     );
     if !exact {
         return Err(StorageError::state(
-            "unsupported populated catalog6 checkout scope",
+            "unsupported populated catalog7 checkout scope",
         ));
     }
     Ok(())
@@ -168,7 +168,7 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `principal` - Sealed local repository and owner binding.
     /// # Returns
-    /// Success when durable policy matches the sealed local binding and catalog6 has an exact zero-or-one checkout count.
+    /// Success when durable policy matches the sealed local binding and catalog7 has an exact zero-or-one checkout count.
     /// # Errors
     /// Rejects absent or mismatched complete policy and owner bindings, corrupt rows and SQL failures.
     pub(super) async fn validate_principal(

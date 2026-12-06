@@ -391,7 +391,14 @@ async fn files_of(
     work: &mut crate::storage::content::Budget,
     parse: &mut super::ParseWork,
 ) -> Result<Vec<RecordedFile>, StorageError> {
-    let index = line.select(Some(name.unwrap_or("current")))?;
+    let index = line
+        .select(
+            tx,
+            Some(name.unwrap_or("current")),
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
     let mut files = line
         .version(tx, principal, index, limits, work, parse)
         .await?

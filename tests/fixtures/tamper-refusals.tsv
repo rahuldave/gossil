@@ -9,19 +9,19 @@ DELETE FROM private	unsupported recording checkout state
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
-INSERT INTO filename(name) VALUES('real-file')	unsupported nonempty catalog6 table: filename
-INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported nonempty catalog6 table: g_admission
-INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')	unsupported populated catalog6 checkout scope
-INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty catalog6 table: g_diagnostic
-INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty catalog6 table: g_gest_tags
+INSERT INTO filename(name) VALUES('real-file')	unsupported nonempty catalog7 table: filename
+INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported nonempty catalog7 table: g_admission
+INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')	unsupported populated catalog7 checkout scope
+INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty catalog7 table: g_diagnostic
+INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty catalog7 table: g_gest_tags
 INSERT INTO g_path_scope VALUES('work','first','private')	recording pending counter unreachable
 INSERT INTO g_path_scope VALUES('work','first','shared')	recording pending counter unreachable
-INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty catalog6 table: g_pending_path
-INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash FROM g_vfile	recording tracked alias
-INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash FROM g_vfile	recording tracked alias
-INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty catalog6 table: g_vmerge
+INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty catalog7 table: g_pending_path
+INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
+INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
+INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty catalog7 table: g_vmerge
 INSERT INTO leaf VALUES(2)	recording native projection differs
-INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty catalog6 table: plink
+INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty catalog7 table: plink
 INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	recording unexplained receipt
 INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	recording unexplained receipt
 INSERT INTO tag(tagname) VALUES('extra')	recording native projection differs
@@ -29,9 +29,10 @@ INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs
 INSERT INTO unclustered VALUES(2)	recording native projection differs
 INSERT INTO unsent VALUES(1)	recording native projection differs
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 6.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 6.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 7.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 7.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 7.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	unsupported storage version
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
 UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
 UPDATE blob SET uuid=printf('%064d',0)	unsupported required public graph closure
@@ -53,7 +54,7 @@ UPDATE g_checkout_owner SET owner_id='other'	unsupported recording checkout stat
 DELETE FROM g_path_scope WHERE path='a'	recording historical private scope missing
 UPDATE g_public_receipt SET native_hash=CAST(native_hash AS BLOB)	corrupt public root binding
 UPDATE g_public_receipt SET validation_class='independent-public-receipt'	unsupported required public graph closure
-UPDATE g_storage SET checkout_count=1	unsupported populated catalog6 checkout scope
+UPDATE g_storage SET checkout_count=1	unsupported populated catalog7 checkout scope
 UPDATE g_storage SET policy_complete=0	repository principal or complete policy unavailable
 UPDATE g_vfile SET checkout_id='other'	repository foreign key integrity failure
 UPDATE g_vfile SET checkout_id=x'00'	repository foreign key integrity failure

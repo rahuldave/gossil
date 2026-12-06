@@ -331,8 +331,7 @@ pub(super) struct Step {
 /// Status's rule finds the edits of the tracked files, so they have no hint.
 pub(super) type Hints = BTreeMap<String, (Seen, String)>;
 
-/// The words that name a version, for the refusal of an unknown name.
-const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hexadecimal digits, tip, latest, trunk, current, prev, previous or next.";
+use super::version_name::{self, NAMES, Name, NameScope};
 
 /// The way out of a checkout with an edit.
 const EDITS: &str = "Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.";
@@ -383,59 +382,91 @@ pub(super) struct LineVersion {
     pub(super) next: Option<usize>,
 }
 
-/// Pick the version that a name selects on the two lines of check-ins.
+/// What a name selects before a branch or tag name is looked up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Selected<'a> {
+    /// The index of the version on the lines.
+    Index(usize),
+    /// A branch or tag name, which [`Line::select`] looks up.
+    Symbol {
+        /// The name, without its prefix.
+        name: &'a str,
+        /// The scope of its prefix.
+        scope: NameScope,
+    },
+    /// A hexadecimal name that is the prefix of no version. As in Fossil's `name.c`,
+    /// [`Line::select`] then reads it as a branch or tag name, and gives the refusal of
+    /// the hash when no check-in has that name.
+    Unmatched {
+        /// The name.
+        name: &'a str,
+        /// The refusal of the hash.
+        error: String,
+    },
+}
+
+#[cfg(test)]
+impl Selected<'_> {
+    /// Give the index of a selected version, or `None` for a name to look up.
+    fn index(&self) -> Option<usize> {
+        match self {
+            Self::Index(index) => Some(*index),
+            _ => None,
+        }
+    }
+}
+
+/// Pick the version that a keyword or a hash selects on the two lines of check-ins.
 /// # Arguments
 /// * `name` - The name, or `None` for the tip.
-/// * `line` - The versions: the private line newest first, then the shared line newest
-///   first, then the shared root. The first is the tip.
+/// * `line` - The versions, which are the private line newest first, then the shared
+///   line newest first, then the shared root. The first is the tip.
 /// * `current` - The index of the version that the checkout is at.
 /// * `trunk` - The index of the tip of the shared line, or of the root when the shared
 ///   line has no check-in.
 /// # Returns
-/// The index of the selected version.
+/// The index of the selected version, or the branch or tag name to look up.
 /// # Errors
-/// Refuses an unknown or ambiguous name, `prev` at the root and `next` at the tip.
-pub(super) fn select(
-    name: Option<&str>,
+/// Refuses `prev` at the root, `next` at the tip, a hash prefix of no version or of
+/// two, and the refusals of [`version_name::parse`].
+pub(super) fn select<'a>(
+    name: Option<&'a str>,
     line: &[LineVersion],
     current: usize,
     trunk: usize,
-) -> Result<usize, StorageError> {
+) -> Result<Selected<'a>, StorageError> {
     let Some(name) = name else {
-        return Ok(0);
+        return Ok(Selected::Index(0));
     };
-    match name {
-        "tip" | "latest" => return Ok(0),
-        "trunk" => return Ok(trunk),
-        "current" => return Ok(current),
-        "prev" | "previous" => {
+    let prefix = match version_name::parse(name)? {
+        Name::Tip => return Ok(Selected::Index(0)),
+        Name::Trunk => return Ok(Selected::Index(trunk)),
+        Name::Current => return Ok(Selected::Index(current)),
+        Name::Prev => {
             return line
                 .get(current)
                 .and_then(|version| version.prev)
+                .map(Selected::Index)
                 .ok_or_else(|| {
                     StorageError::state(
                         "the checkout is at the shared root, which has no previous version",
                     )
                 });
         }
-        "next" => {
+        Name::Next => {
             return line
                 .get(current)
                 .and_then(|version| version.next)
+                .map(Selected::Index)
                 .ok_or_else(|| {
                     StorageError::state(
                         "the checkout is at the tip of its line, which has no next version",
                     )
                 });
         }
-        _ => (),
-    }
-    if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(StorageError::state(format!(
-            "unknown version {name:?}. Gossil has no tags, branches or dates yet. {NAMES}"
-        )));
-    }
-    let prefix = name.to_ascii_lowercase();
+        Name::Symbol { name, scope } => return Ok(Selected::Symbol { name, scope }),
+        Name::Hash(prefix) => prefix,
+    };
     let found: Vec<usize> = line
         .iter()
         .enumerate()
@@ -443,15 +474,36 @@ pub(super) fn select(
         .map(|(index, _)| index)
         .collect();
     match found.as_slice() {
-        [index] => Ok(*index),
-        [] => Err(StorageError::state(format!(
-            "no version of the line of this checkout matches {name:?}. {NAMES}"
-        ))),
+        [index] => Ok(Selected::Index(*index)),
+        [] => Ok(Selected::Unmatched {
+            name,
+            error: format!("no version of the line of this checkout matches {name:?}. {NAMES}"),
+        }),
         _ => Err(StorageError::state(format!(
             "the prefix {name:?} names {} versions; give more digits",
             found.len()
         ))),
     }
+}
+
+/// Find the position of a check-in that a name selects on the lines.
+/// # Arguments
+/// * `versions` - The versions of the lines.
+/// * `name` - The name, for the refusal.
+/// * `hash` - The hash of the check-in.
+/// # Returns
+/// The index of the version.
+/// # Errors
+/// Refuses a check-in that is not on a line of this checkout.
+fn position(versions: &[LineVersion], name: &str, hash: &str) -> Result<usize, StorageError> {
+    versions
+        .iter()
+        .position(|version| version.hash == hash)
+        .ok_or_else(|| {
+            StorageError::state(format!(
+                "the name {name:?} selects check-in {hash}, which is not on a line of this checkout"
+            ))
+        })
 }
 
 /// Name the temporary file of a path, which a recovery finds again.
@@ -575,7 +627,7 @@ impl LocalOwnerRepository {
                 (MaterializeKind::Update, Some("current")) => None,
                 (_, name) => name,
             };
-            let target_index = line.select(name)?;
+            let target_index = line.select(&mut tx, name, limits.parser.input_bytes, &mut work).await?;
             let current = line
                 .version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse)
                 .await?;
@@ -913,7 +965,8 @@ impl LocalOwnerRepository {
                 .iter()
                 .filter_map(|(path, seen)| after.get(path.as_str()).map(|(hash, mode)| (path, seen, *hash, *mode)));
             for (path, seen, hash, mode) in times {
-                tx.recording_execute("UPDATE g_vfile SET mtime=CASE WHEN isexe=?4 AND (SELECT uuid FROM blob WHERE rid=g_vfile.rid)=?5 THEN ?1 ELSE 0 END WHERE checkout_id=?2 AND pathname=?3 AND deleted=0", vec![Value::Integer(seen.mtime()), Value::Text(checkout.into()), Value::Text(path.clone()), Value::Integer(*mode), Value::Text(hash.clone())], &mut work).await?;
+                let [inode, ctime] = super::signature::Identity::values(seen.identity());
+                tx.recording_execute("UPDATE g_vfile SET (mtime,inode,ctime)=(SELECT CASE WHEN m THEN ?1 ELSE 0 END,CASE WHEN m THEN ?6 END,CASE WHEN m THEN ?7 END FROM (SELECT isexe=?4 AND (SELECT uuid FROM blob WHERE rid=g_vfile.rid)=?5 AS m)) WHERE checkout_id=?2 AND pathname=?3 AND deleted=0", vec![Value::Integer(seen.mtime()), Value::Text(checkout.into()), Value::Text(path.clone()), Value::Integer(*mode), Value::Text(hash.clone()), inode, ctime], &mut work).await?;
             }
             // When an undo or a redo writes bytes that the repository lacks, the plan
             // left them in the saved row, and the row takes the replaced bytes only now.
@@ -952,6 +1005,8 @@ enum Planned {
 struct Tracked {
     /// The recorded time.
     mtime: i64,
+    /// The recorded inode and change time.
+    identity: Option<super::signature::Identity>,
 }
 
 /// Read the tracked rows of the checkout by path.
@@ -972,7 +1027,7 @@ async fn tracked_rows(
 ) -> Result<BTreeMap<String, Tracked>, StorageError> {
     let rows = bounded_rows(
         tx,
-        "SELECT CAST(pathname AS BLOB),mtime FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
+        "SELECT CAST(pathname AS BLOB),mtime,inode,ctime FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
         vec![Value::Text(checkout.into())],
         tracking.paths,
         tracking.path_bytes.saturating_add(128),
@@ -982,13 +1037,14 @@ async fn tracked_rows(
     let mut tracked = BTreeMap::new();
     for row in rows {
         const SHAPE: &str = "update tracked shape";
-        let [path, mtime] = columns(&row, SHAPE)?;
+        let [path, mtime, inode, ctime] = columns(&row, SHAPE)?;
         let path = text_value(path, SHAPE)?;
         capture::checked_path(&path, tracking)?;
         tracked.insert(
             path,
             Tracked {
                 mtime: integer_value(mtime, SHAPE)?,
+                identity: super::signature::Identity::read(inode, ctime)?,
             },
         );
     }
@@ -1074,15 +1130,44 @@ impl Line {
         })
     }
 
-    /// Pick the version that a name selects on the lines, as [`select`] does.
+    /// Pick the version that a name selects on the lines.
+    ///
+    /// A keyword or a hash selects as [`select`] does. A branch or tag name selects the
+    /// newest check-in with that name, through [`version_name::newest_with_name`].
     /// # Arguments
+    /// * `tx` - The transaction of the command.
     /// * `name` - The name, or `None` for the tip.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
     /// # Returns
     /// The index of the selected version.
     /// # Errors
-    /// The refusals of [`select`].
-    pub(super) fn select(&self, name: Option<&str>) -> Result<usize, StorageError> {
-        select(name, &self.versions, self.current, self.trunk)
+    /// The refusals of [`select`] and of [`version_name::newest_with_name`], and a name
+    /// whose check-in is not on the lines of the checkout.
+    pub(super) async fn select(
+        &self,
+        tx: &mut WriteTransaction<'_>,
+        name: Option<&str>,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<usize, StorageError> {
+        match select(name, &self.versions, self.current, self.trunk)? {
+            Selected::Index(index) => Ok(index),
+            Selected::Symbol { name, scope } => {
+                let hash = version_name::newest_with_name(tx, name, scope, width, work)
+                    .await?
+                    .ok_or_else(|| version_name::unknown_name(name, scope))?;
+                position(&self.versions, name, &hash)
+            }
+            Selected::Unmatched { name, error } => {
+                match version_name::newest_with_name(tx, name, NameScope::Either, width, work)
+                    .await?
+                {
+                    Some(hash) => position(&self.versions, name, &hash),
+                    None => Err(StorageError::state(error)),
+                }
+            }
+        }
     }
 
     /// Read the files of a version of the lines.
@@ -1646,13 +1731,14 @@ async fn write_plan(
     tx.recording_execute("DELETE FROM g_vfile WHERE checkout_id=?1", vec![id()], work)
         .await?;
     for (index, file) in target.files.iter().enumerate() {
-        let mtime = match rows.get(&file.path) {
-            Some(row) if !written.contains(file.path.as_str()) => row.mtime,
-            _ => 0,
+        let (mtime, identity) = match rows.get(&file.path) {
+            Some(row) if !written.contains(file.path.as_str()) => (row.mtime, row.identity),
+            _ => (0, None),
         };
+        let [inode, ctime] = super::signature::Identity::values(identity);
         tx.recording_execute(
-            "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash) VALUES(?1,?2,?3,0,0,?4,0,?5,?5,?6,?7,NULL,NULL)",
-            vec![id(), Value::Integer(index as i64 + 1), Value::Integer(target.rid), Value::Integer(file.mode), Value::Integer(file.rid), Value::Integer(mtime), Value::Text(file.path.clone())],
+            "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) VALUES(?1,?2,?3,0,0,?4,0,?5,?5,?6,?7,NULL,NULL,?8,?9)",
+            vec![id(), Value::Integer(index as i64 + 1), Value::Integer(target.rid), Value::Integer(file.mode), Value::Integer(file.rid), Value::Integer(mtime), Value::Text(file.path.clone()), inode, ctime],
             work,
         )
         .await?;
@@ -2167,61 +2253,71 @@ mod tests {
         }
     }
 
-    /// Each name selects its version, and each refusal names what works.
+    /// Each keyword and hash selects its version, a branch or tag name waits for its
+    /// lookup, and each refusal names what works.
     #[test]
     fn names_select_versions_of_the_line() {
         let line = line();
-        assert_eq!(select(None, &line, 2, 3).unwrap(), 0);
-        assert_eq!(select(Some("tip"), &line, 2, 3).unwrap(), 0);
-        assert_eq!(select(Some("latest"), &line, 2, 3).unwrap(), 0);
-        assert_eq!(select(Some("current"), &line, 2, 3).unwrap(), 2);
-        assert_eq!(select(Some("prev"), &line, 2, 3).unwrap(), 3);
-        assert_eq!(select(Some("previous"), &line, 0, 3).unwrap(), 1);
-        assert_eq!(select(Some("next"), &line, 2, 3).unwrap(), 1);
-        assert_eq!(select(Some("F000"), &line, 0, 3).unwrap(), 2);
-        assert_eq!(select(Some(&"0000".repeat(16)), &line, 0, 3).unwrap(), 3);
-        assert!(
-            select(Some("prev"), &line, 3, 3)
-                .unwrap_err()
-                .operation
-                .contains("no previous")
-        );
-        assert!(
-            select(Some("next"), &line, 0, 3)
-                .unwrap_err()
-                .operation
-                .contains("no next")
-        );
-        assert!(
-            select(Some("abc"), &line, 0, 3)
-                .unwrap_err()
-                .operation
-                .contains("unknown version")
-        );
+        let at = |name: Option<&str>, current: usize, trunk: usize| {
+            select(name, &line, current, trunk).unwrap().index()
+        };
+        assert_eq!(select(Some("main"), &line, 0, 3).unwrap().index(), None);
+        let refusal = |name: &str, current: usize| {
+            select(Some(name), &line, current, 3).unwrap_err().operation
+        };
+        assert_eq!(at(None, 2, 3), Some(0));
+        assert_eq!(at(Some("tip"), 2, 3), Some(0));
+        assert_eq!(at(Some("latest"), 2, 3), Some(0));
+        assert_eq!(at(Some("current"), 2, 3), Some(2));
+        assert_eq!(at(Some("prev"), 2, 3), Some(3));
+        assert_eq!(at(Some("previous"), 0, 3), Some(1));
+        assert_eq!(at(Some("next"), 2, 3), Some(1));
+        assert_eq!(at(Some("F000"), 0, 3), Some(2));
+        assert_eq!(at(Some(&"0000".repeat(16)), 0, 3), Some(3));
+        assert!(refusal("prev", 3).contains("no previous"));
+        assert!(refusal("next", 0).contains("no next"));
         // trunk names the tip of the shared line: the root beside a private line.
-        assert_eq!(select(Some("trunk"), &line, 0, 3).unwrap(), 3);
-        assert_eq!(select(Some("trunk"), &line, 3, 0).unwrap(), 0);
-        assert!(
-            select(Some("main"), &line, 0, 3)
-                .unwrap_err()
-                .operation
-                .contains("tip, latest, trunk")
-        );
-        assert!(select(Some("abcd"), &line, 0, 3).is_ok());
-        assert!(
-            select(Some("abc1"), &line, 0, 3)
-                .unwrap_err()
-                .operation
-                .contains("no version")
-        );
-        assert!(select(Some("abc"), &line, 0, 3).is_err());
-        let ambiguous = select(Some("abcf"), &line, 0, 3);
-        assert!(ambiguous.is_err());
-        assert!(
-            select(Some("ab"), &line, 0, 3)
-                .unwrap_err()
-                .operation
-                .contains("unknown version")
+        assert_eq!(at(Some("trunk"), 0, 3), Some(3));
+        assert_eq!(at(Some("trunk"), 3, 0), Some(0));
+        // A name that is not a keyword or a hash is a branch or tag name.
+        for (name, symbol, scope) in [
+            ("main", "main", NameScope::Either),
+            ("abc", "abc", NameScope::Either),
+            ("ab", "ab", NameScope::Either),
+            ("private:wip", "wip", NameScope::Private),
+            ("shared:abcd", "abcd", NameScope::Shared),
+            ("tag:trunk", "trunk", NameScope::Either),
+        ] {
+            assert_eq!(
+                select(Some(name), &line, 0, 3).unwrap(),
+                Selected::Symbol {
+                    name: symbol,
+                    scope
+                },
+                "{name}"
+            );
+        }
+        assert_eq!(at(Some("abcd"), 0, 3), Some(0));
+        // A hexadecimal name that matches no version is then read as a branch or tag
+        // name, and keeps the refusal of the hash for when no check-in has the name.
+        for name in ["abc1", "abcf"] {
+            assert_eq!(
+                select(Some(name), &line, 0, 3).unwrap(),
+                Selected::Unmatched {
+                    name,
+                    error: format!(
+                        "no version of the line of this checkout matches {name:?}. {NAMES}"
+                    ),
+                }
+            );
+            assert!(NAMES.contains("tip, latest, trunk"));
+        }
+        // A check-in that a name selects must be on the lines.
+        assert_eq!(position(&line, "v1", &line[2].hash).unwrap(), 2);
+        let error = position(&line, "v1", "ffff").unwrap_err().operation;
+        assert_eq!(
+            error,
+            "the name \"v1\" selects check-in ffff, which is not on a line of this checkout"
         );
         let two: Vec<LineVersion> = [
             (2, "abcd1".repeat(12) + "abcd"),
@@ -2241,9 +2337,11 @@ mod tests {
                 .operation
                 .contains("2 versions")
         );
+        assert!(crate::storage::unsupported(
+            &select(Some("teammate2:fix"), &line, 0, 3).unwrap_err()
+        ));
     }
 
-    /// The reserved names of TRACK-04 at any depth, and the case aliases of a tree.
     #[test]
     fn reserved_paths_and_case_aliases_are_found() {
         for path in [
