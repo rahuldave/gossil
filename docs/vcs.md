@@ -363,8 +363,8 @@ trunk
 Each command that takes a version also takes a branch or tag name, such as `trunk` or the name of the
 private line. When a private check-in and a shared check-in have the same name, give `private:NAME` or
 `shared:NAME`. Gossil makes private branches, as the section
-[keep work on a private branch](#keep-work-on-a-private-branch) shows. It cannot make a shared branch
-or a tag yet.
+[keep work on a private branch](#keep-work-on-a-private-branch) shows, and shared branches, as the
+section [share a branch](#share-a-branch) shows. It cannot make a tag yet.
 
 ## Keep work on a private branch
 
@@ -385,7 +385,7 @@ changes:      None. Already up-to-date.
  "gos v undo" is available to undo changes to the working checkout.
 $ printf 'Pack for the trip\n' >> notes.txt
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment "Plan a trip" --date-override 2026-12-01T09:04:10  # exit status 1
-would fork: the checkout is at c28ab35aca85d8b2b08a9dcf39cb81daff2f0048719469a593e3b66631983c66, and the tip of the private line is d822bf3864c511871a50c5687fa2a855d8b8b1f8d3b0d4b1cc5b875e33d0e4a4. Each line of work needs a name: commit with --branch NAME to start a new private branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back and commit.
+would fork: the checkout is at c28ab35aca85d8b2b08a9dcf39cb81daff2f0048719469a593e3b66631983c66, and the tip of its private line is d822bf3864c511871a50c5687fa2a855d8b8b1f8d3b0d4b1cc5b875e33d0e4a4. Each line of work needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back and commit.
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment "Plan a trip" --date-override 2026-12-01T09:04:10 --branch trip
 Recorded private check-in: a1ceb709e775e9584dca7ea4bd3776b3daf2be8f2ff0b6ad50f481f023ad83c8
 $ gos v branch list --repository ~/demo/demo.gossil --checkout work
@@ -501,9 +501,66 @@ $ fossil timeline -R ~/demo/team.fossil
 +++ no more data (4) +++
 ```
 
+## Share a branch
+
+A shared branch is a public line of work beside `trunk`. `gos v branch new NAME BASIS --scope shared`
+starts one from a shared check-in, as `fossil branch new` does, and `commit --scope shared --branch
+NAME` starts one with a commit. Its check-ins hold the shared files only. A shared commit on the
+branch records one shared check-in, and the private line stays on `trunk`.
+
+`gos v branch close` writes a public record of the close, as Fossil does. `tip` still names the tip of
+the private line:
+
+```text
+$ gos v branch new --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:06:00.000 --scope shared lake trunk
+New branch: eb10a54c5c9de810952de0f983d9964edbab0db615782bc131815c2b1d5cfeee
+$ gos v update --repository ~/demo/demo.gossil --checkout work lake
+REMOVE notes.txt
+-------------------------------------------------------------------------------
+updated-from: fa8b0f365bf46979be2a539313243b185d4d3342 2026-12-01 09:05:00 UTC
+updated-to:   eb10a54c5c9de810952de0f983d9964edbab0db6 2026-12-01 09:06:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ printf 'Row on the lake\n' >> plans/summer.txt
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Add a row" --date-override 2026-12-01T09:07:00.000
+Recorded shared check-in: 61f6c501fb2cb95f35f81eb673b6e9b476eb642a77999a4be979a2d0e75022fa
+$ gos v branch close --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:08:00 lake
+Saved new control artifact 7bdd5d6b382733d1509a3cf6e37b16875c11b206e418205d95948a6b79587775 (RID 23).
+$ gos v update --repository ~/demo/demo.gossil --checkout work tip
+ADD notes.txt
+UPDATE plans/summer.txt
+-------------------------------------------------------------------------------
+updated-from: 61f6c501fb2cb95f35f81eb673b6e9b476eb642a 2026-12-01 09:07:00 UTC
+updated-to:   fa8b0f365bf46979be2a539313243b185d4d3342 2026-12-01 09:05:00 UTC
+changes:      2 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+```
+
+A move to the branch removes `notes.txt`, because the check-ins of the branch hold only the shared
+files, and `tip` brings it back. The next push sends 4 artifacts, which are the two check-ins, the new
+version of the plan and the record of the close:
+
+```text
+$ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
+Round-trips: 1   Artifacts sent: 4  received: 0
+Push done, wire bytes sent: 1033  received: 301  remote:
+$ fossil timeline -R ~/demo/team.fossil
+=== 2026-12-01 ===
+09:08:00 [7bdd5d6b38] Edit [61f6c501fb2cb95f|61f6c501fb]: Mark "Closed". (user: me)
+09:07:00 [61f6c501fb] Add a row (user: me tags: lake)
+09:06:00 [eb10a54c5c] Create new branch named "lake" (user: me tags: lake)
+09:05:00 [750fdabae7] Add a swim (user: me tags: trunk)
+09:04:00 [444464dfca] Publish the summer plan (user: me tags: trunk)
+09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
++++ no more data (7) +++
+```
+
+The [command reference](cli.md#make-a-shared-branch) gives every flag and refusal.
+
 ## Features that Gossil lacks
 
-Gossil makes private branches, but it cannot make a shared branch or a tag yet. It has no renames
+Gossil makes private and shared branches, but it cannot make a tag yet. It has no renames
 or merges. It cannot sync, so it cannot send check-ins to another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows.
 

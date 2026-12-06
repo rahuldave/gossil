@@ -339,14 +339,21 @@ const EDITS: &str = "Commit the edits with gos v commit, or drop each one with g
 /// The way out of a checkout with a change of the scope of a recorded file.
 pub(super) const MOVES: &str = "Record each change of scope with gos v commit --scope shared, or drop it with gos v scope and the scope before the arrow, then run the command again.";
 
+/// The way out of a checkout at a check-in W of a private branch with a change of the
+/// scope of a recorded file. A plain commit on the branch records the change, and a
+/// shared commit there is refused.
+pub(super) const BRANCH_MOVES: &str = "Record each change of scope with gos v commit, which records it on the private branch, or drop it with gos v scope and the scope before the arrow, then run the command again.";
+
 /// Give the refusal of a command that would lose an edit or a change of scope.
 /// # Arguments
 /// * `edits` - One line for each edit, which may be none.
-/// * `moves` - Each change of the scope of a recorded file, which may be none.
+/// * `moves` - Each change of the scope of a recorded file, which may be none, and
+///   the way out of them, such as [`MOVES`].
 /// # Returns
 /// The message: one line for each edit, then one `SCOPE` line for each change of
 /// scope, then the way out of each kind.
-pub(super) fn unsaved(edits: &[String], moves: &[super::path_scope::ScopeMove]) -> String {
+pub(super) fn unsaved(edits: &[String], moves: (&[super::path_scope::ScopeMove], &str)) -> String {
+    let (moves, way_out) = moves;
     let mut lines: Vec<String> = edits.to_vec();
     lines.extend(moves.iter().map(|change| {
         format!(
@@ -364,7 +371,7 @@ pub(super) fn unsaved(edits: &[String], moves: &[super::path_scope::ScopeMove]) 
         message.push_str(&format!("\n{EDITS}"));
     }
     if !moves.is_empty() {
-        message.push_str(&format!("\n{MOVES}"));
+        message.push_str(&format!("\n{way_out}"));
     }
     message
 }
@@ -704,7 +711,13 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let plan = build_plan(&pass, &current, &target, (&states, &moves), tracking)?;
+            // A plain commit records a change of scope on a private branch.
+            let way_out = if tx.names_w(&current.hash, &line.walk.branch, &mut work).await? {
+                BRANCH_MOVES
+            } else {
+                MOVES
+            };
+            let plan = build_plan(&pass, &current, &target, (&states, &moves, way_out), tracking)?;
             // When the repository is inside the checkout, a file that the move writes
             // must not take the name of the database or of a sidecar. The writer
             // refuses such a name too, but only after the plan, and a refusal there
@@ -1273,8 +1286,14 @@ impl Line {
         let Some(hash) = version.last_parent() else {
             return Ok(None);
         };
-        // Only a private check-in names the tip of the shared line, since that tip
-        // has no child on its own line.
+        // An S of a shared branch other than `trunk` may follow the tip of the shared
+        // line, and it is public, so it has no included S.
+        if version.hash == self.walk.shared.hash
+            || !tx.artifact_is_private(&version.hash, work).await?
+        {
+            return Ok(None);
+        }
+        // A private check-in that names the tip of the shared line includes it.
         if let Some(tip) = self.walk.tip(false).filter(|tip| tip.hash == hash) {
             return Ok(Some(tip.clone()));
         }
@@ -1581,10 +1600,10 @@ fn build_plan(
     pass: &capture::Pass<'_>,
     current: &RecordedCommit,
     target: &RecordedCommit,
-    edits: (&[TrackedChange], &[super::path_scope::ScopeMove]),
+    edits: (&[TrackedChange], &[super::path_scope::ScopeMove], &str),
     tracking: TrackingLimits,
 ) -> Result<Plan, StorageError> {
-    let (states, moves) = edits;
+    let (states, moves, way_out) = edits;
     let current_files: BTreeMap<&str, &RecordedFile> =
         current.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let target_files: BTreeMap<&str, &RecordedFile> =
@@ -1616,7 +1635,7 @@ fn build_plan(
         }
     }
     if !edits.is_empty() || !moves.is_empty() {
-        return Err(StorageError::state(unsaved(&edits, moves)));
+        return Err(StorageError::state(unsaved(&edits, (moves, way_out))));
     }
     // The files that the move removes, and that are on disk now.
     let removed: BTreeSet<String> = current_files
@@ -2342,11 +2361,14 @@ mod tests {
             },
         ];
         assert_eq!(
-            unsaved(&edits, &moves),
+            unsaved(&edits, (&moves, MOVES)),
             format!(
                 "there are unsaved changes in the current check-out:\n  EDITED   a.txt\n  MISSING  b.txt\n  SCOPE    c.txt (private>shared)\n  SCOPE    d.txt (shared>private)\n{EDITS}\n{MOVES}"
             )
         );
+        // On a private branch, the way out names a plain commit.
+        assert!(unsaved(&[], (&moves, BRANCH_MOVES)).ends_with(BRANCH_MOVES));
+        assert!(!BRANCH_MOVES.contains("--scope shared"));
     }
 
     /// A suggested command writes a plain path as it is, and quotes any other path, so

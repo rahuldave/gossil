@@ -199,7 +199,8 @@ records the [change of scope](native-storage.md#change-of-scope).
 a named directory, with the same rules.
 
 `commit_private_tracked_files` requires every tracked path to have the scope of
-the request. A shared request records a public check-in on `trunk`, as
+the request. A shared request records a public check-in on `trunk` or on the
+shared branch of the checkout, as
 [shared recording](native-storage.md#shared-recording) says. The rest of this
 section describes a private request.
 

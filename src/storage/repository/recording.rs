@@ -4,8 +4,8 @@
 //! Keep scope explicit and qualify this source with the accepted tracking base.
 use super::path_scope::PathScope;
 use super::recorded_history::{
-    BranchParent, Parents, ProjectionInput, Reach, RecordedCommit, RecordedFile, bounded_rows,
-    bounded_scalar, native_name, parse_owned_recording_budgeted, scalar_i64,
+    BranchParent, BranchTip, Parents, ProjectionInput, Reach, RecordedCommit, RecordedFile,
+    bounded_rows, bounded_scalar, native_name, parse_owned_recording_budgeted, scalar_i64,
 };
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
@@ -27,11 +27,12 @@ pub struct PrivateRecordingRequest<'a> {
     /// without the paths that `rm` marked. It is empty when `rm` marked every path.
     pub paths: &'a [&'a str],
     /// Explicit intent. [`PathScope::Private`] records a check-in of the private line
-    /// with the private files, and [`PathScope::Shared`] a public check-in of the shared
-    /// line on `trunk` with the shared files. Every tracked path must have a scope. An
-    /// edit, addition or removal of a file of the other scope stays pending. A shared
-    /// commit in a repository with a private line also writes the private check-in that
-    /// includes the new shared one.
+    /// with the private files, and [`PathScope::Shared`] a public check-in with the
+    /// shared files, on `trunk` or on the shared branch of the checkout. Every tracked
+    /// path must have a scope. An edit, addition or removal of a file of the other scope
+    /// stays pending. A shared commit on `trunk` in a repository with a private line also
+    /// writes the private check-in that includes the new shared one. A shared commit on
+    /// another shared branch writes the public check-in alone.
     ///
     /// A shared commit also records each change of the scope of a recorded file. It
     /// publishes the bytes on disk of a file that moves to the shared scope. It leaves
@@ -69,9 +70,10 @@ pub enum PrivateRecordingOutcome {
         /// Full native identity of the newly committed manifest, of the scope of the
         /// request.
         native_name: String,
-        /// For a shared commit in a repository with a private line, the full native
-        /// identity of the private check-in that the same transaction wrote. It holds
-        /// the new shared check-in and each private file of the tip of the private line.
+        /// For a shared commit on `trunk` in a repository with a private line, the full
+        /// native identity of the private check-in that the same transaction wrote. It
+        /// holds the new shared check-in and each private file of the tip of the private
+        /// line.
         paired: Option<String>,
         /// The tracked paths whose content differs from the same path in the parent,
         /// in pathname order. They are the files that this check-in stored. A path that
@@ -157,40 +159,48 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PrivateRecordingOutcome, StorageError> {
-        self.record_tracked_files(checkout, request, None, false, limits, tracking)
-            .await
+        self.record_tracked_files(
+            checkout,
+            request,
+            CommitOptions::default(),
+            limits,
+            tracking,
+        )
+        .await
     }
 
-    /// Commit the tracked files of both scopes as the first check-in W of a new private
-    /// branch, as `fossil commit --branch NAME` does, or with `dry_run` build it and roll
-    /// it back.
+    /// Commit the tracked files with the options of `fossil commit` for a new branch, a
+    /// close of the branch, and a dry run.
     ///
-    /// The new W follows the version that the checkout is at, which may be any check-in.
-    /// So a fork of a line takes a name. The checkout then stands at the W, beside its
-    /// base S.
+    /// A private commit with a branch starts a private branch W, as
+    /// `fossil commit --private --branch` does. It follows the version that the checkout
+    /// is at, which may be any check-in, so a fork of a line takes a name. A shared
+    /// commit with a branch starts a shared branch. Its first check-in S follows the
+    /// shared version that the checkout is at, and has the T cards of
+    /// `fossil commit --branch`. With `close` the new
+    /// check-in has the card `T +closed *`, so its branch is closed.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
-    /// * `request` - The request of the commit, of the private scope.
-    /// * `name` - The name of the new branch, which the branch name rules check.
-    /// * `dry_run` - Roll the transaction back at the end.
+    /// * `request` - The request of the commit.
+    /// * `options` - The new branch, the close and the dry run.
     /// * `limits` - The ceilings of one file, artifact and row.
     /// * `tracking` - The path ceilings.
     /// # Returns
     /// The outcome of the commit.
     /// # Errors
-    /// The refusals of [`Self::commit_private_tracked_files`], a name that
-    /// the branch name rules refuse, the name of an open private branch, and the shared
-    /// scope, which a private branch cannot take in this build.
-    pub async fn commit_to_new_branch(
+    /// The refusals of [`Self::commit_private_tracked_files`], a name that the branch
+    /// name rules refuse, and the name of an open branch. Also a shared branch from a
+    /// private check-in, a close of `trunk` or of the private line, and a commit against
+    /// a closed leaf.
+    pub async fn commit_with_options(
         &mut self,
         checkout: &str,
         request: PrivateRecordingRequest<'_>,
-        name: &str,
-        dry_run: bool,
+        options: CommitOptions<'_>,
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PrivateRecordingOutcome, StorageError> {
-        self.record_tracked_files(checkout, request, Some(name), dry_run, limits, tracking)
+        self.record_tracked_files(checkout, request, options, limits, tracking)
             .await
     }
 
@@ -217,7 +227,11 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PrivateRecordingOutcome, StorageError> {
-        self.record_tracked_files(checkout, request, None, true, limits, tracking)
+        let options = CommitOptions {
+            dry_run: true,
+            ..CommitOptions::default()
+        };
+        self.record_tracked_files(checkout, request, options, limits, tracking)
             .await
     }
 
@@ -225,8 +239,8 @@ impl LocalOwnerRepository {
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
     /// * `request` - The request of the commit.
-    /// * `new_branch` - The name of a new private branch, for `commit --branch`.
-    /// * `dry_run` - Roll the transaction back at the end.
+    /// * `options` - The new branch of `commit --branch`, the close of
+    ///   `commit --close`, and the dry run, which rolls the transaction back at the end.
     /// * `limits` - The ceilings of one file, artifact and row.
     /// * `tracking` - The path ceilings.
     /// # Returns
@@ -241,11 +255,15 @@ impl LocalOwnerRepository {
         &mut self,
         checkout: &str,
         request: PrivateRecordingRequest<'_>,
-        new_branch: Option<&str>,
-        dry_run: bool,
+        options: CommitOptions<'_>,
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PrivateRecordingOutcome, StorageError> {
+        let CommitOptions {
+            branch: new_branch,
+            close,
+            dry_run,
+        } = options;
         // Ceilings bound each file, artifact and row, not the whole command, so the cost
         // of a commit follows the count and size of the tracked files.
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
@@ -305,28 +323,64 @@ impl LocalOwnerRepository {
             let private_tip = walk.tip(true).cloned();
             let width = limits.parser.input_bytes;
             let at = walk.current.clone().unwrap_or_else(|| root.clone());
-            // The branch of a check-in W of a private branch that the checkout is at.
-            let on_branch = if tx.names_w(&at, &walk.branch, &mut work).await? {
+            // The branch of a check-in W of a private branch that the checkout is at, or
+            // of an S of a shared branch other than `trunk`.
+            let at_private = at != root && tx.artifact_is_private(&at, &mut work).await?;
+            let at_branch = if at == root {
+                Some("trunk".to_owned())
+            } else {
                 let rid = bounded_scalar(&mut tx, "SELECT rid FROM blob WHERE uuid=?1", vec![Value::Text(at.clone())], &mut work).await?;
-                Some(tx.checkin_branch(rid, width, &mut work).await?.ok_or(StorageError::state("recording private branch shape"))?)
+                tx.checkin_branch(rid, width, &mut work).await?
+            };
+            let on_branch = if tx.names_w(&at, &walk.branch, &mut work).await? {
+                Some(at_branch.clone().ok_or(StorageError::state("recording private branch shape"))?)
             } else { None };
-            if public && new_branch.is_some() {
-                return Err(StorageError::unsupported("gossil: commit --scope shared --branch makes a shared branch, which this build lacks; commit --branch NAME without --scope makes a private branch"));
+            let on_shared = (!at_private).then(|| at_branch.clone()).flatten().filter(|name| name != "trunk");
+            if public && new_branch.is_some() && at_private {
+                return Err(StorageError::state(format!("a private check-in cannot carry a public name: the checkout is at the private check-in {at}, so a shared branch from it would publish its hash. Run gos v update with a shared version, such as trunk, then commit with --scope shared --branch NAME, or commit with --branch NAME alone to start a private branch")));
             }
             if public && let Some(name) = &on_branch {
                 return Err(StorageError::unsupported(format!("gossil: the checkout is on the private branch {name:?}; a shared commit there would publish the branch, which needs merge, and this build has no merge. Commit without --scope to record the branch privately")));
             }
+            if !public && new_branch.is_none() && let Some(name) = &on_shared {
+                return Err(StorageError::unsupported(format!("gossil: the checkout is at the shared branch {name:?}; a private commit there would start a private line on that branch, which this build lacks. Commit with --scope shared to record on {name:?}, or with --branch NAME to start a private branch here")));
+            }
+            // `--close` closes the branch of the new check-in, which is never `trunk` or
+            // the private line.
+            if close && new_branch.is_none() && on_branch.is_none() && on_shared.is_none() {
+                let line = if public || !at_private && private_tip.is_none() { "trunk" } else { "the private line" };
+                return Err(StorageError::state(format!("Gossil refuses to close {line}, because trunk and the private line each keep one tip that the names trunk and tip select. Commit without --close")));
+            }
+            // A shared commit with --branch starts a shared branch at the shared version
+            // that the checkout is at, and a shared commit on a shared branch other than
+            // `trunk` follows its leaf. Each writes the new S alone: the private line
+            // stays on `trunk`.
+            let shared_mode = match (public, new_branch, &on_shared) {
+                (true, Some(name), _) => Some(tx.shared_branch_start(&self.principal, &walk, &at, name, limits, &mut work, &mut parse).await?),
+                (true, None, Some(name)) => {
+                    let tip = tx.own_leaf(&walk, &at, name, false, width, &mut work).await?;
+                    if tip.hash != at {
+                        return Err(StorageError::state(would_fork(&at, &tip, &format!("shared branch {name:?}"))));
+                    }
+                    if tip.closed {
+                        return Err(StorageError::state(closed_leaf(&at, "shared", name)));
+                    }
+                    let parent = tx.branch_checkin(&self.principal, &walk, &at, name, limits, &mut work, &mut parse).await?;
+                    Some(SharedCommit { name: name.clone(), parent, cancel: None })
+                }
+                _ => None,
+            };
             // A commit on a private branch, or one that starts a new one, records every
             // tracked path of both scopes as private content in a check-in W.
-            let branch_mode = match (new_branch, &on_branch) {
+            let branch_mode = match (new_branch.filter(|_| !public), &on_branch) {
                 (Some(name), _) => Some(tx.branch_start(&self.principal, &walk, &at, name, limits, &mut work, &mut parse).await?),
                 (None, Some(name)) => {
-                    let Some(tip) = walk.branch_tips.iter().find(|tip| tip.hash == at) else {
-                        let leaf = walk.branch_tips.iter().find(|tip| &tip.name == name && !tip.closed).map_or("", |tip| tip.hash.as_str());
-                        return Err(StorageError::state(would_fork(&at, leaf, &format!("private branch {name:?}"))));
-                    };
+                    let tip = tx.own_leaf(&walk, &at, name, true, width, &mut work).await?;
+                    if tip.hash != at {
+                        return Err(StorageError::state(would_fork(&at, &tip, &format!("private branch {name:?}"))));
+                    }
                     if tip.closed {
-                        return Err(StorageError::state(format!("cannot commit against a closed leaf: {at} is the closed leaf of the private branch {name:?}. Reopen it with gos v branch reopen {name}, or start a new branch with --branch NAME")));
+                        return Err(StorageError::state(closed_leaf(&at, "private", name)));
                     }
                     let first = tx.branch_checkin(&self.principal, &walk, &at, name, limits, &mut work, &mut parse).await?;
                     let base = tx.included_shared(&self.principal, &first, &walk.shared, limits, &mut work, &mut parse).await?.ok_or(StorageError::state("recording private branch shape"))?;
@@ -339,33 +393,44 @@ impl LocalOwnerRepository {
             // version would fork, which Fossil refuses with "Would fork", so it needs a
             // new branch.
             let required = private_tip.as_ref().unwrap_or(&shared_tip);
-            if branch_mode.is_none() && at != required.hash {
+            if branch_mode.is_none() && shared_mode.is_none() && at != required.hash {
                 return Err(StorageError::state(if public && private_tip.is_some() {
                     behind_private_tip(&at, &required.hash)
                 } else {
-                    would_fork(&at, &required.hash, if private_tip.is_some() { "private line" } else { "shared line" })
+                    let tip = BranchTip { rid: required.rid, hash: required.hash.clone(), name: String::new(), closed: false, private: private_tip.is_some() };
+                    would_fork(&at, &tip, if private_tip.is_some() { "private line" } else { "shared line" })
                 }));
             }
             // A shared commit beside a private line also writes the private check-in that
             // includes the new S, with its date, after the tip of the private line. So its
             // date follows that tip too, which is not a parent of the new S. A date that
             // does not parse is refused with the manifest.
-            if public && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
+            if public && shared_mode.is_none() && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
                 return Err(StorageError::state(before_private_tip(&tip.hash, &tip.date)));
             }
             // The walk checked each tip against its parents. The tip of the private line
             // includes the tip of the shared line. A W stands beside its base S.
-            match &branch_mode {
-                Some(commit) => {
+            match (&branch_mode, &shared_mode) {
+                (Some(commit), _) => {
                     let part = tx.included_shared(&self.principal, &commit.first, &walk.shared, limits, &mut work, &mut parse).await?;
                     tx.validate_recorded_tracking(checkout, (&commit.first, part.as_ref()), walk.generation, walk.pending, limits, &mut work).await?;
                 }
-                None => {
+                (None, Some(commit)) => {
+                    tx.validate_recorded_tracking(checkout, (&commit.parent, None), walk.generation, walk.pending, limits, &mut work).await?;
+                }
+                (None, None) => {
                     let included = private_tip.as_ref().map(|_| &shared_tip);
                     tx.validate_recorded_tracking(checkout, (required, included), walk.generation, walk.pending, limits, &mut work).await?;
                 }
             }
-            let branch = branch_mode.as_ref().map_or_else(|| walk.branch.clone(), |commit| commit.name.clone());
+            let branch = match (&branch_mode, &shared_mode) {
+                (Some(commit), _) => commit.name.clone(),
+                (None, Some(commit)) => commit.name.clone(),
+                (None, None) => walk.branch.clone(),
+            };
+            // The shared tree that the commit builds on: the parent S of a shared branch,
+            // and otherwise the tip of the shared line.
+            let shared_tip = shared_mode.as_ref().map_or(shared_tip, |commit| commit.parent.clone());
             let shared_root = walk.shared.clone();
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
             // Each row brings the size of its recorded version, as Fossil's
@@ -420,6 +485,11 @@ impl LocalOwnerRepository {
             // Each file of the shared line that moves to the private scope. A shared
             // commit leaves it out of the new shared check-in.
             let withdrawn: Vec<String> = if public { shared_tip.files.iter().filter(|f| chosen.get(f.path.as_str()) == Some(&PathScope::Private)).map(|f| f.path.clone()).collect() } else { Vec::new() };
+            // A file that leaves a shared branch other than `trunk` needs a private
+            // check-in on that branch to keep it, which this build lacks.
+            if let (Some(commit), Some(path)) = (&shared_mode, withdrawn.first()) {
+                return Err(StorageError::unsupported(format!("gossil: {path:?} moves to the private scope, and a shared commit on the branch {:?} would leave it out with no private check-in to keep it, which this build lacks. Move it back with gos v scope --scope shared --path {path}, then commit", commit.name)));
+            }
             // The first parent of the new check-in: the tip of the shared line for a
             // shared commit, and the tip of the private line, or the tip of the shared
             // line for the first private check-in. A W follows the version that the
@@ -440,8 +510,13 @@ impl LocalOwnerRepository {
                     first: parent(&commit.first),
                     base: (commit.base.hash != commit.first.hash).then(|| parent(&commit.base)),
                     start: commit.cancel.as_deref().map(|cancel| BranchStart { cancel: Some(cancel) }),
+                    close,
                 },
-                (None, true, _) => PrivateParents::Trunk{parent:parent(&shared_tip)},
+                (None, true, _) => PrivateParents::Shared {
+                    parent: parent(&shared_tip),
+                    start: shared_mode.as_ref().and_then(|commit| commit.cancel.as_deref()).map(|cancel| BranchStart { cancel: Some(cancel) }),
+                    close,
+                },
                 (None, false, None) => PrivateParents::First{shared:parent(&shared_tip),paired:false},
                 (None, false, Some(previous)) => PrivateParents::Later{previous:parent(previous),shared:parent(&shared_tip)},
             };
@@ -649,8 +724,8 @@ impl LocalOwnerRepository {
                 spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},
                 files: &files,
                 parents: match &branch_mode {
-                    Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,branch:Some(BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0)})},
-                    None => Parents{root:&shared_root,primary,included:(!public).then_some(&shared_tip).filter(|_| private_tip.is_some()),private:!public,branch:None},
+                    Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,branch:Some(BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
+                    None => Parents{root:&shared_root,primary,included:(!public).then_some(&shared_tip).filter(|_| private_tip.is_some()),private:!public,branch:shared_mode.as_ref().map(|commit| BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
                 },
                 after,
                 receipt,
@@ -674,7 +749,7 @@ impl LocalOwnerRepository {
             for (path, scope) in &scope_rows {
                 tx.recording_execute("INSERT INTO g_checkin_scope(checkin,path,scope) VALUES(?1,?2,?3)",vec![Value::Text(name.clone()),Value::Text(path.clone()),Value::Text((*scope).into())],&mut work).await?;
             }
-            if public && (private_tip.is_some() || !kept_private.is_empty()) {
+            if public && shared_mode.is_none() && (private_tip.is_some() || !kept_private.is_empty()) {
                 let shared_new = RecordedCommit{rid,hash:name.clone(),date:request.date.to_vec(),julian,receipt,files:files.clone(),parents:vec![shared_tip.hash.clone()]};
                 let mut private_files = kept_private;
                 private_files.extend(files.iter().cloned());
@@ -1237,19 +1312,63 @@ pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
 /// Refuse a commit from a version that is not the tip that it must start from.
 /// # Arguments
 /// * `current` - The hash of the version that the checkout is at.
-/// * `tip` - The hash of the tip.
-/// * `line` - The line of the tip: `private line`, `shared line`, or a private branch.
+/// * `tip` - The leaf of the line of the checkout.
+/// * `line` - The line of the tip: `private line`, `shared line`, or a branch.
 /// # Returns
-/// The refusal, which names the line of the tip and the two ways out: a new branch, or
-/// an update to the tip.
-pub(super) fn would_fork(current: &str, tip: &str, line: &str) -> String {
+/// The refusal, which names the leaf of the line of the checkout, says when it is
+/// closed, and gives the two ways out: a new branch, or an update to the tip.
+pub(super) fn would_fork(current: &str, tip: &BranchTip, line: &str) -> String {
+    let tip = if tip.closed {
+        format!(
+            "the leaf of its {line} is {}, which is closed. Reopen it with gos v branch reopen {} before an update and a commit there",
+            tip.hash, tip.hash
+        )
+    } else {
+        format!("the tip of its {line} is {}", tip.hash)
+    };
     format!(
-        "would fork: the checkout is at {current}, and the tip of the {line} is {tip}. \
-         Each line of work needs a name: commit with --branch NAME to start a new private branch here. \
+        "would fork: the checkout is at {current}, and {tip}. \
+         Each line of work needs a name: commit with --branch NAME to start a new branch here. \
          Or run gos v update to move to the tip, then commit. \
          To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \
          update, copy the file back and commit."
     )
+}
+
+/// Refuse a commit against a closed leaf, as Fossil does.
+/// # Arguments
+/// * `at` - The hash of the leaf.
+/// * `scope` - `private` or `shared`, the scope of its branch.
+/// * `name` - The name of its branch.
+/// # Returns
+/// The refusal, which gives the two ways out.
+fn closed_leaf(at: &str, scope: &str, name: &str) -> String {
+    format!(
+        "cannot commit against a closed leaf: {at} is the closed leaf of the {scope} branch {name:?}. Reopen it with gos v branch reopen {name}, or start a new branch with --branch NAME"
+    )
+}
+
+/// The options of `fossil commit` that [`LocalOwnerRepository::commit_with_options`]
+/// takes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CommitOptions<'a> {
+    /// The name of a new branch, for `commit --branch`: private for a private commit,
+    /// shared for a shared one.
+    pub branch: Option<&'a str>,
+    /// Close the branch of the new check-in, for `commit --close`.
+    pub close: bool,
+    /// Roll the transaction back at the end.
+    pub dry_run: bool,
+}
+
+/// What a shared commit on a shared branch other than `trunk` builds on.
+pub(super) struct SharedCommit {
+    /// The name of the branch.
+    pub(super) name: String,
+    /// The parent of the new S.
+    pub(super) parent: RecordedCommit,
+    /// For the first S of a new branch, the branch that its T card cancels.
+    pub(super) cancel: Option<String>,
 }
 
 /// What a commit on a private branch builds on.

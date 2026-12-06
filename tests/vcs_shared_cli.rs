@@ -600,10 +600,15 @@ fn refusals_name_the_cause_and_change_nothing() {
         );
         assert_eq!(snapshot(&c.repo), before, "{named}");
     }
-    // A shared commit with --branch would make a shared branch, which this build lacks.
-    for flags in [vec!["--branch", "b"], vec!["--branch=b"], vec!["-b", "b"]] {
-        let error = refused(c.commit("shared", 1, &flags), 69);
-        assert!(error.contains("makes a shared branch"), "{error}");
+    // A shared commit with --branch makes a shared branch, in each form of the flag. A
+    // dry run names it first and writes nothing.
+    for flags in [
+        vec!["--branch", "b", "-n"],
+        vec!["--branch=b", "-n"],
+        vec!["-b", "b", "-n"],
+    ] {
+        let out = ok(c.commit("shared", 1, &flags));
+        assert!(out.starts_with("PUBLISH branch b\n"), "{out}");
         assert_eq!(snapshot(&c.repo), before, "{flags:?}");
     }
     // A refused flag with a value that is not UTF-8, and a FILE that is not UTF-8, exit
@@ -673,7 +678,7 @@ fn refusals_name_the_cause_and_change_nothing() {
     assert!(error.starts_with("would fork"), "{error}");
     // With no private line, the commit starts from the tip of the shared line.
     assert!(
-        error.contains(&format!("the tip of the shared line is {first}.")),
+        error.contains(&format!("the tip of its shared line is {first}.")),
         "{error}"
     );
     assert_eq!(snapshot(&c.repo), before);
@@ -714,7 +719,7 @@ fn refusals_name_the_cause_and_change_nothing() {
     let error = refused(p.commit("private", 2, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
     assert!(
-        error.contains(&format!("the tip of the private line is {tip}.")),
+        error.contains(&format!("the tip of its private line is {tip}.")),
         "{error}"
     );
     assert_eq!(snapshot(&p.repo), before);

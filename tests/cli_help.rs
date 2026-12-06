@@ -133,7 +133,7 @@ fn vcs_group_help_for_every_alias() {
         // that rm marked.
         for line in [
             "  scope               Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope\n",
-            "  commit              Record the tracked files of one scope: private by default, or publicly on trunk with --scope shared\n",
+            "  commit              Record the tracked files of one scope: private by default, or publicly on the shared branch of the checkout with --scope shared\n",
         ] {
             assert!(help.contains(line), "{line}");
         }
@@ -204,7 +204,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "commit",
-            "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [-b|--branch NAME] [--hash] [-n|--dry-run] [--nosync]\n",
+            "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [-b|--branch NAME] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
         ),
         (
             "test-delta-apply",

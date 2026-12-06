@@ -21,7 +21,7 @@ Catalog1 private content operations follow their separate
 [native storage contract](native-storage.md).
 
 The private recording library saves the complete tracked tree within the
-[resource limits](native-storage.md#private-recording-library) in its storage contract. A commit with `--scope shared` records shared check-ins on `trunk` beside the private ones, as
+[resource limits](native-storage.md#private-recording-library) in its storage contract. A commit with `--scope shared` records shared check-ins on `trunk` or on a shared branch, beside the private ones, as
 [shared recording](native-storage.md#shared-recording) says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.
 
@@ -224,8 +224,10 @@ Merging combines changes in the checkout. Inspect the result, resolve conflicts
 and test the affected work before committing the merge. Fossil's
 [merge reference](https://fossil-scm.org/home/help?cmd=merge) makes that separate
 commit step explicit. Downloading another check-in and merging it into your
-files are different decisions. Gossil's branches and merge operations remain
-planned; use your existing Git workflow for source-code work now.
+files are different decisions. Gossil makes
+[private branches](cli.md#make-a-private-branch) and
+[shared branches](cli.md#make-a-shared-branch), but merge remains planned. Use
+your existing Git workflow for source-code work now.
 
 ## Distinguish sharing history from updating a checkout
 

@@ -633,11 +633,26 @@ fn name_refusals_name_the_cause() {
 }
 
 #[test]
-/// A leaf on a branch other than `trunk` and the private line, which stock Fossil can
-/// write, is refused by name until a later slice, and so is a leaf with no branch.
+/// A shared leaf whose branch is the name of the private line is refused by name. A
+/// shared leaf of another name is the tip of a shared branch, so when a changed row
+/// renames the tip of trunk, trunk has no tip and the walk refuses the paired parents.
 fn a_leaf_of_another_branch_is_refused() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let shared = c.shared_tip();
+    let line = c.line();
+    sql(
+        &c.repo,
+        &format!(
+            "UPDATE tagxref SET value='{line}' WHERE rid=(SELECT rid FROM blob WHERE uuid='{shared}') AND tagid=(SELECT tagid FROM tag WHERE tagname='branch')"
+        ),
+    );
+    let error = refused(c.verb("timeline", &[]), 1);
+    assert!(
+        error.contains(&format!(
+            "the shared check-in {shared} is a leaf of the branch \"{line}\", which no shared check-in may have"
+        )),
+        "{error}"
+    );
     sql(
         &c.repo,
         &format!(
@@ -645,12 +660,7 @@ fn a_leaf_of_another_branch_is_refused() {
         ),
     );
     let error = refused(c.verb("timeline", &[]), 1);
-    assert!(
-        error.contains(&format!(
-            "the shared check-in {shared} is a leaf of the branch \"feature\"; this build reads only trunk, the private line and the private branches that Gossil writes"
-        )),
-        "{error}"
-    );
+    assert!(error.contains("recording exact paired parents"), "{error}");
     sql(
         &c.repo,
         &format!(
@@ -1351,7 +1361,7 @@ fn a_fork_needs_a_name() {
     let error = refused(commit_with(&c, &[], 5), 1);
     assert!(error.contains("would fork"), "{error}");
     assert!(
-        error.contains("the tip of the private branch \"fork1\" is"),
+        error.contains("the tip of its private branch \"fork1\" is"),
         "{error}"
     );
     assert!(error.contains(&w2), "{error}");
@@ -1376,14 +1386,18 @@ fn a_fork_needs_a_name() {
         error.contains("an open branch named \"fork1\" already exists"),
         "{error}"
     );
-    // A shared commit on a private branch, and a shared branch, exit 69.
+    // A shared commit on a private branch exits 69, and a shared branch from a private
+    // check-in exits 1.
     let error = refused(commit_with(&c, &["--scope", "shared"], 6), 69);
     assert!(error.contains("merge"), "{error}");
     let error = refused(
         commit_with(&c, &["--scope", "shared", "--branch", "pub"], 6),
-        69,
+        1,
     );
-    assert!(error.contains("shared branch"), "{error}");
+    assert!(
+        error.contains("a private check-in cannot carry a public name"),
+        "{error}"
+    );
     verified(&c);
 }
 
@@ -1483,7 +1497,11 @@ fn branch_new_makes_a_private_branch() {
     // Refusals.
     let before = snapshot(&c);
     for (more, code, words) in [
-        (&["--scope", "shared"][..], 69, "shared branch"),
+        (
+            &["--scope", "shared", "--private"][..],
+            1,
+            "--scope shared or --private, not both",
+        ),
         (&["--bgcolor", "red"][..], 69, "--bgcolor"),
         (&["-c", "red"][..], 69, "-c"),
         (&["--nosign"][..], 69, "--nosign"),
@@ -1588,9 +1606,9 @@ fn close_and_reopen_write_private_control_artifacts() {
         String::from_utf8(out.stderr).unwrap(),
         format!("Skipping closed leaf [feat] {w2}\nNo tags added - nothing to do.\n")
     );
-    // trunk, the private line and a shared check-in are refused.
+    // trunk, the private line and a check-in of trunk are refused.
     let before = snapshot(&c);
-    for (name, code) in [("trunk", 1), (line.as_str(), 1), (shared.as_str(), 69)] {
+    for (name, code) in [("trunk", 1), (line.as_str(), 1), (shared.as_str(), 1)] {
         let error = refused(mark("close", &[name], 6, &[]), code);
         assert!(!error.is_empty(), "{name}");
     }
@@ -2672,4 +2690,948 @@ fn a_check_in_follows_every_check_in() {
         );
         assert_eq!(snapshot(&c), before, "{args:?}");
     }
+}
+
+/// Run a shared commit with more flags, at the second `second`.
+fn shared_with(c: &Checkout, flags: &[&str], second: u32) -> Output {
+    let mut all: Vec<&str> = vec!["--scope", "shared"];
+    all.extend_from_slice(flags);
+    all.extend(commit_flags(second));
+    c.verb("commit", &all)
+}
+
+/// Run `branch` with a subcommand that writes, as `tester`, at the second `second`.
+fn branch_at(c: &Checkout, flags: &[&str], second: u32) -> Output {
+    let date = format!("2026-11-20T00:00:{second:02}.000");
+    let mut all: Vec<&str> = flags.to_vec();
+    all.extend_from_slice(&["--user", "tester", "--date-override", &date]);
+    c.branch(&all)
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just branch-oracle"]
+/// The shared branches of `gos` and of the pinned Fossil, compared on one history.
+///
+/// Each side runs the same history from one copy: `branch new` of a shared branch, a
+/// commit on it, a named fork of `trunk` with `commit --branch --close`, a reopen, a
+/// commit on the fork and a close. Each manifest and control artifact is byte-equal.
+/// Then `gos` adds a private branch and a check-in of the private line beside them. A
+/// rebuild gives the same native rows, `fossil open` at each S gives the tree of
+/// `gos v checkout`, and both forms of a stock clone and a push hold no private hash,
+/// path, branch name or comment.
+fn stock_fossil_matches_shared_branches() {
+    let binary = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let home = c.home.clone();
+    let repo_text = c.repo.to_str().unwrap().to_owned();
+    let frepo = home.join("fossil.repo");
+    std::fs::copy(&c.repo, &frepo).unwrap();
+    let frepo_text = frepo.to_str().unwrap().to_owned();
+    let work = home.join("fossil-work");
+    std::fs::create_dir(&work).unwrap();
+    let trunk = c.shared_tip();
+    fossil_ok(
+        &binary,
+        &home,
+        &work,
+        &["open", &frepo_text, &trunk, "--force"],
+    );
+    fossil_ok(&binary, &home, &work, &["settings", "repo-cksum", "0"]);
+    fossil_ok(&binary, &home, &work, &["settings", "autosync", "0"]);
+    let f = |args: &[&str]| fossil_ok(&binary, &home, &work, args);
+    let fdate = |second: u32| format!("2026-11-20 00:00:{second:02}");
+    let fcommit = |second: u32, flags: &[&str]| {
+        let date = fdate(second);
+        let mut all = vec!["commit", "-m", "change", "--user-override", "tester"];
+        all.extend_from_slice(&["--no-warnings", "--hash", "--date-override", &date]);
+        all.extend_from_slice(flags);
+        f(&all)
+    };
+    let same = |hash: &str| {
+        assert_eq!(
+            fossil_ok(&binary, &home, &home, &["artifact", hash, "-R", &repo_text]),
+            fossil_ok(
+                &binary,
+                &home,
+                &home,
+                &["artifact", hash, "-R", &frepo_text]
+            ),
+            "{hash}"
+        );
+    };
+    let mut shared = Vec::new();
+    // A shared branch from trunk, with the comment and cards of fossil branch new.
+    let feat = named(
+        &ok(branch_at(
+            &c,
+            &["new", "feat", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
+    let date = fdate(3);
+    let fossil_feat = named(
+        &f(&[
+            "branch",
+            "new",
+            "feat",
+            "trunk",
+            "--date-override",
+            &date,
+            "--user-override",
+            "tester",
+        ]),
+        "New branch:",
+    );
+    assert_eq!(feat, fossil_feat);
+    same(&feat);
+    shared.push(feat.clone());
+    // A commit on the branch.
+    ok(c.verb("update", &["feat"]));
+    f(&["update", "feat"]);
+    for root in [&c.root, &work] {
+        std::fs::write(root.join("s"), b"feat one\n").unwrap();
+    }
+    let feat2 = named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    fcommit(4, &[]);
+    same(&feat2);
+    shared.push(feat2.clone());
+    // A named fork of trunk, closed as it is made.
+    ok(c.verb("update", &["trunk"]));
+    f(&["update", "trunk"]);
+    for root in [&c.root, &work] {
+        std::fs::write(root.join("s"), b"fork one\n").unwrap();
+    }
+    let fork = named(
+        &ok(shared_with(&c, &["--branch", "fork", "--close"], 5)),
+        "Recorded shared check-in:",
+    );
+    fcommit(5, &["--branch", "fork", "--close"]);
+    same(&fork);
+    shared.push(fork.clone());
+    // Reopen, a commit on the fork, and a close of the first branch.
+    let mark = |verb: &str, name: &str, second: u32| {
+        let gos = named(
+            &ok(branch_at(&c, &[verb, name], second)),
+            "Saved new control artifact ",
+        );
+        let date = fdate(second);
+        let stock = named(
+            &f(&[
+                "branch",
+                verb,
+                name,
+                "--date-override",
+                &date,
+                "--user-override",
+                "tester",
+            ]),
+            "Saved new control artifact ",
+        );
+        let gos = gos.split(' ').next().unwrap().to_owned();
+        assert_eq!(gos, stock.split(' ').next().unwrap());
+        same(&gos);
+    };
+    mark("reopen", "fork", 6);
+    ok(c.verb("update", &["fork"]));
+    f(&["update", "fork"]);
+    for root in [&c.root, &work] {
+        std::fs::write(root.join("s"), b"fork two\n").unwrap();
+    }
+    let fork2 = named(&ok(shared_with(&c, &[], 7)), "Recorded shared check-in:");
+    fcommit(7, &[]);
+    same(&fork2);
+    shared.push(fork2.clone());
+    mark("close", "feat", 8);
+    verified(&c);
+    // A private branch from the closed leaf of feat, and a check-in of the private
+    // line, stand beside the shared branches.
+    ok(c.verb("update", &["feat"]));
+    std::fs::write(c.root.join("s"), b"SECRET w\n").unwrap();
+    std::fs::write(c.root.join("secret-path"), b"SECRET path\n").unwrap();
+    ok(c.verb("add", &["--path", "secret-path"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "secret-path"]));
+    let mut secret_flags = vec!["--branch", "secretw", "--comment", "SECRET w"];
+    secret_flags.extend(
+        commit_flags(9)
+            .into_iter()
+            .filter(|flag| *flag != "change" && *flag != "--comment"),
+    );
+    named(
+        &ok(c.verb("commit", &secret_flags)),
+        "Recorded private check-in:",
+    );
+    ok(c.verb("update", &["tip"]));
+    std::fs::write(c.root.join("a"), b"SECRET a\n").unwrap();
+    let mut line_flags = vec!["--comment", "SECRET line"];
+    line_flags.extend(
+        commit_flags(10)
+            .into_iter()
+            .filter(|flag| *flag != "change" && *flag != "--comment"),
+    );
+    named(
+        &ok(c.verb("commit", &line_flags)),
+        "Recorded private check-in:",
+    );
+    verified(&c);
+    // A rebuild gives the same rows, apart from its time fudge of the shared check-in
+    // that shares its date with its private check-in.
+    let rebuilt = home.join("rebuilt.fossil");
+    std::fs::copy(&c.repo, &rebuilt).unwrap();
+    let rebuilt_text = rebuilt.to_str().unwrap().to_owned();
+    fossil_ok(&binary, &home, &home, &["rebuild", &rebuilt_text]);
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            &rebuilt_text,
+            "UPDATE event SET mtime=omtime WHERE omtime IS NOT NULL",
+        ],
+    );
+    assert_eq!(native(&c.repo), native(&rebuilt));
+    let integrity = fossil_ok(&binary, &home, &home, &["test-integrity", "-R", &repo_text]);
+    assert!(integrity.contains(" 0 errors"), "{integrity}");
+    // Stock Fossil opens a copy at each S, with the tree of gos v checkout.
+    let copy = home.join("copy.fossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    let copy_text = copy.to_str().unwrap().to_owned();
+    for (index, hash) in shared.iter().enumerate() {
+        let opened = home.join(format!("opened-{index}"));
+        std::fs::create_dir(&opened).unwrap();
+        fossil_ok(
+            &binary,
+            &home,
+            &opened,
+            &["open", &copy_text, hash, "--force"],
+        );
+        ok(c.verb("checkout", &[hash]));
+        assert_eq!(tree(&opened), tree(&c.root), "{hash}");
+        fossil_ok(&binary, &home, &opened, &["close", "--force"]);
+    }
+    // Both forms of a stock clone hold every S and no private hash, path, branch name,
+    // comment or phantom.
+    let private_names = rows(
+        &c.repo,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid ORDER BY b.uuid",
+    );
+    let leaks = |clone: &Path| {
+        let clone_text = clone.to_str().unwrap().to_owned();
+        let names = rows(clone, "SELECT uuid FROM blob");
+        for name in &private_names {
+            assert!(!names.contains(name), "{name}");
+        }
+        for name in &shared {
+            assert!(names.contains(name), "{name}");
+        }
+        for query in [
+            "SELECT count(*) FROM private",
+            "SELECT count(*) FROM phantom",
+            "SELECT count(*) FROM tag WHERE tagname LIKE '%secret%' OR tagname LIKE '%gossil-private%'",
+            "SELECT count(*) FROM tagxref WHERE value LIKE '%secret%'",
+            "SELECT count(*) FROM event WHERE comment LIKE '%SECRET%' OR comment LIKE '%secret%'",
+            "SELECT count(*) FROM filename WHERE name LIKE '%secret%'",
+            "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'g\\_%' ESCAPE '\\'",
+        ] {
+            assert_eq!(rows(clone, query), ["0"], "{query}");
+        }
+        let held = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &[
+                "sql",
+                "-R",
+                &clone_text,
+                "SELECT count(*) FROM blob WHERE CAST(content(uuid) AS TEXT) LIKE '%SECRET%' OR CAST(content(uuid) AS TEXT) LIKE '%secret%' OR CAST(content(uuid) AS TEXT) LIKE '%gossil-private%'",
+            ],
+        );
+        assert_eq!(held.trim(), "0", "{held}");
+        let bytes = std::fs::read(clone).unwrap();
+        for name in private_names.iter().map(String::as_bytes).chain([
+            &b"secretw"[..],
+            b"secret-path",
+            b"SECRET",
+        ]) {
+            assert!(
+                !bytes.windows(name.len()).any(|window| window == name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        // The closes and the reopen come with the clone.
+        assert_eq!(
+            rows(clone, "SELECT count(*) FROM event WHERE type='g'"),
+            ["2"]
+        );
+        let integrity = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &["test-integrity", "-R", &clone_text],
+        );
+        assert!(integrity.contains(" 0 errors"), "{integrity}");
+    };
+    let plain = home.join("plain.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["clone", &repo_text, plain.to_str().unwrap()],
+    );
+    leaks(&plain);
+    let url = home.join("url.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "clone",
+            &format!("file://{repo_text}"),
+            url.to_str().unwrap(),
+        ],
+    );
+    leaks(&url);
+    // A push to the stock clone sends a later S of the fork and nothing private.
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["remote", "off", "-R", plain.to_str().unwrap()],
+    );
+    ok(c.verb("update", &["fork"]));
+    std::fs::write(c.root.join("s"), b"fork three\n").unwrap();
+    let later = named(&ok(shared_with(&c, &[], 11)), "Recorded shared check-in:");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["push", plain.to_str().unwrap(), "-R", &repo_text, "--once"],
+    );
+    assert!(rows(&plain, "SELECT uuid FROM blob").contains(&later));
+    leaks(&plain);
+    verified(&c);
+}
+
+#[test]
+/// A shared branch takes shared commits at its leaf, and the private line stays on
+/// `trunk`. An update to an S of a branch gives the shared head alone, and a plain
+/// update there goes to the leaf of its branch.
+fn a_shared_branch_takes_shared_commits() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let trunk = c.shared_tip();
+    let line = c.private_tip();
+    let line_tip = || {
+        c.value("SELECT b.uuid FROM blob b JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 WHERE x.value GLOB 'gossil-private/*'")
+    };
+    // A dry run names the branch that it would publish, and writes nothing.
+    let before = snapshot(&c);
+    let dry = ok(branch_at(
+        &c,
+        &["new", "feat", "trunk", "--scope", "shared", "-n"],
+        3,
+    ));
+    assert!(
+        dry.starts_with("PUBLISH branch feat\nNew branch: "),
+        "{dry}"
+    );
+    assert!(
+        dry.ends_with("Dry-run mode: rolling back the new branch.\n"),
+        "{dry}"
+    );
+    assert_eq!(snapshot(&c), before);
+    let feat = named(
+        &ok(branch_at(
+            &c,
+            &["new", "feat", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
+    let text = artifact(&c, &feat);
+    assert_eq!(cards(&text, 'P'), vec![trunk.clone()]);
+    assert!(
+        text.contains("T *branch * feat\nT *sym-feat *\nT -sym-trunk *\n"),
+        "{text}"
+    );
+    assert!(
+        text.starts_with("C Create\\snew\\sbranch\\snamed\\s\"feat\"\n"),
+        "{text}"
+    );
+    assert_eq!(
+        c.value(&format!(
+            "SELECT count(*) FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{feat}')"
+        )),
+        "0"
+    );
+    // The checkout stays at the private line.
+    assert_eq!(line_tip(), line);
+    verified(&c);
+    ok(c.verb("update", &["feat"]));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    verified(&c);
+    std::fs::write(c.root.join("s"), b"feat one\n").unwrap();
+    let f2 = named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    assert_eq!(cards(&artifact(&c, &f2), 'P'), vec![feat.clone()]);
+    assert!(!artifact(&c, &f2).contains("\nT "));
+    std::fs::write(c.root.join("s"), b"feat two\n").unwrap();
+    let f3 = named(&ok(shared_with(&c, &[], 5)), "Recorded shared check-in:");
+    // No private check-in follows a shared commit on the branch.
+    assert_eq!(line_tip(), line);
+    verified(&c);
+    // A private commit there would start a private line on the branch.
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &[], 6), 69);
+    assert!(
+        error.contains("the checkout is at the shared branch \"feat\""),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    // A shared commit at an older S of the branch would fork, and names the leaf.
+    ok(c.verb("update", &[&f2]));
+    std::fs::write(c.root.join("s"), b"forked\n").unwrap();
+    let error = refused(shared_with(&c, &[], 6), 1);
+    assert!(
+        error.contains(&format!("the tip of its shared branch \"feat\" is {f3}")),
+        "{error}"
+    );
+    ok(c.verb("revert", &["--path", "s"]));
+    // A plain update goes to the leaf of the branch.
+    ok(c.verb("update", &[]));
+    assert_eq!(c.value("SELECT shared_head FROM g_checkout"), f3);
+    assert_eq!(
+        c.value("SELECT coalesce(combined_head,'none') FROM g_checkout"),
+        "none"
+    );
+    // A private branch from an S of the branch cancels the branch of the S.
+    std::fs::write(c.root.join("s"), b"private on feat\n").unwrap();
+    let w = named(
+        &ok(commit_with(&c, &["--branch", "wip"], 6)),
+        "Recorded private check-in:",
+    );
+    let text = artifact(&c, &w);
+    assert_eq!(cards(&text, 'P'), vec![f3.clone()]);
+    assert!(text.contains("T -sym-feat *\n"), "{text}");
+    verified(&c);
+    // A shared commit back on trunk still writes the paired private check-in.
+    ok(c.verb("update", &["tip"]));
+    std::fs::write(c.root.join("s"), b"trunk two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 7));
+    assert!(out.contains("Recorded private check-in:"), "{out}");
+    verified(&c);
+    let timeline = ok(c.verb("timeline", &[]));
+    assert!(
+        timeline.contains(&format!("\"hash\":\"{f3}\"")),
+        "{timeline}"
+    );
+    assert!(timeline.contains("\"branch\":\"feat\""), "{timeline}");
+}
+
+#[test]
+/// `commit --scope shared --branch` names a fork of any S, `--close` closes the new
+/// check-in, and each refusal of the start, the close and a closed leaf exits 1.
+fn a_shared_fork_takes_a_name_and_may_close() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let trunk = c.shared_tip();
+    let line = c.private_tip();
+    // From the private line a shared branch would publish a private hash.
+    let before = snapshot(&c);
+    let error = refused(shared_with(&c, &["--branch", "fork"], 3), 1);
+    assert!(
+        error.contains("a private check-in cannot carry a public name"),
+        "{error}"
+    );
+    // --close of trunk and of the private line.
+    let error = refused(commit_with(&c, &["--close"], 3), 1);
+    assert!(
+        error.contains("Gossil refuses to close the private line"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("s"), b"fork one\n").unwrap();
+    let error = refused(shared_with(&c, &["--close"], 3), 1);
+    assert!(error.contains("Gossil refuses to close trunk"), "{error}");
+    // A dry run names the branch first.
+    let dry = ok(shared_with(&c, &["--branch", "fork", "-n"], 3));
+    assert!(dry.starts_with("PUBLISH branch fork\nPUBLISH s\n"), "{dry}");
+    let fork = named(
+        &ok(shared_with(&c, &["--branch", "fork", "--close"], 3)),
+        "Recorded shared check-in:",
+    );
+    let text = artifact(&c, &fork);
+    assert_eq!(cards(&text, 'P'), vec![trunk.clone()]);
+    assert!(
+        text.contains("T *branch * fork\nT *sym-fork *\nT +closed *\nT -sym-trunk *\n"),
+        "{text}"
+    );
+    verified(&c);
+    let listed = ok(c.branch(&["list", "--closed"]));
+    assert!(listed.contains("fork"), "{listed}");
+    // A commit against the closed leaf is refused, and so is the name of its branch.
+    std::fs::write(c.root.join("s"), b"fork two\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(shared_with(&c, &[], 4), 1);
+    assert!(
+        error.contains("cannot commit against a closed leaf")
+            && error.contains("shared branch \"fork\""),
+        "{error}"
+    );
+    let error = refused(shared_with(&c, &["--branch", "fork"], 4), 1);
+    assert!(
+        error.contains("is on the branch \"fork\" already"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    // A second fork of the same S, then the open name is refused.
+    let fork2 = named(
+        &ok(shared_with(&c, &["--branch", "other"], 4)),
+        "Recorded shared check-in:",
+    );
+    assert!(artifact(&c, &fork2).contains("T -sym-fork *\n"));
+    ok(c.verb("update", &["trunk"]));
+    let error = refused(shared_with(&c, &["--branch", "other"], 5), 1);
+    assert!(
+        error.contains("an open branch named \"other\" already exists"),
+        "{error}"
+    );
+    // A shared branch takes no name of the rules, and no basis of the private line.
+    let error = refused(shared_with(&c, &["--branch", "trunk"], 5), 1);
+    assert!(error.contains("is trunk"), "{error}");
+    let error = refused(
+        branch_at(&c, &["new", "x", &line, "--scope", "shared"], 5),
+        1,
+    );
+    assert!(
+        error.contains("a private check-in cannot carry a public name"),
+        "{error}"
+    );
+    let error = refused(
+        branch_at(&c, &["new", "other", "trunk", "--scope", "shared"], 5),
+        1,
+    );
+    assert!(
+        error.contains("an open branch named \"other\" already exists"),
+        "{error}"
+    );
+    // A basis with a tag of stock Fossil is refused.
+    c.tag("release", &trunk);
+    let error = refused(
+        branch_at(&c, &["new", "x", "trunk", "--scope", "shared"], 5),
+        69,
+    );
+    assert!(error.contains("carries the tag \"sym-release\""), "{error}");
+}
+
+#[test]
+/// A file of a shared branch other than `trunk` cannot move to the private scope,
+/// since no private check-in keeps it there.
+fn a_shared_branch_refuses_a_withdrawal() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(branch_at(
+        &c,
+        &["new", "feat", "trunk", "--scope", "shared"],
+        3,
+    ));
+    ok(c.verb("update", &["feat"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "s"]));
+    let before = snapshot(&c);
+    let error = refused(shared_with(&c, &[], 4), 69);
+    assert!(
+        error.contains("\"s\" moves to the private scope"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+}
+
+#[test]
+/// `branch close` and `reopen` write a public control artifact for shared leaves and a
+/// private one for private leaves, in one call. A check-in of trunk is refused, and an
+/// older S of a branch is skipped.
+fn close_and_reopen_of_both_scopes() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let trunk = c.shared_tip();
+    let feat = named(
+        &ok(branch_at(
+            &c,
+            &["new", "feat", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
+    ok(c.verb("update", &["feat"]));
+    std::fs::write(c.root.join("s"), b"feat one\n").unwrap();
+    named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    let wip = named(
+        &ok(branch_at(&c, &["new", "wip", "trunk"], 5)),
+        "New branch:",
+    );
+    let out = branch_at(&c, &["close", "feat", "wip", &feat], 6);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        stdout.matches("Saved new control artifact").count(),
+        2,
+        "{stdout}"
+    );
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains(&format!("Skipping non-leaf [{feat}] {feat}")),
+    );
+    let public = named(&stdout, "Saved new control artifact ");
+    let public = public.split(' ').next().unwrap();
+    let text = artifact(&c, public);
+    assert!(!text.contains(&wip), "{text}");
+    assert_eq!(
+        c.value(&format!(
+            "SELECT count(*) FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{public}')"
+        )),
+        "0"
+    );
+    assert_eq!(
+        c.value(&format!(
+            "SELECT count(*) FROM g_public_receipt WHERE native_hash='{public}'"
+        )),
+        "1"
+    );
+    verified(&c);
+    // trunk, and a check-in of trunk, are refused.
+    let before = snapshot(&c);
+    for name in ["trunk", trunk.as_str()] {
+        let error = refused(branch_at(&c, &["close", name], 7), 1);
+        assert!(error.contains("trunk"), "{name}: {error}");
+    }
+    assert_eq!(snapshot(&c), before);
+    // A shared and a private branch may share a name, one in each scope.
+    ok(branch_at(&c, &["reopen", "feat"], 7));
+    ok(branch_at(&c, &["new", "feat", "trunk"], 8));
+    verified(&c);
+    let error = refused(
+        branch_at(&c, &["new", "feat", "trunk", "--scope", "shared"], 9),
+        1,
+    );
+    assert!(
+        error.contains("an open branch named \"feat\" already exists"),
+        "{error}"
+    );
+}
+
+#[test]
+/// Each changed row of a shared branch or of its close is refused by `verify`.
+fn verify_refuses_changed_shared_branch_rows() {
+    let fresh = || {
+        let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+        ok(c.verb("update", &["trunk"]));
+        std::fs::write(c.root.join("s"), b"fork\n").unwrap();
+        let fork = named(
+            &ok(shared_with(&c, &["--branch", "fork", "--close"], 3)),
+            "Recorded shared check-in:",
+        );
+        verified(&c);
+        (c, fork)
+    };
+    let refuses = |c: &Checkout, statement: &str| {
+        sql(&c.repo, statement);
+        let verify = c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]);
+        assert!(!verify.status.success(), "{statement}");
+    };
+    // The row of the close card.
+    let (c, fork) = fresh();
+    refuses(
+        &c,
+        &format!(
+            "UPDATE tagxref SET tagtype=0 WHERE tagid=9 AND rid=(SELECT rid FROM blob WHERE uuid='{fork}')"
+        ),
+    );
+    // A scope row of an S.
+    let (c, fork) = fresh();
+    refuses(
+        &c,
+        &format!("INSERT INTO g_checkin_scope VALUES('{fork}','s','private')"),
+    );
+    // A public control artifact, with each row that `branch reopen` writes for it, is
+    // admitted when it names a leaf of a shared branch, and refused when it names a
+    // check-in of trunk.
+    let public_control = |c: &Checkout, target: &str, card: &str, tagtype: u8| {
+        let hash = put_control(
+            c,
+            &format!("D 2026-11-20T00:00:09\nT {card} {target}\nU tester\n"),
+            "julianday('2026-11-20T00:00:09')",
+            "tester",
+            &format!(
+                "Edit [{}|{}]: {}.",
+                &target[..16],
+                &target[..10],
+                if tagtype == 1 {
+                    "Mark \"Closed\""
+                } else {
+                    "Remove the \"Closed\" mark"
+                }
+            ),
+        );
+        sql(
+            &c.repo,
+            &format!(
+                "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}');
+                 INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL);
+                 UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE uuid='{hash}';
+                 INSERT INTO unclustered(rid) SELECT rid FROM blob WHERE uuid='{hash}';
+                 INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES('{hash}','local-explicit-publication','{hash}');
+                 REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid)
+                 SELECT 9,{tagtype},(SELECT rid FROM blob WHERE uuid='{hash}'),rid,NULL,julianday('2026-11-20T00:00:09'),rid FROM blob WHERE uuid='{target}';"
+            ),
+        );
+        c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()])
+    };
+    let (c, fork) = fresh();
+    let out = public_control(&c, &fork, "-closed", 0);
+    assert!(out.status.success(), "{out:?}");
+    let (c, _) = fresh();
+    let trunk = c.value("SELECT b.uuid FROM blob b JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 WHERE x.value='trunk'");
+    let out = public_control(&c, &trunk, "+closed", 1);
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("recording native projection differs"),
+        "{error}"
+    );
+    // A later S of a shared branch whose parent has another branch.
+    let (c, _) = fresh();
+    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("s"), b"feat\n").unwrap();
+    let feat = named(
+        &ok(shared_with(&c, &["--branch", "feat"], 4)),
+        "Recorded shared check-in:",
+    );
+    std::fs::write(c.root.join("s"), b"feat two\n").unwrap();
+    let later = named(&ok(shared_with(&c, &[], 5)), "Recorded shared check-in:");
+    verified(&c);
+    sql(
+        &c.repo,
+        &format!(
+            "UPDATE tagxref SET value='other' WHERE tagid=8 AND rid=(SELECT rid FROM blob WHERE uuid='{later}')"
+        ),
+    );
+    let error = refused(
+        c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+        74,
+    );
+    assert!(
+        error.contains("recording shared branch shape"),
+        "{feat}: {error}"
+    );
+    // Two open leaves of one shared branch.
+    let (c, fork) = fresh();
+    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("s"), b"fork again\n").unwrap();
+    ok(shared_with(&c, &["--branch", "fork2"], 4));
+    refuses(
+        &c,
+        &format!(
+            "UPDATE tagxref SET tagtype=0 WHERE tagid=9 AND rid=(SELECT rid FROM blob WHERE uuid='{fork}'); UPDATE tagxref SET value='fork' WHERE tagid=8 AND value='fork2'"
+        ),
+    );
+    let error = refused(c.verb("timeline", &[]), 1);
+    assert!(
+        error.contains("recording shared branch \"fork\" has two open leaves"),
+        "{error}"
+    );
+}
+
+#[test]
+/// A fork of a line of a private branch names the leaf of that line, and says that it
+/// is closed, when a second line of the name stands beside it.
+fn a_fork_names_the_leaf_of_its_own_line() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("a"), b"one\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "feat"], 3)),
+        "Recorded private check-in:",
+    );
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    let w2 = named(&ok(commit_with(&c, &[], 4)), "Recorded private check-in:");
+    ok(branch_at(&c, &["close", "feat"], 5));
+    let other = named(
+        &ok(branch_at(&c, &["new", "feat", "trunk"], 6)),
+        "New branch:",
+    );
+    ok(c.verb("update", &[&w1]));
+    std::fs::write(c.root.join("a"), b"three\n").unwrap();
+    let error = refused(commit_with(&c, &[], 7), 1);
+    assert!(
+        error.contains(&format!(
+            "the leaf of its private branch \"feat\" is {w2}, which is closed"
+        )),
+        "{error}"
+    );
+    assert!(!error.contains(&other), "{error}");
+}
+
+#[test]
+/// A change of scope on a private branch names a plain commit, which records it there.
+fn a_scope_move_on_a_branch_names_a_plain_commit() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("n"), b"new\n").unwrap();
+    ok(c.verb("add", &["--path", "n"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "n"]));
+    ok(commit_with(&c, &["--branch", "x"], 3));
+    ok(c.verb("scope", &["--scope", "private", "--path", "n"]));
+    let error = refused(c.verb("update", &["trunk"]), 1);
+    assert!(error.contains("SCOPE    n (shared>private)"), "{error}");
+    assert!(
+        error.contains(
+            "Record each change of scope with gos v commit, which records it on the private branch"
+        ),
+        "{error}"
+    );
+    assert!(!error.contains("--scope shared"), "{error}");
+    // The plain commit records the move.
+    ok(commit_with(&c, &[], 4));
+    ok(c.verb("update", &["trunk"]));
+    verified(&c);
+}
+
+#[test]
+/// `--close` closes a new private branch, or the next check-in of an open one, and a
+/// commit with `--close` and no change records nothing.
+fn close_on_a_private_commit() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("a"), b"one\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "x"], 3)),
+        "Recorded private check-in:",
+    );
+    // A commit with no change may store the new time of a file that it read, so the
+    // count of check-ins and tags shows that it recorded nothing.
+    let counts = "SELECT (SELECT count(*) FROM event)||'/'||(SELECT count(*) FROM tagxref)";
+    let before = c.value(counts);
+    let out = ok(commit_with(&c, &["--close"], 4));
+    assert!(out.contains("No changes"), "{out}");
+    assert_eq!(c.value(counts), before);
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    let before = snapshot(&c);
+    let out = commit_with(&c, &["--close", "-n"], 4);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(snapshot(&c), before);
+    let w2 = named(
+        &ok(commit_with(&c, &["--close"], 4)),
+        "Recorded private check-in:",
+    );
+    let text = artifact(&c, &w2);
+    assert_eq!(cards(&text, 'P')[0].split(' ').next().unwrap(), w1);
+    assert!(text.contains("T +closed *\n"), "{text}");
+    verified(&c);
+    let error = refused(commit_with(&c, &[], 5), 1);
+    assert!(
+        error.contains("cannot commit against a closed leaf"),
+        "{error}"
+    );
+    ok(c.verb("update", &["tip"]));
+    std::fs::write(c.root.join("a"), b"three\n").unwrap();
+    let w3 = named(
+        &ok(commit_with(&c, &["--branch", "y", "--close"], 5)),
+        "Recorded private check-in:",
+    );
+    assert!(artifact(&c, &w3).contains("T *branch * y\nT *sym-y *\nT +closed *\n"));
+    verified(&c);
+}
+
+#[test]
+/// A shared branch from the root cancels `trunk`, and a reopen of a check-in that
+/// `--close` closed replaces the row of its card, and both verify.
+fn a_shared_branch_from_the_root_and_a_reopen_of_a_closed_fork() {
+    let b = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    let root = b.shared_tip();
+    std::fs::write(b.root.join("s"), b"from the root\n").unwrap();
+    ok(b.verb("add", &["--path", "s"]));
+    ok(b.verb("scope", &["--scope", "shared", "--path", "s"]));
+    let fork = named(
+        &ok(shared_with(&b, &["--branch", "early", "--close"], 1)),
+        "Recorded shared check-in:",
+    );
+    let text = artifact(&b, &fork);
+    assert_eq!(cards(&text, 'P'), vec![root]);
+    assert!(text.contains("T +closed *\nT -sym-trunk *\n"), "{text}");
+    verified(&b);
+    ok(branch_at(&b, &["reopen", "early"], 2));
+    verified(&b);
+    std::fs::write(b.root.join("s"), b"later\n").unwrap();
+    named(&ok(shared_with(&b, &[], 3)), "Recorded shared check-in:");
+    verified(&b);
+}
+
+#[test]
+/// A shared branch may start at a shared check-in that is not a tip, of trunk or of
+/// another shared branch, by a commit there or by `branch new`. Its P card names that
+/// check-in, its cancel names the branch of that check-in, and its files are those of
+/// the check-in with the change.
+fn a_shared_branch_from_an_older_shared_check_in() {
+    let b = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(b.root.join("s"), b"one\n").unwrap();
+    std::fs::write(b.root.join("t"), b"keep\n").unwrap();
+    ok(b.verb("add", &["--path", "s", "--path", "t"]));
+    ok(b.verb(
+        "scope",
+        &["--scope", "shared", "--path", "s", "--path", "t"],
+    ));
+    let s1 = named(&ok(shared_with(&b, &[], 1)), "Recorded shared check-in:");
+    std::fs::write(b.root.join("s"), b"two\n").unwrap();
+    let s2 = named(&ok(shared_with(&b, &[], 2)), "Recorded shared check-in:");
+    let file = |hash: &str, path: &str| {
+        cards(&artifact(&b, hash), 'F')
+            .into_iter()
+            .find(|card| card.starts_with(&format!("{path} ")))
+            .unwrap()
+    };
+    let check = |hash: &str, parent: &str, cancel: &str| {
+        let text = artifact(&b, hash);
+        assert_eq!(cards(&text, 'P'), vec![parent.to_owned()], "{text}");
+        assert!(text.contains(&format!("T -sym-{cancel} *\n")), "{text}");
+        assert_eq!(file(hash, "t"), file(parent, "t"));
+    };
+    // A commit at the older S of trunk.
+    ok(b.verb("update", &[&s1]));
+    std::fs::write(b.root.join("s"), b"fork\n").unwrap();
+    let fork = named(
+        &ok(shared_with(&b, &["--branch", "fork"], 3)),
+        "Recorded shared check-in:",
+    );
+    check(&fork, &s1, "trunk");
+    assert_ne!(file(&fork, "s"), file(&s1, "s"));
+    assert_ne!(file(&fork, "s"), file(&s2, "s"));
+    verified(&b);
+    // branch new at the older S of trunk.
+    let made = named(
+        &ok(branch_at(&b, &["new", "made", &s1, "--scope", "shared"], 4)),
+        "New branch:",
+    );
+    check(&made, &s1, "trunk");
+    assert_eq!(file(&made, "s"), file(&s1, "s"));
+    verified(&b);
+    // A commit, and branch new, at an older S of a shared branch.
+    std::fs::write(b.root.join("s"), b"fork two\n").unwrap();
+    named(&ok(shared_with(&b, &[], 5)), "Recorded shared check-in:");
+    ok(b.verb("update", &[&fork]));
+    std::fs::write(b.root.join("s"), b"fork of fork\n").unwrap();
+    let deeper = named(
+        &ok(shared_with(&b, &["--branch", "deeper"], 6)),
+        "Recorded shared check-in:",
+    );
+    check(&deeper, &fork, "fork");
+    let again = named(
+        &ok(branch_at(
+            &b,
+            &["new", "again", &fork, "--scope", "shared"],
+            7,
+        )),
+        "New branch:",
+    );
+    check(&again, &fork, "fork");
+    assert_eq!(file(&again, "s"), file(&fork, "s"));
+    verified(&b);
 }

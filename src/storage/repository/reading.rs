@@ -28,8 +28,9 @@ pub struct RecordedCheckin {
     pub actor: Vec<u8>,
     /// Exact decoded original native C-card bytes.
     pub comment: Vec<u8>,
-    /// True for a check-in of the private line; false for a check-in of the shared
-    /// line on `trunk` and for the immutable shared root.
+    /// True for a private check-in, of the private line or of a private branch. False
+    /// for a public check-in, of `trunk` or of a shared branch, and for the immutable
+    /// shared root.
     pub private: bool,
     /// The branch of the check-in, the value of its `branch` tag, or `None` when it
     /// has none.

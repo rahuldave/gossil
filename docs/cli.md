@@ -1112,8 +1112,11 @@ the pinned Fossil and compares the file list of each check-in.
 
 `vcs update` moves the checkout to another version and writes the working files
 of that version, as `fossil update` does. A repository has a private line and a
-shared line on `trunk`. With no VERSION it moves to the tip. The tip is the newest
-check-in of the private line, or of the shared line when the private line has none.
+shared line on `trunk`, and it may have private and shared branches. With no
+VERSION it moves to the tip. On the private line or on trunk, the tip is the
+newest check-in of the private line, or of the shared line when the private line
+has none. On another branch, the tip is the leaf of that branch, as a later paragraph
+of this section says.
 
 ```sh
 /path/to/gos v update 4f2a --repository /absolute/history.gossil --checkout work
@@ -1184,9 +1187,11 @@ check-in then takes the scope that the check-in recorded for it, which the
 section [make a private branch](#make-a-private-branch) describes.
 
 `update` with no VERSION goes to the tip of the branch of the checkout. On a
-private branch, the tip is the leaf that follows the check-in of the checkout on
-its branch, closed or not. Elsewhere it is the tip of the private line, or the
-tip of trunk when there is no private line.
+private branch or a shared branch other than trunk, the tip is the leaf that
+follows the check-in of the checkout on its branch, closed or not. Elsewhere it
+is the tip of the private line, or the tip of trunk when there is no private line.
+A move to a check-in of a shared branch other than trunk sets the shared head to
+it, with no private head, as a move to trunk does.
 
 `--nosync` changes nothing, because Gossil does not sync. `update` refuses a
 FILES argument after VERSION with status 69. Each other Fossil option of the
@@ -1231,7 +1236,7 @@ on. It exits 1 unless the table says otherwise.
 | Case | Refusal |
 |---|---|
 | An edited file, a changed executable bit, a pending addition or a pending removal | `there are unsaved changes in the current check-out:`, then one line for each path. Commit the edits, or drop each one with `gos v revert --path PATH` |
-| A recorded file whose stored scope differs from the scope of its version | The same message, with one line `SCOPE    PATH (private>shared)` for each such file. Record the change with `gos v commit --scope shared`, or drop it with `gos v scope` and the scope before the arrow |
+| A recorded file whose stored scope differs from the scope of its version | The same message, with one line `SCOPE    PATH (private>shared)` for each such file. Record the change with `gos v commit --scope shared`, or drop it with `gos v scope` and the scope before the arrow. At a check-in of a private branch, the message names a plain `gos v commit`, which records the change on the branch |
 | An untracked file, directory or other entry, an empty directory included, where the version writes a file or needs a directory | `untracked entries are in the way of the version:`, then each path and what it is. Move it aside |
 | An untracked file with the bytes and the executable bit of the version | No refusal. Update adopts the file and leaves it as it is |
 | A directory of removed files that also holds an untracked entry, an empty directory included, where the version writes a file | A path in the way, `a directory with untracked entries` |
@@ -1690,8 +1695,8 @@ once.
 | `list` or `ls`, or no subcommand | One line for each open branch |
 | `current` | The branch of the checkout |
 | `info NAME ...` | One line for each NAME, with its open leaf |
-| `new NAME BASIS` | Start a private branch at BASIS, as the next section says |
-| `close NAME ...` | Mark the tip of each private branch closed |
+| `new NAME BASIS` | Start a private branch at BASIS, or a shared one with `--scope shared`, as the next sections say |
+| `close NAME ...` | Mark the tip of each branch closed |
 | `reopen NAME ...` | Take the closed mark back |
 
 `list` takes these options of `fossil branch list`:
@@ -1736,27 +1741,29 @@ options `-m`, `--merged`, `-M`, `--unmerged`, `--self`, `--username` and
 `--users`. Any other prefix of a NAME, such as `tag:`, also exits 69. An unknown
 subcommand or option, and a second GLOB, exit 1.
 
-`just branch-oracle` runs two tests with stock Fossil. The first adds tags to a
+`just branch-oracle` runs three tests with stock Fossil. The first adds tags to a
 Gossil repository with stock Fossil. It then compares `fossil info NAME` with
 the version that each name selects in Gossil, and compares `fossil branch` and
 the timeline fields with Gossil. The second runs one history of private branches
-in Gossil, and checks it with Fossil, as the next section says.
+in Gossil, and checks it with Fossil, as the next section says. The third does
+the same for shared branches, as the section
+[make a shared branch](#make-a-shared-branch) says.
 
 ## Make a private branch
 
 A private branch is a line of private check-ins beside the private line and
 trunk. Each of its check-ins holds every tracked file of both scopes as private
 content, so no clone and no push gets a file, a name or a comment of the branch.
-Gossil cannot make a shared branch yet.
+The section [make a shared branch](#make-a-shared-branch) gives the public form.
 
 `commit --branch NAME`, `-b NAME` or `--branch=NAME` records the first check-in
 of a new branch, from the check-in of the checkout. That check-in may be any
 version, even one that is not a tip. A later commit at the tip of the branch
 needs no `--branch`, and adds to the branch.
 
-`--scope shared` with `--branch` exits 69, because it would make a shared branch.
-A commit with `--scope shared` at a check-in of a private branch also exits 69,
-because it would publish the branch. A publication of the branch needs a merge,
+With `--scope shared`, `--branch` makes a shared branch, and at a private
+check-in that commit exits 1. A commit with `--scope shared` at a check-in of a
+private branch exits 69, because it would publish the branch. A publication of the branch needs a merge,
 and this build has no merge. A commit at a check-in of the branch that is not
 its tip exits 1 with `would fork`, and names the tip of the branch.
 
@@ -1780,17 +1787,18 @@ gos v branch new --repository R --checkout W --user me --date-override 2026-12-0
 
 `branch close NAME ...` and `branch reopen NAME ...` write one control artifact
 that marks or unmarks the tip of each named branch, as `fossil branch close`
-does. They print `Saved new control artifact HASH (RID N).` With `-v`, they
-first print `Closing branch [NAME] HASH` or `Re-opening branch [NAME] HASH` for
+does. When the names hold leaves of both scopes, they write two control
+artifacts, and the public one comes first. They print
+`Saved new control artifact HASH (RID N).` With `-v`, they first print `Closing branch [NAME] HASH` or `Re-opening branch [NAME] HASH` for
 each branch. The command skips a branch whose tip is closed or open already,
 and a name that selects a check-in that is not a tip. For each one it prints a
 line on stderr that starts `Skipping`, as Fossil does, and writes nothing for it. When no branch
 is left to mark, the command prints `No tags added - nothing to do.` on stderr,
 writes no artifact and exits 0.
 
-Fossil makes the control artifact public, so a stock clone holds a phantom of
-the private check-in that it names. Gossil writes it private. A commit at the
-closed tip of a branch exits 1, and names `branch reopen`.
+Fossil makes the control artifact of a private leaf public, so a stock clone
+holds a phantom of the private check-in that it names. Gossil writes it private.
+A commit at the closed tip of a branch exits 1, and names `branch reopen`.
 
 `new`, `close` and `reopen` need `--user USER` and `--date-override DATE`. The
 date of the check-in of `new` must follow each check-in of the repository, as for
@@ -1825,11 +1833,11 @@ check-in of a private branch has.
 | A name of an open branch, or the name of the branch of BASIS | 1 |
 | A reopen of a leaf whose name another open leaf holds, or of two leaves of one name in one call. It prints `an open branch named "NAME" already exists` | 1 |
 | A BASIS with a tag that the new branch would cancel and that this build does not read | 69 |
-| `--scope shared` with `commit --branch` or `branch new` | 69 |
+| `--scope shared` with `commit --branch` or `branch new` at a private check-in | 1 |
+| `branch new` with both `--scope shared` and `--private` | 1 |
 | `commit --scope shared` at a check-in of a private branch | 69 |
 | A commit at a check-in of a branch that is not its tip | 1 |
-| A close of `trunk`, of the private line, or of a check-in of the private line | 1 |
-| A close of a shared check-in | 69 |
+| A close of `trunk`, of the private line, or of a check-in of either | 1 |
 | A control date that does not follow each check-in and control artifact | 1 |
 | A commit at a closed tip | 1 |
 | `new`, `close` or `reopen` with no `--user` or no `--date-override` | 1 |
@@ -1849,6 +1857,77 @@ copy at each check-in of a branch gives the files of `gos v checkout`. Both form
 of a stock clone, and a push, hold no private hash, branch name, tag or comment.
 The oracle also shows that the clone of a Fossil repository holds a phantom after
 `fossil branch close`, and that the clone of the Gossil repository holds none.
+
+## Make a shared branch
+
+A shared branch is a line of shared check-ins beside trunk, with a public name.
+Its check-ins hold the shared files only, as a shared check-in of trunk does, and
+each clone and push carries them.
+
+`branch new NAME BASIS --scope shared` records the first check-in of a shared
+branch at the shared check-in BASIS, as `fossil branch new` does. The check-in
+has the comment `Create new branch named "NAME"`, the files of BASIS, and the T
+cards `*branch * NAME`, `*sym-NAME *` and `-sym-OLD *`. It has the same bytes as
+the check-in of `fossil branch new`. A dry run prints `PUBLISH branch NAME`
+first.
+
+```sh
+gos v branch new --repository R --checkout W --user me --date-override 2026-12-01T09:00:00.000 --scope shared feat trunk
+```
+
+`commit --scope shared --branch NAME` records the first check-in of a shared
+branch from the shared check-in of the checkout, with the changed shared files.
+That check-in may be any version of a shared line, so the commit gives a name to a fork.
+`--close` adds the card `+closed *`, which closes the new check-in, as
+`fossil commit --close` does. A dry run prints `PUBLISH branch NAME` before its
+`PUBLISH PATH` lines.
+
+```sh
+gos v commit --repository R --checkout W --scope shared --all-tracked --user me -m "Try it" --date-override 2026-12-01T09:05:00.000 --branch feat
+```
+
+`update feat` moves the checkout to a check-in of the shared branch `feat`. The
+checkout then has a shared head and no private head. At a check-in of a shared
+branch other than trunk:
+
+- `commit --scope shared` records the next check-in of the branch. It writes the
+  shared check-in only, with no private check-in, and the private line stays on
+  trunk. The check-in of the checkout must be the leaf of its branch. Otherwise
+  the commit would fork, and its message names that leaf.
+- A private commit exits 69, because it would start a private line on the
+  branch. `commit --branch NAME` there starts a private branch instead.
+
+`branch close` and `branch reopen` of a shared branch write a public control
+artifact, with the bytes of `fossil branch close`, and give it one row of
+`g_public_receipt`. A stock clone holds it.
+
+A shared branch may take the name of a private branch, because each scope has its
+own names. A new shared branch with the name of an open shared branch exits 1.
+
+| Case | Status |
+|---|---|
+| A shared branch from a private check-in, which would publish a private hash | 1 |
+| A name of an open shared branch, or the name of the branch of the basis | 1 |
+| A name that the name rules of a private branch refuse, such as `trunk` or `gossil-private/x` | 1 |
+| `--close` at `trunk` or the private line, without `--branch` | 1 |
+| A commit at a closed leaf | 1 |
+| A commit at a check-in of a shared branch that is not its leaf | 1 |
+| A private commit at a check-in of a shared branch other than trunk | 69 |
+| A move of a file to the private scope in a shared commit at such a check-in, or in `commit --scope shared --branch` | 69 |
+
+`gos v verify` proves each check-in of a shared branch and its cards. It proves
+each `+closed` card and each public control artifact, which may name only a
+check-in of a shared branch other than trunk. It refuses two open leaves of one
+shared branch, and a row of `g_checkin_scope` for a shared check-in.
+
+`just branch-oracle` runs one history of shared branches in Gossil and in the
+pinned Fossil. The history holds a `branch new`, a commit on the branch, a fork
+with `--branch --close`, a reopen and a close. Each manifest and each control
+artifact has the same bytes in both. The history then adds a private branch and
+a check-in of the private line beside them. A `fossil rebuild` of a copy gives the same
+native rows, and `fossil open` at each shared check-in gives the files of
+`gos v checkout`. Both forms of a stock clone, and a push, hold each shared
+check-in and no private hash, path, branch name or comment.
 
 ## Select scopes and record private files
 
@@ -1962,7 +2041,9 @@ included, and so later than the root date. These examples assume a repository ma
 | Optional option | Meaning |
 |---|---|
 | `--scope private` | Record the files of the private scope. This is the default |
-| `--scope shared` | Record the files of the shared scope on trunk, as the next sections say |
+| `--scope shared` | Record the files of the shared scope on trunk, or on the shared branch of the checkout, as the next sections say |
+| `-b`, `--branch NAME` | Start a new branch at the check-in of the checkout: a private branch, as the section [make a private branch](#make-a-private-branch) says, or a shared one with `--scope shared`, as the section [make a shared branch](#make-a-shared-branch) says |
+| `--close` | Close the new check-in, as `fossil commit --close` does. It needs a branch other than trunk and the private line |
 | `--hash` | Read and hash every tracked file, as `fossil commit --hash` does |
 | `-n` or `--dry-run` | Run the whole commit, print what it would record, and roll it back |
 | `--nosync` | Changes nothing, because Gossil does not sync |
@@ -2165,8 +2246,9 @@ recording the expanded tree.
 ### Record shared check-ins on trunk
 
 A commit with `--scope shared` records public check-ins. Each one is a check-in
-on `trunk`, as `fossil commit` makes it. Stock Fossil reads
-it, rebuilds it and sends it in a clone or a push.
+on `trunk`, as `fossil commit` makes it, or on the shared branch of the checkout,
+as the section [make a shared branch](#make-a-shared-branch) says. Stock Fossil
+reads it, rebuilds it and sends it in a clone or a push.
 
 Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the
 Gossil repository file. A stock Fossil server gives each private artifact to a
@@ -2203,7 +2285,9 @@ Dry run, nothing recorded: the commit would record the shared check-in HASH
 
 The commit prints `Recorded shared check-in: HASH`. The check-in names the
 previous shared check-in, or the shared root, in its P card. It has the cards C,
-D, F, P, U and Z, and no T card. It inherits the branch `trunk` from the root.
+D, F, P, U and Z, and no T card. It inherits the branch of its parent, such as
+`trunk`. The section [make a shared branch](#make-a-shared-branch) gives the T
+cards of a new shared branch.
 
 The commit writes the native rows that `fossil commit` writes. Each new artifact
 goes into `unclustered` and `unsent`, and none into `private`. The new check-in
@@ -2211,8 +2295,9 @@ replaces its parent in `leaf`. Each artifact that the check-in makes public gets
 one row in `g_public_receipt` that names the check-in.
 
 After the commit, the shared head of the checkout is the new check-in. A checkout
-with no private line still has no private head. Beside a private line, the commit
-also writes a private check-in, as the next section says.
+with no private line still has no private head. Beside a private line, a commit on
+`trunk` also writes a private check-in, as the next section says. A commit on
+another shared branch writes the shared check-in alone.
 
 Fossil writes the date of the D card with milliseconds. Gossil writes the date as
 given. So give the date as `2026-11-21T12:00:00.000` to get the bytes, and the
@@ -2296,8 +2381,10 @@ edited ones. A later private commit records the edit. In the same way, an edit o
 a shared file stays pending through a private commit.
 
 A commit must start from the tip of the private line, or from the tip of trunk
-when the private line has no check-in. A commit from an older version would fork,
-and the table above gives its refusal.
+when the private line has no check-in. A shared commit may also start from the
+leaf of a shared branch other than trunk, as the section
+[make a shared branch](#make-a-shared-branch) says. A commit from an older
+version would fork, and the table above gives its refusal.
 
 A file of the shared scope is public from the shared check-in that records it.
 Its version goes into `unclustered` and `unsent`, as `fossil commit` writes it.
@@ -2351,7 +2438,7 @@ These flags of `fossil commit` exit with status 69 and name the flag:
 - a positional FILE, because each commit records every tracked path of its scope
 - `--private`, with a hint to use `--scope private`. Fossil's `--private` starts
   a branch named `private`, which is not Gossil's private line.
-- `--tag`, `--close`, `--integrate`, `--bgcolor` and `--branchcolor`, which
+- `--tag`, `--integrate`, `--bgcolor` and `--branchcolor`, which
   wait for tags and merges
 - `--allow-fork`, with a hint to give `--branch NAME`
 - `--allow-older`, `--allow-empty`, `--allow-conflict`, `--baseline`, `--delta`,

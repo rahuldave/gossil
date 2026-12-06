@@ -171,8 +171,9 @@ It leaves each marked path out of the manifest, drops its row and scope, and
 refuses a missing tracked file by name. `just remove-oracle` compares rm and
 commit with the pinned Fossil.
 
-`commit --scope shared` records a public check-in S on `trunk`, with the same
-bytes and native rows as `fossil commit`. Beside a private line it then writes,
+`commit --scope shared` records a public check-in S on `trunk`, or on the shared
+branch of the checkout, with the same bytes and native rows as
+`fossil commit`. On `trunk`, beside a private line, it then writes,
 in the same transaction, the private check-in L that names the private tip and
 S, with the date and the receipt of S. L has the `mlink` aux rows of
 `fossil rebuild`, from `expected_links` in
@@ -182,10 +183,12 @@ The commit gives each new or
 published artifact a receipt in `g_public_receipt`, and moves `shared_head` and
 `combined_head` of `g_checkout`. `make_public` in
 `src/storage/content/deltify.rs` publishes an existing private file version.
+
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks both
-lines. A commit starts from the private tip, or from the shared tip with no
-private line, or from the open tip of a private branch; any other start is
-refused as `would fork`, unless `--branch NAME` starts a private branch there. A fossil commit flag
+lines. A commit starts from the private tip, from the shared tip with no
+private line, or from the open tip of a private branch. A shared commit may also
+start from the open leaf of a shared branch. Any other start is refused as
+`would fork`, unless `--branch NAME` starts a branch there. A fossil commit flag
 that this build lacks and a positional FILE are refused.
 
 `scope` with the exact path of a file changes its stored scope, in
@@ -299,8 +302,9 @@ selects a branch or tag of that name first. Dates and every other prefix exit 69
 `src/storage/repository/branches.rs`, read the branches as `fossil branch` does.
 
 The timeline gives the `branch` and `tags` of each check-in. `line_tips` in
-`recorded_history.rs` finds one tip for each branch and scope, and refuses a leaf
-of any branch other than `trunk`, the private line and the private branches.
+`recorded_history.rs` finds one tip for each branch and scope. A public leaf of
+a name other than `trunk` is a shared branch, and it refuses a public leaf of a
+`gossil-private/` name and a leaf with no branch.
 
 Private branches: `src/storage/repository/private_branch.rs` holds `branch new`,
 `branch close` and `branch reopen`, and the admission of their control
@@ -315,9 +319,24 @@ Close and reopen write private control
 artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
 the names, and a history of private branches against the pinned Fossil, a
 rebuild, an open at each W, both clone forms and a push. The design is the
-branch and tag amendment of the specification, and this build is its slice 2.
+branch and tag amendment of the specification, and this build has its slice 3.
 
-Broader crosslinks, shared branches and tags, merge,
+Shared branches: `branch new --scope shared`, in `new_shared_branch` of
+`private_branch.rs`, and `commit --scope shared --branch NAME` write a public
+check-in with the T cards of `fossil branch new` and `fossil commit --branch`.
+`commit_with_options` in `recording.rs` takes `--branch` and `--close`, which
+adds `T +closed *`. A shared commit at a check-in of a shared branch other than
+`trunk` writes the S alone, with no L, and must be at the open leaf of its
+branch. A private commit there exits 69.
+
+`branch close` and `branch reopen`
+write one public control artifact, with a receipt, for the shared leaves, and a
+private one for the private leaves. `shared_branch_facts` in
+`recorded_history.rs` proves each S of a shared branch. An update to such an S
+gives the shared head alone. `just branch-oracle` also checks a history of
+shared branches against the pinned Fossil.
+
+Broader crosslinks, tags, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -544,7 +563,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.40.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.41.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
