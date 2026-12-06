@@ -55,7 +55,7 @@ Each case is one test in `tests/capacity.rs`:
 |---|---|---|
 | own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil. `status` lists each file as recorded, and `verify` counts 6 check-ins |
 | many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil. The update writes only the changed file, the update back restores the tip, and the revert restores each edited file |
-| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, a `gos v cat` of the random file, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. `gos v cat` prints the bytes of the file. The update back restores each file |
+| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, a `gos v cat` of the random file, a `gos v diff` of each file after a line is added to its end, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. `gos v cat` prints the bytes of the file. `gos v diff` prints the binary text for the random file and the added line for the text file. The update back restores each file |
 | long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
 | long-history-shared | 50 shared and 50 private files of 2,000 bytes: a shared commit, a private commit, then 1,999 shared commits of one changed shared file each. That makes 2,000 shared and 2,000 private check-ins. Fossil and Git make the same edits, one commit each, so their histories hold 2,000 check-ins | Each condition of long-history. Also each shared commit after the private commit prints both check-ins, and a stock `fossil clone` of the `gos` repository passes `fossil test-integrity`, with the 2,000 shared check-ins and the root and no `private` row |
 | shared-commit | 20,000 shared files of 1 KB beside 1,000 private ones: a shared commit, a private commit, then 5 shared commits of one changed line each. Fossil and Git track the same 21,000 files and commit the same change | The median shared commit takes at most 3 times the median Fossil commit. Each shared commit after the private commit prints both check-ins, `status` lists each file in its scope, and `verify` counts 12 check-ins |
@@ -182,7 +182,7 @@ The small tier runs the same code at a smaller size, as nine ordinary tests whos
 | Case | Small work |
 |---|---|
 | many-files | 2,000 files of 1 KB, and a revert of 100 edited files |
-| large-file | A random file of 10,000,000 bytes, a `gos v cat` of it, and an update to the shared root and back |
+| large-file | A random file of 10,000,000 bytes, a `gos v cat` of it, a `gos v diff` of it after an edit, and an update to the shared root and back |
 | long-history | 200 check-ins |
 | long-history-shared | 100 shared and 100 private check-ins, and the stock clone |
 | shared-commit | 2,000 shared files beside 100 private ones |
@@ -400,3 +400,14 @@ first commit of Fossil and Git holds every file, and gos needs two commits for t
 The peak of the publication is 3.1 times the file, under the limit of 4. A stock clone of the
 long-history-shared repository holds 2,001 check-ins and no private row, and `test-integrity` passes on
 it. The gos repository of that case is 4.3 times as large as the Fossil one, over the limit of 1.5.
+
+## Results of the diff steps of version 0.38.0
+
+Version 0.38.0 adds the two diff steps to large-file. The full tier of that case alone ran on Linux on
+5 December 2026, from a release build of the source before the commit of the diff steps.
+
+The diff of the random file of 100,000,000 bytes peaked at 209 MB, 2.1 times the file, as the cat of
+the same file did. The diff holds both the recorded version and the working bytes of the file. The diff
+of the text file of 10,000,000 bytes peaked at 109 MB, about 11 times that file. The ratio is higher
+because the line diff keeps a record for each line of both versions. That peak is still under 4 times
+the largest file of the case.

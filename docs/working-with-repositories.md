@@ -39,7 +39,8 @@ The source CLI supports `init`, native `open`, add, rm, status, scope, private
 commit, update and checkout with the [explicit source grammar](cli.md#select-scopes-and-record-private-files).
 Its [timeline and log grammar](cli.md#read-recorded-ancestry) differs
 from the preview. It accepts `-n` or `--limit` and `--offset`, but not `--json`. The source also
-rejects the preview's commit grammar and has no diff command.
+rejects the preview's commit grammar, and its [diff command](cli.md#show-the-changes-of-files)
+follows `fossil diff`.
 The generated Rust API on this site does not describe the preview's additional storage methods.
 
 Start with an empty scratch checkout. Keep the repository database outside it:

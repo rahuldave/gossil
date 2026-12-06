@@ -25,6 +25,9 @@ mod recording_deltas;
 pub use reading::RecordedCheckin;
 /// Classify each tracked path as unchanged, edited, added, removed or missing.
 mod edits;
+/// Show the changes of tracked files, for `diff`.
+mod file_diff;
+pub use file_diff::DiffRequest;
 /// Read the recorded bytes of files of one version, for `cat`.
 mod file_read;
 pub use file_read::CatRequest;

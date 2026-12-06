@@ -103,6 +103,34 @@ $ gos v status --repository ~/demo/demo.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 E	private	"notes.txt"
 R	private	"plans/summer.txt"
+```
+
+`gos v diff` shows the change as `fossil diff` does. A line that starts with `+` is new, and a line
+that starts with `-` is gone:
+
+```text
+$ gos v diff --repository ~/demo/demo.gossil --checkout work
+Index: notes.txt
+==================================================================
+--- notes.txt
++++ notes.txt
+@@ -1,1 +1,2 @@
+ Buy milk
++Buy bread
+
+```
+
+`status`, `commit` and `diff` do not read a file whose size and modified time match the last check-in.
+They read only the other files. So they do not see an edit when another file of the same size and the
+same modified time replaces a tracked file, for example through `mv`. Fossil has the same limit. `gos v status
+--hash` and `gos v commit --hash` read every file and find the edit.
+
+`gos v diff` takes no `--hash`, and prints nothing for such a file. The fix comes with the next
+repository format.
+
+Record the edit:
+
+```text
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add bread" --date-override 2026-12-01T09:02:00
 Recorded private check-in: 518aab8ce0f6796a66e8019a97fa9f8971f9d6e2cd2b8ee59cfb16892a1bd819
 ```
@@ -173,6 +201,14 @@ no such file: todo.txt
 
 `gos v cat` prints the bytes of the file as they are, and adds no newline. Give `--path` more than once
 to print several files one after the other.
+
+`gos v diff -r prev --to current` shows the changes between two check-ins, and `--brief` names each
+changed file and shows none of its lines:
+
+```text
+$ gos v diff --repository ~/demo/demo.gossil --checkout work -r prev --to current --brief
+CHANGED notes.txt
+```
 
 ## Drop an edit that you do not want
 
@@ -380,7 +416,7 @@ $ fossil timeline -R ~/demo/team.fossil
 
 ## Features that Gossil lacks
 
-Gossil has no branches, tags, renames, merges or diff. It cannot sync, so it cannot send check-ins to
+Gossil has no branches, tags, renames or merges. It cannot sync, so it cannot send check-ins to
 another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows. An update
 cannot keep an edit. To keep an edit and still move to another version, commit it first. The

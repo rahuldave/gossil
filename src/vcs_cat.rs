@@ -50,12 +50,13 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        let text = arg.to_str().ok_or("cat arguments must be UTF-8")?;
-        if REFUSED.contains(&text) {
+        // Fossil also takes `--out=FILE`, so the refusal reads the name before `=`.
+        if let Some(flag) = crate::vcs_open::refused_flag(arg, REFUSED) {
             return Err(Box::new(crate::storage::Unsupported(format!(
-                "gossil: cat does not support {text} in this build"
+                "gossil: cat does not support {flag} in this build"
             ))));
         }
+        let text = arg.to_str().ok_or("cat arguments must be UTF-8")?;
         match text {
             "--repository" if repository.is_none() => {
                 repository = Some(PathBuf::from(
@@ -201,7 +202,23 @@ mod tests {
             let error = options(&with(&[flag, "x", "--path", "a"]), limits).unwrap_err();
             assert!(crate::storage::unsupported(&*error), "{flag}");
             assert!(error.to_string().contains(flag), "{flag}");
+            // The `--name=value` form is refused by the name, even with a value that is
+            // not UTF-8.
+            let mut joined = OsString::from(format!("{flag}="));
+            joined.push(<OsString as std::os::unix::ffi::OsStringExt>::from_vec(
+                vec![0xff],
+            ));
+            for form in [OsString::from(format!("{flag}=x")), joined] {
+                let mut all = with(&["--path", "a"]);
+                all.push(form);
+                let error = options(&all, limits).unwrap_err();
+                assert!(crate::storage::unsupported(&*error), "{flag}");
+                assert!(error.to_string().contains(&format!(" {flag} ")), "{error}");
+            }
         }
+        // A path may hold `=`, and a word that starts with no `-` is not a flag.
+        let parsed = options(&with(&["--path", "-o=x"]), limits).unwrap();
+        assert_eq!(parsed.paths, ["-o=x"]);
         for (extra, words) in [
             (&["a"][..], "not \"a\""),
             (&[][..], "requires --path"),

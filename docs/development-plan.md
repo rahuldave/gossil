@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.37.0:
+Done in 0.38.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -101,14 +101,17 @@ Done in 0.37.0:
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `cat` prints recorded files of any version of either line, by the
   names of `update`, and `just cat-oracle` compares it with `fossil cat`.
+  `diff` shows the changes of the working files, or between two versions, in
+  the unified text of `fossil diff`, and `just diff-oracle` compares it with
+  `fossil diff`.
   `verify` replays every check-in and issue and compares each table, after
   `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
   commands read one snapshot and write nothing, and each command that opens a
   repository runs once more after a `database is locked` refusal.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
-- **Library only.** Line diff, check-in graph paths and common ancestors, and a
-  read-only Git reader have no command yet.
+- **Library only.** The check-in graph paths and common ancestors, and the
+  read-only Git reader, have no command yet.
 
 Remains:
 
@@ -116,7 +119,13 @@ Remains:
   an update and a commit with no change after a touch take more than 2 times as
   long as in Fossil, because each parses the manifests in full. A revert of
   1,000 files syncs each file, and takes more than 5 times as long.
-- **diff.** No command. Only the library line diff exists.
+- **Diff options.** `diff` refuses Fossil's side-by-side, HTML, Tk, JSON,
+  whitespace, line-number and external-command options with status 69.
+- **A file swapped for one of the same size and modified time.** `status`, `commit` and
+  `diff` do not see such a file as edited, as in Fossil. `status --hash` and
+  `commit --hash` find it. The fix comes with the next new catalog. The checkout
+  record then keeps the inode and the change time of each file, and a change of
+  either makes the command read the file.
 - **Branches and tags.** Each private check-in goes on one fixed private branch.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
@@ -603,7 +612,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.37.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.38.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

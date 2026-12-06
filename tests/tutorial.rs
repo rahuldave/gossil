@@ -62,6 +62,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v update ",
         "gos v checkout ",
         "gos v cat ",
+        "gos v diff ",
         "gos v revert ",
         "gos v undo ",
         "gos v redo ",

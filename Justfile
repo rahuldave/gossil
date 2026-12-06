@@ -241,6 +241,17 @@ cat-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_cat_cli stock_fossil_cats_every_version -- --ignored --exact
 
+# Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.
+diff-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_diff_cli stock_fossil_diffs_every_pair_and_the_working_files -- --ignored --exact
+
 # Run every read command of gos, then check, list beside a held write lock and repack the repository with the pinned Fossil reference, and run the read commands of gos again; exit 5 means not-run.
 read-lock-oracle:
     #!/usr/bin/env bash

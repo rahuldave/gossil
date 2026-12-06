@@ -817,6 +817,8 @@ mod checkout_locator;
 pub mod product;
 /// Print recorded files of a version with `cat`.
 mod vcs_cat;
+/// Show the changes of tracked files with `diff`.
+mod vcs_diff;
 /// Adapt authenticated current checkout information for product executables.
 mod vcs_info;
 /// Adapt checkout-free native initialization for the product executables.

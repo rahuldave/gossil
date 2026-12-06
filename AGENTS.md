@@ -91,7 +91,7 @@ of 15,000 ms, or after a `locking protocol` refusal of the WAL. `is_locked`
 tells these refusals apart by the SQLite result codes 5 and 15, not by their
 text.
 
-The read commands `info`, `status`, `timeline`, `log`, `cat`, `verify`,
+The read commands `info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`,
 `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
 read takes no write lock and writes no row. Only a read that closes the last
@@ -249,6 +249,16 @@ the one chain reader. It refuses a missing file in Fossil's words, and `-o`,
 `fossil cat -R` at every version of both lines, and in a stock Fossil checkout
 of a copy.
 
+`diff` in `src/vcs_diff.rs` shows the changes of tracked files through
+`diff_files` in `src/storage/repository/file_diff.rs`, as `fossil diff` does. It
+compares the working files with the version of the checkout or of `-r`/`--from`,
+or two versions with `--to`, and finds the changed files as `status` does. The
+unified text of Fossil's `text_diff`, with its byte order mark and binary rules,
+is in `src/diff/unified.rs`. It refuses each other `fossil diff` option with
+status 69, also in the form `--name=value`, through `refused_flag` in
+`src/vcs_open.rs`, as cat does. `just diff-oracle` compares it with
+`fossil diff` between each pair of versions and on the same working edits.
+
 `tests/fossil_update_revert_cases.rs` maps each case of Fossil's `update.test` and `revert.test` to a test or a deviation.
 
 VCS guide: `tests/vcs_guide.rs` runs each command of the user guide
@@ -262,14 +272,16 @@ tasks that this build runs. `tests/tutorial.rs` runs each of its commands on the
 real binaries and compares the output. It shares the helpers of
 `tests/support/guide_transcript.rs` with `tests/vcs_guide.rs`. `just tutorial-fossil`
 also runs the stock Fossil steps of its sharing section. The job `check` of the
-release workflow runs `just tutorial-fossil` after `just check`. Each PR that adds or
+release workflow runs `just tutorial-fossil` after `just check`.
+
+Each PR that adds or
 changes a user-visible command updates the tutorial and its test in the same PR.
 It also moves the feature out of the section "Not yet in Gossil".
 
 Keep the detail in `docs/vcs.md`, `docs/issues.md` and `docs/cli.md`, and link to
 them from the tutorial.
 
-Broader crosslinks, diff, branches, merge,
+Broader crosslinks, branches, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -496,7 +508,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.37.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.38.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -126,12 +126,13 @@ check-in and accepts the private history described below.
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
 between the versions of the private and the shared line. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
 take the last revert or update back. [`cat`](docs/cli.md#print-a-recorded-file) prints a recorded
-file of any version. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
+file of any version, and [`diff`](docs/cli.md#show-the-changes-of-files) shows the changes of files as
+`fossil diff` does. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
 public check-ins on `trunk`, beside the private check-ins of the same checkout.
 [`scope`](docs/cli.md#change-the-scope-of-a-recorded-file) with the exact path of a recorded file
 moves it to the other scope at the next shared commit.
 
-Sync, diff, branches, merge, the other Gest
+Sync, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 
