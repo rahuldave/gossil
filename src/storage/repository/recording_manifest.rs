@@ -37,14 +37,18 @@ pub(super) enum PrivateParents<'a> {
     },
     /// First L uses exactly P S.
     First {
-        /// Authenticated immutable public root, the sole first-recording parent.
+        /// Authenticated tip S of the shared line, or the root, the sole first-recording
+        /// parent.
         shared: ManifestParent<'a>,
+        /// True when the shared commit that writes S also writes this L, which then
+        /// takes the date of S. A first L that a private commit writes has a later date than S.
+        paired: bool,
     },
     /// Later L uses exactly P Lprev S, with distinct native identities.
     Later {
         /// Authenticated preceding private manifest, placed first.
         previous: ManifestParent<'a>,
-        /// Authenticated immutable public root, placed last.
+        /// Authenticated check-in S of the shared line, or the root, placed last.
         shared: ManifestParent<'a>,
     },
 }
@@ -201,11 +205,12 @@ fn measure<'a, 'f>(
     }
     let date = crate::native_date::NativeDate::parse(spec.date)
         .map_err(|e| StorageError::caused(format!("{what} native date"), e))?;
-    // A private check-in may have the date of its included S, since one shared commit
-    // writes both, but not an earlier one. It follows each other parent.
+    // A private check-in may have the date of its included S when one shared commit
+    // writes both, but not an earlier one. It follows each other parent, and a first
+    // private check-in that a private commit writes follows its S.
     let (primary, secondary) = match spec.parents {
         PrivateParents::Trunk { parent } => ((parent, true), None),
-        PrivateParents::First { shared } => ((shared, false), None),
+        PrivateParents::First { shared, paired } => ((shared, !paired), None),
         PrivateParents::Later { previous, shared } => {
             if previous.hash == shared.hash {
                 return Err(StorageError::state("duplicate private manifest parents"));
@@ -460,6 +465,7 @@ mod tests {
                     hash: SHARED,
                     date: OLD,
                 },
+                paired: false,
             },
             files,
             actor: b"alice",
@@ -633,6 +639,33 @@ mod tests {
         // The date must still follow the parent.
         spec.date = OLD;
         assert!(build_private_manifest(&spec, &mut budget(10000), 4096).is_err());
+        // A first private check-in that a private commit writes follows its S. The one
+        // that the shared commit of its S writes may take the date of that S, but no
+        // earlier one.
+        let first = |paired, date| {
+            build_private_manifest(
+                &PrivateManifestSpec {
+                    parents: PrivateParents::First {
+                        shared: ManifestParent {
+                            hash: SHARED,
+                            date: OLD,
+                        },
+                        paired,
+                    },
+                    date,
+                    branch: BRANCH,
+                    ..spec
+                },
+                &mut budget(10000),
+                4096,
+            )
+            .map_err(|e| e.operation)
+        };
+        let refused = Err("private manifest date must follow all parents".to_owned());
+        assert_eq!(first(false, OLD), refused);
+        assert!(first(true, OLD).is_ok());
+        assert_eq!(first(true, b"2026-11-19T00:00:00"), refused);
+        assert!(first(false, NEW).is_ok());
     }
 
     #[test]
@@ -663,7 +696,10 @@ mod tests {
         for (kind, base) in [("shared", shared), ("private", private)] {
             let parents = match base.parents {
                 PrivateParents::Trunk { .. } => PrivateParents::Trunk { parent: bad_parent },
-                _ => PrivateParents::First { shared: bad_parent },
+                _ => PrivateParents::First {
+                    shared: bad_parent,
+                    paired: false,
+                },
             };
             let cases: [(PrivateManifestSpec<'_>, &str); 6] = [
                 (
@@ -718,7 +754,10 @@ mod tests {
             };
             let parents = match base.parents {
                 PrivateParents::Trunk { .. } => PrivateParents::Trunk { parent: late },
-                _ => PrivateParents::First { shared: late },
+                _ => PrivateParents::First {
+                    shared: late,
+                    paired: false,
+                },
             };
             let message = refusal(PrivateManifestSpec { parents, ..base });
             assert_eq!(message, format!("{kind} manifest parent native date"));
@@ -848,10 +887,18 @@ mod tests {
             changed.actor = actor;
             assert!(build_private_manifest(&changed, &mut budget(10000), 4096).is_err());
         }
-        // A private check-in may have the date of its included S, since one shared
+        // A private check-in may have the date of its included S when one shared
         // commit writes both, but it follows the private check-in before it.
         let mut same = base;
         same.date = OLD;
+        assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_err());
+        same.parents = PrivateParents::First {
+            shared: ManifestParent {
+                hash: SHARED,
+                date: OLD,
+            },
+            paired: true,
+        };
         assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_ok());
         same.parents = PrivateParents::Later {
             previous: ManifestParent {
@@ -921,6 +968,7 @@ mod tests {
                 hash: "bad",
                 date: OLD,
             },
+            paired: false,
         };
         assert!(build_private_manifest(&changed, &mut budget(10000), 4096).is_err());
     }

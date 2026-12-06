@@ -277,6 +277,13 @@ impl LocalOwnerRepository {
                     would_fork(at, &required.hash)
                 }));
             }
+            // A shared commit beside a private line also writes the private check-in that
+            // includes the new S, with its date, after the tip of the private line. So its
+            // date follows that tip too, which is not a parent of the new S. A date that
+            // does not parse is refused with the manifest.
+            if public && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
+                return Err(StorageError::state(before_private_tip(&tip.hash, &tip.date)));
+            }
             // The walk checked each tip against its parents. The tip of the private line
             // includes the tip of the shared line.
             let included = private_tip.as_ref().map(|_| &shared_tip);
@@ -346,7 +353,7 @@ impl LocalOwnerRepository {
             let parent = manifest_parent;
             let parents = match (public, &private_tip) {
                 (true, _) => PrivateParents::Trunk{parent:parent(&shared_tip)},
-                (false, None) => PrivateParents::First{shared:parent(&shared_tip)},
+                (false, None) => PrivateParents::First{shared:parent(&shared_tip),paired:false},
                 (false, Some(previous)) => PrivateParents::Later{previous:parent(previous),shared:parent(&shared_tip)},
             };
             // The files that the new check-in carries at their version: for a private
@@ -550,7 +557,7 @@ impl LocalOwnerRepository {
                         previous.julian,
                     ),
                     None => (
-                        PrivateParents::First{shared:parent(&shared_new)},
+                        PrivateParents::First{shared:parent(&shared_new),paired:true},
                         Parents{root:&shared_root,primary:&shared_new,included:None,private:true},
                         shared_tip.julian,
                     ),
@@ -1019,6 +1026,36 @@ pub(super) fn behind_private_tip(current: &str, tip: &str) -> String {
     )
 }
 
+/// Tell whether a native date is later than another. A date that does not parse
+/// counts as later, so that the check of the manifest refuses it with its own message.
+/// # Arguments
+/// * `date` - The date of the new check-in.
+/// * `earlier` - The date that it must follow.
+/// # Returns
+/// False only when both dates parse and `date` is not later than `earlier`.
+fn follows(date: &[u8], earlier: &[u8]) -> bool {
+    use crate::native_date::NativeDate;
+    match (NativeDate::parse(date), NativeDate::parse(earlier)) {
+        (Ok(date), Ok(earlier)) => date > earlier,
+        _ => true,
+    }
+}
+
+/// Refuse a shared commit whose date is not later than the tip of the private line.
+/// # Arguments
+/// * `tip` - The hash of the tip of the private line.
+/// * `date` - The date of that tip.
+/// # Returns
+/// The message of the refusal, which names the tip and the way out.
+pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
+    let date = String::from_utf8_lossy(date);
+    format!(
+        "shared manifest date must follow the tip of the private line, {tip}, of {date}. \
+         A shared commit also writes the private check-in that includes it, after that tip. \
+         Commit again with a --date-override later than {date}."
+    )
+}
+
 /// Refuse a commit from a version that is not the tip of its line.
 /// # Arguments
 /// * `current` - The hash of the version that the checkout is at.
@@ -1097,6 +1134,27 @@ fn fits_event_row(actor: usize, comment: usize) -> Result<(), StorageError> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+/// Check the order of two dates that a shared commit beside a private line compares.
+mod date_order {
+    use super::follows;
+
+    /// A later date follows, an equal or earlier one does not, and a date that does
+    /// not parse counts as later, so that the manifest refuses it.
+    /// # Panics
+    /// Panics if a pair gives the other answer.
+    #[test]
+    fn a_date_follows_only_a_strictly_earlier_one() {
+        let early = b"2026-11-20T00:00:01.000";
+        let late = b"2026-11-20T00:00:02.000";
+        assert!(follows(late, early));
+        assert!(!follows(early, early));
+        assert!(!follows(early, late));
+        assert!(follows(b"bad date", late));
+        assert!(follows(early, b"bad date"));
+    }
 }
 
 #[cfg(test)]
@@ -1500,6 +1558,7 @@ mod rollback_controls {
                             hash: &history.shared.hash,
                             date: &history.shared.date,
                         },
+                        paired: false,
                     },
                     files: &references,
                     actor: b"Owner",
@@ -1760,6 +1819,7 @@ mod rollback_controls {
                         hash: &history.shared.hash,
                         date: &history.shared.date,
                     },
+                    paired: false,
                 },
                 files: &[],
                 actor: b"Owner",

@@ -879,17 +879,25 @@ fn shared_commits_beside_private_files_keep_both_lines() {
 
 #[test]
 /// The first private check-in may follow a shared check-in. It names that check-in as
-/// its only parent, and `update prev` from it goes to that check-in.
+/// its only parent, and `update prev` from it goes to that check-in. A private commit
+/// must be later than that check-in. A later shared commit must be later than the tip
+/// of the private line too, though that tip is not its parent, and the refusal names
+/// the tip and its date. Each refusal changes nothing.
 fn the_first_private_check_in_follows_a_shared_one() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
-    let [v1, ..] = versions();
+    let [v1, v2, ..] = versions();
     c.stage(&[], &v1, "shared");
     let s1 = ok(c.commit("shared", 1, &[]));
     let s1 = s1.trim_end().rsplit(' ').next().unwrap().to_owned();
     std::fs::write(c.root.join("p"), b"private\n").unwrap();
     ok(c.verb("add", &["--path", "p"]));
     ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
-    let out = ok(c.commit("private", 2, &[]));
+    // A private commit with the date of the shared tip is refused before it reads a file.
+    let before = snapshot(&c.repo);
+    let error = refused(c.commit("private", 1, &[]), 1);
+    assert_eq!(error, "private manifest date must follow all parents\n");
+    assert_eq!(snapshot(&c.repo), before);
+    let out = ok(c.commit("private", 3, &[]));
     assert_eq!(out.lines().count(), 1, "{out}");
     let l1 = out.trim_end().rsplit(' ').next().unwrap().to_owned();
     assert_eq!(c.info("private-head: "), l1);
@@ -906,6 +914,138 @@ fn the_first_private_check_in_follows_a_shared_one() {
     assert_eq!(c.info("checkout: "), l1);
     assert!(c.root.join("p").exists());
     c.verify();
+    // A shared commit between the two tips, or at the date of the private tip, is
+    // refused, and the message names that tip and its date.
+    c.stage(&v1, &v2, "shared");
+    let before = snapshot(&c.repo);
+    for second in [2, 3] {
+        let error = refused(c.commit("shared", second, &[]), 1);
+        assert_eq!(
+            error,
+            format!(
+                "shared manifest date must follow the tip of the private line, {l1}, of 2026-11-20T00:00:03.000. \
+                 A shared commit also writes the private check-in that includes it, after that tip. \
+                 Commit again with a --date-override later than 2026-11-20T00:00:03.000.\n"
+            )
+        );
+        assert_eq!(snapshot(&c.repo), before);
+    }
+    let out = ok(c.commit("shared", 4, &[]));
+    assert_eq!(out.lines().count(), 2, "{out}");
+    c.verify();
+}
+
+/// Read the bytes of a full artifact, which is stored as zlib after a four-byte size.
+fn artifact(repo: &Path, rid: &str) -> Vec<u8> {
+    use std::io::Read;
+    let packed = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(&format!("SELECT content FROM blob WHERE rid={rid}"), ())
+                .await
+                .unwrap();
+            let row = rows.next().await.unwrap().unwrap();
+            match row.get_value(0).unwrap() {
+                libsql::Value::Blob(bytes) => bytes,
+                other => panic!("{other:?}"),
+            }
+        });
+    let mut bytes = Vec::new();
+    flate2::read::ZlibDecoder::new(&packed[4..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+#[test]
+/// A private file may hold the bytes of a private issue artifact. A private commit then
+/// uses that artifact as the file version, as `fossil commit` does, and `verify` and
+/// `verify --issue` still pass. A shared commit of such a file is refused.
+fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(c.run(&["i", "init"]));
+    let created: serde_json::Value = serde_json::from_str(&ok(c.run(&[
+        "i",
+        "task",
+        "create",
+        "Hold my bytes",
+        "--json",
+    ])))
+    .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    let tickets = rows(
+        &c.repo,
+        "SELECT objid FROM event WHERE type='t' ORDER BY objid",
+    );
+    assert_eq!(tickets.len(), 2, "{tickets:?}");
+    let bytes = artifact(&c.repo, &tickets[1]);
+    assert!(
+        bytes.starts_with(b"D "),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    std::fs::write(c.root.join("t"), &bytes).unwrap();
+    ok(c.verb("add", &["--path", "t"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "t"]));
+    ok(c.commit("private", 1, &[]));
+    // The check-in uses the ticket artifact as the version of the file.
+    assert_eq!(
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT count(*) FROM mlink m JOIN filename f ON f.fnid=m.fnid WHERE f.name='t' AND m.fid={}",
+                tickets[1]
+            )
+        ),
+        ["1"]
+    );
+    assert_eq!(
+        c.verify(),
+        "verified: 1 check-ins, 2 issues, 15 tables compared\n"
+    );
+    ok(c.run(&[
+        "v",
+        "verify",
+        "--repository",
+        c.repo.to_str().unwrap(),
+        "--issue",
+        &id,
+    ]));
+    let shown = ok(c.run(&["i", "task", "show", &id]));
+    assert!(shown.contains("Hold my bytes"), "{shown}");
+    // A move of the file to the shared scope would publish the issue, so the shared
+    // commit refuses it.
+    ok(c.verb("scope", &["--scope", "shared", "--path", "t"]));
+    let before = snapshot(&c.repo);
+    let error = refused(c.commit("shared", 2, &[]), 1);
+    assert!(error.contains("private artifact"), "{error}");
+    assert_eq!(snapshot(&c.repo), before);
+    // A later version of the file names the artifact as its parent version.
+    ok(c.verb("scope", &["--scope", "private", "--path", "t"]));
+    std::fs::write(c.root.join("t"), b"changed\n").unwrap();
+    ok(c.commit("private", 3, &[]));
+    assert_eq!(
+        rows(
+            &c.repo,
+            &format!(
+                "SELECT count(*) FROM mlink m JOIN filename f ON f.fnid=m.fnid WHERE f.name='t' AND m.pid={}",
+                tickets[1]
+            )
+        ),
+        ["1"]
+    );
+    assert_eq!(
+        c.verify(),
+        "verified: 2 check-ins, 2 issues, 15 tables compared\n"
+    );
+    let listed = ok(c.run(&["i", "task", "list"]));
+    assert!(listed.contains("Hold my bytes"), "{listed}");
+    let shown = ok(c.run(&["i", "task", "show", &id]));
+    assert!(shown.contains("Hold my bytes"), "{shown}");
 }
 
 #[test]

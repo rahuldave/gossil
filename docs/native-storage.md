@@ -493,6 +493,12 @@ recorder writes no `backlink` row, so the table stays empty.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
 be strictly later than every parent, including under native SQL date conversion.
+A shared commit beside a private line also writes the private check-in that names
+the new shared check-in, with the date and the receipt of that shared check-in.
+That private check-in is the one check-in whose date may equal the date of a
+parent, the shared check-in that it names last. So the date of a shared commit
+must also be later than the tip of the private line, which is not its parent.
+
 The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
 so the cost of a commit follows the count and size of the files that it reads.
@@ -633,8 +639,8 @@ fn request<'a>(
 }
 ```
 
-Select private scope first. Use a date later than the root and previous private
-recording. Pass the request to `commit_private_tracked_files` with explicit limits.
+Select private scope first. Use a date later than the tip of the shared line and
+the tip of the private line. Pass the request to `commit_private_tracked_files` with explicit limits.
 
 The actor and the comment together have at most 999,998,976 bytes. The commit
 stores both in one row of `event`, and SQLite holds a row of at most
@@ -776,8 +782,10 @@ A shared commit from the private tip writes S and then L in one transaction:
 3. It stores the old versions of L as deltas of the new ones. No public artifact
    is a delta of a private one.
 
-S and L have the date and the receipt of the commit. The checks of dates allow
-an L with the date of the S that it names second, and never an earlier date.
+S and L have the date and the receipt of the commit. So the date of the commit
+must be later than the private tip, though that tip is not a parent of S. The
+commit refuses an earlier or equal date before it reads a file. Only an L that a
+shared commit writes has the date and the receipt of its S.
 A failure at any phase rolls back both check-ins.
 
 The native rows of L are those of `fossil rebuild`. Its `plink` rows name the
@@ -848,9 +856,12 @@ these rules of a shared commit:
 - Each private check-in names the previous private check-in, then a shared
   check-in, and holds the tree of that shared check-in. The shared check-ins
   that the private line names never go back. A private check-in has a later
-  receipt than its primary parent, and no earlier receipt than its merge parent.
-  The first private check-in may have the receipt of its only parent, when that
-  parent is a shared check-in and not the root. A private check-in may keep the
+  receipt and a later date than each parent, with one exception. The S of a
+  private check-in is the shared check-in that it names second, or its only
+  parent for a first private check-in. The private check-in that the shared
+  commit of its S wrote has the receipt and the date of that S. That S is
+  never the root. When it names a private check-in first, it still has a
+  later receipt and a later date than that one. A private check-in may keep the
   tree of its primary parent only when it names a new shared check-in, as when
   two files swap scopes.
 - The heads of the checkout are the pair of the version that it is at. Each
@@ -1382,9 +1393,9 @@ when the page reaches it. Before any recording, S is the sole entry. An
 offset past S gives an empty page.
 
 The reader follows each line from its tip by its first parents, and merges the two
-lines by date. Each line has strictly increasing dates. A private check-in may have
-the date of the shared check-in that it names second, and never an earlier one. A
-commit checks the dates of its parents, and the full proof refuses an equal or
+lines by date. Each line has strictly increasing dates. Only a private check-in
+that a shared commit wrote has the date of its shared check-in. No private
+check-in has a date earlier than that of its shared check-in. A commit checks the dates of its parents, and the full proof refuses an equal or
 backward date anywhere else in the history.
 
 Hashes are full verified native identities. Dates preserve native D-card bytes;
