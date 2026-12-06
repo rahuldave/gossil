@@ -13,7 +13,8 @@ use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
 use crate::storage::{WriteTransaction, content::Budget};
 use libsql::Value;
 
-/// One authenticated native check-in of the current-first ancestry of a checkout.
+/// One authenticated native check-in of the ancestry of a checkout, which runs newest
+/// first from the tips of both lines.
 ///
 /// Byte fields preserve the original native date token and decoded user/comment
 /// bytes. The supported admitted family requires UTF-8 metadata without NUL.
@@ -40,7 +41,7 @@ impl LocalOwnerRepository {
     /// * `checkout` - Existing nonempty NUL-free registration ID, at most 1024 bytes and parser input bytes.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// Complete authenticated current-first ancestry including the shared root,
+    /// Complete authenticated ancestry of both lines, newest first, with the shared root last,
     /// only after checked transaction completion; never a truncated or empty history.
     /// # Errors
     /// The refusals of [`Self::recorded_timeline_page`].

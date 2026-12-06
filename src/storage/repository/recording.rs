@@ -274,7 +274,7 @@ impl LocalOwnerRepository {
                 return Err(StorageError::state(if public && private_tip.is_some() {
                     behind_private_tip(at, &required.hash)
                 } else {
-                    would_fork(at, &required.hash)
+                    would_fork(at, &required.hash, private_tip.is_some())
                 }));
             }
             // A shared commit beside a private line also writes the private check-in that
@@ -1001,13 +1001,30 @@ fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
 /// # Returns
 /// The message, which names both ways out.
 pub(super) fn marked_move(path: &str, recorded: PathScope) -> String {
+    let word = shell_word(path);
     format!(
         "{path:?} is marked for removal and moves to the {} scope, so no commit can record both. \
-         Run gos v revert --path {path}, which keeps the file and its move. \
-         To remove the file instead, then run gos v scope --scope {} --path {path} and gos v rm --path {path}",
+         Run gos v revert --path {word}, which keeps the file and its move. \
+         To remove the file instead, then run gos v scope --scope {} --path {word} and gos v rm --path {word}",
         recorded.other().token(),
         recorded.token()
     )
+}
+
+/// Write a path as one word of a shell command, so that a suggested command works when
+/// it is pasted.
+/// # Arguments
+/// * `path` - The path.
+/// # Returns
+/// The path as it is when each of its characters is safe in a shell word, and otherwise
+/// the path in single quotes, with each single quote written as `'\''`.
+pub(super) fn shell_word(path: &str) -> std::borrow::Cow<'_, str> {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "_./-+,:@%=".contains(c);
+    if !path.is_empty() && path.chars().all(safe) {
+        std::borrow::Cow::Borrowed(path)
+    } else {
+        std::borrow::Cow::Owned(format!("'{}'", path.replace('\'', "'\\''")))
+    }
 }
 
 /// Refuse a shared commit from a version behind the tip of the private line.
@@ -1056,15 +1073,18 @@ pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
     )
 }
 
-/// Refuse a commit from a version that is not the tip of its line.
+/// Refuse a commit from a version that is not the tip that it must start from.
 /// # Arguments
 /// * `current` - The hash of the version that the checkout is at.
 /// * `tip` - The hash of the tip.
+/// * `private` - Whether the tip is the tip of the private line, and not of the shared
+///   line. A private commit from the shared line starts from the private tip.
 /// # Returns
-/// The refusal, with the way out.
-pub(super) fn would_fork(current: &str, tip: &str) -> String {
+/// The refusal, which names the line of the tip, with the way out.
+pub(super) fn would_fork(current: &str, tip: &str, private: bool) -> String {
+    let line = if private { "private" } else { "shared" };
     format!(
-        "would fork: the checkout is at {current}, and the tip of its line is {tip}. \
+        "would fork: the checkout is at {current}, and the tip of the {line} line is {tip}. \
          Gossil has no branches yet, so a commit must start from the tip. \
          Run gos v update to move to the tip, then commit. \
          To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \

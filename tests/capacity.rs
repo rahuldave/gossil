@@ -2844,7 +2844,7 @@ fn publication(tier: Tier) {
             let state = blob_state(&f.repo, &hash);
             case.notes.push(format!(
                 "after its trunk commit, Fossil stores version 1 with delta source {:?} and private {:?}",
-                state.map(|s| s.0),
+                state.and_then(|s| s.0),
                 state.map(|s| s.1)
             ));
             // Fossil leaves the published version a delta of the private one, and its own
@@ -3250,8 +3250,9 @@ fn long_history(tier: Tier, history: History) {
     let scope = if shared { "shared" } else { "private" };
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ends = (None, None);
-    // The peak of `gos v verify`, and the larger peak of the full checks of Fossil and Git.
-    let (mut verify_peak, mut reference_peak) = (None, None::<u64>);
+    // The peak of `gos v verify`, and the larger peak of the full checks of Fossil and Git
+    // with the memory of the test process when it started that check.
+    let (mut verify_peak, mut reference_peak) = (None, None::<(u64, u64)>);
     let mut gos_ok = false;
     let tracked = if shared {
         gos_init(&mut case, &g) && gos_track_both(&mut case, &g)
@@ -3353,11 +3354,13 @@ fn long_history(tier: Tier, history: History) {
         let offset = checkins.to_string();
         let mut command = gos_v(&g, &["timeline", "--offset", &offset, "-n", "1"]);
         let deep = case.step("gos", "timeline of the root", &mut command, Expect::Success);
-        case.check(
+        check_above_baseline(
+            &mut case,
             "deep-page-memory-follows-the-page",
             "the page of the shared root, which walks every check-in, takes at most 64 MB more memory than the first page",
-            deep.out().lines().count() == 1 && deep.peak <= first.peak + DEEP_PAGE_BYTES,
-            json!({"first_peak_bytes": first.peak, "deep_peak_bytes": deep.peak, "lines": deep.out().lines().count(), "limit_bytes": DEEP_PAGE_BYTES}),
+            deep.out().lines().count() == 1,
+            within_baseline(deep.peak, (first.peak, first.spawner), DEEP_PAGE_BYTES),
+            json!({"first_peak_bytes": first.peak, "first_spawner_rss_bytes": first.spawner, "deep_peak_bytes": deep.peak, "lines": deep.out().lines().count(), "limit_bytes": DEEP_PAGE_BYTES}),
         );
         let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         let expected = format!("verified: {checkins} check-ins, ");
@@ -3367,11 +3370,13 @@ fn long_history(tier: Tier, history: History) {
             run.out().starts_with(&expected),
             json!({"stdout": run.out(), "expected_start": expected}),
         );
-        case.check(
+        check_above_baseline(
+            &mut case,
             "verify-memory-follows-the-page",
             "verify, which compares every check-in, takes at most 64 MB more memory than the first page of the timeline",
-            run.ok() && run.peak <= first.peak + VERIFY_BYTES,
-            json!({"first_peak_bytes": first.peak, "verify_peak_bytes": run.peak, "limit_bytes": VERIFY_BYTES}),
+            run.ok(),
+            within_baseline(run.peak, (first.peak, first.spawner), VERIFY_BYTES),
+            json!({"first_peak_bytes": first.peak, "first_spawner_rss_bytes": first.spawner, "verify_peak_bytes": run.peak, "limit_bytes": VERIFY_BYTES}),
         );
         verify_peak = run.ok().then_some(run.peak);
         gos_ok = run.ok();
@@ -3422,8 +3427,8 @@ fn long_history(tier: Tier, history: History) {
             );
             let mut command = fossil(&f, &["test-integrity"]);
             let run = case.step("fossil", "test-integrity", &mut command, Expect::Success);
-            if run.ok() {
-                reference_peak = Some(reference_peak.unwrap_or(0).max(run.peak));
+            if run.ok() && reference_peak.is_none_or(|(peak, _)| run.peak > peak) {
+                reference_peak = Some((run.peak, run.spawner));
             }
             case.size("fossil", "repository", &f.repo);
         }
@@ -3456,8 +3461,8 @@ fn long_history(tier: Tier, history: History) {
             );
             let mut command = git(&p, &["fsck", "--no-progress"]);
             let run = case.step("git", "fsck", &mut command, Expect::Success);
-            if run.ok() {
-                reference_peak = Some(reference_peak.unwrap_or(0).max(run.peak));
+            if run.ok() && reference_peak.is_none_or(|(peak, _)| run.peak > peak) {
+                reference_peak = Some((run.peak, run.spawner));
             }
             case.size("git", "repository", &p.repo);
             let mut command = git(&p, &["gc", "--quiet"]);
@@ -3481,11 +3486,13 @@ fn long_history(tier: Tier, history: History) {
     let text = "verify takes at most 64 MB more memory than the larger of fossil test-integrity and git fsck";
     let id = "verify-memory-within-64mb-of-fossil-and-git";
     match (verify_peak, reference_peak) {
-        (Some(g), Some(r)) => case.check(
+        (Some(g), Some((r, spawner))) => check_above_baseline(
+            &mut case,
             id,
             text,
-            g <= r + VERIFY_BYTES,
-            json!({"verify_peak_bytes": g, "reference_peak_bytes": r, "limit_bytes": VERIFY_BYTES}),
+            true,
+            within_baseline(g, (r, spawner), VERIFY_BYTES),
+            json!({"verify_peak_bytes": g, "reference_peak_bytes": r, "reference_spawner_rss_bytes": spawner, "limit_bytes": VERIFY_BYTES}),
         ),
         _ if tier == Tier::Small => case.unchecked(
             id,
@@ -3526,6 +3533,65 @@ fn long_history(tier: Tier, history: History) {
         ),
     }
     case.finish();
+}
+
+/// Judge a peak against the peak of a baseline step and a limit above it.
+///
+/// On Linux the peak of a step is about the memory of the test process that started it,
+/// or more, as [`measure`] says. A baseline whose peak is no more than [`MASK_BYTES`]
+/// above that memory may be the memory of the test process, and its own peak may be anything from 0
+/// to that value. So the condition holds for certain only when the peak is within the
+/// limit above 0, and fails for certain only when it is over the limit above the measured
+/// baseline.
+/// # Arguments
+/// * `peak` - The peak of the step to judge.
+/// * `baseline` - The peak of the baseline step, and the memory of the test process when
+///   it started that step.
+/// * `limit` - The most that `peak` may exceed the baseline.
+/// # Returns
+/// Whether the condition holds, or `None` when the memory of the test process hides the
+/// peak of the baseline and the answer depends on it.
+fn within_baseline(peak: u64, baseline: (u64, u64), limit: u64) -> Option<bool> {
+    let (base, spawner) = baseline;
+    if base > spawner + MASK_BYTES {
+        Some(peak <= base + limit)
+    } else if peak <= limit {
+        Some(true)
+    } else if peak > base + limit {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Record a condition of memory above a baseline step, as [`within_baseline`] judges it.
+/// # Arguments
+/// * `case` - The case.
+/// * `id` - The name of the condition.
+/// * `text` - What it requires.
+/// * `other` - Whether the other parts of the condition hold, such as the exit status.
+/// * `within` - The judgement of the memory.
+/// * `values` - The values that it compared.
+fn check_above_baseline(
+    case: &mut Case,
+    id: &str,
+    text: &str,
+    other: bool,
+    within: Option<bool>,
+    values: Json,
+) {
+    match within {
+        Some(holds) => case.check(id, text, other && holds, values),
+        None if !other => case.check(id, text, false, values),
+        None => case.unchecked(
+            id,
+            text,
+            "not-run",
+            &format!(
+                "the memory of the test process hides the peak of the baseline step: {values}"
+            ),
+        ),
+    }
 }
 
 /// Name the series of one-file commits of Fossil and Git in long-history.
@@ -3583,22 +3649,59 @@ fn stock_clone_of_the_shared_line(case: &mut Case, g: &Place, ready: bool, share
         &mut command,
         Expect::Success,
     );
-    let query = "SELECT (SELECT count(*) FROM event WHERE type='ci') || ' ' || (SELECT count(*) FROM private)";
+    let query = "SELECT count(*) FROM event WHERE type='ci'";
     let mut command = fossil(g, &["sql", "-R", &clone, query]);
     let counted = case.step(
         "fossil",
-        "check-ins and private rows of the clone",
+        "check-ins of the clone",
         &mut command,
         Expect::Success,
     );
-    let expected = format!("{} 0", shared + 1);
+    let expected = (shared + 1).to_string();
     let counts = counted.out().trim().to_owned();
+    // A stock clone writes no row of its own private table, so a private blob that
+    // leaked would be a public blob of the clone. Look for each private hash of `gos`.
+    let leaked = if cloned.ok() {
+        leaked_private_blobs(&g.repo, Path::new(&clone))
+    } else {
+        Vec::new()
+    };
     case.check(
         id,
         text,
-        cloned.ok() && checked.ok() && counts == expected,
-        json!({"test_integrity": checked.ok(), "checkins_and_private_rows": counts, "expected": expected}),
+        cloned.ok() && checked.ok() && counts == expected && leaked.is_empty(),
+        json!({"test_integrity": checked.ok(), "checkins": counts, "expected_checkins": expected, "leaked_private_blobs": leaked}),
     );
+}
+
+/// Find each blob of a clone that the source repository holds as private.
+/// # Arguments
+/// * `source` - The repository that the clone came from.
+/// * `clone` - The clone.
+/// # Returns
+/// The hash of each private blob of `source` that `clone` holds, in order.
+/// # Panics
+/// Panics when a repository cannot be read.
+fn leaked_private_blobs(source: &Path, clone: &Path) -> Vec<String> {
+    use std::collections::BTreeSet;
+    let hashes = |repo: &Path, sql: &'static str| {
+        runtime().block_on(async {
+            let db = libsql::Builder::new_local(repo).build().await.unwrap();
+            let conn = db.connect().unwrap();
+            let mut rows = conn.query(sql, ()).await.unwrap();
+            let mut out = BTreeSet::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                out.insert(row.get::<String>(0).unwrap());
+            }
+            out
+        })
+    };
+    let private = hashes(
+        source,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid",
+    );
+    let cloned = hashes(clone, "SELECT uuid FROM blob");
+    private.intersection(&cloned).cloned().collect()
 }
 
 /// Give the Fossil names of the hash of some bytes: SHA3-256 and SHA1, in lowercase hex.
@@ -4890,4 +4993,75 @@ fn integrity_reads_the_counts_of_fossil() {
     );
     assert!(!integrity(&run(0, &damaged)).0);
     assert!(!integrity(&run(1, clean)).0);
+}
+
+#[test]
+/// [`leaked_private_blobs`] finds a private blob of the source that a clone holds as a
+/// public blob, and nothing when the clone holds only the public blobs.
+fn leaked_private_blobs_finds_a_private_blob_of_the_clone() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let clean = temp.path().join("clean");
+    let leaky = temp.path().join("leaky");
+    runtime().block_on(async {
+        for (path, sql) in [
+            (
+                &source,
+                "CREATE TABLE blob(rid INTEGER PRIMARY KEY, uuid TEXT); CREATE TABLE private(rid INTEGER PRIMARY KEY); \
+                 INSERT INTO blob VALUES(1,'aaaa'),(2,'bbbb'),(3,'cccc'); INSERT INTO private VALUES(2),(3);",
+            ),
+            (
+                &clean,
+                "CREATE TABLE blob(rid INTEGER PRIMARY KEY, uuid TEXT); CREATE TABLE private(rid INTEGER PRIMARY KEY); \
+                 INSERT INTO blob VALUES(1,'aaaa');",
+            ),
+            (
+                &leaky,
+                "CREATE TABLE blob(rid INTEGER PRIMARY KEY, uuid TEXT); CREATE TABLE private(rid INTEGER PRIMARY KEY); \
+                 INSERT INTO blob VALUES(1,'aaaa'),(7,'cccc');",
+            ),
+        ] {
+            let db = libsql::Builder::new_local(path).build().await.unwrap();
+            db.connect().unwrap().execute_batch(sql).await.unwrap();
+        }
+    });
+    assert!(leaked_private_blobs(&source, &clean).is_empty());
+    assert_eq!(leaked_private_blobs(&source, &leaky), ["cccc"]);
+}
+
+#[test]
+/// [`within_baseline`] compares with a baseline whose peak is its own. With a baseline at
+/// the memory of the test process, it passes only a peak within the limit above 0, fails
+/// only a peak over the limit above the measured baseline, and gives no answer between.
+/// [`check_above_baseline`] records that answer, and a failure of another part.
+fn a_baseline_at_the_test_process_floor_is_hidden() {
+    let mb = 1_000_000;
+    let limit = 64 * mb;
+    // The baseline of 30 MB is its own, since the test process held 16 MB.
+    assert_eq!(
+        within_baseline(94 * mb, (30 * mb, 16 * mb), limit),
+        Some(true)
+    );
+    assert_eq!(
+        within_baseline(95 * mb, (30 * mb, 16 * mb), limit),
+        Some(false)
+    );
+    // The baseline of 16 MB is the floor of the test process.
+    let floor = (16 * mb, 16 * mb);
+    assert_eq!(within_baseline(64 * mb, floor, limit), Some(true));
+    assert_eq!(within_baseline(70 * mb, floor, limit), None);
+    assert_eq!(within_baseline(80 * mb, floor, limit), None);
+    assert_eq!(within_baseline(81 * mb, floor, limit), Some(false));
+    let (mut case, records) = harness_case("harness-baseline");
+    let values = json!({"peak": 1});
+    check_above_baseline(&mut case, "held", "t", true, Some(true), values.clone());
+    check_above_baseline(&mut case, "hidden", "t", true, None, values.clone());
+    check_above_baseline(&mut case, "other-failed", "t", false, None, values.clone());
+    check_above_baseline(&mut case, "over", "t", true, Some(false), values);
+    drop(case);
+    let record = read_record(&records, "harness-baseline");
+    assert_eq!(condition_status(&record, "held"), "pass");
+    assert_eq!(condition_status(&record, "hidden"), "not-run");
+    assert_eq!(condition_status(&record, "other-failed"), "fail");
+    assert_eq!(condition_status(&record, "over"), "fail");
 }

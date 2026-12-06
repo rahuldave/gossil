@@ -252,7 +252,8 @@ Tutorial: `docs/tutorial.md` takes a new user through each command for files and
 tasks that this build runs. `tests/tutorial.rs` runs each of its commands on the
 real binaries and compares the output. It shares the helpers of
 `tests/support/guide_transcript.rs` with `tests/vcs_guide.rs`. `just tutorial-fossil`
-also runs the stock Fossil steps of its sharing section. Each PR that adds or
+also runs the stock Fossil steps of its sharing section. The job `check` of the
+release workflow runs `just tutorial-fossil` after `just check`. Each PR that adds or
 changes a user-visible command updates the tutorial and its test in the same PR.
 It also moves the feature out of the section "Not yet in Gossil".
 
@@ -486,7 +487,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.36.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.36.2. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

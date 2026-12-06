@@ -171,8 +171,8 @@ request, limits and no-change result. Scope and commit were first released in
 
 The library can read [complete recorded checkout ancestry](docs/native-storage.md#read-recorded-checkout-ancestry)
 through `LocalOwnerRepository::recorded_timeline` and `RecordedCheckin`.
-It returns full native identities and exact metadata bytes, current first and
-shared root last, within explicit operation limits. The source
+It returns full native identities and exact metadata bytes of both lines, newest
+first from their tips and shared root last, within explicit operation limits. The source
 [`vcs timeline` and `vcs log` commands](docs/cli.md#read-recorded-ancestry)
 print that ancestry as compact NDJSON with explicit repository and checkout selections,
 20 check-ins at a time unless `--limit` and `--offset` choose another page.

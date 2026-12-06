@@ -367,7 +367,18 @@ impl LocalOwnerRepository {
                         // so its scope stays until the removal is committed or reverted.
                         let marked = tx.query_bound("SELECT deleted FROM g_vfile WHERE checkout_id=?1 AND pathname=?2", vec![Value::Text(checkout.into()), Value::Text((*path).into())]).await?;
                         if marked != vec![vec![Value::Integer(0)]] {
-                            return Err(StorageError::state(marked_scope(path, *stored)));
+                            // Name the scope of the line that holds the file. A file that
+                            // moved before `rm` marked it is refused by every commit.
+                            let in_shared = if before.shared_head == tx.public_root().await? {
+                                false
+                            } else {
+                                let (content, _, mut parse) = super::verification::proof_ledgers(limits)?;
+                                let read = AdmissionLimits { content, parser: limits.parser };
+                                let files = tx.recorded_version(&self.principal, &before.shared_head, read, &mut budget, &mut parse).await?.files;
+                                files.binary_search_by(|file| file.path.as_str().cmp(path)).is_ok()
+                            };
+                            let recorded = if in_shared { PathScope::Shared } else { PathScope::Private };
+                            return Err(StorageError::state(marked_scope(path, *stored, recorded)));
                         }
                         new.push((*path, *scope, true));
                     }
@@ -561,8 +572,9 @@ impl WriteTransaction<'_> {
 /// # Returns
 /// The message, which names the way to change the scope of that file.
 fn immutable_below(path: &str, stored: PathScope) -> String {
+    let word = super::recording::shell_word(path);
     format!(
-        "scope selection is immutable: {path:?} already has the {} scope. A directory or . never changes a stored scope; to move this file to the {} scope, name it: gos v scope --scope {} --path {path}",
+        "scope selection is immutable: {path:?} already has the {} scope. A directory or . never changes a stored scope; to move this file to the {} scope, name it: gos v scope --scope {} --path {word}",
         stored.token(),
         stored.other().token(),
         stored.other().token()
@@ -588,14 +600,25 @@ fn recorded_path(row: &[Value]) -> Result<&str, StorageError> {
 /// # Arguments
 /// * `path` - The file.
 /// * `stored` - Its stored scope.
+/// * `recorded` - The scope of the line that holds its version.
 /// # Returns
-/// The message, which names the way out.
-pub(super) fn marked_scope(path: &str, stored: PathScope) -> String {
-    format!(
-        "{path:?} is marked for removal, so it keeps the {} scope until the next {} commit removes it. To keep the file and change its scope, run gos v revert --path {path} first; nothing was changed",
-        stored.token(),
-        stored.token()
-    )
+/// The message, which names the way out. When the file also moves to another scope, no
+/// commit removes it, so the message names the revert that keeps the file and its move.
+pub(super) fn marked_scope(path: &str, stored: PathScope, recorded: PathScope) -> String {
+    let word = super::recording::shell_word(path);
+    if stored == recorded {
+        format!(
+            "{path:?} is marked for removal, so it keeps the {} scope until the next {} commit removes it. To keep the file and change its scope, run gos v revert --path {word} first; nothing was changed",
+            stored.token(),
+            stored.token()
+        )
+    } else {
+        format!(
+            "{path:?} is marked for removal and moves to the {} scope, so no commit removes it and its scope cannot change. Run gos v revert --path {word}, which keeps the file and its move, then gos v scope --scope {} --path {word}; nothing was changed",
+            stored.token(),
+            recorded.token()
+        )
+    }
 }
 
 /// Require that one insert or update wrote exactly one scope row.
@@ -1216,8 +1239,16 @@ mod budget_controls {
             "scope selection is immutable: \"src/x.rs\" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path src/x.rs"
         );
         assert_eq!(
-            marked_scope("a", shared),
+            marked_scope("a", shared, shared),
             "\"a\" is marked for removal, so it keeps the shared scope until the next shared commit removes it. To keep the file and change its scope, run gos v revert --path a first; nothing was changed"
+        );
+        assert_eq!(
+            marked_scope("my notes", private, shared),
+            "\"my notes\" is marked for removal and moves to the private scope, so no commit removes it and its scope cannot change. Run gos v revert --path 'my notes', which keeps the file and its move, then gos v scope --scope shared --path 'my notes'; nothing was changed"
+        );
+        assert_eq!(
+            immutable_below("it's here", shared),
+            "scope selection is immutable: \"it's here\" already has the shared scope. A directory or . never changes a stored scope; to move this file to the private scope, name it: gos v scope --scope private --path 'it'\\''s here'"
         );
         assert_eq!(
             recorded_path(&[Value::Blob(b"a/b".to_vec())]).unwrap(),

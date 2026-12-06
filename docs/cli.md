@@ -56,6 +56,9 @@ A help request reads and writes no file.
 The product help also names the planned groups `ui` (`u`) and `serve` (`s`).
 This build does not run them.
 
+`gossil --version` and `gossil -V` print `gossil` and the version, such as
+`gossil 0.36.2`, and exit with status 0. The flag must be the only argument.
+
 Before a group or a command name, `--help`, `-h` and `help` mean the same.
 Several of them in a row count as one. So `gossil help help` prints the product help, and
 `gossil vcs --help open` and `gossil vcs help help open` print the usage of `open`.
@@ -1201,7 +1204,11 @@ A pending addition whose file is missing is still an addition. Status marks it
 the path, or put the file back and commit it.
 
 `gos v commit` refuses a commit from a version that is not the tip, with a
-message that starts `would fork`. A commit there would start a second line. Run
+message that starts `would fork`. The message names the tip that the commit must
+start from, and says whether it is the tip of the private or the shared line. A
+private commit from a version of the shared line starts from the private tip.
+
+A commit from a version that is not the tip would start a second line. Run
 `gos v update` first. Update refuses while an edit is in place. To keep an
 edit, copy the edited file aside and drop the edit with `gos v revert --path PATH`.
 Then run `gos v update`, copy the file back and commit.
@@ -1463,7 +1470,11 @@ The command changes nothing when one of these holds:
   `scope selection is immutable: "notes/plan.md" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path notes/plan.md`.
 - The command gives the other scope to the exact path of a file that `rm`
   marked. The file keeps its scope until the next commit of that scope removes it. Run
-  `gos v revert --path PATH` first to keep the file and change its scope.
+  `gos v revert --path PATH` first to keep the file and change its scope. When
+  the marked file has already changed its scope, no commit removes it, and the
+  refusal says so. In that case, run `gos v revert --path PATH` first. It keeps the file
+  and its change of scope. Next, run `gos v scope` with the scope of the line
+  that holds the file.
 - A path is not tracked, and no tracked path lies below it. The refusal is
   `scope path is not tracked: no tracked path is "notes" or lies below it`. A
   checkout that tracks nothing refuses `.` the same way.
@@ -1478,6 +1489,10 @@ Each refusal comes before the first write, so no part of the command is stored.
 The command refuses a conflict as a whole, and does not skip the conflicting
 path. A skip would leave a scope that the command did not ask for, and the
 first commit would then refuse that scope.
+
+A refusal that suggests a command writes each path as one shell word. A path
+with a space, a quote or another character that the shell reads is in single
+quotes, such as `gos v revert --path 'my notes'`.
 
 Use `--scope shared` on a directory with care. Gossil does not yet know which
 paths are agent files, such as `.agents/plan.md`. So `--scope shared --path .`
@@ -1906,7 +1921,8 @@ These flags of `fossil commit` exit with status 69 and name the flag:
 
 Fossil also takes a flag in the form `--name=value`, such as `--branch=b`. Each
 flag of the list above also exits with status 69 in that form, and names the
-flag.
+flag, also when the value is not UTF-8. A positional argument that is not UTF-8
+is refused as `FILE`.
 
 `timeline`, `log`, `info`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across the check-ins of both lines. The `private` field of a timeline
@@ -2245,9 +2261,11 @@ present, otherwise the shared head. Before the first private recording,
 it is, and a shared commit moves it to the new shared check-in. Uncommitted edits
 do not change these recorded identities.
 
-`checkout` and `private-head` name the version that the checkout is at. After
+`checkout` names the version that the checkout is at, and so does `private-head`
+when that version is on the private line. After
 [`update`](#update-or-check-out-a-version), that version need not be the tip.
-After an update to the shared root, `private-head` is `none` again.
+After an update to a version of the shared line, such as `trunk` or the shared
+root, `private-head` is `none` again.
 
 Info authenticates the existing checkout before producing stdout. Wrong selections,
 missing or incomplete nearest locators, configuration conflicts and corrupted

@@ -389,6 +389,8 @@ enum Route {
 /// failure. So is a name that is
 /// neither a group nor a command of this build. Each diagnostic points to the help.
 ///
+/// `--version` or `-V` as the only argument prints `gossil` and the version.
+///
 /// The group `issue`, or its alias `i`, hands the rest to the issue parser,
 /// which applies the same help rules at each level of its command tree.
 ///
@@ -400,6 +402,12 @@ enum Route {
 fn route(args: Vec<OsString>) -> Route {
     let vcs = || OsString::from("vcs");
     let skip = |words: &[OsString]| words.iter().take_while(|arg| help::is_help(arg)).count();
+    // `--version` or `-V`, alone, prints the version, as in Fossil and Git.
+    if let [flag] = args.as_slice()
+        && (flag == "--version" || flag == "-V")
+    {
+        return Route::Print(help::version());
+    }
     let leading = skip(&args);
     let Some(group) = args.get(leading) else {
         return Route::Print(help::root());
@@ -648,6 +656,25 @@ mod tests {
         ] {
             assert_eq!(route(os(args)), Route::Print(help::root()));
         }
+        for args in [&["--version"][..], &["-V"]] {
+            assert_eq!(
+                route(os(args)),
+                Route::Print(format!("gossil {}\n", env!("CARGO_PKG_VERSION")))
+            );
+        }
+        // The flag works alone: after a group or beside another word it is not the version.
+        assert_eq!(
+            route(os(&["--version", "v"])),
+            Route::Fail(help::unknown_group(OsStr::new("--version")))
+        );
+        assert_eq!(
+            route(os(&["help", "-V"])),
+            Route::Fail(help::unknown_group(OsStr::new("-V")))
+        );
+        assert!(
+            help::root()
+                .contains("Run \"gossil --version\" or \"gossil -V\" to print the version.\n")
+        );
         for args in [
             &["v"][..],
             &["vcs", "help"],

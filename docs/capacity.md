@@ -228,6 +228,18 @@ In the debug build, the shared commit of publication takes about 5.4 times its f
 bytes more memory than `open`. In the release build of the full tier, it took 3.1 times the file of
 100,000,000 bytes. So the small tier records that memory condition as `not-in-tier` too.
 
+`tests/publication_memory.rs` checks the same commit in `just check` another way. It counts the bytes
+that Rust allocates during the shared commit, and requires a peak under 4.8 times the file. The peak was
+4.5 times the file, and 5.1 times without the step that frees the file before the publication. The count
+leaves out the memory of SQLite.
+
+A memory condition of long-history compares the peak of a step with the peak of another step, the
+baseline, and lets the peak exceed the baseline by a limit. The peak of the baseline may belong to the
+test process when it is no more than 1 MiB above the memory of that process. The true peak of the baseline can then be
+anything from 0 to the measured value. So the condition holds only when the peak is within the limit
+above 0. It fails only when the peak is over the limit above the measured baseline. Between the two, the
+condition is `not-run`.
+
 In the small tier, the two memory conditions of long-history do not tell the walk of `verify` before
 version 0.28.2 from the walk after it. At 200 check-ins in the debug build, the first page of the
 timeline took 13 MB. `verify` took 17 MB with the old walk and 14 MB with the new one. Both are far
