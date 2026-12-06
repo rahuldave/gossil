@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.38.0:
+Done in 0.38.1:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -120,7 +120,8 @@ Remains:
   long as in Fossil, because each parses the manifests in full. A revert of
   1,000 files syncs each file, and takes more than 5 times as long.
 - **Diff options.** `diff` refuses Fossil's side-by-side, HTML, Tk, JSON,
-  whitespace, line-number and external-command options with status 69.
+  whitespace, line-number and external-command options with status 69. It also
+  refuses `-R` and the diff of a directory with `--from DIRECTORY`.
 - **A file swapped for one of the same size and modified time.** `status`, `commit` and
   `diff` do not see such a file as edited, as in Fossil. `status --hash` and
   `commit --hash` find it. The fix comes with the next new catalog. The checkout
@@ -612,7 +613,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.38.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.38.1, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

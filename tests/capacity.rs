@@ -2119,11 +2119,17 @@ fn tree_case(
     (g, names, hashes)
 }
 
-/// The times of the update and the revert of one tool, each when its step succeeded.
+/// The name of the step that diffs the working files against the version before.
+const DIFF_STEP: &str = "diff from the version before";
+
+/// The times of the update, the diff and the revert of one tool, each when its step
+/// succeeded.
 #[derive(Default)]
 struct Moves {
     /// The update to the previous version, which changes one file.
     update: Option<f64>,
+    /// The diff of the working files against the version before the tip.
+    diff: Option<f64>,
     /// The revert of the edited files.
     revert: Option<f64>,
 }
@@ -2236,6 +2242,23 @@ fn gos_update_and_revert(
         run.ok() && back == bytes,
         json!({"same": back == bytes, "stdout_tail": run.out().lines().last()}),
     );
+    // The diff from the version before joins every tracked file of both versions with
+    // the working files, and only the changed file differs.
+    let mut command = gos_v(place, &["diff", "-r", "prev"]);
+    let run = case.step("gos", DIFF_STEP, &mut command, Expect::Success);
+    moves.diff = run.ok().then_some(run.time.as_secs_f64());
+    let out = run.out();
+    let indexes: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("Index: "))
+        .collect();
+    let wanted = format!("Index: {changed}");
+    case.check(
+        "diff-from-the-version-before-shows-the-changed-file",
+        "a diff from the version before to the working files shows the changed file and no other",
+        run.ok() && indexes == [wanted.as_str()],
+        json!({"indexes": indexes.iter().take(10).collect::<Vec<_>>(), "index_count": indexes.len()}),
+    );
     let old = edit_files(&place.root, names, edits);
     let mut command = gos_v(place, &["revert"]);
     let name = format!("revert of {edits} edited files");
@@ -2277,12 +2300,18 @@ fn moves(case: &mut Case, place: &Place, tool: Tool3, names: &[String], edits: u
         Tool3::Fossil => ("fossil", fossil),
         Tool3::Git => ("git", git),
     };
-    let [previous, back, revert]: [&[&str]; 3] = match tool {
-        Tool3::Fossil => [&["update", "prev"], &["update"], &["revert"]],
+    let [previous, back, diff, revert]: [&[&str]; 4] = match tool {
+        Tool3::Fossil => [
+            &["update", "prev"],
+            &["update"],
+            &["diff", "-i", "--from", "prev"],
+            &["revert"],
+        ],
         // Git leaves the branch for the previous commit, and `-` comes back to it.
         Tool3::Git => [
             &["checkout", "-q", "HEAD~1"],
             &["checkout", "-q", "-"],
+            &["diff", "HEAD~1"],
             &["checkout", "-q", "--", "."],
         ],
     };
@@ -2300,6 +2329,8 @@ fn moves(case: &mut Case, place: &Place, tool: Tool3, names: &[String], edits: u
         &mut command(place, back),
         Expect::Success,
     );
+    let run = case.step(name, DIFF_STEP, &mut command(place, diff), Expect::Success);
+    moves.diff = run.ok().then_some(run.time.as_secs_f64());
     edit_files(&place.root, names, edits);
     let step = format!("revert of {edits} edited files");
     let run = case.step(name, &step, &mut command(place, revert), Expect::Success);
@@ -2307,7 +2338,7 @@ fn moves(case: &mut Case, place: &Place, tool: Tool3, names: &[String], edits: u
     moves
 }
 
-/// Check the times of the update and the revert of `gos` against those of Fossil.
+/// Check the times of the update, the revert and the diff of `gos` against those of Fossil.
 /// # Arguments
 /// * `case` - The case.
 /// * `gos` - The times of `gos`.
@@ -2327,19 +2358,50 @@ fn moves_conditions(case: &mut Case, gos: &Moves, fossil: &Moves) {
             fossil.revert,
         ),
     ] {
-        case.check_time(
-            id,
-            text,
-            g.zip(f).map(|(g, f)| (g, 2.0 * f)),
-            "the step of gos or of Fossil did not run or failed",
-            json!({
-                "gos_s": g.map(round),
-                "fossil_s": f.map(round),
-                "ratio": g.zip(f).map(|(g, f)| g / f),
-                "limit": 2.0,
-            }),
-        );
+        moves_condition(case, id, text, g, f, 2.0);
     }
+    // The diff checks each tracked file as status does, which takes about 3 times as long
+    // as in Fossil, because gos opens each file to read its facts. The limit of 5 still
+    // finds a join of the files that grows with the square of their count: the diff of
+    // version 0.38.0 took 12 times as long as Fossil's on 20,000 files.
+    moves_condition(
+        case,
+        "diff-within-5x-fossil",
+        "a gos diff of the working files against the version before takes no longer than 5 times the Fossil one",
+        gos.diff,
+        fossil.diff,
+        5.0,
+    );
+}
+
+/// Check the time of one step of `gos` against that of Fossil.
+/// # Arguments
+/// * `case` - The case.
+/// * `id` - The name of the condition.
+/// * `text` - The text of the condition.
+/// * `gos` - The time of `gos`, when its step succeeded.
+/// * `fossil` - The time of Fossil, when its step succeeded.
+/// * `limit` - The largest ratio of the two times.
+fn moves_condition(
+    case: &mut Case,
+    id: &str,
+    text: &str,
+    gos: Option<f64>,
+    fossil: Option<f64>,
+    limit: f64,
+) {
+    case.check_time(
+        id,
+        text,
+        gos.zip(fossil).map(|(g, f)| (g, limit * f)),
+        "the step of gos or of Fossil did not run or failed",
+        json!({
+            "gos_s": gos.map(round),
+            "fossil_s": fossil.map(round),
+            "ratio": gos.zip(fossil).map(|(g, f)| g / f),
+            "limit": limit,
+        }),
+    );
 }
 
 /// Set the modification time of each file of a tree to 30 seconds ago, a time that no

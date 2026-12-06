@@ -973,9 +973,12 @@ The walk refuses the whole add, and tracks nothing, in these cases:
   the other. One path is new, and the other is new or a tracked path that `rm`
   has not marked. The refusal names the new path, as in
   `aliased tracked path "e/x"`.
-- A directory that is replaced or cannot be read during the walk, or a file that
-  the walk found and that add cannot read. The refusal names the path, as in
-  `checkout filesystem syscall failed at "d/secret"`.
+- A directory that is replaced or cannot be read during the walk. The refusal
+  names the path, as in `checkout filesystem syscall failed at "d/secret"`.
+
+Add tracks a file that it finds and cannot open, as `fossil add` does, because it
+reads only the facts of the file. A commit of that file then refuses it with
+`cannot open FULLPATH for reading`, as `fossil commit` does.
 
 An empty directory adds nothing, and the command passes.
 
@@ -985,8 +988,9 @@ another checkout.
 
 Add then looks up and opens each new file twice from the root.
 The first time, it reads the size, time and mode of the file. The second time,
-before the transaction commits, it checks them again. If add cannot open a file at
-that check, it refuses the add, and the refusal names the path, as in the walk.
+before the transaction commits, it checks them again. For a file that it cannot
+open, add takes these facts from the directory entry. If the file is gone or replaced at that
+check, add refuses the add, and the refusal names the path, as in the walk.
 Add reads no byte of a file.
 
 `gos v add` of a directory differs from `fossil add DIR` in these ways:
@@ -1476,7 +1480,11 @@ the message of a refusal.
 
 Last, `just cat-oracle` opens a copy with stock Fossil at each version,
 beside the Gossil checkout at the same version. There it compares `cat` with no
-version and with `prev`.
+version and with `prev`. After one more shared commit, it checks the names `tip`,
+`latest` and `next` as known differences. `gos v cat` reads `tip` and `latest` as
+the private tip, and `fossil cat` reads `tip` as the shared tip and knows no
+`latest`. With no checkout, `fossil cat` knows no `next`, and `gos v cat` refuses
+`next` at the tip of its line.
 
 ## Show the changes of files
 
@@ -1495,7 +1503,11 @@ that the checkout is at with the working files. `--from` and `--to` take the ver
 Fossil.
 
 A path is relative to the registered root, as in `cat`. A folder shows the files
-below it, and `.` shows every file. With no `--path`, diff shows every file.
+below it, and `.` shows every file. With no `--path`, diff shows every file. As in
+Fossil, a path may end in `/` or start with `./`, so `d/` names the folder `d` and
+`./a` names the file `a`. The options `--path`, `--from`, `--to` and `--context`
+also take the form `--name=value` of Fossil, such as `--context=3` or
+`--from=prev`. `--repository` and `--checkout` do not.
 
 The output is the unified diff of `fossil diff`, byte for byte:
 
@@ -1528,12 +1540,33 @@ two versions whose sizes add up to at most 2 GiB, and whose lines add up to at m
 1,000,000. Past either limit, diff prints
 `cannot compute difference between files this large`. Fossil sets no such limit.
 
-For a tracked file that is now a symlink, diff prints
+For a tracked file that is now a symlink to a file, diff prints
 `cannot compute difference between symlink and regular file`. Fossil
 follows the symlink, but Gossil opens no symlink in the checkout. Under
 `--brief`, diff prints `CHANGED  PATH` for that file, as Fossil does for a
-symlink to other bytes. A directory or a special file in place of a tracked file
-gets the same text, though Fossil refuses it with `not an ordinary file`.
+symlink to other bytes.
+
+A directory, a FIFO or a symlink to a directory in place of a tracked file stops
+the diff before it prints anything, as in Fossil. Diff prints
+`not an ordinary file: FULLPATH` for each such file, then
+`abort due to prior errors`, and exits 1. `FULLPATH` is the path of the file under
+the registered root.
+
+Diff reads only the facts of a file that it cannot open, as Fossil does. In a diff
+against the checkout, such a file shows nothing when it has the size and time of its
+record. Diff must read a changed file of the recorded size to compare it. So diff
+stops at that file with `cannot open FULLPATH for reading` and exit 1, and prints no
+`Index:` line for it. A changed file of another size prints its `Index:` line first, then stops the same
+way. With `--from`, a file that the checkout does not count as changed but whose
+version differs from the `--from` version also prints its `Index:` line, then
+stops.
+
+`status` lists such a file as edited, or refuses it with the same message
+when it must read the file. `update`, `checkout` and `revert` read each file that
+they replace, so they refuse any tracked file that they cannot open, with the same
+message, before they write. If a file changes while diff or status reads it, the
+command stops with `the file "PATH" changed while gossil read it; nothing was
+stored; run the command again`.
 
 Diff is a [read command](#read-commands-beside-a-writer). It reads one snapshot,
 takes no write lock and writes no row. It prints each file as soon as it has
@@ -1543,15 +1576,21 @@ Diff refuses these cases:
 
 | Refusal | Status | Message |
 |---|---|---|
-| A `--path` that matched no changed file, with nothing at the path | 1 | `not found: 'PATH'`, as in Fossil, after the output of the other files |
+| A `--path` that matched no changed file, with nothing at the path | 1 | `not found: 'PATH'`, as in Fossil, after the output of the other files. A symlink that leads nowhere counts as nothing |
+| A `--path` below a symlink to a folder | 1 | Names the symlink and the path, since Gossil follows no symlink to a folder |
+| A directory, a FIFO or a symlink to a directory in place of a tracked file | 1 | `not an ordinary file: FULLPATH`, then `abort due to prior errors`, as in Fossil |
+| A changed file that diff cannot open | 1 | `cannot open FULLPATH for reading`, as in Fossil |
 | `--to` with no `--from` | 1 | `must use --from if --to is present`, as in Fossil |
 | An unknown or ambiguous version name | 1 | The message of `update` |
 | A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
 | A file named without `--path`, or an unknown or repeated option | 1 | The usage line |
 | An option of `fossil diff` that this build lacks, also in the form `--name=value` | 69 | Names the option |
+| `--from DIRECTORY`, a value with `/` that names a folder | 69 | `gossil: diff does not support --from DIRECTORY in this build` |
 
 This build lacks these options of `fossil diff`:
 
+- another repository: `-R REPO`. In Gossil, `--repository` names the
+  repository of the checkout.
 - other formats: `-b`/`--browser`, `--by`, `--html`, `--json`, `--tcl`, `--tk`,
   `--tclsh`, `--webpage`, `-y`/`--side-by-side`, `--yy`, `-W`/`--width`, `--dark`
   and `-n`/`--linenum`
@@ -1572,8 +1611,15 @@ compares each pair of versions of both lines and of the shared root, with `-v`,
 The recipe then opens the copy with stock Fossil at the tip. In both checkouts it
 makes the same edits, a pending addition, a pending removal and a missing file.
 In those checkouts it compares diff against the checkout and against each version, with a path
-filter. It also compares the refusal of a path that matched nothing. Each
-comparison of the recipe covers standard output, standard error and the exit status.
+filter. It also compares the refusal of a path that matched nothing, the spellings
+`--context=1`, `--from=prev`, `./a` and `u16/`, and a symlink that leads nowhere.
+
+It then compares a file with no read permission, unchanged and changed, and UTF-16 text with
+an odd final byte or a lone surrogate. Last, it compares a directory, a FIFO and a
+symlink to a directory in place of tracked files. Each comparison of the recipe
+covers standard output, standard error and the exit status, with each checkout root
+written as `ROOT`. The recipe checks a symlink to a file in place of a tracked file
+as a known difference.
 
 ## Select scopes and record private files
 

@@ -556,6 +556,106 @@ fn revert_and_undo_before_the_first_check_in() {
     c.verify();
 }
 
+#[test]
+/// A file that the command cannot open stops update and revert before they write, by
+/// its path, whether its facts match its record or not, and a commit of a pending
+/// addition that cannot be opened is refused by its path, as `fossil commit` refuses
+/// it. Nothing changes, and after the mode comes back each command passes. Root opens
+/// every file, so the test runs only for another user.
+fn a_file_that_cannot_be_opened_stops_update_revert_and_commit() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid reads the effective user of the process and cannot fail.
+    let false = unsafe { libc::geteuid() } == 0 else {
+        return;
+    };
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let versions = c.history();
+    let root = std::fs::canonicalize(&c.root).unwrap();
+    let mode = |path: &str, bits| {
+        std::fs::set_permissions(root.join(path), std::fs::Permissions::from_mode(bits)).unwrap()
+    };
+    let words = |path: &str| format!("cannot open {} for reading\n", root.join(path).display());
+    // Every byte of the checkout and the repository, read while `denied` can be read.
+    let every_byte = |denied: &str| {
+        mode(denied, 0o644);
+        let bytes = (tree(&c.root), std::fs::read(&c.repo).unwrap());
+        mode(denied, 0o000);
+        bytes
+    };
+    // The file `a` with the facts of its record.
+    mode("a", 0o000);
+    let before = every_byte("a");
+    assert_eq!(refused(c.verb("update", &[&versions[0]]), 1), words("a"));
+    assert_eq!(refused(c.verb("revert", &[]), 1), words("a"));
+    assert_eq!(refused(c.verb("revert", &["--path", "g"]), 1), words("a"));
+    assert_eq!(every_byte("a"), before);
+    // No update was planned, so status passes with no note.
+    ok(c.verb("status", &[]));
+    // A commit trusts the facts of `a` once they are older than the racy stamp, as
+    // Fossil trusts them, and records an edit of `g` beside it with the old version of
+    // `a`. A commit with no change, two seconds later, moves the stamp past `a`.
+    let commit = |comment: &str, second: u32| {
+        let date = format!("2026-11-20T00:00:{second:02}");
+        c.verb(
+            "commit",
+            &[
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                comment,
+                "--date-override",
+                &date,
+            ],
+        )
+    };
+    mode("a", 0o644);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    assert_eq!(ok(commit("nothing", 7)), "No changes\n");
+    mode("a", 0o000);
+    std::fs::write(c.root.join("g"), b"gee, edited\n").unwrap();
+    let edited = ok(commit("edit g", 8));
+    assert!(
+        edited.starts_with("Recorded private check-in: "),
+        "{edited}"
+    );
+    assert_eq!(ok(c.verb("cat", &["--path", "a"])), "three\n");
+    assert_eq!(ok(c.verb("cat", &["--path", "g"])), "gee, edited\n");
+    c.verify();
+    // An edit of another size: status, update and revert refuse it by its path.
+    mode("a", 0o644);
+    std::fs::write(c.root.join("a"), b"three, edited\n").unwrap();
+    mode("a", 0o000);
+    let before = every_byte("a");
+    assert_eq!(refused(c.verb("status", &[]), 1), words("a"));
+    assert_eq!(refused(c.verb("update", &[&versions[0]]), 1), words("a"));
+    assert_eq!(refused(c.verb("revert", &["--path", "a"]), 1), words("a"));
+    assert_eq!(every_byte("a"), before);
+    mode("a", 0o644);
+    ok(c.verb("revert", &["--path", "a"]));
+    // A pending addition that cannot be opened.
+    std::fs::write(c.root.join("n"), b"new\n").unwrap();
+    ok(c.verb("add", &["--path", "n"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "n"]));
+    mode("n", 0o000);
+    let before = every_byte("n");
+    let commit = [
+        "--all-tracked",
+        "--user",
+        "tester",
+        "--comment",
+        "new",
+        "--date-override",
+        "2026-11-20T00:00:09",
+    ];
+    assert_eq!(refused(c.verb("commit", &commit), 1), words("n"));
+    assert_eq!(every_byte("n"), before);
+    mode("n", 0o644);
+    ok(c.verb("commit", &commit));
+    ok(c.verb("update", &[&versions[0]]));
+    c.verify();
+}
+
 /// Run SQL on the repository with the library engine of the test.
 fn sql(repo: &Path, statements: &str) {
     tokio::runtime::Builder::new_current_thread()
@@ -615,11 +715,23 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
             v3 = versions[2]
         ),
     );
+    let note = "gossil: an update of this checkout was interrupted; run any write command, such as gos v update, to finish it\n";
     let status = c.verb("status", &[]);
     assert!(status.status.success());
-    assert_eq!(
-        String::from_utf8(status.stderr).unwrap(),
-        "gossil: an update of this checkout was interrupted; run any write command, such as gos v update, to finish it\n"
+    assert_eq!(String::from_utf8(status.stderr).unwrap(), note);
+    // cat and diff note it too, and read the version that the checkout row names, v1,
+    // beside the file that the update did not write.
+    let cat = c.verb("cat", &["--path", "a"]);
+    assert!(cat.status.success(), "{cat:?}");
+    assert_eq!(String::from_utf8(cat.stderr).unwrap(), note);
+    assert_eq!(cat.stdout, b"one\n");
+    let diff = c.verb("diff", &["--path", "a", "-c", "0"]);
+    assert!(diff.status.success(), "{diff:?}");
+    assert_eq!(String::from_utf8(diff.stderr).unwrap(), note);
+    assert!(
+        String::from_utf8(diff.stdout)
+            .unwrap()
+            .ends_with("@@ -1,1 +1,1 @@\n-one\n+three\n\n"),
     );
     // A dry run finishes nothing and writes nothing: it notes the update and refuses.
     let dry = c.verb("update", &["-n", &versions[0]]);

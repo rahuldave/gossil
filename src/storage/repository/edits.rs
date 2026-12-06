@@ -58,6 +58,49 @@ pub struct TrackedChange {
     pub state: TrackedState,
 }
 
+/// The states of the tracked paths of a checkout, from
+/// [`WriteTransaction::classify_tracked`].
+pub(super) struct Classified {
+    /// Each tracked path and its state, in pathname order.
+    pub(super) changes: Vec<TrackedChange>,
+    /// The path under the root of the first edited file that the command cannot open,
+    /// which Fossil's `status` would read and refuse.
+    pub(super) unreadable: Option<String>,
+    /// The path under the root of the first file that the command cannot open, edited
+    /// or not. A command that writes files refuses it before it writes, because it reads
+    /// each file that it replaces.
+    pub(super) denied: Option<String>,
+}
+
+impl Classified {
+    /// Give the states for a command that writes files, such as update or revert.
+    ///
+    /// Such a command reads each file that it replaces, to save it for undo, so it
+    /// refuses a file that it cannot open before it writes anything.
+    /// # Returns
+    /// Each tracked path and its state.
+    /// # Errors
+    /// Refuses the first file that the command cannot open, by its path under the root.
+    pub(super) fn openable(self) -> Result<Vec<TrackedChange>, StorageError> {
+        match self.denied {
+            Some(full) => Err(capture::cannot_open(&full)),
+            None => Ok(self.changes),
+        }
+    }
+}
+
+/// Whether a command could open a tracked file, from [`file_state`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    /// The command opened the file, or did not need to.
+    Yes,
+    /// The system denied the open, and the facts of the file match its record, so
+    /// Fossil would not read it either.
+    DeniedTrusted,
+    /// The system denied the open of a file that Fossil would read.
+    DeniedNeeded,
+}
+
 /// The checkout record of one tracked file with a version.
 struct Record<'a> {
     /// The size of the recorded version, `blob.size`.
@@ -127,15 +170,22 @@ impl LocalOwnerRepository {
             let view = tx
                 .read_checkout_view_budgeted(&self.principal, checkout, &mut budget)
                 .await?;
-            tx.classify_tracked(
-                checkout,
-                &view.registered_root,
-                hash_every_file,
-                largest,
-                tracking,
-                &mut budget,
-            )
-            .await
+            let classified = tx
+                .classify_tracked(
+                    checkout,
+                    &view.registered_root,
+                    hash_every_file,
+                    largest,
+                    tracking,
+                    &mut budget,
+                )
+                .await?;
+            // `fossil status` reads each edited file for merge conflict marks, and stops
+            // at the first one that it cannot open.
+            match classified.unreadable {
+                Some(full) => Err(capture::cannot_open(&full)),
+                None => Ok(classified.changes),
+            }
         }
         .await;
         let result = tx.record(result);
@@ -154,9 +204,11 @@ impl WriteTransaction<'_> {
     /// * `tracking` - Path, descriptor and read-buffer ceilings.
     /// * `work` - Shared operation ledger.
     /// # Returns
-    /// Each tracked path and its state, in pathname order.
+    /// Each tracked path and its state, in pathname order, and the first edited file that
+    /// cannot be read.
     /// # Errors
-    /// As for [`LocalOwnerRepository::checkout_changes`].
+    /// As for [`LocalOwnerRepository::checkout_changes`], except an edited file that
+    /// cannot be read.
     pub(super) async fn classify_tracked(
         &mut self,
         checkout: &str,
@@ -165,7 +217,7 @@ impl WriteTransaction<'_> {
         largest: u64,
         tracking: TrackingLimits,
         work: &mut Budget,
-    ) -> Result<Vec<TrackedChange>, StorageError> {
+    ) -> Result<Classified, StorageError> {
         // Each row brings the size and hash of its recorded version, as Fossil's
         // vfile_check_signature joins vfile to blob. An added path has no version.
         let rows = bounded_rows(
@@ -186,6 +238,8 @@ impl WriteTransaction<'_> {
         let guard = self.tracking_guard(&root)?;
         let pass = capture::Pass::guarded(&root, &protected, &guard)?;
         let mut changes = Vec::with_capacity(rows.len());
+        let mut unreadable = None;
+        let mut denied = None;
         for row in rows {
             // Admission has checked each row, so a refusal here means a changed database.
             let row = TrackedRow::read(&row).ok_or(StorageError::state("tracking row shape"))?;
@@ -213,12 +267,23 @@ impl WriteTransaction<'_> {
                     largest,
                     tracking,
                 };
-                file_state(&pass, &path, &record, &check, work)?
+                let (state, opened) = file_state(&pass, &path, &record, &check, work)?;
+                if opened != Opened::Yes && denied.is_none() {
+                    denied = Some(pass.full_name(&path));
+                }
+                if opened == Opened::DeniedNeeded && unreadable.is_none() {
+                    unreadable = Some(pass.full_name(&path));
+                }
+                state
             };
             changes.push(TrackedChange { path, state });
         }
         pass.finish()?;
-        Ok(changes)
+        Ok(Classified {
+            changes,
+            unreadable,
+            denied,
+        })
     }
 
     /// Give the racy stamp of a checkout, which is the second from which a recorded time
@@ -502,6 +567,12 @@ struct Check {
 /// unchanged without a read, unless every file is hashed. Any other file is read, and its
 /// SHA3-256 name is compared with the recorded name, as commit compares it. So a file
 /// whose version has a SHA1 name is edited.
+///
+/// A file that the system does not let the command open is judged as Fossil's
+/// `vfile_check_signature` judges it, from its facts alone, with no racy rule. When
+/// Fossil would read it, for a size or a time that differs from the record or for
+/// `--hash`, it is edited and unreadable, and `fossil status` stops at it. Otherwise it
+/// is unchanged, or edited for its executable bit alone.
 /// # Arguments
 /// * `pass` - The pass of the command.
 /// * `path` - The tracked path.
@@ -509,7 +580,8 @@ struct Check {
 /// * `check` - The rule of the classification.
 /// * `work` - Shared operation ledger.
 /// # Returns
-/// [`TrackedState::Unchanged`] or [`TrackedState::Edited`].
+/// [`TrackedState::Unchanged`] or [`TrackedState::Edited`], and whether the command
+/// could open the file.
 /// # Errors
 /// Refuses a protected file, filesystem failures, a file over `largest` and exhausted
 /// work.
@@ -519,7 +591,7 @@ fn file_state(
     record: &Record<'_>,
     check: &Check,
     work: &mut Budget,
-) -> Result<TrackedState, StorageError> {
+) -> Result<(TrackedState, Opened), StorageError> {
     let size = u64::try_from(record.size).ok();
     let wanted = |stat: &capture::Stat| {
         stat.mode == record.mode
@@ -533,22 +605,34 @@ fn file_state(
                     stat.mtime,
                 ))
     };
-    let (stat, bytes) =
+    let (stat, read) =
         match pass.observe_and_read(path, check.tracking, check.largest, work, wanted) {
             Ok(found) => found,
             Err(error) => {
                 return if pass.regular_leaf(path)? {
                     Err(error)
                 } else {
-                    Ok(TrackedState::Edited)
+                    Ok((TrackedState::Edited, Opened::Yes))
                 };
             }
         };
+    // Fossil has no racy rule: it trusts a file whose size and time equal the record.
+    let fossil_reads = |stat: &capture::Stat| {
+        size != Some(stat.size) || check.hash_every_file || stat.mtime != record.mtime
+    };
+    let (bytes, opened) = match read {
+        capture::Read::Denied if fossil_reads(&stat) => {
+            return Ok((TrackedState::Edited, Opened::DeniedNeeded));
+        }
+        capture::Read::Denied => (None, Opened::DeniedTrusted),
+        capture::Read::Skipped => (None, Opened::Yes),
+        capture::Read::Bytes(bytes) => (Some(bytes), Opened::Yes),
+    };
     if stat.mode != record.mode || size != Some(stat.size) {
-        return Ok(TrackedState::Edited);
+        return Ok((TrackedState::Edited, opened));
     }
     let Some(bytes) = bytes else {
-        return Ok(TrackedState::Unchanged);
+        return Ok((TrackedState::Unchanged, opened));
     };
     #[cfg(test)]
     EDITS_READ.with(|slot| slot.borrow_mut().push(path.to_owned()));
@@ -556,11 +640,14 @@ fn file_state(
     // does too. A version named by SHA1 is then edited for both, and the next commit
     // stores it again under its SHA3-256 name.
     let hash = native_name(&bytes, work)?;
-    Ok(if hash == record.hash {
-        TrackedState::Unchanged
-    } else {
-        TrackedState::Edited
-    })
+    Ok((
+        if hash == record.hash {
+            TrackedState::Unchanged
+        } else {
+            TrackedState::Edited
+        },
+        Opened::Yes,
+    ))
 }
 
 #[cfg(test)]

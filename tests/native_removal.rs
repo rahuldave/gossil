@@ -762,7 +762,7 @@ async fn file_or_symlink_in_place_of_a_directory() {
             .err()
             .unwrap()
             .to_string(),
-        "checkout filesystem syscall failed"
+        "\"d\" is a symlink, and gossil follows no symlink to a folder, so it cannot look at \"d/c\""
     );
     let error = f
         .commit_with(2, tracking())

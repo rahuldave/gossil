@@ -251,6 +251,59 @@ pub(in crate::storage::repository) struct Stat {
     pub(in crate::storage::repository) observed: Observed,
 }
 
+/// What [`Pass::observe_and_read`] read of a file.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::storage::repository) enum Read {
+    /// The caller needed no byte, so nothing was read.
+    Skipped,
+    /// The whole file.
+    Bytes(Vec<u8>),
+    /// The system denied the open, as for a file with no read permission, so nothing
+    /// was read, whether or not the caller needed the bytes.
+    Denied,
+}
+
+/// The refusal of a file that changed after the command read or observed it, and
+/// before the command ended.
+/// # Arguments
+/// * `path` - The tracked path.
+/// # Returns
+/// The refusal, which names the path.
+pub(in crate::storage::repository) fn changed_after_read(path: &str) -> StorageError {
+    StorageError::state(format!(
+        "the file {path:?} changed while gossil read it; nothing was stored; run the command again"
+    ))
+}
+
+/// Say whether the process runs as root, who opens every file whatever its mode.
+///
+/// A test of a file with no read permission stops early for root.
+/// # Returns
+/// True for the effective user 0.
+#[cfg(test)]
+pub(in crate::storage::repository) fn as_root() -> bool {
+    // SAFETY: geteuid reads the effective user of the process and cannot fail.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// The refusal of a file whose bytes a command needs but cannot read, in the words of
+/// Fossil's `blob_read_from_file`.
+/// # Arguments
+/// * `full` - The path of the file under the root, from [`Pass::full_name`].
+/// # Returns
+/// The refusal.
+pub(in crate::storage::repository) fn cannot_open(full: &str) -> StorageError {
+    StorageError::state(format!("cannot open {full} for reading"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A step that [`Pass::observe_and_read`] runs after it opens a file and before it
+    /// reads it, so that a test can write the file between the two.
+    pub(in crate::storage::repository) static BEFORE_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The suffixes of the files that SQLite keeps beside a database.
 const SIDECARS: [&str; 3] = ["-journal", "-wal", "-shm"];
 
@@ -745,10 +798,83 @@ impl<'a> Pass<'a> {
     fn open(&self, path: &str) -> Result<(std::sync::Arc<unix::Parent>, Facts), StorageError> {
         let parent = self.parent_of(path)?;
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
-        let file = parent.regular(&name, |seen| {
+        // A file with no read permission still has facts, as Fossil's `stat` gives them.
+        let facts = match parent.regular_or_denied(&name, |seen| {
             self.refuse_reserved(seen, parent.identity(self.root))
-        })?;
-        Ok((parent, Facts::read(&file)?))
+        })? {
+            unix::Leaf::Open(file) => Facts::read(&file)?,
+            unix::Leaf::Denied(facts, _) => facts,
+        };
+        Ok((parent, facts))
+    }
+
+    /// Give the path of a tracked file under the registered root, as Fossil names it in
+    /// its messages.
+    /// # Arguments
+    /// * `path` - Exact relative tracked path.
+    /// # Returns
+    /// The root path and the tracked path, joined.
+    pub(in crate::storage::repository) fn full_name(&self, path: &str) -> String {
+        self.root.path().join(path).display().to_string()
+    }
+
+    /// Say whether anything is at a path once a final symlink is followed, as Fossil's
+    /// `file_isdir` asks with `stat`. A symlink that leads nowhere is nothing.
+    /// # Arguments
+    /// * `path` - Exact relative path.
+    /// * `limits` - Finite path bounds.
+    /// # Returns
+    /// Whether the path reaches an object.
+    /// # Errors
+    /// Refuses an invalid path, a symlink in place of a directory of the path, and other
+    /// filesystem failures, as [`Pass::present`] does.
+    pub(in crate::storage::repository) fn found(
+        &self,
+        path: &str,
+        limits: TrackingLimits,
+    ) -> Result<bool, StorageError> {
+        if !self.present(path, limits)? {
+            return Ok(false);
+        }
+        Ok(self.followed_kind(path)?.is_some())
+    }
+
+    /// Say whether the object at a present path is an ordinary file for Fossil.
+    ///
+    /// For Fossil, an ordinary file is a regular file once a final symlink is followed,
+    /// or a symlink that leads nowhere.
+    ///
+    /// Fossil's `vfile_check_signature` refuses each other object, such as a directory, a
+    /// FIFO or a symlink to a directory, as "not an ordinary file".
+    /// # Arguments
+    /// * `path` - Exact relative path, already checked.
+    /// # Returns
+    /// Whether the object is an ordinary file.
+    /// # Errors
+    /// Refuses an absent directory of the path, a symlink in its place, and other
+    /// filesystem failures.
+    pub(in crate::storage::repository) fn ordinary(
+        &self,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(matches!(
+            self.followed_kind(path)?,
+            None | Some(unix::Kind::File)
+        ))
+    }
+
+    /// Give the kind of the object at a present path once a final symlink is followed.
+    /// # Arguments
+    /// * `path` - Exact relative path, already checked.
+    /// # Returns
+    /// The kind, or `None` for a symlink that leads nowhere.
+    /// # Errors
+    /// Refuses an absent directory of the path, a symlink in its place, and other
+    /// filesystem failures.
+    fn followed_kind(&self, path: &str) -> Result<Option<unix::Kind>, StorageError> {
+        let parent = self.parent_of(path)?;
+        let leaf = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
+        Ok(unix::followed_kind(&parent.directory, &leaf))
     }
 
     /// Read a tracked file whole, as commit does for each changed file.
@@ -845,6 +971,10 @@ impl<'a> Pass<'a> {
     /// file whose facts change during the read. Unlike [`Pass::capture`], it does not
     /// open the path again after the read. A caller that stores the bytes must check the
     /// path again with [`Pass::recheck`] before its transaction commits.
+    ///
+    /// A file with no read permission gives its facts, as Fossil's `stat` does, and the
+    /// read is [`Read::Denied`] whatever `wanted` says. The caller decides from the facts
+    /// whether it needed the bytes.
     /// # Arguments
     /// * `path` - Exact relative tracked path.
     /// * `limits` - Finite capture bounds.
@@ -863,16 +993,19 @@ impl<'a> Pass<'a> {
         remaining: u64,
         work: &mut crate::storage::content::Budget,
         wanted: impl FnOnce(&Stat) -> bool,
-    ) -> Result<(Stat, Option<Vec<u8>>), StorageError> {
+    ) -> Result<(Stat, Read), StorageError> {
         checked_path(path, limits)?;
         let lookups = self.protected.borrow().len().saturating_add(self.lookups());
         work.charge_decoded(self.root.capture_work_bytes(path, lookups)?)?;
         let parent = self.parent_of(path)?;
         let name = unix::name(path.rsplit('/').next().unwrap_or(path).as_bytes())?;
-        let mut file = parent.regular(&name, |seen| {
+        let leaf = parent.regular_or_denied(&name, |seen| {
             self.refuse_reserved(seen, parent.identity(self.root))
         })?;
-        let facts = Facts::read(&file)?;
+        let facts = match &leaf {
+            unix::Leaf::Open(file) => Facts::read(file)?,
+            unix::Leaf::Denied(facts, _) => facts.clone(),
+        };
         let stat = Stat {
             size: facts.size,
             mtime: facts.mtime,
@@ -882,15 +1015,24 @@ impl<'a> Pass<'a> {
                 facts,
             },
         };
+        let mut file = match leaf {
+            unix::Leaf::Open(file) => file,
+            unix::Leaf::Denied(..) => return Ok((stat, Read::Denied)),
+        };
         if !wanted(&stat) {
-            return Ok((stat, None));
+            return Ok((stat, Read::Skipped));
+        }
+        #[cfg(test)]
+        if let Some(step) = BEFORE_READ.with(std::cell::Cell::take) {
+            step();
         }
         let (bytes, seen) =
             unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?;
         // A write during the read changes the facts, and the bytes may then be torn.
-        (seen == stat.observed.facts)
-            .then_some((stat, Some(bytes)))
-            .ok_or(StorageError::state("tracking file changed before commit"))
+        if seen != stat.observed.facts {
+            return Err(changed_after_read(path));
+        }
+        Ok((stat, Read::Bytes(bytes)))
     }
 
     /// Say whether the leaf at a present tracked path is a regular file, with no
@@ -940,7 +1082,7 @@ impl<'a> Pass<'a> {
             return Err(StorageError::state("checkout parent replaced"));
         }
         if facts != before.facts {
-            return Err(StorageError::state("tracking file changed before commit"));
+            return Err(changed_after_read(path));
         }
         Ok(())
     }
@@ -1269,14 +1411,21 @@ fn capture_inner(
         RootCheck::Pass(pass) => Some(pass),
     };
     // Each refusal of a protected file comes before the open, so that no descriptor
-    // of the database is opened and closed: see [`unix::Parent::regular`].
-    let mut file = parent.regular(&name, |seen| {
+    // of the database is opened and closed: see [`unix::Parent::regular`]. A file with
+    // no read permission is refused by its path, as `fossil commit` refuses it.
+    let leaf = parent.regular_or_denied(&name, |seen| {
         reject_protected((seen.device, seen.inode), protected)?;
         match pass {
             Some(pass) => pass.refuse_reserved(seen, parent.identity(root)),
             None => Ok(()),
         }
     })?;
+    let mut file = match leaf {
+        unix::Leaf::Open(file) => file,
+        unix::Leaf::Denied(..) => {
+            return Err(cannot_open(&root.path().join(path).display().to_string()));
+        }
+    };
     let (bytes, facts) = match work {
         Some(work) => unix::read_budget(&mut file, path, remaining, limits.io_buffer_bytes, work)?,
         None => unix::read(&mut file, path, remaining, limits.io_buffer_bytes)?,
@@ -1370,7 +1519,7 @@ pub(super) fn recheck(
     let after = capture(root, path, protected, limits, before.bytes.len() as u64)?;
     before.parent.recheck(root)?;
     if before.facts != after.facts || before.bytes != after.bytes {
-        return Err(StorageError::state("tracking file changed before commit"));
+        return Err(changed_after_read(path));
     }
     Ok(())
 }
@@ -1551,6 +1700,140 @@ mod tests {
                 b"outside replacement"
             );
         }
+    }
+
+    /// A fresh ledger large enough for the small files of these tests.
+    fn ledger() -> crate::storage::content::Budget {
+        crate::storage::content::Budget::new(crate::storage::Limits {
+            max_stored_bytes: 128,
+            max_output_bytes: 128,
+            max_total_stored_bytes: 128,
+            max_total_decoded_bytes: 16 << 20,
+        })
+        .unwrap()
+    }
+
+    /// A file with no read permission gives its facts and [`Read::Denied`], whether or
+    /// not the caller wanted its bytes, and its recheck passes on the same facts. A
+    /// write between the open and the read is refused with the path, and no word of a
+    /// commit. Root opens every file, so the denied part runs only for another user.
+    /// # Panics
+    /// Panics if a read gives another result or refusal.
+    #[test]
+    fn a_read_names_a_denied_open_and_a_file_written_during_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::write(root.join("a"), b"abc").unwrap();
+        let opened = opened(&root);
+        let mut work = ledger();
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        let (_, read) = pass
+            .observe_and_read("a", limits(), 64, &mut work, |_| true)
+            .unwrap();
+        assert_eq!(read, Read::Bytes(b"abc".to_vec()));
+        let (_, read) = pass
+            .observe_and_read("a", limits(), 64, &mut work, |_| false)
+            .unwrap();
+        assert_eq!(read, Read::Skipped);
+        assert_eq!(pass.full_name("a"), root.join("a").display().to_string());
+        let path = root.join("a");
+        BEFORE_READ.with(|slot| {
+            slot.set(Some(Box::new(move || {
+                std::fs::write(&path, b"abcd").unwrap();
+            })))
+        });
+        let error = pass
+            .observe_and_read("a", limits(), 64, &mut work, |_| true)
+            .err()
+            .unwrap();
+        BEFORE_READ.with(|slot| slot.set(None));
+        assert_eq!(
+            error.operation,
+            "the file \"a\" changed while gossil read it; nothing was stored; run the command again"
+        );
+        assert_eq!(
+            cannot_open("/r/a").operation,
+            "cannot open /r/a for reading"
+        );
+        // Root opens every file, so the rest needs another user.
+        let false = as_root() else { return };
+        let file = root.join("a");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        for wanted in [true, false] {
+            let (stat, read) = pass
+                .observe_and_read("a", limits(), 64, &mut work, |_| wanted)
+                .unwrap();
+            assert_eq!((stat.size, read), (4, Read::Denied), "{wanted}");
+            pass.recheck("a", &stat.observed).unwrap();
+        }
+        assert_eq!(pass.observe("a", limits(), &mut work).unwrap().size, 4);
+        // A capture, which commit makes of a file to store, refuses it by its path.
+        let error = pass
+            .capture("a", &[], limits(), 64, &mut work)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.operation,
+            format!("cannot open {} for reading", file.display())
+        );
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        pass.finish().unwrap();
+    }
+
+    /// A pass tells an ordinary file from a directory, a FIFO and a symlink to a
+    /// directory, as Fossil does. It finds a path through a final symlink, so a symlink
+    /// that leads nowhere is not found. A symlink in place of a directory of a path is
+    /// refused with both names.
+    /// # Panics
+    /// Panics if a kind or a refusal differs.
+    #[test]
+    fn a_pass_follows_a_final_symlink_and_names_a_symlinked_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("file"), b"f").unwrap();
+        std::os::unix::fs::symlink("file", root.join("to-file")).unwrap();
+        std::os::unix::fs::symlink("dir", root.join("to-dir")).unwrap();
+        std::os::unix::fs::symlink("nowhere", root.join("dangling")).unwrap();
+        let fifo = std::ffi::CString::new(root.join("fifo").to_str().unwrap()).unwrap();
+        // SAFETY: the name is a live NUL-terminated path, and mkfifo makes one new FIFO.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        for (path, ordinary, found) in [
+            ("file", true, true),
+            ("to-file", true, true),
+            ("dangling", true, false),
+            ("dir", false, true),
+            ("to-dir", false, true),
+            ("fifo", false, true),
+        ] {
+            assert_eq!(pass.ordinary(path).unwrap(), ordinary, "{path}");
+            assert_eq!(pass.found(path, limits()).unwrap(), found, "{path}");
+        }
+        assert!(!pass.found("absent", limits()).unwrap());
+        assert!(!pass.found("absent/below", limits()).unwrap());
+        for path in ["to-dir/x", "to-dir/x/y"] {
+            let error = pass.found(path, limits()).err().unwrap();
+            assert_eq!(
+                error.operation,
+                format!(
+                    "\"to-dir\" is a symlink, and gossil follows no symlink to a folder, so it cannot look at {path:?}"
+                )
+            );
+        }
+        let error = present(&opened, "dir/../to-dir/x", limits()).err().unwrap();
+        assert_eq!(error.operation, "invalid tracking path");
+        std::fs::create_dir(root.join("dir/deeper")).unwrap();
+        std::os::unix::fs::symlink("deeper", root.join("dir/link")).unwrap();
+        let error = present(&opened, "dir/link/x", limits()).err().unwrap();
+        assert!(
+            error.operation.starts_with("\"dir/link\" is a symlink"),
+            "{}",
+            error.operation
+        );
+        pass.finish().unwrap();
     }
 
     /// A pass walks to a directory once for the paths in it, and keeps that directory

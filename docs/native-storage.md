@@ -232,7 +232,11 @@ identity of each directory on its path.
 
 The final recheck opens each path again
 and compares those facts. It reads no byte a second time, and it holds no
-descriptor between files. A write changes the change time of a file. On a
+descriptor between files. For a file that the system does not let it open, such
+as a file with no read permission, it compares the facts of the directory entry.
+If a file changes after a command reads it, the command refuses the file with
+`the file "PATH" changed while gossil read it; nothing was stored; run the command again`.
+A write changes the change time of a file. On a
 filesystem with coarse times, such as HFS+ or FAT, a write of the same size in
 the same tick as the capture keeps every fact, and the recheck does not find it.
 
@@ -1528,8 +1532,11 @@ The update writes in two transactions:
    the edit.
 
 The update finds each edit by the rule of `status`, so it reads only the files
-that status reads. Status marks a pending addition whose file is missing as
+that status reads. The update saves each file that it replaces for undo, so before
+it writes, it refuses each tracked file that it cannot open, with
+`cannot open FULLPATH for reading`. Status marks a pending addition whose file is missing as
 missing, and not as added. The update still refuses such a path as an addition.
+
 A file that the update writes gets a time no earlier than the racy stamp, so the
 next status or commit reads it again. The recorded time of a file that the
 update keeps does not change, unless the record is racy under the old stamp.

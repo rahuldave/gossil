@@ -162,7 +162,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
     tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-            !printed.get() && crate::vcs_open::is_locked(&**error)
+            crate::vcs_open::retry_unprinted(printed.get(), &**error)
         }))
 }
 
