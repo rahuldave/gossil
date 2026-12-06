@@ -38,10 +38,10 @@ programs <code>gos</code> and <code>gossil</code> into <code>~/.cargo/bin</code>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">git clone https://github.com/rahuldave/gossil.git
 <span class="bu">cd</span> gossil
 cargo install --locked --path .</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The folder <code>~/.cargo/bin</code> must be on your <code>PATH</code>. Check that the shell finds <code>gos</code>. The first line of
-its help gives the version:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos --help | head -1
-gossil 0.36.0: Fossil version-control mechanisms on libSQL</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The folder <code>~/.cargo/bin</code> must be on your <code>PATH</code>. Check that the shell finds <code>gos</code>, and print its
+version:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos --version
+gossil 0.36.2</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos</code> is a short name for <code>gossil</code>. The group <code>v</code>, short for <code>vcs</code>, holds the commands for files, and the
 group <code>i</code>, short for <code>issue</code>, holds the commands for tasks. <code>gos help</code>, <code>gos v help</code> and <code>gos i help</code> list them.</p>
 </section>
@@ -273,9 +273,11 @@ README.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-b
 <p>The clone holds the shared check-in and the empty first check-in, and no private check-in. Its files are
 the script and the readme, and not the plan.</p>
 <p>Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on by
-default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil file.
-Gossil then refuses that repository, and you must restore it from a backup. Keep a backup copy of the
-Gossil file before you share it.</p>
+default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil file.</p>
+<p>Gossil cannot read a check-in that it did not record. <code>gos v status</code>, <code>gos v info</code> and <code>gos i task list</code>
+still run on that file, but <code>gos v commit</code>, <code>timeline</code>, <code>log</code> and <code>verify</code> refuse it with an error about
+its recorded history. You must then restore the file from a backup. Before you make
+the clone, keep a backup copy of the Gossil file.</p>
 <p>After each later shared commit, push the new public check-ins into the clone. With <code>--once</code>, the Gossil
 file does not store the clone as its remote:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;\nIt greets NAME.\n&#x27; &gt;&gt; README.md

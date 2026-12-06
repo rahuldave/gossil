@@ -98,6 +98,8 @@ in place of <code>issue</code>. Help goes to stdout, and the executable exits wi
 A help request reads and writes no file.</p>
 <p>The product help also names the planned groups <code>ui</code> (<code>u</code>) and <code>serve</code> (<code>s</code>).
 This build does not run them.</p>
+<p><code>gossil --version</code> and <code>gossil -V</code> print <code>gossil</code> and the version, such as
+<code>gossil 0.36.2</code>, and exit with status 0. The flag must be the only argument.</p>
 <p>Before a group or a command name, <code>--help</code>, <code>-h</code> and <code>help</code> mean the same.
 Several of them in a row count as one. So <code>gossil help help</code> prints the product help, and
 <code>gossil vcs --help open</code> and <code>gossil vcs help help open</code> print the usage of <code>open</code>.</p>
@@ -1523,7 +1525,10 @@ the current version does not, as in Fossil.</p>
 <code>!</code>, and update refuses it with the line <code>ADDED</code> and the path. Run <code>gos v rm</code> on
 the path, or put the file back and commit it.</p>
 <p><code>gos v commit</code> refuses a commit from a version that is not the tip, with a
-message that starts <code>would fork</code>. A commit there would start a second line. Run
+message that starts <code>would fork</code>. The message names the tip that the commit must
+start from, and says whether it is the tip of the private or the shared line. A
+private commit from a version of the shared line starts from the private tip.</p>
+<p>A commit from a version that is not the tip would start a second line. Run
 <code>gos v update</code> first. Update refuses while an edit is in place. To keep an
 edit, copy the edited file aside and drop the edit with <code>gos v revert --path PATH</code>.
 Then run <code>gos v update</code>, copy the file back and commit.</p>
@@ -1819,7 +1824,11 @@ path in path order, and the command that moves it, such as
 <code>scope selection is immutable: &quot;notes/plan.md&quot; already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path notes/plan.md</code>.</li>
 <li>The command gives the other scope to the exact path of a file that <code>rm</code>
 marked. The file keeps its scope until the next commit of that scope removes it. Run
-<code>gos v revert --path PATH</code> first to keep the file and change its scope.</li>
+<code>gos v revert --path PATH</code> first to keep the file and change its scope. When
+the marked file has already changed its scope, no commit removes it, and the
+refusal says so. In that case, run <code>gos v revert --path PATH</code> first. It keeps the file
+and its change of scope. Next, run <code>gos v scope</code> with the scope of the line
+that holds the file.</li>
 <li>A path is not tracked, and no tracked path lies below it. The refusal is
 <code>scope path is not tracked: no tracked path is &quot;notes&quot; or lies below it</code>. A
 checkout that tracks nothing refuses <code>.</code> the same way.</li>
@@ -1834,6 +1843,9 @@ checkout that tracks nothing refuses <code>.</code> the same way.</li>
 The command refuses a conflict as a whole, and does not skip the conflicting
 path. A skip would leave a scope that the command did not ask for, and the
 first commit would then refuse that scope.</p>
+<p>A refusal that suggests a command writes each path as one shell word. A path
+with a space, a quote or another character that the shell reads is in single
+quotes, such as <code>gos v revert --path &#x27;my notes&#x27;</code>.</p>
 <p>Use <code>--scope shared</code> on a directory with care. Gossil does not yet know which
 paths are agent files, such as <code>.agents/plan.md</code>. So <code>--scope shared --path .</code>
 gives the shared scope to each agent file that has no scope yet. Check status
@@ -2240,7 +2252,8 @@ and <code>--allow-fork</code>, which wait for branches and tags</li>
 </ul>
 <p>Fossil also takes a flag in the form <code>--name=value</code>, such as <code>--branch=b</code>. Each
 flag of the list above also exits with status 69 in that form, and names the
-flag.</p>
+flag, also when the value is not UTF-8. A positional argument that is not UTF-8
+is refused as <code>FILE</code>.</p>
 <p><code>timeline</code>, <code>log</code>, <code>info</code>, <code>verify</code>, <code>update</code>, <code>checkout</code>, <code>revert</code>, <code>undo</code> and
 <code>redo</code> work across the check-ins of both lines. The <code>private</code> field of a timeline
 entry is <code>false</code> for each shared check-in.</p>
@@ -2590,9 +2603,11 @@ present, otherwise the shared head. Before the first private recording,
 <code>private-head</code> is the literal <code>none</code>. A private commit leaves the shared head as
 it is, and a shared commit moves it to the new shared check-in. Uncommitted edits
 do not change these recorded identities.</p>
-<p><code>checkout</code> and <code>private-head</code> name the version that the checkout is at. After
+<p><code>checkout</code> names the version that the checkout is at, and so does <code>private-head</code>
+when that version is on the private line. After
 <a href="#update-or-check-out-a-version"><code>update</code></a>, that version need not be the tip.
-After an update to the shared root, <code>private-head</code> is <code>none</code> again.</p>
+After an update to a version of the shared line, such as <code>trunk</code> or the shared
+root, <code>private-head</code> is <code>none</code> again.</p>
 <p>Info authenticates the existing checkout before producing stdout. Wrong selections,
 missing or incomplete nearest locators, configuration conflicts and corrupted
 native state fail through the existing admission checks. Errors retain their

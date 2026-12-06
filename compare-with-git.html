@@ -167,7 +167,7 @@ Synchronization remains unsupported. Scope selection and private recording were
 first released in <code>v0.6.0</code>.</p>
 <p>The source library also reads <a href="native-storage.html#read-recorded-checkout-ancestry">complete recorded ancestry</a>
 through <code>recorded_timeline</code>. Its rows preserve full native hashes and exact
-metadata bytes, current first and shared root last. The source
+metadata bytes of both lines, newest first and shared root last. The source
 <a href="cli.html#read-recorded-ancestry">timeline and log commands</a> print those
 rows as compact NDJSON with explicit selectors and an existing matching locator,
 20 at a time unless <code>--limit</code> and <code>--offset</code> choose another page.

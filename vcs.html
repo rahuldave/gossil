@@ -23,7 +23,7 @@ programs <code>gos</code> and <code>gossil</code> into <code>~/.cargo/bin</code>
 <span class="bu">cd</span> gossil
 cargo install --locked --path .</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The folder <code>~/.cargo/bin</code> must be on your <code>PATH</code>. The command <code>gos --help</code> then lists the groups of
-commands.</p>
+commands, and <code>gos --version</code> prints the version.</p>
 </section>
 <section id="read-the-examples" class="level2">
 <h2 class="anchored" data-anchor-id="read-the-examples">Read the examples</h2>
@@ -269,8 +269,8 @@ check-in. Its files are the shared files, and not <code>notes.txt</code>.</p>
 <p>Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil
 repository file. Gossil cannot read a check-in that it did not record. <code>gos v commit</code> and
-<code>gos v verify</code> then refuse the repository, and you must restore it from a backup. Before you share
-the Gossil repository file, keep a backup copy of it.</p>
+<code>gos v verify</code> then refuse the repository, and you must restore it from a backup. Before you make the
+clone, keep a backup copy of the Gossil repository file.</p>
 <p><code>fossil settings autosync off -R ~/demo/team.fossil</code> also stops the push of each commit. But the clone
 still names the Gossil repository file, so a later <code>fossil sync</code> still pushes to it. A teammate who
 clones from the server of your team gets that server as the remote. So the commits of the teammate never

@@ -965,7 +965,7 @@ path.</p>
 </section>
 <section id="LocalOwnerRepository.recorded_timeline" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline">LocalOwnerRepository::recorded_timeline</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L54" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L55" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -1006,7 +1006,7 @@ path.</p>
 <tr>
 <td>returns</td>
 <td>Result&lt;Vec&lt;RecordedCheckin&gt;, StorageError&gt;</td>
-<td>Complete authenticated current-first ancestry including the shared root, only after checked transaction completion; never a truncated or empty history.</td>
+<td>Complete authenticated ancestry of both lines, newest first, with the shared root last, only after checked transaction completion; never a truncated or empty history.</td>
 </tr>
 </tbody>
 </table>
@@ -1015,7 +1015,7 @@ path.</p>
 </section>
 <section id="LocalOwnerRepository.recorded_timeline_page" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.recorded_timeline_page">LocalOwnerRepository::recorded_timeline_page</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L117" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L118" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">recorded_timeline_page</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3303,9 +3303,10 @@ the repository, with no project bound to it yet.</p>
 </section>
 <section id="RecordedCheckin" class="level2">
 <h2 class="anchored" data-anchor-id="RecordedCheckin">struct RecordedCheckin</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L21" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/reading.rs#L22" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb101"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> RecordedCheckin</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>One authenticated native check-in of the current-first ancestry of a checkout.</p>
+<p>One authenticated native check-in of the ancestry of a checkout, which runs newest
+first from the tips of both lines.</p>
 <p>Byte fields preserve the original native date token and decoded user/comment
 bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 <div class="sd-table">
