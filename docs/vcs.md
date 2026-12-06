@@ -154,6 +154,26 @@ Buy milk
 Buy bread
 ```
 
+## Print a file of an older version
+
+`gos v cat` prints a recorded file and does not change the checkout. `--path` names the file, relative
+to the checkout folder. With no `-r`, it prints the file of the check-in that the checkout is at. `-r`
+names another check-in, as `gos v update` does. A file that the check-in does not hold gives
+status 1:
+
+```text
+$ gos v cat --repository ~/demo/demo.gossil --checkout work --path notes.txt -r prev
+Buy milk
+$ gos v cat --repository ~/demo/demo.gossil --checkout work --path notes.txt
+Buy milk
+Buy bread
+$ gos v cat --repository ~/demo/demo.gossil --checkout work --path todo.txt  # exit status 1
+no such file: todo.txt
+```
+
+`gos v cat` prints the bytes of the file as they are, and adds no newline. Give `--path` more than once
+to print several files one after the other.
+
 ## Drop an edit that you do not want
 
 Replace the text of `notes.txt` by mistake. An update does not write over an edit. While the
@@ -360,7 +380,7 @@ $ fossil timeline -R ~/demo/team.fossil
 
 ## Features that Gossil lacks
 
-Gossil has no branches, tags, renames or merges. It cannot sync, so it cannot send check-ins to
+Gossil has no branches, tags, renames, merges or diff. It cannot sync, so it cannot send check-ins to
 another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows. An update
 cannot keep an edit. To keep an edit and still move to another version, commit it first. The

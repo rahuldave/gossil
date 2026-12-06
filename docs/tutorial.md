@@ -181,6 +181,21 @@ $ cat agent-notes/plan.md
 `gos v update` with no version also goes to the tip. Do not commit while the checkout is at an older
 version. Gossil has no branches yet, so it refuses that commit with `would fork`.
 
+## Print an old version of a file
+
+To read an old version of one file, you do not need to move the checkout. `gos v cat` prints a recorded
+file of a check-in, and changes nothing. `-r` names the check-in, as in `gos v update`. With no `-r`,
+it prints the file of the check-in that the checkout is at:
+
+```text
+$ gos v cat --repository ~/demo/hello.gossil --checkout work --path agent-notes/plan.md -r prev
+# Plan
+
+- Write a greeting script
+```
+
+The [VCS guide](vcs.md#print-a-file-of-an-older-version) shows more of `gos v cat`.
+
 ## Drop an edit with revert, and bring it back with undo
 
 Replace the plan by mistake. An update never writes over an edit, so `gos v update` refuses and names
@@ -499,6 +514,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
+| Print a file of an old version | `git show REV:FILE` | `fossil cat -r REV FILE` | `gos v cat -r REV --path FILE` |
 | Move to another version | `git checkout REV` | `fossil update REV` or `fossil checkout REV` | `gos v update REV` or `gos v checkout REV` |
 | Drop an edit | `git restore FILE` | `fossil revert FILE` | `gos v revert --path FILE` |
 | Take back the last revert or update | No command | `fossil undo`, `fossil redo` | `gos v undo`, `gos v redo` |
@@ -509,8 +525,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **Diff and cat.** Gossil cannot show the changes of a file or print an old version of it. Update
-  to the old version and read the file.
+- **Diff.** Gossil cannot show the changes of a file. Print the old version with `gos v cat`, and
+  compare it with the file.
 - **Branches, tags and merge.** Each repository has one private line and one public line, `trunk`.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.

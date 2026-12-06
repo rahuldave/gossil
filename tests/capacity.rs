@@ -2900,7 +2900,7 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let mut case = Case::new(
         id,
         tier,
-        "large files: add, scope, commit, verify, update to the shared root and back",
+        "large files: add, scope, commit, verify, cat, update to the shared root and back",
         json!({"random_bytes": random, "text_bytes": text}),
     );
     let tree = case.dir().join("tree");
@@ -2918,6 +2918,27 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
         gos_commit(&mut case, &g, "commit", 1);
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
+        // cat prints the largest file of the check-in through the chain reader.
+        let largest_name = if text > random {
+            "text.txt"
+        } else {
+            "data.bin"
+        };
+        let mut command = gos_v(&g, &["cat", "--path", largest_name]);
+        let printed = case.step(
+            "gos",
+            "cat of the largest file",
+            &mut command,
+            Expect::Success,
+        );
+        let same = printed.ok() && same_bytes(&tree.join(largest_name), &printed.stdout);
+        drop(printed);
+        case.check(
+            "cat-prints-the-file",
+            "gos v cat prints the bytes of the largest file of the check-in",
+            same,
+            json!({"file": largest_name, "same": same}),
+        );
         // The version before the first check-in is the shared root, which holds no file.
         let mut command = gos_v(&g, &["update", "prev"]);
         let to_root = case.step(
@@ -2950,11 +2971,11 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let (id, text) = match tier {
         Tier::Full => (
             "peak-under-4x-largest-file",
-            "the peak resident memory of each gos add, scope, commit and verify is under 4 times the largest file",
+            "the peak resident memory of each gos add, scope, commit, verify and cat is under 4 times the largest file",
         ),
         Tier::Small => (
             "peak-above-open-under-4x-largest-file",
-            "the peak resident memory of each gos add, scope, commit and verify, less the peak of gos open, is under 4 times the largest file",
+            "the peak resident memory of each gos add, scope, commit, verify and cat, less the peak of gos open, is under 4 times the largest file",
         ),
     };
     match file_memory(tier, &case.tools["gos"].steps, largest) {
@@ -3078,13 +3099,38 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Say whether a file holds exactly the given bytes, reading the file in pieces.
+/// # Arguments
+/// * `path` - The file.
+/// * `bytes` - The bytes.
+/// # Returns
+/// Whether the file exists and holds the same bytes.
+fn same_bytes(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut piece = vec![0u8; 1 << 20];
+    let mut at = 0;
+    loop {
+        let n = file.read(&mut piece).unwrap();
+        if n == 0 {
+            return at == bytes.len();
+        }
+        if bytes.get(at..at + n) != Some(&piece[..n]) {
+            return false;
+        }
+        at += n;
+    }
+}
+
 /// The most that the peak of a command may exceed the memory of the test process that
 /// started it, and still be taken for that memory rather than the command's own peak.
 const MASK_BYTES: u64 = 1 << 20;
 
 /// Judge the memory of the `gos` steps of large-file.
 ///
-/// The full tier compares the whole peak of each add, scope, commit and verify, as the plan
+/// The full tier compares the whole peak of each add, scope, commit, verify and cat, as the plan
 /// says. A file of 10 MB is too small for that, because a debug `gos` holds about 11 MB
 /// before it reads a byte. So the small tier subtracts the peak of `open`, a command that
 /// reads no file. On Linux the peak of a command is never lower than the memory of the test
@@ -3102,11 +3148,16 @@ const MASK_BYTES: u64 = 1 << 20;
 /// peak of `open`, or hides the peak of a step and the condition would fail. Also the
 /// values of the record.
 fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json) {
-    file_memory_of(tier, steps, largest, &["add", "scope", "commit", "verify"])
+    file_memory_of(
+        tier,
+        steps,
+        largest,
+        &["add", "scope", "commit", "verify", "cat"],
+    )
 }
 
 /// Judge the memory of the `gos` steps whose names start with one of `verbs`, as
-/// [`file_memory`] judges add, scope, commit and verify.
+/// [`file_memory`] judges add, scope, commit, verify and cat.
 /// # Arguments
 /// * `tier` - The tier.
 /// * `steps` - The records of the `gos` steps.
@@ -4913,7 +4964,7 @@ fn file_memory_needs_the_own_peak_of_open() {
 
 #[test]
 /// The memory of the updates of large-file judges the update steps only, and the memory
-/// of add, scope, commit and verify judges no update step.
+/// of add, scope, commit, verify and cat judges no update step.
 fn the_update_memory_judges_the_update_steps_only() {
     let mb = 1_000_000;
     let step = |name: &str, peak: u64| json!({"name": name, "peak_rss_bytes": peak * mb, "spawner_rss_bytes": 7 * mb});

@@ -230,6 +230,17 @@ delta-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test delta_storage_cli stock_fossil -- --ignored
 
+# Print each file of each version of both lines with gos v cat and with fossil cat -R on the same repository, by full hash and by prefix, then in a Fossil checkout of a copy at each version with no version and with prev, and compare the bytes, the exit status and the refusal; exit 5 means not-run.
+cat-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_cat_cli stock_fossil_cats_every_version -- --ignored --exact
+
 # Run every read command of gos, then check, list beside a held write lock and repack the repository with the pinned Fossil reference, and run the read commands of gos again; exit 5 means not-run.
 read-lock-oracle:
     #!/usr/bin/env bash

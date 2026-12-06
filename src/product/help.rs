@@ -104,6 +104,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: true,
     },
     VcsCommand {
+        names: &["cat"],
+        usage: "Usage: gossil vcs cat --repository REPO --checkout ID --path PATH [--path PATH ...] [-r|--revision VERSION]",
+        summary: "Print recorded files of a version, the version of the checkout by default, as fossil cat does",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["verify"],
         usage: "Usage: gossil vcs verify --repository REPO [--issue ID]",
         summary: "Prove the history and the tickets of the repository, changing nothing",
