@@ -362,7 +362,7 @@ fn initial_timeline_reports_root_and_preserves_state() {
         .as_bytes(),
     );
     assert_eq!(native, expected_native);
-    let expected = format!("{{\"hash\":\"{hash}\",\"date\":\"2026-11-20T00:00:00.000\",\"actor\":\"Timeline Owner\",\"comment\":\"initial empty check-in\",\"private\":false}}\n").into_bytes();
+    let expected = format!("{{\"hash\":\"{hash}\",\"date\":\"2026-11-20T00:00:00.000\",\"actor\":\"Timeline Owner\",\"comment\":\"initial empty check-in\",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}}\n").into_bytes();
     let before = sql(snapshot(&repo));
     let files = tree(&root);
     assert!(root.join(".gossil/checkout.json").is_file());
@@ -505,18 +505,40 @@ impl Fixture {
 /// * `actor` - Literal decoded native user.
 /// * `comment` - Literal decoded native comment.
 /// * `private` - Expected native visibility.
+/// * `branch` - The expected branch, which is also the one expected tag.
 /// # Returns
 /// One compact row with exact key order and final LF, using standard JSON strings.
 /// # Panics
 /// Panics if a literal JSON string cannot be encoded.
-fn ndjson(hash: &str, date: &str, actor: &str, comment: &str, private: bool) -> String {
+fn ndjson(
+    hash: &str,
+    date: &str,
+    actor: &str,
+    comment: &str,
+    private: bool,
+    branch: &str,
+) -> String {
     format!(
-        "{{\"hash\":{},\"date\":{},\"actor\":{},\"comment\":{},\"private\":{private}}}\n",
+        "{{\"hash\":{},\"date\":{},\"actor\":{},\"comment\":{},\"private\":{private},\"branch\":{},\"tags\":[{}]}}\n",
         serde_json::to_string(hash).unwrap(),
         serde_json::to_string(date).unwrap(),
         serde_json::to_string(actor).unwrap(),
-        serde_json::to_string(comment).unwrap()
+        serde_json::to_string(comment).unwrap(),
+        serde_json::to_string(branch).unwrap(),
+        serde_json::to_string(branch).unwrap()
     )
+}
+
+/// Name the private line of a repository, as its manifests name it.
+/// # Arguments
+/// * `repo` - The repository.
+/// # Returns
+/// `gossil-private/` and the server code of the repository.
+fn private_line(repo: &Path) -> String {
+    sql(identity(
+        repo,
+        "SELECT 'gossil-private/'||value FROM config WHERE name='server-code'",
+    ))
 }
 
 /// Require complete exact successful output and empty diagnostic stream.
@@ -574,14 +596,16 @@ fn all_aliases_report_complete_native_history_after_dirty_deleted_pending_and_re
         "vcs",
         "open",
     )));
-    let expected = ndjson(&second, "2026-11-20T00:00:02", actor, comment, true)
-        + &ndjson(&first, "2026-11-20T00:00:01", "First 雪", ".", true)
+    let line = private_line(&f.repo);
+    let expected = ndjson(&second, "2026-11-20T00:00:02", actor, comment, true, &line)
+        + &ndjson(&first, "2026-11-20T00:00:01", "First 雪", ".", true, &line)
         + &ndjson(
             &shared,
             "2026-11-20T00:00:00.000",
             "Róot 雪",
             "initial empty check-in",
             false,
+            "trunk",
         );
     let before = sql(snapshot(&f.repo));
     let files = tree(&f.root);
@@ -857,12 +881,14 @@ fn closed_stdout_retains_io_cause_and_preserves_existing_commits() {
         "Owner",
         "durable before read",
         true,
+        &private_line(&f.repo),
     ) + &ndjson(
         &shared,
         "2026-11-20T00:00:00.000",
         "Owner",
         "initial empty check-in",
         false,
+        "trunk",
     );
     let before = sql(snapshot(&f.repo));
     let files = tree(&f.root);

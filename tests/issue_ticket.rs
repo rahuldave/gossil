@@ -52,7 +52,7 @@ fn limits() -> IssueLimits {
     }
 }
 
-/// Create a new catalog 6 repository through the product initializer.
+/// Create a new catalog 7 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -1080,7 +1080,7 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
         (
             "a leaf row for an issue",
             "INSERT INTO leaf(rid) SELECT max(rid) FROM blob",
-            "recording private line has two tips",
+            "recording private line has a leaf with no branch",
         ),
         (
             "a tag row without a RID",

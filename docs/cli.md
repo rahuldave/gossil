@@ -63,7 +63,7 @@ Before a group or a command name, `--help`, `-h` and `help` mean the same.
 Several of them in a row count as one. So `gossil help help` prints the product help, and
 `gossil vcs --help open` and `gossil vcs help help open` print the usage of `open`.
 
-`init`, `new`, `info`, `timeline`, `log` and `verify` print their own help, which the
+`init`, `new`, `info`, `branch`, `timeline`, `log` and `verify` print their own help, which the
 sections below describe. So do `issue init`, `issue task create`, `issue task list` and
 `issue task show`. Every other command prints its usage line and one
 sentence about what it does. When a group holds a command that runs, as `issue task`
@@ -604,7 +604,7 @@ The root can contain ordinary files and nested Git repositories. Their bytes
 remain unselected and unchanged. Native VCS open requires no issue, project or
 author initialization. It does not grant Gest project authority.
 
-The native library admits catalog6 with exactly zero or one registration,
+The native library admits catalog7 with exactly zero or one registration,
 the supported tracking, scope and private recording history, and private issue
 tickets. Open checks only the facts whose cost does not grow with the history.
 `gos v verify` checks the whole history. Catalog1, unrelated file history and a second registration are outside
@@ -888,10 +888,18 @@ Status does not discover untracked files or report renamed files. It finds an
 edited file by the rule of size and time that commit uses, which the section
 [Record private files](#select-scopes-and-record-private-files) describes. A file
 of another size is `E` without a read. A file whose size and time equal its
-checkout record is `R` without a read, unless the record is racy. Status reads
+checkout record, with the same inode and change time, is `R` without a read,
+unless the record is racy. Status reads
 and hashes each other file of the recorded size, one at a time, and compares the
-hash with its version. With `--hash`, status reads every file of the recorded
-size.
+hash with its version.
+
+So a `chmod`, a `touch` back to the recorded time, or a
+rename that puts the same bytes in place makes status read the file, and the file stays
+`R`. The next commit with no change stores its new inode and change time. With
+`--hash`, status reads every file of the recorded size.
+
+Fossil checks the size and the time only. Gossil judges a file that it cannot open
+as Fossil does, by its size and time.
 
 Fossil's status prints `EDITED` where Gossil prints `E`. For a change of
 the executable bit alone, Fossil prints `EXECUTABLE` or `UNEXEC`, and Gossil
@@ -1129,9 +1137,35 @@ A VERSION is one of these names:
 - `current`, which `update` takes as no VERSION, as Fossil does
 - `prev` or `previous`, the parent of the current version
 - `next`, the child of the current version on its line
+- `private:NAME` or `shared:NAME`, the newest check-in of that scope with the
+  branch or tag NAME
+- `tag:NAME`, which reads NAME as a branch or tag name, as in Fossil
+- a full hash, or a unique prefix of at least 4 hexadecimal digits
+- a branch or tag name, the newest check-in with that name
 
-A hash must name the shared root or a check-in of either line. Gossil has no tags,
-branches or dates yet, so it refuses any other name.
+Gossil reads the names in that order. A branch or tag name is the tag `sym-NAME`
+of Fossil, and the newest check-in is the one with the latest date, as Fossil
+selects it. A name of 4 to 64 hexadecimal digits is a hash prefix first. When no
+version matches it, Gossil reads it as a branch or tag name, as Fossil does. A
+prefix ends at the first colon, so `shared:a:b` names the tag `a:b`.
+
+When a private check-in and a shared check-in both have the name, Gossil refuses
+the plain name, and the message gives `private:NAME` and `shared:NAME`. Fossil
+selects the newer of the two instead. A hash must name the shared root or a
+check-in of either line.
+
+This build does not read a date yet, such as `2026-12-01`, nor a name and a date,
+such as `trunk:2026-12-01`. It does not read the prefixes `date:`, `root:`,
+`start:` and `merge-in:` either, nor any other prefix, such as `teammate2:`. Each
+of these exits 69. So the tag `a:b`, which stock Fossil can write, needs the name
+`tag:a:b`. An empty name, and a name over 255 bytes, exit 1.
+
+No command of this build makes a branch or a tag. A tag that stock Fossil adds
+to the repository works in each form of a version name above, and `gos v verify` then refuses the
+repository until a later version proves such a tag. Fossil copies a propagating
+tag, such as one from `fossil tag add --propagate`, to each new check-in that
+follows on the line. Gossil cannot copy it yet, so a commit on a parent with such a
+tag exits 69 and changes nothing.
 
 A move to a check-in of the shared line sets the shared head to that check-in,
 with no private head. It gives each file the shared scope. A move to a private
@@ -1621,6 +1655,65 @@ covers standard output, standard error and the exit status, with each checkout r
 written as `ROOT`. The recipe checks a symlink to a file in place of a tracked file
 as a known difference.
 
+## List the branches
+
+`vcs branch` reads the branches of the repository, as `fossil branch` does, and
+changes nothing. Each subcommand takes `--repository` and `--checkout` exactly
+once.
+
+```sh
+/path/to/gos v branch list --repository /absolute/history.gossil --checkout work
+```
+
+| Subcommand | What it prints |
+|---|---|
+| `list` or `ls`, or no subcommand | One line for each open branch |
+| `current` | The branch of the checkout |
+| `info NAME ...` | One line for each NAME, with its open leaf |
+
+`list` takes these options of `fossil branch list`:
+
+| Option | Meaning |
+|---|---|
+| `-a` or `--all` | List open and closed branches |
+| `-c` or `--closed` | List only closed branches, even with `-a` |
+| `-p` | List only private branches |
+| `-t` | List the most recently changed branch first |
+| `-r` | Reverse the order |
+| `GLOB` | List only the names that match the pattern |
+
+Each line of `list` holds a mark, then the name. The mark is `#` for a private
+branch, and `*` for the branch of the checkout, as in Fossil:
+
+```text
+#  gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b
+ * trunk
+```
+
+With `-p`, Fossil prints no `#`, and neither does Gossil. When both scopes hold
+a name, Gossil lists the name once for each scope, and Fossil lists it once.
+
+`current` prints the branch of the shared check-in of the checkout, such as
+`trunk`. At a check-in of the private line, Fossil prints the name of the private
+line, and Gossil prints the branch of the shared check-in that it includes.
+
+`info` prints `NAME: open as of DATE on HASH` for a branch with an open leaf,
+with the first 16 digits of the hash and the date in UTC. It prints
+`NAME: not an open branch` for any other name. A NAME can take the prefix
+`private:` or `shared:`. A plain NAME that is open in both scopes exits 1, and
+the message gives both prefixed forms.
+
+The subcommands `new`, `close`, `reopen`, `hide`, `unhide` and `lsh` exit 69,
+and so do the `list` options `-m`, `--merged`, `-M`, `--unmerged`, `--self`,
+`--username` and `--users`. Any other prefix of a NAME, such as `tag:`, also
+exits 69. An unknown subcommand or option, and a second GLOB, exit 1.
+
+`just branch-oracle` adds tags to a Gossil repository with stock Fossil. It then
+compares `fossil info NAME` with the version that each name selects in Gossil,
+and compares `fossil branch` and the timeline fields with Gossil. Until a later
+version can make branches, the oracle covers `trunk`, the private line and the
+tags of stock Fossil.
+
 ## Select scopes and record private files
 
 Run `scope` and `commit` from the registered root or a descendant. Both require
@@ -1822,7 +1915,8 @@ decide which files it reads:
 - A file that `add` added since the last check-in is always read.
 - A file whose size differs from its recorded version is read, and recorded.
 - A file whose size and modification time, in whole seconds, equal its checkout
-  record is not read. Commit takes its hash from the parent check-in.
+  record is not read, when its inode and change time also equal the record, as
+  in Git. Commit takes its hash from the parent check-in.
 - Any other file is read and hashed. It is recorded only if its hash or mode
   differs, so a `touch` alone records nothing.
 
@@ -1857,9 +1951,12 @@ file. They also find such an edit in the second after that commit ended.
 The guard assumes that the clock of the checkout's file system runs within one
 second of the system clock. It does not cover a network file system whose clock
 runs further behind. A tool that sets the time of a file back after an edit of
-the same size defeats the rule, as it does in Fossil and Git. So does a rename
-that puts a file of the same size and the same second in place after a commit,
-as it does in Fossil.
+the same size moves the change time of the file, as any write does. The checkout
+record keeps the inode and the change time of each file, as Git's index does, so
+the next status or commit reads that file and finds the edit. It also finds the
+edit when a rename puts a file of the same size and the same second in place
+after a commit, though Fossil misses that edit. Only a tool that can set the change time, such as
+one that sets the system clock back, defeats the rule.
 
 A check-in that
 Gossil made before 0.21.0 stored the time at which it ended. So the guard is too
@@ -2312,9 +2409,9 @@ and [`issue task show`](#show-one-task). An unknown group or command returns sta
 as the [help section](#get-help) says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4 or 5,
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5 or 6,
 returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog6, and say to create a new repository
+repository, the catalog found and catalog7, and say to create a new repository
 with `gos v init`. The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.
 The catalog marker is the `storage_version` value of the `g_storage` table, and
@@ -2494,7 +2591,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
-scope/commit, update, checkout/co, revert, undo, redo, cat, diff, info, timeline/log and
+scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log and
 verify. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
@@ -2543,8 +2640,15 @@ They emit identical bytes for the same admitted history and options. Standalone
 `--help` or `-h` after either command prints usage and exits 0 without opening
 storage. Help combined with selectors fails.
 
-Each compact JSON object has the keys `hash`, `date`, `actor`, `comment` and
-`private`, in exactly that order. The first four values are strings, and `private` is a boolean.
+Each compact JSON object has the keys `hash`, `date`, `actor`, `comment`,
+`private`, `branch` and `tags`, in exactly that order. The first four values are
+strings, and `private` is a boolean. `branch` is the branch of the check-in, from
+the `branch` tag of Fossil, or `null` when it has none.
+
+`tags` is an array of the branch and tag names of the check-in, the `sym-` tags
+of Fossil, sorted by their bytes. `fossil timeline -F '%b %t'` prints the same
+branch and names, and `just branch-oracle` compares them.
+
 Every object ends with one LF, with no optional whitespace. Hashes are full native
 identities. Strict UTF-8 conversion and standard JSON escaping preserve the exact
 native date and decoded actor and comment, without normalization or date

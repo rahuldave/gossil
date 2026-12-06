@@ -788,16 +788,16 @@ fn commit_skips_files_by_size_and_time() {
     assert!(commit(&[]).starts_with("Recorded private check-in: "));
     assert!(stores(&repo, b"9876543210"));
     verify();
-    // An edit of the same size whose time is set back is not read, as in Fossil.
+    // An edit of the same size whose time is set back keeps the size and the time, but
+    // the write gives it a new change time, so it is read and recorded. Fossil misses
+    // it until --hash; Gossil follows Git's rule here.
     std::fs::write(root.join("other"), b"ABCDEFGHIJ").unwrap();
     set_mtime(&root.join("other"), old);
-    let before = state(&repo);
-    assert_eq!(commit(&[]), "No changes\n");
-    assert_eq!(state(&repo), before);
-    assert!(!stores(&repo, b"ABCDEFGHIJ"));
-    // `--hash` reads every file and finds it.
-    assert!(commit(&["--hash"]).starts_with("Recorded private check-in: "));
+    assert!(commit(&[]).starts_with("Recorded private check-in: "));
     assert!(stores(&repo, b"ABCDEFGHIJ"));
+    verify();
+    // `--hash` reads every file, and a file with equal bytes is no change.
+    assert_eq!(commit(&["--hash"]), "No changes\n");
     verify();
     // The racy file: its recorded time is not two seconds before its commit. An edit
     // of the same size that keeps that time is still found at the next commit.
@@ -834,6 +834,266 @@ fn commit_skips_files_by_size_and_time() {
                 .success()
         );
         assert_eq!(state(&repo), expected);
+    }
+}
+
+/// Print the status of the checkout `work`, and require exit 0.
+/// # Arguments
+/// * `binary` - The executable.
+/// * `home` - The fixture home.
+/// * `root` - The checkout root.
+/// * `repo` - The repository.
+/// # Returns
+/// The standard output.
+/// # Panics
+/// Panics if status fails.
+fn status_of(binary: &str, home: &Path, root: &Path, repo: &Path) -> String {
+    let output = invoke(binary, home, root, repo, "status", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Put a file of the same size in place of a tracked file with `rename`, as `mv` does,
+/// and give it the time of the file that it replaces.
+/// # Arguments
+/// * `root` - The checkout root.
+/// * `name` - The tracked path.
+/// * `bytes` - The new content, of the size of the old one.
+/// # Panics
+/// Panics on a file system failure or a size that differs.
+fn rename_into_place(root: &Path, name: &str, bytes: &[u8]) {
+    let target = root.join(name);
+    let old = std::fs::metadata(&target).unwrap();
+    assert_eq!(old.len(), bytes.len() as u64);
+    let staged = root.join(".staged");
+    std::fs::write(&staged, bytes).unwrap();
+    set_mtime(&staged, old.modified().unwrap());
+    std::fs::rename(&staged, &target).unwrap();
+    let new = std::fs::metadata(&target).unwrap();
+    assert_eq!(
+        (new.len(), new.modified().unwrap()),
+        (old.len(), old.modified().unwrap())
+    );
+}
+
+#[test]
+/// A file of the same size and time that `mv` puts in place of a tracked file shows as
+/// edited without `--hash`, after a recorded commit and after a commit with no change,
+/// and the next commit records it. The rename gives the path another inode and a new
+/// change time, which the checkout record holds since catalog 7.
+/// # Panics
+/// Panics if status or commit trusts the replaced file.
+fn a_file_renamed_into_place_is_edited_without_hash() {
+    use std::time::{Duration, SystemTime};
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let repo = home.join("repo");
+    assert!(
+        command(binary, home)
+            .args(["v", "init"])
+            .arg(&repo)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let open = invoke(
+        binary,
+        home,
+        &root,
+        &repo,
+        "open",
+        &["--root", root.to_str().unwrap()],
+    );
+    assert!(open.status.success());
+    let old = SystemTime::now() - Duration::from_secs(100);
+    std::fs::write(root.join("a"), b"0123456789").unwrap();
+    set_mtime(&root.join("a"), old);
+    for (verb, flags) in [
+        ("add", &["--path", "a"][..]),
+        ("scope", &["--scope", "private", "--path", "a"][..]),
+    ] {
+        assert!(
+            invoke(binary, home, &root, &repo, verb, flags)
+                .status
+                .success()
+        );
+    }
+    let mut day = 0;
+    let mut commit = || {
+        day += 1;
+        let date = format!("2099-01-{day:02}T00:00:00");
+        let mut flags = commit_flags().to_vec();
+        flags[8] = &date;
+        let output = invoke(binary, home, &root, &repo, "commit", &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(commit().starts_with("Recorded private check-in: "));
+    assert_eq!(
+        status_of(binary, home, &root, &repo).lines().nth(1),
+        Some("R\tprivate\t\"a\"")
+    );
+    // After a recorded commit.
+    rename_into_place(&root, "a", b"abcdefghij");
+    assert_eq!(
+        status_of(binary, home, &root, &repo).lines().nth(1),
+        Some("E\tprivate\t\"a\"")
+    );
+    assert!(commit().starts_with("Recorded private check-in: "));
+    assert!(stores(&repo, b"abcdefghij"));
+    assert_eq!(
+        status_of(binary, home, &root, &repo).lines().nth(1),
+        Some("R\tprivate\t\"a\"")
+    );
+    // After a commit with no change, which stores the new time of a touched file.
+    set_mtime(&root.join("a"), old + Duration::from_secs(10));
+    assert_eq!(commit(), "No changes\n");
+    rename_into_place(&root, "a", b"ABCDEFGHIJ");
+    assert_eq!(
+        status_of(binary, home, &root, &repo).lines().nth(1),
+        Some("E\tprivate\t\"a\"")
+    );
+    assert!(commit().starts_with("Recorded private check-in: "));
+    assert!(stores(&repo, b"ABCDEFGHIJ"));
+    let verify = command(binary, home)
+        .args(["v", "verify", "--repository"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+/// Read the time, inode and change time that the checkout record of `a` holds.
+/// # Arguments
+/// * `path` - Existing fixture repository.
+/// # Returns
+/// The three values of the row.
+/// # Panics
+/// Panics on fixture SQL failure or a missing row.
+fn record_of_a(path: &Path) -> (i64, Option<i64>, Option<i64>) {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(path).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT mtime,inode,ctime FROM g_vfile WHERE checkout_id='work' AND pathname='a'",
+                    (),
+                )
+                .await
+                .unwrap();
+            let row = rows.next().await.unwrap().unwrap();
+            (
+                row.get::<i64>(0).unwrap(),
+                row.get::<Option<i64>>(1).unwrap(),
+                row.get::<Option<i64>>(2).unwrap(),
+            )
+        })
+}
+
+#[test]
+/// A file whose bytes did not change is not edited, though a `chmod`, a `touch` back
+/// to its time or a rename into place gives it another change time or inode. Status
+/// reads and hashes such a file, as it reads a racy one, and a commit with no change
+/// then stores its new inode and change time.
+/// # Panics
+/// Panics if status lists the file as edited, a commit records it, or the record
+/// keeps the old identity.
+fn a_file_with_the_same_bytes_is_not_edited() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::{Duration, SystemTime};
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join("root");
+    std::fs::create_dir(&root).unwrap();
+    let repo = home.join("repo");
+    assert!(
+        command(binary, home)
+            .args(["v", "init"])
+            .arg(&repo)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let root_text = root.to_str().unwrap();
+    assert!(
+        invoke(binary, home, &root, &repo, "open", &["--root", root_text])
+            .status
+            .success()
+    );
+    let old = SystemTime::now() - Duration::from_secs(100);
+    std::fs::write(root.join("a"), b"0123456789").unwrap();
+    set_mtime(&root.join("a"), old);
+    for (verb, flags) in [
+        ("add", &["--path", "a"][..]),
+        ("scope", &["--scope", "private", "--path", "a"][..]),
+    ] {
+        assert!(
+            invoke(binary, home, &root, &repo, verb, flags)
+                .status
+                .success()
+        );
+    }
+    let commit = || {
+        let output = invoke(binary, home, &root, &repo, "commit", &commit_flags());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(commit().starts_with("Recorded private check-in: "));
+    let file = root.join("a");
+    let changes: [&dyn Fn(); 3] = [
+        &|| {
+            let mut mode = std::fs::metadata(&file).unwrap().permissions();
+            mode.set_mode(mode.mode() ^ 0o020);
+            std::fs::set_permissions(&file, mode).unwrap();
+        },
+        &|| set_mtime(&file, old),
+        &|| rename_into_place(&root, "a", b"0123456789"),
+    ];
+    for (step, change) in changes.into_iter().enumerate() {
+        let date = format!("2099-01-02T00:00:{step:02}");
+        let before = record_of_a(&repo);
+        change();
+        let meta = std::fs::metadata(&file).unwrap();
+        let now = (
+            meta.mtime(),
+            Some(meta.ino() as i64),
+            Some(meta.ctime() * 1_000_000_000 + meta.ctime_nsec()),
+        );
+        assert_ne!(before, now);
+        assert_eq!(
+            status_of(binary, home, &root, &repo).lines().nth(1),
+            Some("R\tprivate\t\"a\"")
+        );
+        let mut flags = commit_flags().to_vec();
+        flags[8] = &date;
+        let output = invoke(binary, home, &root, &repo, "commit", &flags);
+        assert_eq!(output.stdout, b"No changes\n", "{step}");
+        assert_eq!(record_of_a(&repo), now, "{step}");
     }
 }
 

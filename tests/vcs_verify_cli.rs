@@ -490,7 +490,7 @@ fn verify_counts_no_check_in_and_refuses_an_older_catalog() {
         assert_eq!(out.status.code(), Some(78), "{args:?}: {stderr}");
         assert_eq!(stderr.lines().count(), 3, "{stderr}");
         assert!(
-            stderr.contains("is at catalog 4, and this build needs catalog 6."),
+            stderr.contains("is at catalog 4, and this build needs catalog 7."),
             "{stderr}"
         );
         assert!(out.stdout.is_empty());
@@ -524,7 +524,7 @@ fn open_refuses_each_fact_that_it_reads() {
     // Each case, with the exit status of `verify` and of `status`, and their message.
     let cases = [
         (
-            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7".to_owned(),
+            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8".to_owned(),
             74,
             1,
             "unsupported storage version",
@@ -558,7 +558,7 @@ fn open_refuses_each_fact_that_it_reads() {
             "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET checkout_count=0".to_owned(),
             74,
             1,
-            "unsupported populated catalog6 checkout scope",
+            "unsupported populated catalog7 checkout scope",
         ),
         (lost, 78, 78, lost_message),
     ];

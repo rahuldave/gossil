@@ -160,9 +160,9 @@ the heads of both lines:
 
 ```text
 $ gos v timeline --repository ~/demo/hello.gossil --checkout work
-{"hash":"dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true}
-{"hash":"e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true}
-{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false}
+{"hash":"dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
+{"hash":"e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
+{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
 $ gos v info --repository ~/demo/hello.gossil --checkout work
 repository: "~/demo/hello.gossil"
 local-root: "~/demo/hello"
@@ -200,7 +200,7 @@ $ cat agent-notes/plan.md
 ```
 
 `gos v update` with no version also goes to the tip. Do not commit while the checkout is at an older
-version. Gossil has no branches yet, so it refuses that commit with `would fork`.
+version. Gossil cannot make a branch yet, so it refuses that commit with `would fork`.
 
 ## Print an old version of a file
 
@@ -305,9 +305,9 @@ The private check-in follows your last private check-in, and holds the shared fi
 
 ```text
 $ gos v log --repository ~/demo/hello.gossil --checkout work --limit 3
-{"hash":"4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":true}
-{"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false}
-{"hash":"1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true}
+{"hash":"4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
+{"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false,"branch":"trunk","tags":["trunk"]}
+{"hash":"1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 ```
 
 To see what is public, update to `trunk`, the tip of the public line. The update removes the private plan
@@ -334,6 +334,21 @@ updated-to:   4cea98a6733a0306a2b53d9788df57d8bcc2056e 2026-12-01 09:04:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 ```
+
+The public line is the branch `trunk`, and the private line is a private branch of this repository.
+`gos v branch list` lists both, with `#` before a private branch and `*` before the branch of the
+checkout. `gos v branch current` prints the branch of the shared check-in of the checkout:
+
+```text
+$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
+ * trunk
+$ gos v branch current --repository ~/demo/hello.gossil --checkout work
+trunk
+```
+
+Each command that takes a version also takes a branch or tag name, such as `trunk`. The
+[version names](cli.md#update-or-check-out-a-version) of the command reference give the rules.
 
 ## Share with a team through a stock Fossil clone
 
@@ -536,6 +551,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
+| List the branches | `git branch` | `fossil branch list` | `gos v branch list` |
 | Print a file of an old version | `git show REV:FILE` | `fossil cat -r REV FILE` | `gos v cat -r REV --path FILE` |
 | Show the changes | `git diff` | `fossil diff` | `gos v diff` |
 | Move to another version | `git checkout REV` | `fossil update REV` or `fossil checkout REV` | `gos v update REV` or `gos v checkout REV` |
@@ -548,7 +564,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **Branches, tags and merge.** Each repository has one private line and one public line, `trunk`.
+- **New branches, tags and merge.** Gossil lists the branches and reads branch and tag names, but it
+  cannot make a branch or a tag. Each repository has one private line and one public line, `trunk`.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It

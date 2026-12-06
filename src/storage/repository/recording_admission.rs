@@ -1,8 +1,8 @@
-//! Authenticate the exact catalog6 scope and private-recording family.
+//! Authenticate the exact catalog7 scope and private-recording family.
 //!
 //! ## Recommendations
 //! Keep catalog1 on its original validator. Charge shared work before retaining
-//! catalog6 authority, then admit only the complete recorded-history projection.
+//! catalog7 authority, then admit only the complete recorded-history projection.
 use super::recorded_history::{RecordedHistory, bounded_rows, parse_recording_budgeted};
 use super::{AdmissionLimits, ParseWork, Principal, StorageError, Value, validate_empty_root};
 use crate::storage::{WriteTransaction, content::Budget};
@@ -48,8 +48,8 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"value\" AS BLOB)),0)),0) FROM \"g_vvar\"",
     },
     SnapshotTable {
-        columns: 13,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"id\" AS BLOB)),0)+coalesce(length(CAST(\"vid\" AS BLOB)),0)+coalesce(length(CAST(\"chnged\" AS BLOB)),0)+coalesce(length(CAST(\"deleted\" AS BLOB)),0)+coalesce(length(CAST(\"isexe\" AS BLOB)),0)+coalesce(length(CAST(\"islink\" AS BLOB)),0)+coalesce(length(CAST(\"rid\" AS BLOB)),0)+coalesce(length(CAST(\"mrid\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"pathname\" AS BLOB)),0)+coalesce(length(CAST(\"origname\" AS BLOB)),0)+coalesce(length(CAST(\"mhash\" AS BLOB)),0)),0) FROM \"g_vfile\"",
+        columns: 15,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"id\" AS BLOB)),0)+coalesce(length(CAST(\"vid\" AS BLOB)),0)+coalesce(length(CAST(\"chnged\" AS BLOB)),0)+coalesce(length(CAST(\"deleted\" AS BLOB)),0)+coalesce(length(CAST(\"isexe\" AS BLOB)),0)+coalesce(length(CAST(\"islink\" AS BLOB)),0)+coalesce(length(CAST(\"rid\" AS BLOB)),0)+coalesce(length(CAST(\"mrid\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"pathname\" AS BLOB)),0)+coalesce(length(CAST(\"origname\" AS BLOB)),0)+coalesce(length(CAST(\"mhash\" AS BLOB)),0)+coalesce(length(CAST(\"inode\" AS BLOB)),0)+coalesce(length(CAST(\"ctime\" AS BLOB)),0)),0) FROM \"g_vfile\"",
     },
     SnapshotTable {
         columns: 3,
@@ -210,7 +210,7 @@ impl WriteTransaction<'_> {
                 != vec![vec![Value::Integer(1)]]
             {
                 return Err(StorageError::state(
-                    "unsupported catalog6 owner cardinality",
+                    "unsupported catalog7 owner cardinality",
                 ));
             }
             self.validate_principal(principal).await
@@ -222,15 +222,15 @@ impl WriteTransaction<'_> {
     /// Check the identity, the schema and the policy at the start of a command.
     ///
     /// The check observes the provider and the file, and runs
-    /// [`Self::validate_recording_principal_budgeted`]: the catalog marker, the
-    /// schema, the policy tables, the owner, the checkout count and the native
-    /// markers. It keeps no snapshot between commands, so the next command sees a
+    /// [`Self::validate_recording_principal_budgeted`]. That method checks the catalog
+    /// marker, the schema, the policy tables, the owner, the checkout count and the
+    /// native markers. It keeps no snapshot between commands, so the next command sees a
     /// change that another process commits.
     /// # Arguments
     /// * `principal` - Sealed owner binding of the opened repository.
     /// * `budget` - Shared caller work ledger.
     /// # Returns
-    /// Success when the repository still holds this principal under catalog6.
+    /// Success when the repository still holds this principal under catalog7.
     /// # Errors
     /// Rejects a changed file or provider, a changed identity, schema or policy,
     /// another catalog and exhausted work.
@@ -545,7 +545,7 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Return supported history only after every complete catalog6 admission guard.
+    /// Return supported history only after every complete catalog7 admission guard.
     ///
     /// It starts a new admission on `budget`, so each whole shared surface is charged
     /// again, once. After the checks of the shared root and the registration, it runs
@@ -604,7 +604,7 @@ impl WriteTransaction<'_> {
             let history = if counts==vec![vec![Value::Integer(0);3]] {
                 // Without a registration, reject private history and scoped or native rows.
                 self.require_index_integrity(budget).await?;
-                self.validate_empty_catalog6(root,principal,limits,budget,parse).await?;
+                self.validate_empty_catalog7(root,principal,limits,budget,parse).await?;
                 None
             } else {
                 if counts!=vec![vec![Value::Integer(1);3]] {return Err(StorageError::state("unsupported native checkout inventory"));}
@@ -703,7 +703,7 @@ impl WriteTransaction<'_> {
         validate_registration_rows(&rows)
     }
 
-    /// Retain every unrelated catalog6 empty-table guard.
+    /// Retain every unrelated catalog7 empty-table guard.
     /// # Returns
     /// Success only when no unsupported local/native state is present.
     /// # Errors
@@ -720,6 +720,11 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
+            // Slice 1 of branches writes no private branch check-in, so no scope row.
+            (
+                "g_checkin_scope",
+                "SELECT EXISTS(SELECT 1 FROM g_checkin_scope)",
+            ),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",
@@ -853,7 +858,7 @@ impl WriteTransaction<'_> {
         for &(table, sql) in GUARDS {
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
                 return Err(StorageError::state(format!(
-                    "unsupported nonempty catalog6 table: {table}"
+                    "unsupported nonempty catalog7 table: {table}"
                 )));
             }
         }

@@ -219,9 +219,9 @@ Selected scopes: 2
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add the notes" --date-override 2026-11-25T14:05:00
 Recorded private check-in: a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work
-{"hash":"a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true}
-{"hash":"4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true}
-{"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false}
+{"hash":"a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true,"branch":"gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34","tags":["gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34"]}
+{"hash":"4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true,"branch":"gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34","tags":["gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34"]}
+{"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	private	"NOTES.txt"

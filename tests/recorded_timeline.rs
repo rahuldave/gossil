@@ -679,7 +679,7 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         ),
         (
             "INSERT INTO phantom VALUES(999)",
-            "unsupported nonempty catalog6 table: phantom",
+            "unsupported nonempty catalog7 table: phantom",
         ),
     ] {
         let mut f = Fixture::new().await;

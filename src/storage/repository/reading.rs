@@ -31,6 +31,12 @@ pub struct RecordedCheckin {
     /// True for a check-in of the private line; false for a check-in of the shared
     /// line on `trunk` and for the immutable shared root.
     pub private: bool,
+    /// The branch of the check-in, the value of its `branch` tag, or `None` when it
+    /// has none.
+    pub branch: Option<String>,
+    /// The name of each `sym-` tag of the check-in, the branch name too, sorted by
+    /// bytes, as the `tags` of Fossil's timeline lists them.
+    pub tags: Vec<String>,
 }
 
 impl LocalOwnerRepository {
@@ -286,13 +292,71 @@ async fn project_commit(
     )
     .await?;
     let (actor, comment) = take_metadata(rows)?;
+    let (branch, tags) = branch_and_tags(tx, commit.rid, limits, work).await?;
     Ok(RecordedCheckin {
         hash: commit.hash,
         date: commit.date,
         actor,
         comment,
         private,
+        branch,
+        tags,
     })
+}
+
+/// Read the branch of one check-in, which is the value of its active `branch` tag.
+const BRANCH_SQL: &str = "SELECT CAST(x.value AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' WHERE x.rid=?1 AND x.tagtype>0";
+
+/// Read the branch and tag names of one check-in, which are its active `sym-` tags,
+/// in byte order.
+const TAGS_SQL: &str = "SELECT CAST(substr(t.tagname,5) AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=?1 AND x.tagtype>0 AND t.tagname GLOB 'sym-*' ORDER BY CAST(t.tagname AS BLOB)";
+
+/// Read the branch and the `sym-` tags of one check-in, as Fossil's timeline reads
+/// them from `tagxref`.
+/// # Arguments
+/// * `tx` - The transaction of the read.
+/// * `rid` - The RID of the check-in.
+/// * `limits` - The ceilings of one row and of the count of tags.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The value of the `branch` tag, or `None`, and each tag name without `sym-`, sorted.
+/// # Errors
+/// Refuses more tags than the ceiling of entries, a value that is not text, two
+/// branch rows, SQL failures and exhausted work.
+pub(super) async fn branch_and_tags(
+    tx: &mut WriteTransaction<'_>,
+    rid: i64,
+    limits: AdmissionLimits,
+    work: &mut Budget,
+) -> Result<(Option<String>, Vec<String>), StorageError> {
+    const SHAPE: &str = "recorded tag shape";
+    let width = limits.parser.input_bytes;
+    let branch = bounded_rows(tx, BRANCH_SQL, vec![Value::Integer(rid)], 1, width, work).await?;
+    let branch = branch.first().map(|row| tag_text(row, SHAPE)).transpose()?;
+    let rows = bounded_rows(
+        tx,
+        TAGS_SQL,
+        vec![Value::Integer(rid)],
+        limits.parser.entries.max(1),
+        width,
+        work,
+    )
+    .await?;
+    let tags = rows.iter().map(|row| tag_text(row, SHAPE));
+    tags.collect::<Result<_, _>>().map(|tags| (branch, tags))
+}
+
+/// Read the one text column of a row of a tag query.
+/// # Arguments
+/// * `row` - The row.
+/// * `shape` - The refusal of a malformed row.
+/// # Returns
+/// The text.
+/// # Errors
+/// Refuses a row of another width, or a value that is not UTF-8 text.
+fn tag_text(row: &[Value], shape: &str) -> Result<String, StorageError> {
+    let [value] = super::update::columns(row, shape)?;
+    super::update::text_value(value, shape)
 }
 
 /// Consume exactly one original event row, preserving owned string allocations.
@@ -341,6 +405,16 @@ async fn complete_read(
 #[cfg(test)]
 /// Exercise ownership, independent accounting and checked transaction completion.
 mod tests {
+    /// A tag row holds one text value, and any other row is refused.
+    #[test]
+    fn a_tag_row_holds_one_text_value() {
+        use super::{Value, tag_text};
+        assert_eq!(tag_text(&[Value::Text("v1".into())], "s").unwrap(), "v1");
+        for row in [vec![], vec![Value::Null], vec![Value::Text("a".into()); 2]] {
+            assert!(tag_text(&row, "s").is_err());
+        }
+    }
+
     use super::super::ParseWork;
     use super::*;
     use crate::artifact::{ParseLimits, ParseUsage};
@@ -658,6 +732,18 @@ mod tests {
                     .unwrap()
                 {
                     retained += native_byte_length(&row);
+                }
+            }
+            // Each check-in also reads its branch and its tags, each through bounded_rows.
+            let tag_call =
+                |sql: &str| 2 * 32 + format!("SELECT count(*) FROM ({sql})").len() + 64 + 128;
+            let per_row = per_row + tag_call(BRANCH_SQL) + tag_call(TAGS_SQL);
+            for sql in [
+                "SELECT CAST(x.value AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' JOIN event e ON e.objid=x.rid AND e.type='ci' WHERE x.tagtype>0",
+                "SELECT CAST(substr(t.tagname,5) AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN event e ON e.objid=x.rid AND e.type='ci' WHERE x.tagtype>0 AND t.tagname GLOB 'sym-*'",
+            ] {
+                for row in tx.query(sql).await.unwrap() {
+                    retained += native_byte_length(&row) + 512;
                 }
             }
             let count = commits + 1;

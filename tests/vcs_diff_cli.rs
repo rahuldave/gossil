@@ -697,8 +697,14 @@ fn refusals_name_the_cause() {
             "diff names each file with --path PATH, not \"a\"",
         ),
         (&["--to", "tip"], "must use --from if --to is present"),
-        (&["-r", "zzzz"], "unknown version \"zzzz\""),
-        (&["-r", "tip", "--to", "zzzz"], "unknown version \"zzzz\""),
+        (
+            &["-r", "zzzz"],
+            "no check-in has the branch or tag name \"zzzz\"",
+        ),
+        (
+            &["-r", "tip", "--to", "zzzz"],
+            "no check-in has the branch or tag name \"zzzz\"",
+        ),
         (
             &["-r", "abcdef0123"],
             "no version of the line of this checkout matches",
@@ -729,7 +735,10 @@ fn refusals_name_the_cause() {
     }
     // A name with no `/` is a version, even when a directory has the name.
     let error = refused(c.diff(&["-r", "tree"]), 1);
-    assert!(error.contains("unknown version \"tree\""), "{error}");
+    assert!(
+        error.contains("no check-in has the branch or tag name \"tree\""),
+        "{error}"
+    );
     std::fs::remove_dir_all(c.root.join("tree")).unwrap();
     // A symlink that leads nowhere is not found, as Fossil's `stat` finds nothing at
     // its end. A path below a symlinked folder is refused with both names.

@@ -401,7 +401,7 @@ fn refusals_name_the_path_and_change_nothing() {
     assert!(refused(c.verb("update", &["tip", "a"]), 69).contains("FILES"));
     assert!(
         refused(c.verb("update", &["main"]), 1)
-            .contains("tip, latest, trunk, current, prev, previous or next")
+            .contains("tip, latest, trunk, current, prev, previous, next, a branch or tag name")
     );
     assert!(refused(c.verb("update", &["ffff"]), 1).contains("no version"));
     assert!(refused(c.verb("co", &[]), 1).contains("VERSION or --latest"));
@@ -1082,5 +1082,141 @@ fn stock_fossil_matches_updates() {
         integrity.ends_with("low-level database integrity-check: ok\n"),
         "{integrity}"
     );
+    c.verify();
+}
+
+/// The checkout record of each tracked path, which holds the time, the inode and the
+/// change time.
+type Records = BTreeMap<String, (i64, Option<i64>, Option<i64>)>;
+
+/// Read the checkout record of each tracked path of the checkout `work`.
+/// # Arguments
+/// * `repo` - The repository.
+/// # Returns
+/// The time, inode and change time of each path.
+/// # Panics
+/// Panics on a fixture SQL failure.
+fn records(repo: &Path) -> Records {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query(
+                    "SELECT pathname,mtime,inode,ctime FROM g_vfile WHERE checkout_id='work'",
+                    (),
+                )
+                .await
+                .unwrap();
+            let mut records = BTreeMap::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                records.insert(
+                    row.get::<String>(0).unwrap(),
+                    (
+                        row.get::<i64>(1).unwrap(),
+                        row.get::<Option<i64>>(2).unwrap(),
+                        row.get::<Option<i64>>(3).unwrap(),
+                    ),
+                );
+            }
+            records
+        })
+}
+
+/// Give the record that a file on disk would have.
+///
+/// The record holds its time in whole seconds, its inode and its change time in
+/// nanoseconds.
+/// # Arguments
+/// * `root` - The checkout root.
+/// * `path` - The tracked path.
+/// # Returns
+/// The facts of the file.
+/// # Panics
+/// Panics if the file cannot be read.
+fn on_disk(root: &Path, path: &str) -> (i64, Option<i64>, Option<i64>) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(root.join(path)).unwrap();
+    (
+        meta.mtime(),
+        Some(meta.ino() as i64),
+        Some(meta.ctime() * 1_000_000_000 + meta.ctime_nsec()),
+    )
+}
+
+/// Require that each record holds the inode and change time of its file, and its time
+/// or 0, except the paths in `stale`, whose record holds time 0 and no identity. A
+/// command forgets the time of a file written in the second of its racy stamp, so the
+/// next status reads that file once.
+/// # Arguments
+/// * `c` - The checkout.
+/// * `stale` - The paths whose file differs from its record.
+/// # Panics
+/// Panics if a record differs.
+fn assert_records(c: &Checkout, stale: &[&str]) {
+    for (path, record) in records(&c.repo) {
+        if stale.contains(&path.as_str()) {
+            assert_eq!(record, (0, None, None), "{path}");
+            continue;
+        }
+        let (mtime, inode, ctime) = on_disk(&c.root, &path);
+        assert_eq!((record.1, record.2), (inode, ctime), "{path}");
+        assert!(record.0 == mtime || record.0 == 0, "{path}");
+    }
+}
+
+#[test]
+/// Update, revert, undo and redo store the time, inode and change time of each file
+/// that they write, so the next status reads no file. A file that an undo puts back
+/// with bytes that differ from its record gets time 0 and no identity, so each status
+/// reads it.
+/// # Panics
+/// Panics if a record differs from its file.
+fn written_files_keep_their_inode_and_change_time() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let versions = c.history();
+    // A commit forgets the time of each file written in its second. Set every time
+    // back, and let a commit with no change store the times.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+    for (path, _) in files_of(&c.root) {
+        std::fs::File::options()
+            .write(true)
+            .open(c.root.join(path))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let no_change = ok(c.verb(
+        "commit",
+        &[
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "none",
+            "--date-override",
+            "2026-11-20T00:00:04",
+        ],
+    ));
+    assert_eq!(no_change, "No changes\n");
+    assert_records(&c, &[]);
+    ok(c.verb("update", &[&versions[0]]));
+    assert_records(&c, &[]);
+    std::fs::write(c.root.join("a"), b"edit\n").unwrap();
+    ok(c.verb("revert", &[]));
+    assert_records(&c, &[]);
+    assert!(!ok(c.verb("status", &[])).contains("\nE\t"));
+    std::fs::write(c.root.join("a"), b"edit\n").unwrap();
+    ok(c.verb("revert", &[]));
+    ok(c.verb("undo", &[]));
+    assert_records(&c, &["a"]);
+    ok(c.verb("redo", &[]));
+    assert_records(&c, &[]);
+    ok(c.verb("checkout", &[&versions[2]]));
+    assert_records(&c, &[]);
     c.verify();
 }

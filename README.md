@@ -120,7 +120,7 @@ selects no files and publishes no checkout locator. See the
 [native storage guide](docs/native-storage.md#register-one-existing-directory).
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
-supports bounded private content operations. Catalog6 starts at an empty shared
+supports bounded private content operations. Catalog7 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
@@ -131,8 +131,10 @@ file of any version, and [`diff`](docs/cli.md#show-the-changes-of-files) shows t
 public check-ins on `trunk`, beside the private check-ins of the same checkout.
 [`scope`](docs/cli.md#change-the-scope-of-a-recorded-file) with the exact path of a recorded file
 moves it to the other scope at the next shared commit.
+[`branch`](docs/cli.md#list-the-branches) lists the branches, and each command that takes a
+version also takes a branch or tag name.
 
-Sync, branches, merge, the other Gest
+Sync, new branches and tags, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

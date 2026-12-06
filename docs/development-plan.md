@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.38.1:
+Done in 0.39.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -49,7 +49,8 @@ Done in 0.38.1:
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
   a path for removal. `status` prints each tracked path, its state and its scope,
-  and finds an edited file by its size and time, or by its hash with `--hash`.
+  and finds an edited file by its size, time, inode and change time, as Git does,
+  or by its hash with `--hash`.
   `scope` selects the scope of a path or of each path below a directory.
 - **Private commits.** `commit` takes `--comment` or `--message-file` and records
   every tracked file of the private scope in a private check-in, beside the files
@@ -103,7 +104,11 @@ Done in 0.38.1:
   names of `update`, and `just cat-oracle` compares it with `fossil cat`.
   `diff` shows the changes of the working files, or between two versions, in
   the unified text of `fossil diff`, and `just diff-oracle` compares it with
-  `fossil diff`.
+  `fossil diff`. Each command that takes a version also takes a branch or tag
+  name, with the prefix `private:` or `shared:` when the name is in both scopes.
+  `branch list`, `branch current` and `branch info` read the branches as
+  `fossil branch` does, and the `timeline` gives the branch and the tags of each
+  check-in.
   `verify` replays every check-in and issue and compares each table, after
   `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
   commands read one snapshot and write nothing, and each command that opens a
@@ -122,12 +127,9 @@ Remains:
 - **Diff options.** `diff` refuses Fossil's side-by-side, HTML, Tk, JSON,
   whitespace, line-number and external-command options with status 69. It also
   refuses `-R` and the diff of a directory with `--from DIRECTORY`.
-- **A file swapped for one of the same size and modified time.** `status`, `commit` and
-  `diff` do not see such a file as edited, as in Fossil. `status --hash` and
-  `commit --hash` find it. The fix comes with the next new catalog. The checkout
-  record then keeps the inode and the change time of each file, and a change of
-  either makes the command read the file.
 - **Branches and tags.** Each private check-in goes on one fixed private branch.
+  Gossil reads branch and tag names, but no command makes a branch or a tag yet.
+  Slices 2 to 6 of the branch and tag amendment add them.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
@@ -518,8 +520,8 @@ establish execution. The qualification results above identify the checks that ra
 ## Recorded ancestry API qualification
 
 The current source adds `LocalOwnerRepository::recorded_timeline` and
-`RecordedCheckin` for complete supported catalog6 checkout ancestry. The checkpoint
-covers the library, and it ran on catalog4, before catalog6 replaced it.
+`RecordedCheckin` for complete supported catalog7 checkout ancestry. The checkpoint
+covers the library, and it ran on catalog4, before catalog6 and then catalog7 replaced it.
 
 A separate source CLI checkpoint adds `timeline` and `log`.
 The timeline delivery baseline is accepted at `4250b873` and released as
@@ -613,7 +615,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.38.1, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.39.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

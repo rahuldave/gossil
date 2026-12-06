@@ -1,10 +1,11 @@
--- Catalog6 local audit bookkeeping; new repositories start here, and no migration reaches it.
+-- Catalog7 local audit bookkeeping and the scope rows of private branch check-ins;
+-- new repositories start here, and no migration reaches it.
 -- Existing native artifacts and entity/file wire versions are unchanged.
 PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=6),
+ storage_version INTEGER NOT NULL CHECK(storage_version=7),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0)
@@ -27,6 +28,14 @@ CREATE TABLE g_path_scope(
  path TEXT NOT NULL,
  scope TEXT NOT NULL CHECK(scope IN('shared','private')),
  PRIMARY KEY(checkout_id,path)
+) WITHOUT ROWID;
+-- The scope of a path of a private branch check-in, where it differs from the rule
+-- that a path is shared when the base S holds it. Local durable; a rebuild drops it.
+CREATE TABLE g_checkin_scope(
+ checkin TEXT NOT NULL,
+ path TEXT NOT NULL,
+ scope TEXT NOT NULL CHECK(scope IN('shared','private')),
+ PRIMARY KEY(checkin,path)
 ) WITHOUT ROWID;
 CREATE TABLE g_selector_revision(
  owner_id TEXT NOT NULL REFERENCES g_local_owner(owner_id), kind TEXT NOT NULL,

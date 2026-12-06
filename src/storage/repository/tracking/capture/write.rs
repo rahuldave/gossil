@@ -73,6 +73,14 @@ impl Seen {
     pub(in crate::storage::repository) fn mtime(&self) -> i64 {
         self.0.mtime
     }
+    /// Give the inode and the change time.
+    /// # Returns
+    /// The identity, or `None` when the change time does not fit.
+    pub(in crate::storage::repository) fn identity(
+        &self,
+    ) -> Option<crate::storage::repository::signature::Identity> {
+        self.0.identity()
+    }
     /// Say whether any executable bit is set, as Fossil's `file_isexe` reads it.
     /// # Returns
     /// The native executable flag, 0 or 1.

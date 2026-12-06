@@ -12,8 +12,8 @@
 //! is recorded in `evidence/libsql-provider/provenance.json`. Native repository
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
-//! Catalog6 supports native initialization, one registration and exact private recorded history; bound catalog1 retains private writes.
-//! A marker of an older Gossil catalog (2, 4 or 5) is refused before any effect, without migration.
+//! Catalog7 supports native initialization, one registration and exact private recorded history; bound catalog1 retains private writes.
+//! A marker of an older Gossil catalog (2, 4, 5 or 6) is refused before any effect, without migration.
 //!
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
@@ -48,14 +48,15 @@ mod repository;
 mod schema;
 pub use content::Limits;
 pub use repository::{
-    AddOptions, AddOutcome, AdmissionLimits, CHECKOUT_ROOT, CatRequest, CheckoutView,
-    CreateOptions, DiffRequest, FileAction, FileChange, InitializeOptions, IssueLimits, IssueMatch,
-    IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection,
-    PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest,
-    ProjectInitRequest, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
-    ScopeMove, ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits,
-    UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome,
-    UpdateRequest, VerifySummary, VersionStamp,
+    AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
+    BranchState, CHECKOUT_ROOT, CatRequest, CheckoutView, CreateOptions, DiffRequest, FileAction,
+    FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
+    LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
+    PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
+    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
+    ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
+    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
+    VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

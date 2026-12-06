@@ -36,6 +36,16 @@ pub(super) struct Facts {
     pub links: u64,
 }
 impl Facts {
+    /// Give the inode and the change time, which a rename into place changes.
+    /// # Returns
+    /// The identity, or `None` when the change time does not fit.
+    pub(super) fn identity(&self) -> Option<crate::storage::repository::signature::Identity> {
+        crate::storage::repository::signature::Identity::from_stat(
+            self.inode,
+            self.ctime,
+            self.ctime_ns,
+        )
+    }
     /// Read metadata from an already open descriptor.
     /// # Errors
     /// Returns the original descriptor metadata error.

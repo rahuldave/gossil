@@ -47,8 +47,8 @@ pub struct PrivateRecordingRequest<'a> {
     /// Native date token strictly later than every manifest parent.
     pub date: &'a [u8],
     /// Read and hash every tracked file, as Fossil's `commit --hash` does. When it is
-    /// `false`, a file whose size and modification time equal its checkout record is
-    /// not read, unless that record is racy. See `docs/native-storage.md`.
+    /// `false`, a file whose size, modification time, inode and change time equal its
+    /// checkout record is not read, unless that record is racy. See `docs/native-storage.md`.
     pub hash_every_file: bool,
 }
 
@@ -294,18 +294,19 @@ impl LocalOwnerRepository {
             // Each row brings the size of its recorded version, as Fossil's
             // vfile_check_signature joins vfile to blob. An added path has no version.
             let tracked = bounded_rows(&mut tx,
-                "SELECT CAST(v.pathname AS BLOB),v.deleted,v.id,v.rid,v.isexe,v.mtime,b.size FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
+                "SELECT CAST(v.pathname AS BLOB),v.deleted,v.id,v.rid,v.isexe,v.mtime,b.size,v.inode,v.ctime FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
                 vec![Value::Text(checkout.into())], tracking.paths, tracking.path_bytes.saturating_add(128), &mut work).await?;
             // A path that `rm` marked stays out of the request and out of the manifest.
             let mut kept = Vec::new();
             let mut marked = Vec::new();
             let mut rows = std::collections::BTreeMap::new();
             for row in tracked {
-                let [Value::Blob(bytes), Value::Integer(deleted), Value::Integer(id), Value::Integer(rid), Value::Integer(mode), Value::Integer(mtime), size] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
+                let [Value::Blob(bytes), Value::Integer(deleted), Value::Integer(id), Value::Integer(rid), Value::Integer(mode), Value::Integer(mtime), size, inode, ctime] = row.as_slice() else { return Err(StorageError::state("recording tracked shape")); };
+                let identity = signature::Identity::read(inode, ctime)?;
                 let path = String::from_utf8(bytes.clone()).map_err(|e|StorageError::caused("recording path UTF-8",e))?;
                 capture::checked_path(&path, tracking)?;
                 let size = match size { Value::Integer(size) => Some(*size), _ => None };
-                rows.insert(path.clone(), TrackedRow { id: *id, rid: *rid, mode: *mode, mtime: *mtime, size });
+                rows.insert(path.clone(), TrackedRow { id: *id, rid: *rid, mode: *mode, mtime: *mtime, identity, size });
                 if *deleted == 0 { kept.push(path); } else { marked.push(path); }
             }
             if kept.is_empty() && marked.is_empty() {
@@ -407,35 +408,41 @@ impl LocalOwnerRepository {
             // exists. Any other value refuses the commit before a file is observed.
             let began_second = began.as_real().copied().and_then(signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
             for path in &paths {
-                // Fossil's vfile_check_signature: a file whose size and time equal its
-                // record is not read. Its version and hash are those of the parent.
+                // Fossil's vfile_check_signature, with Git's inode and change time: a file
+                // whose size, time, inode and change time equal its record is not read. Its version and hash are those of the parent.
                 // A file of the recorded size that is touched or racy, or every file with
                 // --hash, is read through the same open and hashed. When its bytes are
                 // unchanged it keeps its version, and the commit stores nothing for it.
                 let prior = current.get(path.as_str()).zip(rows.get(path));
                 if let Some((old, row)) = prior.filter(|(old, row)| row.rid == old.rid && row.rid > 0) {
-                    let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, stamp, stat.size, stat.mtime));
+                    let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, row.identity, stamp, signature::Signature { size: stat.size, mtime: stat.mtime, identity: stat.identity }));
                     let wanted = |stat: &capture::Stat| row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && !trusted(stat);
                     let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted)?;
+                    let denied = matches!(read, capture::Read::Denied);
                     let same = match read {
                         capture::Read::Skipped => trusted(&stat),
                         capture::Read::Bytes(bytes) => native_name(&bytes, &mut work)? == old.hash,
                         // Fossil reads no file that it trusts, so it commits one that it
                         // cannot open, and refuses any other.
-                        capture::Read::Denied if trusted(&stat) => true,
+                        // Fossil reads neither the identity of a file nor the racy rule.
+                        capture::Read::Denied if !request.hash_every_file && row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && stat.mtime == row.mtime => true,
                         capture::Read::Denied => return Err(capture::cannot_open(&pass.full_name(path))),
                     };
                     if same {
+                        // A file that the commit could not open was not read.
+                        let read = !trusted(&stat) && !denied;
                         #[cfg(test)]
-                        if !trusted(&stat) {
+                        if read {
                             RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
                             if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
                                 step();
                             }
                         }
-                        let read = !trusted(&stat);
+                        // A file that the commit could not read keeps the identity of its
+                        // record, so that a later command reads it once it can.
+                        let identity = if denied { row.identity } else { stat.identity };
                         files.push(RecordedFile { path: path.clone(), hash: old.hash.clone(), rid: old.rid, mode: stat.mode });
-                        observed.push((stat.mtime, stat.observed, read));
+                        observed.push(((stat.mtime, identity), stat.observed, read));
                         continue;
                     }
                 }
@@ -463,7 +470,7 @@ impl LocalOwnerRepository {
                 let row = &rows[path];
                 plan.note(row.id, row.rid, current.get(path.as_str()).map(|old| old.rid), rid);
                 files.push(RecordedFile { path:path.clone(), hash, rid, mode:captured.mode });
-                observed.push((captured.mtime, captured.observed(), true));
+                observed.push(((captured.mtime, captured.identity()), captured.observed(), true));
             }
             pass.finish()?;
             // The tree of the new check-in: the files read, and the files that it carries.
@@ -490,14 +497,16 @@ impl LocalOwnerRepository {
                 // refuses the commit when a file that it read changed in any fact.
                 let mut read = false;
                 let mut times = Vec::new();
-                for (path,(mtime,_,captured)) in paths.iter().zip(&observed) {
+                for (path,((mtime,identity),_,captured)) in paths.iter().zip(&observed) {
                     read |= *captured;
                     let row = &rows[path];
-                    if !*captured || row.mtime == *mtime { continue; }
-                    times.push(vec![Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(path.clone())]);
+                    if !*captured || (row.mtime, row.identity) == (*mtime, *identity) { continue; }
+                    let [inode, ctime] = signature::Identity::values(*identity);
+                    times.push(vec![Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(path.clone()),inode,ctime]);
                 }
-                // One prepared statement stores every time, as Fossil's does.
-                let counts = tx.recording_execute_each("UPDATE g_vfile SET mtime=?1 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",times,&mut work).await?;
+                // One prepared statement stores every time, as Fossil's does, with the
+                // inode and the change time beside it.
+                let counts = tx.recording_execute_each("UPDATE g_vfile SET mtime=?1,inode=?5,ctime=?6 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",times,&mut work).await?;
                 if counts.iter().any(|count| *count != 1) { return Err(StorageError::state("recording tracked row changed")); }
                 if read {
                     // The commit did not read the racy files of the other scope, nor a
@@ -585,10 +594,11 @@ impl LocalOwnerRepository {
             // the cost of a commit follows the files that changed.
             let count=tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2",vec![Value::Integer(head_rid),Value::Text(checkout.into())],&mut work).await?;
             if count != (kept.len() + marked.len()) as u64 { return Err(StorageError::state("recording tracked row changed")); }
-            for (file,(mtime,_,_)) in files.iter().filter(|f| paths.binary_search(&f.path).is_ok()).zip(&observed) {
+            for (file,((mtime,identity),_,_)) in files.iter().filter(|f| paths.binary_search(&f.path).is_ok()).zip(&observed) {
                 let row = rows.get(&file.path).ok_or_else(||StorageError::state("recording tracked row changed"))?;
-                if (row.rid, row.mode, row.mtime) == (file.rid, file.mode, *mtime) { continue; }
-                let count=tx.recording_execute("UPDATE g_vfile SET rid=?1,mrid=?1,isexe=?2,mtime=?3 WHERE checkout_id=?4 AND id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(file.path.clone())],&mut work).await?;
+                if (row.rid, row.mode, row.mtime, row.identity) == (file.rid, file.mode, *mtime, *identity) { continue; }
+                let [inode, ctime] = signature::Identity::values(*identity);
+                let count=tx.recording_execute("UPDATE g_vfile SET rid=?1,mrid=?1,isexe=?2,mtime=?3,inode=?7,ctime=?8 WHERE checkout_id=?4 AND id=?5 AND pathname=?6 AND deleted=0",vec![Value::Integer(file.rid),Value::Integer(file.mode),Value::Integer(*mtime),Value::Text(checkout.into()),Value::Integer(row.id),Value::Text(file.path.clone()),inode,ctime],&mut work).await?;
                 if count!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
             debug_assert_eq!(read_files, observed.len());
@@ -1106,6 +1116,8 @@ struct TrackedRow {
     mode: i64,
     /// The recorded modification time, in whole seconds.
     mtime: i64,
+    /// The recorded inode and change time, or `None` when the row has none.
+    identity: Option<signature::Identity>,
     /// The size of the recorded version, or `None` for an added path.
     size: Option<i64>,
 }
@@ -3560,7 +3572,9 @@ mod rollback_controls {
             .await
             .unwrap();
         assert!(matches!(outcome, PrivateRecordingOutcome::NoChange { .. }));
-        assert!(RECORDING_CAPTURED.with(|slot| slot.take()).is_empty());
+        // The writes moved the change time of each file, so the commit reads them,
+        // finds no change and stores their new identity.
+        assert_eq!(RECORDING_CAPTURED.with(|slot| slot.take()), ["a", "b", "c"]);
         drop(owner);
         LocalOwnerRepository::open(&repo, b).await.unwrap();
     }

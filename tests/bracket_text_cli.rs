@@ -511,7 +511,7 @@ fn stock_fossil_reads_bracket_text() {
     assert_eq!(refused.status.code(), Some(74));
     assert_eq!(
         String::from_utf8(refused.stderr).unwrap(),
-        "unsupported nonempty catalog6 table: backlink\n"
+        "unsupported nonempty catalog7 table: backlink\n"
     );
     assert_eq!(backlinks(&repo), "");
 }
