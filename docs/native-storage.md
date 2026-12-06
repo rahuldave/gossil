@@ -502,6 +502,10 @@ the new shared check-in, with the date and the receipt of that shared check-in.
 That private check-in is the one check-in whose date may equal the date of a
 parent, the shared check-in that it names last. So the date of a shared commit
 must also be later than the tip of the private line, which is not its parent.
+Each new check-in, of a commit or of `branch new`, must also be later than every
+check-in of the repository, those of private branches included, so that the order
+of the dates is the order of the receipts. A command with an earlier or equal
+date exits 1, and the message gives the date of the newest check-in.
 
 The recorder includes edits after add without a second add. It reads, hashes and
 stores one file at a time. The ceilings bound each file, each manifest and each SQL row,
@@ -654,8 +658,9 @@ fn request<'a>(
 }
 ```
 
-Select private scope first. Use a date later than the tip of the shared line and
-the tip of the private line. Pass the request to `commit_private_tracked_files` with explicit limits.
+Select private scope first. Use a date later than every check-in of the
+repository, private branches included. Pass the request to
+`commit_private_tracked_files` with explicit limits.
 
 The actor and the comment together have at most 999,998,976 bytes. The commit
 stores both in one row of `event`, and SQLite holds a row of at most
@@ -816,9 +821,14 @@ private tip in `leaf`.
 Each command finds the tips by branch. It reads the `branch` tag of each row of
 `leaf` from `tagxref`. A branch has at most one leaf in each scope, and the scope
 of a leaf is private when the `private` table holds it. This build writes only
-`trunk` and the private line, so it refuses a leaf of any other branch by name,
-and a leaf with no branch. A branch that stock Fossil makes in the repository is
-such a leaf.
+`trunk`, the private line and private branches. Each command that walks the
+history, such as `timeline`, `update` or `commit`, refuses a leaf of any other
+branch by name, and a leaf with no branch. A branch that stock Fossil makes in
+the repository is such a leaf.
+
+`status` and the read commands of `branch` walk no history, so they do not
+refuse it. `branch list` lists such a branch, and
+`branch info` prints its leaf.
 
 `fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
 a child of one date get that fudge in a rebuild. `fossil commit` writes no fudge,
@@ -1633,15 +1643,67 @@ each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
 checks the saved version against the line before it swaps. It gives each file
 the scope of the line of that version.
 
+## Private branches
+
+A check-in W of a private branch is a private manifest, written as
+`fossil commit --private --branch NAME` writes one. It holds every tracked file
+of both scopes, and each new file version is private content. Its base is a
+shared check-in S. When W follows S, S is its only parent. When W follows an L
+or another W, its P card names that parent first and S last, and its base is the
+base of the parent. So the base is always the last parent, and a later version
+can move a W onto a newer S by a new P card, with no other change to the form.
+
+The first W of a branch has the T cards `*branch * NAME`, `*sym-NAME *` and
+`-sym-OLD *`, where OLD is the branch of the parent. A later W has no T card. Its
+native rows are those of `fossil rebuild`. Its `plink` rows name the parent as
+primary and S as the merge parent, and its `mlink` rows follow the rule of L,
+with auxiliary rows against S.
+
+On the first W, its `tagxref` rows set `branch` and `sym-NAME` and cancel
+`sym-OLD`. Each later W has copies of the first two.
+`unsent` and `private` hold each artifact of W, and `unclustered` holds none.
+W gets no row of `g_public_receipt`. After a commit at W, `shared_head` is its
+base and `combined_head` is W.
+
+A file of W has the shared scope when its base holds the path, and the private
+scope otherwise. When the scope of the file differs from that rule, a row of
+`g_checkin_scope` holds the check-in, the path and the scope. Update reads those
+rows to give each file its scope, and `scope_moves` compares the stored scope with
+them. A commit at W records nothing when its files and its rows of
+`g_checkin_scope` match those of W. `verify` checks that each row names a W and a
+file of it, and that its scope differs from the rule. It cannot find a deleted row, nor an added row that names
+a file of a W and differs from the rule, because the table is the only record of
+that choice.
+
+A branch has at most one open leaf. So `branch reopen` refuses a closed leaf when
+another open leaf holds its name. It also refuses two leaves of one name in one
+call.
+
+`branch close` and `branch reopen` write one control artifact. It holds a D card,
+a T card `+closed HASH` or `-closed HASH` for each tip, sorted by tag and then by
+hash, a U card and a Z card. Its `event` row has the type `g` and the comment that
+Fossil writes, such as `Edit [HASH16|HASH10]: Mark "Closed".` The tip gets a
+`tagxref` row of the tag `closed`, with the control artifact as its source. The
+artifact is private. It is in `unsent` and not in `unclustered`, and it has no
+receipt. Stock Fossil writes the same artifact public, so a clone holds a phantom
+of the private tip.
+
+`verify` admits each control artifact before the walk. It checks the canonical
+bytes, the `event` row, and the newest `closed` row of each tip. It refuses a
+control artifact that sets another tag, such as one of `fossil tag add`, and names
+the tag. It refuses a public control artifact that names a private check-in,
+because a clone would hold that hash.
+
 ## Schema and remaining work
 
 Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog7
 substitutes `adapter-catalog7.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
 which stay empty in this build. It also adds `g_checkin_scope`, which maps a
-check-in and a path to the scope of that file in the check-in, for the shared
-branches of a later version. The table stays empty in this build, and `verify`
-and each write command refuse a row in it.
+check-in of a private branch and a path to the scope of that file in the
+check-in. The section [private branches](#private-branches) gives its rows.
+`verify` and each write command refuse a row that names no check-in of a
+private branch.
 
 Catalog7 also substitutes `checkout-catalog7.sql` for `checkout.sql`. It adds the
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode

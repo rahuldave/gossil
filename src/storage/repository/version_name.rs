@@ -64,6 +64,9 @@ pub(super) enum Name<'a> {
     Next,
     /// A hash or a hash prefix, in lower case.
     Hash(String),
+    /// A plain name that starts like a date. It selects a branch or tag of that name,
+    /// and [`dated`] refuses it as a date when no check-in has the name.
+    Dated(&'a str),
     /// A branch or tag name, and the scope that it selects from.
     Symbol {
         /// The name, without its prefix.
@@ -132,10 +135,16 @@ pub(super) fn parse(name: &str) -> Result<Name<'_>, StorageError> {
         "next" => return Ok(Name::Next),
         _ => (),
     }
+    // A plain name that starts like a date may be a tag that stock Fossil made, such
+    // as `2026-12-01-rc`. The caller looks it up as a tag, and refuses it as a date
+    // only when no check-in has that name.
     if is_date(name) {
-        return Err(StorageError::unsupported(format!(
-            "gossil: a version named by a date, such as {name:?}, is not supported in this build"
-        )));
+        if name.contains(':') {
+            // A time of day holds a colon, which no tag of this form needs.
+            return Err(dated(name));
+        }
+        check_length(name)?;
+        return Ok(Name::Dated(name));
     }
     if let Some((prefix, rest)) = name.split_once(':') {
         let scope = match prefix {
@@ -242,6 +251,17 @@ pub(super) async fn newest_with_name(
     }
 }
 
+/// Refuse a plain name that starts like a date and that no check-in has as a name.
+/// # Arguments
+/// * `name` - The name.
+/// # Returns
+/// The refusal with status 69, since this build reads no version by its date.
+pub(super) fn dated(name: &str) -> StorageError {
+    StorageError::unsupported(format!(
+        "gossil: a version named by a date, such as {name:?}, is not supported in this build"
+    ))
+}
+
 /// Refuse a branch or tag name that no check-in of its scope has.
 /// # Arguments
 /// * `name` - The name, without its prefix.
@@ -329,8 +349,16 @@ mod tests {
     /// Dates and the prefixes that the first cut lacks exit 69 and name what is refused.
     #[test]
     fn dates_and_other_prefixes_are_unsupported() {
+        // A plain name that starts like a date may be a tag of stock Fossil, so the
+        // caller looks it up before it refuses the date.
+        for name in ["2026-12-01", "2026-12-01-rc", "2026-12-01T09"] {
+            assert_eq!(parse(name).unwrap(), Name::Dated(name));
+            let error = dated(name);
+            assert!(crate::storage::unsupported(&error), "{name}");
+            assert!(error.to_string().contains("by a date"), "{name}: {error}");
+        }
+        assert!(parse(&format!("2026-12-01{}", "x".repeat(250))).is_err());
         for (name, words) in [
-            ("2026-12-01", "by a date"),
             ("2026-12-01T09:00", "by a date"),
             ("trunk:2026-12-01", "a branch and a date"),
             ("date:2026-12-01", "the prefix date:"),

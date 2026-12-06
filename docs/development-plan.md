@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.39.0:
+Done in 0.40.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -77,6 +77,13 @@ Done in 0.39.0:
   `trunk` selects the tip of the shared line.
   Each refuses an edit or an untracked file in the way before any write. A
   journal lets the next write command finish an update that stopped.
+- **Private branches.** `commit --branch NAME` and `branch new NAME BASIS`
+  start a private branch, whose check-ins hold the files of both scopes as
+  private content. A commit from a version that is not a tip needs `--branch`.
+  `update` with no version stays on the branch. `branch close` and `reopen`
+  write private control artifacts, where stock Fossil writes public ones.
+  `just branch-oracle` checks the history against the pinned Fossil, a rebuild,
+  both forms of a stock clone and a push.
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
   the last revert or update back, with one saved state, as in Fossil. They
   write through the journal of update.
@@ -127,9 +134,9 @@ Remains:
 - **Diff options.** `diff` refuses Fossil's side-by-side, HTML, Tk, JSON,
   whitespace, line-number and external-command options with status 69. It also
   refuses `-R` and the diff of a directory with `--from DIRECTORY`.
-- **Branches and tags.** Each private check-in goes on one fixed private branch.
-  Gossil reads branch and tag names, but no command makes a branch or a tag yet.
-  Slices 2 to 6 of the branch and tag amendment add them.
+- **Branches and tags.** Gossil makes private branches, and reads branch and
+  tag names. No command makes a shared branch or a tag yet, and none hides a
+  branch. Slices 3 to 6 of the branch and tag amendment add them.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
@@ -615,7 +622,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.39.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.40.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

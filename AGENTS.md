@@ -159,7 +159,9 @@ and `commit` with explicit repository, checkout and scope selections. `rm`
 marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file.
 
-Commit requires a scope for each tracked path, and explicit actor, comment and date.
+Commit requires a scope for each tracked path, and explicit actor, comment and
+date, and the date of a commit or of `branch new` must follow every check-in of the
+repository, private branches included (`latest_checkin` in `recording.rs`).
 It records the paths of one scope, private without `--scope`. An edit of a
 path of the other scope stays pending.
 It reads the comment from `-m`/`--comment`, or from a file or standard input with
@@ -182,7 +184,8 @@ published artifact a receipt in `g_public_receipt`, and moves `shared_head` and
 `src/storage/content/deltify.rs` publishes an existing private file version.
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks both
 lines. A commit starts from the private tip, or from the shared tip with no
-private line; any other start is refused as `would fork`. A fossil commit flag
+private line, or from the open tip of a private branch; any other start is
+refused as `would fork`, unless `--branch NAME` starts a private branch there. A fossil commit flag
 that this build lacks and a positional FILE are refused.
 
 `scope` with the exact path of a file changes its stored scope, in
@@ -228,8 +231,9 @@ changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 checks that both store the same deltas.
 
 `update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
-any version of either line. Plain `update` goes to the private tip when one
-exists, and `trunk` names the shared tip. The engine is `src/storage/repository/update.rs`,
+any version of either line or of a private branch. Plain `update` goes to the
+tip of the branch of the checkout, which is the private tip on the private line,
+and `trunk` names the shared tip. The engine is `src/storage/repository/update.rs`,
 and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
 transaction writes `g_journal` and `g_journal_file`, and the next write command
 finishes an update that stopped, through `finish_update`. A commit from a
@@ -289,18 +293,31 @@ them from the tutorial.
 Version names: `src/storage/repository/version_name.rs` reads each name of a
 version, for update, checkout, cat, diff and revert. It takes the keywords, a hash
 prefix, a branch or tag name, and the prefixes `private:`, `shared:` and `tag:`. A
-plain name that both scopes hold is refused. Dates and every other prefix exit 69.
+plain name that both scopes hold is refused. A plain name that starts like a date
+selects a branch or tag of that name first. Dates and every other prefix exit 69.
 `branch list`, `branch current` and `branch info`, in `src/vcs_branch.rs` and
 `src/storage/repository/branches.rs`, read the branches as `fossil branch` does.
 
 The timeline gives the `branch` and `tags` of each check-in. `line_tips` in
 `recorded_history.rs` finds one tip for each branch and scope, and refuses a leaf
-of any branch other than `trunk` and the private line. Catalog 7 adds the table
-`g_checkin_scope`, which stays empty. `just branch-oracle` compares the names with
-the pinned Fossil. The design is the branch and tag amendment of the
-specification, and this build is its slice 1.
+of any branch other than `trunk`, the private line and the private branches.
 
-Broader crosslinks, new branches and tags, merge,
+Private branches: `src/storage/repository/private_branch.rs` holds `branch new`,
+`branch close` and `branch reopen`, and the admission of their control
+artifacts in `admit_controls`. `commit --branch NAME` writes the first check-in
+W of a branch in `record_tracked_files` of `recording.rs`. W holds the files of
+both scopes as private content. Its P card names its parent, then its base S
+last, and its first check-in has the T cards of `fossil commit --private
+--branch`. A row of `g_checkin_scope` records a file whose scope differs from
+the rule that a path of S is shared.
+
+Close and reopen write private control
+artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
+the names, and a history of private branches against the pinned Fossil, a
+rebuild, an open at each W, both clone forms and a push. The design is the
+branch and tag amendment of the specification, and this build is its slice 2.
+
+Broader crosslinks, shared branches and tags, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -527,7 +544,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.39.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.40.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

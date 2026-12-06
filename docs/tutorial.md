@@ -114,8 +114,8 @@ $ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --
 Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297
 ```
 
-Each check-in must have a later date than the check-in before it. In your own work, give the time of
-the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"` does.
+Each check-in must have a later date than every check-in of the repository, on any branch. In your
+own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"` does.
 
 ## Look at status and the timeline
 
@@ -199,8 +199,9 @@ $ cat agent-notes/plan.md
 - Take the name from the command line
 ```
 
-`gos v update` with no version also goes to the tip. Do not commit while the checkout is at an older
-version. Gossil cannot make a branch yet, so it refuses that commit with `would fork`.
+`gos v update` with no version also goes to the tip. A commit at an older version would fork the line,
+so Gossil refuses it with `would fork`. To keep such work, start a private branch with `--branch NAME`,
+as the section [try an idea on a private branch](#try-an-idea-on-a-private-branch) shows.
 
 ## Print an old version of a file
 
@@ -516,6 +517,71 @@ description
 `task create`, `task list` and `task show` take `--json`, which prints the JSON of Gest. The [issue guide](issues.md) gives
 the JSON, the input from stdin and the limits of this build.
 
+## Try an idea on a private branch
+
+A private branch keeps a line of work apart from the private line and from `trunk`. `gos v commit
+--branch NAME` starts one. Its check-ins hold the files of both scopes as private content, so nothing of
+the branch reaches a clone. Change the script to greet each name, and commit it on a new branch:
+
+```text
+$ printf 'import sys\n\nfor name in sys.argv[1:]:\n    print("Hello, " + name)\n' > hello.py
+$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Greet each name" --date-override 2026-12-01T09:07:00 --branch idea
+Recorded private check-in: 5cba225da36cd6d4afad5c817f53aeed26a16d4e06177bfed9102eecfe7cd215
+$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
+#* idea
+   trunk
+```
+
+`gos v update` with no version stays on the branch of the checkout. `tip` names the tip of the private
+line, and the name of the branch returns to it:
+
+```text
+$ gos v update --repository ~/demo/hello.gossil --checkout work tip
+UPDATE hello.py
+-------------------------------------------------------------------------------
+updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ gos v update --repository ~/demo/hello.gossil --checkout work idea
+UPDATE hello.py
+-------------------------------------------------------------------------------
+updated-from: beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+updated-to:   5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ gos v update --repository ~/demo/hello.gossil --checkout work
+-------------------------------------------------------------------------------
+checkout:     5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+changes:      None. Already up-to-date.
+```
+
+`gos v branch new NAME BASIS` starts a branch at any check-in, and leaves the checkout where it is.
+`gos v branch close` marks the tip of a branch as closed, so that the plain list leaves it out.
+`gos v branch reopen` takes the mark back. Fossil writes a public record of the close, which names the
+private check-in. Gossil keeps the record private:
+
+```text
+$ gos v branch new --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:08:00 later trunk
+New branch: 1eaf494ebc6b29f073e3f33ab855a7d459457513cddc9aa938710f41b0588993
+$ gos v branch close --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:09:00 idea
+Saved new control artifact ca824eb1b37575112ad99ee71dfbc4edea77973b58568e91bab67e067ba5873f (RID 23).
+$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
+#  later
+   trunk
+$ gos v update --repository ~/demo/hello.gossil --checkout work tip
+UPDATE hello.py
+-------------------------------------------------------------------------------
+updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+```
+
+The [VCS guide](vcs.md#keep-work-on-a-private-branch) gives the rules of private branches.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -524,13 +590,14 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 9 check-ins, 3 issues, 15 tables compared
+verified: 11 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
 ```
 
-The 9 check-ins are the six private check-ins and the three shared check-ins. The count leaves out the
-empty check-in of `gos v init`. The 3 issues are the project and the two tasks.
+The 11 check-ins are the six check-ins of the private line, the two of the private branches and the three
+shared check-ins. The count leaves out the empty check-in of `gos v init`. It also leaves out the record
+of the close, which is not a check-in. The 3 issues are the project and the two tasks.
 
 ## If you know Git or Fossil
 
@@ -548,6 +615,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
+| Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private |
+| Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
@@ -564,8 +633,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **New branches, tags and merge.** Gossil lists the branches and reads branch and tag names, but it
-  cannot make a branch or a tag. Each repository has one private line and one public line, `trunk`.
+- **Shared branches, tags and merge.** Gossil makes, closes and reopens private branches, and reads
+  branch and tag names. It cannot make a shared branch or a tag, and it cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It

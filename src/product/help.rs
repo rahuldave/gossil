@@ -69,7 +69,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [--hash] [-n|--dry-run] [--nosync]",
+        usage: "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [-b|--branch NAME] [--hash] [-n|--dry-run] [--nosync]",
         summary: "Record the tracked files of one scope: private by default, or publicly on trunk with --scope shared",
         own_help: false,
     },
@@ -117,8 +117,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["branch"],
-        usage: "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...",
-        summary: "List the branches, mark the branch of the checkout, and show the open leaf of a branch, as fossil branch does",
+        usage: "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...",
+        summary: "List the branches, make a private branch, close or reopen one, and show the branch of the checkout, as fossil branch does",
         own_help: true,
     },
     VcsCommand {

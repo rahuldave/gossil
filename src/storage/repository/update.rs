@@ -380,6 +380,9 @@ pub(super) struct LineVersion {
     pub(super) prev: Option<usize>,
     /// The index of the next version of its line, which `next` selects.
     pub(super) next: Option<usize>,
+    /// For a check-in of a private branch, the index of the leaf of its line, which
+    /// plain `update` selects.
+    pub(super) branch_tip: Option<usize>,
 }
 
 /// What a name selects before a branch or tag name is looked up.
@@ -435,8 +438,14 @@ pub(super) fn select<'a>(
     current: usize,
     trunk: usize,
 ) -> Result<Selected<'a>, StorageError> {
+    // Plain `update` stays on the private branch of the checkout, at its leaf, and
+    // otherwise goes to the tip.
     let Some(name) = name else {
-        return Ok(Selected::Index(0));
+        return Ok(Selected::Index(
+            line.get(current)
+                .and_then(|version| version.branch_tip)
+                .unwrap_or(0),
+        ));
     };
     let prefix = match version_name::parse(name)? {
         Name::Tip => return Ok(Selected::Index(0)),
@@ -465,6 +474,12 @@ pub(super) fn select<'a>(
                 });
         }
         Name::Symbol { name, scope } => return Ok(Selected::Symbol { name, scope }),
+        Name::Dated(name) => {
+            return Ok(Selected::Unmatched {
+                name,
+                error: String::new(),
+            });
+        }
         Name::Hash(prefix) => prefix,
     };
     let found: Vec<usize> = line
@@ -1110,7 +1125,32 @@ impl Line {
             work,
         )
         .await?;
-        let versions = join_lines(&private, included.as_deref(), &shared, &walk.shared)?;
+        let mut versions = join_lines(&private, included.as_deref(), &shared, &walk.shared)?;
+        // Each private branch follows, from its leaf back to its first W. The first W
+        // follows an S, an L or a W of another branch, which `prev` selects.
+        let mut starts = Vec::new();
+        for tip in &walk.branch_tips {
+            let (chain, left) = branch_chain(tx, tip.rid, &mut budget, width, work).await?;
+            let first = versions.len();
+            let count = chain.len();
+            for (index, (rid, hash)) in chain.into_iter().enumerate() {
+                versions.push(LineVersion {
+                    rid,
+                    hash,
+                    prev: (index + 1 < count).then(|| first + index + 1),
+                    next: index.checked_sub(1).map(|newer| first + newer),
+                    branch_tip: Some(first),
+                });
+            }
+            starts.push((first + count - 1, left));
+        }
+        for (start, left) in starts {
+            let parent = versions
+                .iter()
+                .position(|version| version.hash == left)
+                .ok_or(StorageError::state("update private branch parent"))?;
+            versions[start].prev = Some(parent);
+        }
         let current_hash = walk
             .current
             .clone()
@@ -1164,6 +1204,8 @@ impl Line {
                     .await?
                 {
                     Some(hash) => position(&self.versions, name, &hash),
+                    // A name that starts like a date and is no tag is a date.
+                    None if error.is_empty() => Err(version_name::dated(name)),
                     None => Err(StorageError::state(error)),
                 }
             }
@@ -1301,6 +1343,7 @@ fn join_lines(
             hash: hash.clone(),
             prev,
             next: index.checked_sub(1),
+            branch_tip: None,
         });
     }
     for (index, (rid, hash)) in shared.iter().enumerate() {
@@ -1309,6 +1352,7 @@ fn join_lines(
             hash: hash.clone(),
             prev: Some(p + index + 1),
             next: (index > 0).then(|| p + index - 1),
+            branch_tip: None,
         });
     }
     // The next version of the root is the first check-in of the shared line, or the
@@ -1318,6 +1362,7 @@ fn join_lines(
         hash: root.hash.clone(),
         prev: None,
         next: first_shared.or_else(|| p.checked_sub(1)),
+        branch_tip: None,
     });
     Ok(versions)
 }
@@ -1385,6 +1430,56 @@ async fn chain(
         }
     }
     Ok((line, left))
+}
+
+/// Read one private branch from its leaf back through the first parent of each W,
+/// until the first W of the branch, which has the T card `*branch`.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `tip` - The RID of the leaf.
+/// * `budget` - The count of check-ins that the lines may still hold, from the
+///   generation.
+/// * `width` - The ceiling of one value.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The RID and hash of each W, newest first, and the hash of the check-in that the
+/// first W follows.
+/// # Errors
+/// Refuses a branch longer than the generation allows, and SQL failures.
+#[allow(
+    clippy::type_complexity,
+    reason = "the branch and the version where it leaves come together"
+)]
+async fn branch_chain(
+    tx: &mut WriteTransaction<'_>,
+    tip: i64,
+    budget: &mut i64,
+    width: usize,
+    work: &mut Budget,
+) -> Result<(Vec<(i64, String)>, String), StorageError> {
+    const PARENT: &str = "update private branch parent";
+    let mut line = Vec::new();
+    let mut next = tip;
+    loop {
+        *budget -= 1;
+        ensure(*budget >= 0, "update private line length")?;
+        let rows = bounded_rows(
+            tx,
+            "SELECT p.pid,CAST(b.uuid AS BLOB),CAST(c.uuid AS BLOB),EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=p.cid AND x.tagid=8 AND x.srcid=p.cid) FROM plink p JOIN blob b ON b.rid=p.pid JOIN blob c ON c.rid=p.cid WHERE p.cid=?1 AND p.isprim=1",
+            vec![Value::Integer(next)],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        let [parent, hash, own, start] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        line.push((next, text_value(own, PARENT)?));
+        let parent_hash = text_value(hash, PARENT)?;
+        if *start == Value::Integer(1) {
+            return Ok((line, parent_hash));
+        }
+        next = integer_value(parent, PARENT)?;
+    }
 }
 
 /// Give the hash and the date of a version, as Fossil's summary prints them.
@@ -1784,8 +1879,32 @@ pub(super) async fn write_scopes(
         )
         .await?;
     }
+    // A W of a private branch may hold a row of `g_checkin_scope` for a path whose
+    // chosen scope differs from that rule.
+    let rows =
+        if private {
+            bounded_rows(
+            tx,
+            "SELECT CAST(path AS BLOB),CAST(scope AS BLOB) FROM g_checkin_scope WHERE checkin=?1",
+            vec![Value::Text(target.hash.clone())],
+            target.files.len().saturating_add(1),
+            4096_usize.max(target.files.iter().map(|f| f.path.len() + 16).max().unwrap_or(0)),
+            work,
+        )
+        .await?
+        } else {
+            Vec::new()
+        };
+    let mut chosen = BTreeMap::new();
+    for row in &rows {
+        const ROW: &str = "update scope row shape";
+        let [path, scope] = columns(row, ROW)?;
+        chosen.insert(text_value(path, ROW)?, text_value(scope, ROW)?);
+    }
     for file in &target.files {
-        let scope = if private && !shared_paths.contains(file.path.as_str()) {
+        let scope = if let Some(scope) = chosen.get(&file.path) {
+            scope.as_str()
+        } else if private && !shared_paths.contains(file.path.as_str()) {
             "private"
         } else {
             "shared"
@@ -2194,6 +2313,7 @@ mod tests {
             hash,
             prev: (index < 3).then_some(index + 1),
             next: index.checked_sub(1),
+            branch_tip: None,
         };
         vec![
             version(4, "abcd1111".repeat(8), 0),
@@ -2329,6 +2449,7 @@ mod tests {
             hash,
             prev: None,
             next: None,
+            branch_tip: None,
         })
         .collect();
         assert!(

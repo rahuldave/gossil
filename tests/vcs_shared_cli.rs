@@ -583,14 +583,12 @@ fn refusals_name_the_cause_and_change_nothing() {
     let before = snapshot(&c.repo);
     for (flags, named) in [
         (vec!["--private"], "--private"),
-        (vec!["--branch", "b"], "--branch"),
         (vec!["--tag", "t"], "--tag"),
         (vec!["--allow-fork"], "--allow-fork"),
         (vec!["--user-override", "u"], "--user-override"),
         (vec!["-w", "page"], "-w"),
         (vec!["a"], "FILE"),
         // Fossil also takes `--name=value`, and that form exits 69 too.
-        (vec!["--branch=b"], "--branch"),
         (vec!["--tag=t"], "--tag"),
         (vec!["--private=x"], "--private"),
         (vec!["--user-override=u"], "--user-override"),
@@ -602,10 +600,16 @@ fn refusals_name_the_cause_and_change_nothing() {
         );
         assert_eq!(snapshot(&c.repo), before, "{named}");
     }
+    // A shared commit with --branch would make a shared branch, which this build lacks.
+    for flags in [vec!["--branch", "b"], vec!["--branch=b"], vec!["-b", "b"]] {
+        let error = refused(c.commit("shared", 1, &flags), 69);
+        assert!(error.contains("makes a shared branch"), "{error}");
+        assert_eq!(snapshot(&c.repo), before, "{flags:?}");
+    }
     // A refused flag with a value that is not UTF-8, and a FILE that is not UTF-8, exit
     // 69 too.
     for (raw, named) in [
-        (b"--branch=\xff".as_slice(), "--branch"),
+        (b"--tag=\xff".as_slice(), "--tag"),
         (b"notes\xff.txt".as_slice(), "FILE"),
     ] {
         use std::os::unix::ffi::OsStrExt;

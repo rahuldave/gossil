@@ -26,6 +26,10 @@ pub use reading::RecordedCheckin;
 /// List the branches, and name the branch of a checkout, for `branch`.
 mod branches;
 pub use branches::{BranchEntry, BranchInfo, BranchListRequest, BranchState};
+mod private_branch;
+pub use private_branch::{
+    BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest,
+};
 /// Classify each tracked path as unchanged, edited, added, removed or missing.
 mod edits;
 /// Show the changes of tracked files, for `diff`.
@@ -1172,7 +1176,7 @@ impl super::WriteTransaction<'_> {
         }
         self.recording_preflight(limits, work).await?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
-        let (_, tags) = issue_ticket::assign_tags(None, "", &issues.facts);
+        let (_, tags) = issue_ticket::assign_tags(None, "", &issues.facts, &[]);
         self.expect_shared_tables(
             history_proof::SharedTables {
                 shared_rid: 1,
@@ -1185,6 +1189,8 @@ impl super::WriteTransaction<'_> {
                 // A repository with no check-in holds one public artifact, too few
                 // for a stock Fossil to write a cluster.
                 clusters: history_proof::Clusters::default(),
+                // A control artifact names a check-in, and this repository has none.
+                controls: private_branch::ControlFacts::default(),
             },
             &issues,
             limits.parser.input_bytes,

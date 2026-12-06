@@ -1,23 +1,29 @@
-//! Adapt `branch list`, `branch current` and `branch info`, which read the branches of
-//! a repository and change nothing.
+//! Adapt `gos v branch`, which reads the branches of a repository and writes private
+//! branches.
+//!
+//! `list`, `current` and `info` read the branches and change nothing. `new`, `close`
+//! and `reopen` write private branches.
 //!
 //! Each subcommand takes explicit repository and checkout selections, as the other
-//! `vcs` commands do, and prints the lines of `fossil branch`. With no subcommand,
-//! `branch` lists the open branches, as Fossil does. `list` marks the branch of the
-//! checkout with `*` and a private branch with `#`. The subcommands that write, `new`,
-//! `close` and `reopen`, and the subcommands `hide`, `unhide` and `lsh` exit 69, as does
-//! a Fossil flag that this build lacks.
+//! `vcs` commands do, and prints the lines of `fossil branch`. As in Fossil, the options
+//! may come before or after the subcommand. With no subcommand, `branch` lists the open
+//! branches. `list` marks the branch of the checkout with `*` and a private branch with
+//! `#`. `new` makes a private branch, and `close` and `reopen` write one private control
+//! artifact. The subcommands `hide`, `unhide` and `lsh` exit 69, as does a Fossil flag
+//! that this build lacks.
 //!
 //! ## Recommendations
 //! Keep the output lines of Fossil, so that a person who knows Fossil reads them.
-use crate::storage::{BranchInfo, BranchListRequest, BranchState};
+use crate::storage::{
+    BranchInfo, BranchListRequest, BranchMarkRequest, BranchNewRequest, BranchState,
+};
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
 /// Preserve grammar, admission, storage and output failures.
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...";
+const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...";
 
 /// The flags of `fossil branch list` that this build refuses with status 69.
 const REFUSED: &[&str] = &[
@@ -30,8 +36,24 @@ const REFUSED: &[&str] = &[
     "--users",
 ];
 
+/// The flags of `fossil branch new`, `close` and `reopen` that this build refuses with
+/// status 69.
+const WRITE_REFUSED: &[&str] = &["--bgcolor", "--nosign", "--user-override"];
+
 /// The subcommands of `fossil branch` that this build refuses with status 69.
-const LATER: &[&str] = &["new", "close", "reopen", "hide", "unhide", "lsh"];
+const LATER: &[&str] = &["hide", "unhide", "lsh"];
+
+/// The subcommands of this build.
+const NAMES: &[&str] = &["list", "ls", "current", "info", "new", "close", "reopen"];
+
+/// The options that take a value, so that the value is never read as the subcommand.
+const VALUED: &[&str] = &[
+    "--repository",
+    "--checkout",
+    "--user",
+    "--date-override",
+    "--scope",
+];
 
 /// The subcommand and its options.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +75,33 @@ enum Subcommand {
     Current,
     /// `info`, with its names.
     Info(Vec<String>),
+    /// `new`, with the name and the basis.
+    New {
+        /// The name of the new branch.
+        name: String,
+        /// The version name of the basis.
+        basis: String,
+    },
+    /// `close` or `reopen`, with the names.
+    Mark {
+        /// True for `close`.
+        close: bool,
+        /// The names of the branches or check-ins.
+        names: Vec<String>,
+        /// `-v`: name each branch that the command marks.
+        verbose: bool,
+    },
+}
+
+/// The user, the date and the dry run of a subcommand that writes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WriteOptions {
+    /// The user of the new artifact.
+    user: Option<String>,
+    /// Its date.
+    date: Option<String>,
+    /// Roll back at the end.
+    dry_run: bool,
 }
 
 /// The parsed command line.
@@ -64,6 +113,37 @@ struct Options {
     checkout: String,
     /// The subcommand.
     subcommand: Subcommand,
+    /// The user, the date and the dry run of `new`, `close` and `reopen`.
+    write: WriteOptions,
+}
+
+/// Take the subcommand out of the arguments, as Fossil reads it after the options.
+/// # Arguments
+/// * `args` - The arguments after `branch`.
+/// # Returns
+/// The subcommand, `list` when there is none, and the other arguments.
+/// # Errors
+/// Refuses a subcommand that is not UTF-8.
+fn split_subcommand(args: &[OsString]) -> Result<(String, Vec<&OsString>), Error> {
+    let mut rest = Vec::new();
+    let mut name = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let text = arg.to_str();
+        if text.is_some_and(|text| VALUED.contains(&text)) {
+            rest.push(arg);
+            if let Some(value) = iter.next() {
+                rest.push(value);
+            }
+            continue;
+        }
+        if name.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
+            name = Some(text.ok_or("branch arguments must be UTF-8")?.to_owned());
+            continue;
+        }
+        rest.push(arg);
+    }
+    Ok((name.unwrap_or_else(|| "list".to_owned()), rest))
 }
 
 /// Parse the arguments of `branch`.
@@ -74,42 +154,61 @@ struct Options {
 /// # Errors
 /// Refuses a subcommand or a Fossil flag that this build lacks (as
 /// [`crate::storage::Unsupported`]), an unknown subcommand, an unknown or repeated
-/// option, a second pattern, a missing value and a value that is not UTF-8.
+/// option, a wrong count of names, a missing value and a value that is not UTF-8.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one parser reads the options of each subcommand of branch"
+)]
 fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
-    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         return Ok(None);
     }
-    let (name, rest) = match args.split_first() {
-        Some((first, rest)) if !first.as_encoded_bytes().starts_with(b"-") => (
-            first.to_str().ok_or("branch arguments must be UTF-8")?,
-            rest,
-        ),
-        _ => ("list", args),
-    };
+    let (name, rest) = split_subcommand(args)?;
+    let name = name.as_str();
     if LATER.contains(&name) {
         return Err(Box::new(crate::storage::Unsupported(format!(
             "gossil: branch {name} is not supported in this build"
         ))));
     }
-    let list = matches!(name, "list" | "ls");
-    if !list && name != "current" && name != "info" {
-        return Err(
-            format!("branch subcommand should be one of: current info list ls\n{USAGE}").into(),
-        );
+    if !NAMES.contains(&name) {
+        return Err(format!(
+            "branch subcommand should be one of: close current info list ls new reopen\n{USAGE}"
+        )
+        .into());
     }
+    let list = matches!(name, "list" | "ls");
+    let writes = matches!(name, "new" | "close" | "reopen");
+    let mark = matches!(name, "close" | "reopen");
     let (mut repository, mut checkout) = (None, None);
     let mut state = BranchState::Open;
     let (mut all, mut closed, mut private_only, mut by_time, mut reverse) =
         (false, false, false, false, false);
+    let (mut private, mut verbose, mut nosync, mut scope) = (false, false, false, false);
+    let mut write = WriteOptions::default();
     let mut positional = Vec::new();
-    let mut args = rest.iter();
+    let mut args = rest.into_iter();
     while let Some(arg) = args.next() {
         if list && let Some(flag) = crate::vcs_open::refused_flag(arg, REFUSED) {
             return Err(Box::new(crate::storage::Unsupported(format!(
                 "gossil: branch list does not support {flag} in this build"
             ))));
         }
+        if writes && let Some(flag) = crate::vcs_open::refused_flag(arg, WRITE_REFUSED) {
+            let hint = if flag == "--user-override" {
+                "; give the user with --user"
+            } else {
+                ""
+            };
+            return Err(Box::new(crate::storage::Unsupported(format!(
+                "gossil: branch {name} does not support {flag} in this build{hint}"
+            ))));
+        }
         let text = arg.to_str().ok_or("branch arguments must be UTF-8")?;
+        if name == "new" && text == "-c" {
+            return Err(Box::new(crate::storage::Unsupported(
+                "gossil: branch new does not support -c (--bgcolor) in this build".to_owned(),
+            )));
+        }
         let once = |seen: &mut bool| {
             if std::mem::replace(seen, true) {
                 Err(format!("duplicate branch option {text}\n{USAGE}"))
@@ -134,6 +233,48 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 }
                 checkout = Some(value.to_owned());
             }
+            "--user" if writes && write.user.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or("--user requires USER")?
+                    .to_str()
+                    .ok_or("branch user must be UTF-8")?;
+                if value.is_empty()
+                    || value.len() > crate::vcs_open::ACTOR_BYTES
+                    || value.contains('\0')
+                {
+                    return Err("branch user limit".into());
+                }
+                write.user = Some(value.to_owned());
+            }
+            "--date-override" if writes && write.date.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or("--date-override requires DATE")?
+                    .to_str()
+                    .ok_or("branch date must be UTF-8")?;
+                if value.is_empty() || value.len() > 64 || value.contains('\0') {
+                    return Err("branch date limit".into());
+                }
+                write.date = Some(value.to_owned());
+            }
+            "--scope" if name == "new" => {
+                once(&mut scope)?;
+                match args.next().and_then(|value| value.to_str()) {
+                    Some("private") => (),
+                    Some("shared") => {
+                        return Err(Box::new(crate::storage::Unsupported(
+                            "gossil: branch new --scope shared makes a shared branch, which this build lacks; a new branch is private".to_owned(),
+                        )));
+                    }
+                    _ => return Err("--scope requires private or shared".into()),
+                }
+            }
+            "--private" if name == "new" => once(&mut private)?,
+            // Gossil has no autosync, so --nosync changes nothing.
+            "--nosync" if name == "new" => once(&mut nosync)?,
+            "-n" | "--dry-run" if writes => once(&mut write.dry_run)?,
+            "-v" | "--verbose" if mark => once(&mut verbose)?,
             "-a" | "--all" if list => {
                 once(&mut all)?;
                 state = BranchState::All;
@@ -142,7 +283,9 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
             "-p" if list => once(&mut private_only)?,
             "-t" if list => once(&mut by_time)?,
             "-r" if list => once(&mut reverse)?,
-            _ if !text.starts_with('-') && (name == "info" || positional.is_empty()) => {
+            _ if !text.starts_with('-')
+                && (name != "list" && name != "ls" || positional.is_empty()) =>
+            {
                 positional.push(text.to_owned());
             }
             _ if !text.starts_with('-') => {
@@ -157,10 +300,27 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
     if closed {
         state = BranchState::Closed;
     }
+    if writes && (write.user.is_none() || write.date.is_none()) {
+        return Err(
+            format!("branch {name} requires --user USER --date-override DATE\n{USAGE}").into(),
+        );
+    }
     let subcommand = match name {
         "current" if positional.is_empty() => Subcommand::Current,
         "current" => return Err(format!("branch current takes no name\n{USAGE}").into()),
         "info" => Subcommand::Info(positional),
+        "new" => match <[String; 2]>::try_from(positional) {
+            Ok([name, basis]) => Subcommand::New { name, basis },
+            Err(_) => return Err(format!("branch new takes NAME BASIS\n{USAGE}").into()),
+        },
+        "close" | "reopen" if positional.is_empty() => {
+            return Err(format!("branch {name} takes at least one NAME\n{USAGE}").into());
+        }
+        "close" | "reopen" => Subcommand::Mark {
+            close: name == "close",
+            names: positional,
+            verbose,
+        },
         _ => Subcommand::List {
             state,
             private_only,
@@ -173,6 +333,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
         repository: repository.ok_or("branch requires --repository REPO")?,
         checkout: checkout.ok_or("branch requires --checkout ID")?,
         subcommand,
+        write,
     }))
 }
 
@@ -222,59 +383,146 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         writeln!(std::io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     };
-    let output = tokio::runtime::Builder::new_current_thread()
+    let (output, warnings) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(
             || {
                 let options = options.clone();
-                async move {
-                    let (mut owner, view) =
-                        crate::vcs_open::admit_existing_read(options.repository, options.checkout)
-                            .await?;
-                    let limits = crate::vcs_open::limits();
-                    let checkout = &view.checkout_id;
-                    let mut output = String::new();
-                    match &options.subcommand {
-                        Subcommand::List {
-                            state,
-                            private_only,
-                            by_time,
-                            reverse,
-                            glob,
-                        } => {
-                            let request = BranchListRequest {
-                                state: *state,
-                                private_only: *private_only,
-                                by_time: *by_time,
-                                reverse: *reverse,
-                                glob: glob.as_deref(),
-                            };
-                            for branch in owner.branch_list(checkout, request, limits).await? {
-                                output.push_str(&list_line(
-                                    &branch.name,
-                                    branch.private,
-                                    branch.current,
-                                    *private_only,
-                                ));
-                            }
-                        }
-                        Subcommand::Current => {
-                            output = format!("{}\n", owner.branch_current(checkout, limits).await?);
-                        }
-                        Subcommand::Info(names) => {
-                            let found = owner.branch_info(checkout, names, limits).await?;
-                            for (name, info) in names.iter().zip(&found) {
-                                output.push_str(&info_line(name, info));
-                            }
-                        }
-                    }
-                    Ok::<String, Error>(output)
-                }
+                async move { run_once(options).await }
             },
             |error: &Error| crate::vcs_open::is_locked(&**error),
         ))?;
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
     std::io::stdout().lock().write_all(output.as_bytes())?;
     Ok(())
+}
+
+/// Run one attempt of `branch`.
+/// # Arguments
+/// * `options` - The parsed command line.
+/// # Returns
+/// The output and the warnings.
+/// # Errors
+/// Gives the refusals of the engine.
+async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
+    let limits = crate::vcs_open::limits();
+    let mut output = String::new();
+    let mut warnings = Vec::new();
+    let (user, date) = (
+        options.write.user.as_deref().unwrap_or_default(),
+        options.write.date.as_deref().unwrap_or_default(),
+    );
+    match &options.subcommand {
+        Subcommand::New { name, basis } => {
+            let (mut owner, view) = if options.write.dry_run {
+                crate::vcs_open::admit_existing_dry(options.repository, options.checkout).await?
+            } else {
+                crate::vcs_open::admit_existing(options.repository, options.checkout).await?
+            };
+            let request = BranchNewRequest {
+                expected: &view,
+                name,
+                basis,
+                actor: user.as_bytes(),
+                date: date.as_bytes(),
+                dry_run: options.write.dry_run,
+            };
+            let outcome = owner
+                .new_private_branch(&view.checkout_id, request, limits)
+                .await?;
+            output = format!("New branch: {}\n", outcome.hash);
+            if options.write.dry_run {
+                output.push_str("Dry-run mode: rolling back the new branch.\n");
+            }
+        }
+        Subcommand::Mark {
+            close,
+            names,
+            verbose,
+        } => {
+            let (mut owner, view) = if options.write.dry_run {
+                crate::vcs_open::admit_existing_dry(options.repository, options.checkout).await?
+            } else {
+                crate::vcs_open::admit_existing(options.repository, options.checkout).await?
+            };
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let request = BranchMarkRequest {
+                expected: &view,
+                names: &names,
+                close: *close,
+                actor: user.as_bytes(),
+                date: date.as_bytes(),
+                dry_run: options.write.dry_run,
+            };
+            let outcome = owner
+                .mark_branches(&view.checkout_id, request, limits)
+                .await?;
+            warnings = outcome.warnings;
+            if *verbose {
+                for (name, hash) in &outcome.marked {
+                    let verb = if *close { "Closing" } else { "Re-opening" };
+                    output.push_str(&format!("{verb} branch [{name}] {hash}\n"));
+                }
+            }
+            match &outcome.saved {
+                None => warnings.push("No tags added - nothing to do.".to_owned()),
+                Some((hash, rid)) => {
+                    if options.write.dry_run && *verbose {
+                        output.push_str("Dry-run mode: will roll back new artifact:\n");
+                        output.push_str(&String::from_utf8_lossy(&outcome.artifact));
+                    }
+                    output.push_str(&format!("Saved new control artifact {hash} (RID {rid}).\n"));
+                    if options.write.dry_run {
+                        output.push_str("Dry-run mode: rolling back new artifact.\n");
+                    }
+                }
+            }
+        }
+        Subcommand::List {
+            state,
+            private_only,
+            by_time,
+            reverse,
+            glob,
+        } => {
+            let (mut owner, view) =
+                crate::vcs_open::admit_existing_read(options.repository, options.checkout).await?;
+            let checkout = &view.checkout_id;
+            let request = BranchListRequest {
+                state: *state,
+                private_only: *private_only,
+                by_time: *by_time,
+                reverse: *reverse,
+                glob: glob.as_deref(),
+            };
+            for branch in owner.branch_list(checkout, request, limits).await? {
+                output.push_str(&list_line(
+                    &branch.name,
+                    branch.private,
+                    branch.current,
+                    *private_only,
+                ));
+            }
+        }
+        Subcommand::Current => {
+            let (mut owner, view) =
+                crate::vcs_open::admit_existing_read(options.repository, options.checkout).await?;
+            let checkout = &view.checkout_id;
+            output = format!("{}\n", owner.branch_current(checkout, limits).await?);
+        }
+        Subcommand::Info(names) => {
+            let (mut owner, view) =
+                crate::vcs_open::admit_existing_read(options.repository, options.checkout).await?;
+            let checkout = &view.checkout_id;
+            let found = owner.branch_info(checkout, names, limits).await?;
+            for (name, info) in names.iter().zip(&found) {
+                output.push_str(&info_line(name, info));
+            }
+        }
+    }
+    Ok((output, warnings))
 }
 
 #[cfg(test)]

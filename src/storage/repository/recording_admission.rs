@@ -720,11 +720,6 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // Slice 1 of branches writes no private branch check-in, so no scope row.
-            (
-                "g_checkin_scope",
-                "SELECT EXISTS(SELECT 1 FROM g_checkin_scope)",
-            ),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",
@@ -861,6 +856,16 @@ impl WriteTransaction<'_> {
                     "unsupported nonempty catalog7 table: {table}"
                 )));
             }
+        }
+        // Each row of `g_checkin_scope` names a check-in W of a private branch: a
+        // private check-in whose branch is neither the private line nor `trunk`. The
+        // table holds a row only where a commit on a private branch chose another scope
+        // than the rule, so the scan stays small. The command that reads a W checks its
+        // rows against its tree, and `verify` checks every row.
+        if self.query_bound("SELECT EXISTS(SELECT 1 FROM g_checkin_scope s WHERE NOT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 WHERE b.uuid=s.checkin AND x.value NOT GLOB 'gossil-private/*' AND x.value<>'trunk'))", vec![]).await? != vec![vec![Value::Integer(0)]] {
+            return Err(StorageError::state(
+                "a row of g_checkin_scope names no check-in of a private branch",
+            ));
         }
         Ok(())
     }

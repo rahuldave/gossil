@@ -51,6 +51,27 @@ pub(super) enum PrivateParents<'a> {
         /// Authenticated check-in S of the shared line, or the root, placed last.
         shared: ManifestParent<'a>,
     },
+    /// A check-in W of a private branch, whose name is the branch of the spec. It uses
+    /// P S when it follows its base S, and otherwise P first S, with the base S last.
+    Branch {
+        /// The check-in that it follows: an S, an L or a W.
+        first: ManifestParent<'a>,
+        /// Its base S, placed last, or `None` when the first parent is the base S.
+        base: Option<ManifestParent<'a>>,
+        /// For the first W of a branch, the T cards of a new branch. A later W
+        /// inherits its branch and has no T card.
+        start: Option<BranchStart<'a>>,
+    },
+}
+
+/// The T cards of the first check-in of a private branch, as `fossil commit --branch`
+/// writes them: `T *branch * NAME`, `T *sym-NAME *`, and a cancel of the `sym-` tag of
+/// the branch that it leaves.
+#[derive(Clone, Copy)]
+pub(super) struct BranchStart<'a> {
+    /// The branch of the first parent, whose `sym-` tag the card `T -sym-OLD *`
+    /// cancels, or `None` when it is the new name, which Fossil does not cancel.
+    pub(super) cancel: Option<&'a str>,
 }
 
 /// Describe one file in the complete tree; its opaque payload may be binary or empty.
@@ -131,12 +152,13 @@ fn token_size(bytes: &[u8], max: usize, what: &str) -> Result<usize, StorageErro
 /// # Arguments
 /// * `parents` - The parents of the manifest, which give its line.
 /// # Returns
-/// `shared manifest` for a check-in of the shared line, `private manifest` otherwise.
+/// `shared manifest` for a check-in of the shared line, `branch manifest` for a check-in
+/// of a private branch, and `private manifest` for one of the private line.
 fn manifest_kind(parents: &PrivateParents<'_>) -> &'static str {
-    if matches!(parents, PrivateParents::Trunk { .. }) {
-        "shared manifest"
-    } else {
-        "private manifest"
+    match parents {
+        PrivateParents::Trunk { .. } => "shared manifest",
+        PrivateParents::Branch { .. } => "branch manifest",
+        PrivateParents::First { .. } | PrivateParents::Later { .. } => "private manifest",
     }
 }
 
@@ -152,7 +174,7 @@ fn manifest_kind(parents: &PrivateParents<'_>) -> &'static str {
 /// Unit after appending the encoded token to the buffer.
 /// # Errors
 /// Preserves token-encoding failures, including allocation and size failures.
-fn token(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), StorageError> {
+pub(super) fn token(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), StorageError> {
     crate::token_codec::fossilize_into(bytes, out)
         .map_err(|e| StorageError::caused("private manifest token encoding", e))?;
     Ok(())
@@ -194,7 +216,17 @@ fn measure<'a, 'f>(
         return Err(StorageError::state(format!("unsupported {what} grammar")));
     }
     let trunk = matches!(spec.parents, PrivateParents::Trunk { .. });
-    if !trunk {
+    let branch = matches!(spec.parents, PrivateParents::Branch { .. });
+    if branch {
+        // The name of a private branch is a token of 1 to 255 bytes, and never the
+        // private line.
+        if spec.branch.is_empty()
+            || spec.branch.len() > 255
+            || spec.branch.starts_with("gossil-private/")
+        {
+            return Err(StorageError::state("unsupported private branch"));
+        }
+    } else if !trunk {
         let branch_suffix = spec
             .branch
             .strip_prefix("gossil-private/")
@@ -207,7 +239,8 @@ fn measure<'a, 'f>(
         .map_err(|e| StorageError::caused(format!("{what} native date"), e))?;
     // A private check-in may have the date of its included S when one shared commit
     // writes both, but not an earlier one. It follows each other parent, and a first
-    // private check-in that a private commit writes follows its S.
+    // private check-in that a private commit writes follows its S. A check-in of a
+    // private branch follows each of its parents.
     let (primary, secondary) = match spec.parents {
         PrivateParents::Trunk { parent } => ((parent, true), None),
         PrivateParents::First { shared, paired } => ((shared, !paired), None),
@@ -216,6 +249,12 @@ fn measure<'a, 'f>(
                 return Err(StorageError::state("duplicate private manifest parents"));
             }
             ((previous, true), Some((shared, false)))
+        }
+        PrivateParents::Branch { first, base, .. } => {
+            if base.is_some_and(|base| base.hash == first.hash) {
+                return Err(StorageError::state("duplicate private manifest parents"));
+            }
+            ((first, true), base.map(|base| (base, true)))
         }
     };
     for (parent, strict) in std::iter::once(primary).chain(secondary) {
@@ -231,12 +270,23 @@ fn measure<'a, 'f>(
         }
     }
     // Fixed C/D/P/T/U/Z card delimiters plus checksum digits are exact, not slack. A
-    // check-in of the shared line has no T card.
-    let mut total = if trunk {
+    // check-in of the shared line and a later W have no T card.
+    let start = match spec.parents {
+        PrivateParents::Branch { start, .. } => start,
+        _ => None,
+    };
+    let tagless = trunk || (branch && start.is_none());
+    let mut total = if tagless {
         b"C \nD \nP \nU \nZ ".len()
+    } else if branch {
+        b"C \nD \nP \nT *branch * \nT *sym- *\nU \nZ ".len()
     } else {
         b"C \nD \nP \nT *branch * \nT *sym- *\nT -sym-trunk *\nU \nZ ".len()
     };
+    let cancel = start.and_then(|start| start.cancel);
+    if cancel.is_some() {
+        add(&mut total, b"T -sym- *\n".len())?;
+    }
     add(&mut total, 33)?; // 32 checksum digits and final newline.
     add(&mut total, spec.date.len())?;
     add(&mut total, primary.0.hash.len())?;
@@ -245,14 +295,15 @@ fn measure<'a, 'f>(
         add(&mut total, parent.hash.len())?;
     }
     let mut temporary = 0;
-    let branch: &[&[u8]] = if trunk {
+    let names: &[&[u8]] = if tagless {
         &[]
     } else {
         &[spec.branch.as_bytes(), spec.branch.as_bytes()]
     };
     for bytes in [spec.comment, spec.actor]
         .into_iter()
-        .chain(branch.iter().copied())
+        .chain(names.iter().copied())
+        .chain(cancel.map(str::as_bytes))
     {
         let n = token_size(bytes, max, what)?;
         add(&mut total, n)?;
@@ -394,15 +445,26 @@ pub(super) fn build_private_manifest(
         out.push(b' ');
         out.extend_from_slice(parent.hash.as_bytes());
     }
-    if matches!(spec.parents, PrivateParents::Trunk { .. }) {
-        out.extend_from_slice(b"\nU ");
-    } else {
+    // The T cards of a new branch come in the order of `fossil commit --branch`, which
+    // is also their sorted order: `*branch`, `*sym-NAME`, then the cancel.
+    let (named, cancel) = match spec.parents {
+        PrivateParents::Trunk { .. } => (false, None),
+        PrivateParents::Branch { start, .. } => (start.is_some(), start.and_then(|s| s.cancel)),
+        PrivateParents::First { .. } | PrivateParents::Later { .. } => (true, Some("trunk")),
+    };
+    if named {
         out.extend_from_slice(b"\nT *branch * ");
         token(&mut out, spec.branch.as_bytes())?;
         out.extend_from_slice(b"\nT *sym-");
         token(&mut out, spec.branch.as_bytes())?;
-        out.extend_from_slice(b" *\nT -sym-trunk *\nU ");
+        out.extend_from_slice(b" *");
     }
+    if let Some(cancel) = cancel {
+        out.extend_from_slice(b"\nT -sym-");
+        token(&mut out, cancel.as_bytes())?;
+        out.extend_from_slice(b" *");
+    }
+    out.extend_from_slice(b"\nU ");
     token(&mut out, spec.actor)?;
     out.push(b'\n');
     let checksum = crate::content_hash::hex(&crate::artifact_checksum::md5(&out));
@@ -1045,5 +1107,51 @@ mod tests {
         let mut capture = budget(CHARGE);
         capture.charge_decoded(1).unwrap();
         assert!(build_private_manifest(&spec, &mut capture, 320).is_err());
+    }
+
+    #[test]
+    /// A W refuses a branch name that is empty, over 255 bytes or the private line, and
+    /// a base that is its first parent.
+    /// # Panics
+    /// Panics if such a W builds, or if a W with a good name and two parents fails.
+    fn a_branch_manifest_refuses_a_bad_name_and_a_repeated_parent() {
+        let files = files();
+        let parent = ManifestParent {
+            hash: SHARED,
+            date: OLD,
+        };
+        let previous = ManifestParent {
+            hash: PREVIOUS,
+            date: OLD,
+        };
+        let long = "b".repeat(256);
+        for (name, base, error) in [
+            ("", Some(previous), "unsupported private branch"),
+            (long.as_str(), Some(previous), "unsupported private branch"),
+            (BRANCH, Some(previous), "unsupported private branch"),
+            ("feat", Some(parent), "duplicate private manifest parents"),
+        ] {
+            let mut spec = spec(&files);
+            spec.branch = name;
+            spec.parents = PrivateParents::Branch {
+                first: parent,
+                base,
+                start: Some(BranchStart {
+                    cancel: Some("trunk"),
+                }),
+            };
+            let refused = build_private_manifest(&spec, &mut budget(1 << 20), 4096)
+                .err()
+                .map(|e| e.operation);
+            assert_eq!(refused.as_deref(), Some(error), "{name}");
+        }
+        let mut spec = spec(&files);
+        spec.branch = "feat";
+        spec.parents = PrivateParents::Branch {
+            first: previous,
+            base: Some(parent),
+            start: None,
+        };
+        build_private_manifest(&spec, &mut budget(1 << 20), 4096).unwrap();
     }
 }

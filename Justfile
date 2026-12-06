@@ -241,7 +241,7 @@ cat-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_cat_cli stock_fossil_cats_every_version -- --ignored --exact
 
-# Compare branch and tag names, gos v branch and the timeline fields with the pinned Fossil reference; exit 5 means not-run.
+# Compare branch and tag names, gos v branch, the timeline fields and private branches with the pinned Fossil reference; exit 5 means not-run.
 branch-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -251,6 +251,7 @@ branch-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_reads_the_same_names -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_private_branches -- --ignored --exact
 
 # Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.
 diff-oracle:
