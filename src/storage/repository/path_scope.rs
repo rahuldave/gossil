@@ -209,12 +209,27 @@ impl LocalOwnerRepository {
                 .iter()
                 .map(|entry| (entry.path.as_str(), entry.scope))
                 .collect();
+            // A check-in W of a private branch records the scope of a path whose scope
+            // differs from the rule in a row of `g_checkin_scope`. Another check-in has
+            // no row, and admission refuses a row that names no W.
+            let mut rows = BTreeMap::new();
+            if let Some(head) = &view.combined_head {
+                for row in tx.checkin_scope_rows(head, limits, &mut budget).await? {
+                    const ROW: &str = "recording a row of g_checkin_scope differs from the rule";
+                    let [path, scope] = super::update::columns(&row, ROW)?;
+                    let path = super::update::text_value(path, ROW)?;
+                    let scope = super::update::text_value(scope, ROW)?;
+                    rows.insert(path, scope == "shared");
+                }
+            }
             scope_moves(
                 recorded,
                 |path| {
-                    shared
-                        .binary_search_by(|file| file.path.as_str().cmp(path))
-                        .is_ok()
+                    rows.get(path).copied().unwrap_or_else(|| {
+                        shared
+                            .binary_search_by(|file| file.path.as_str().cmp(path))
+                            .is_ok()
+                    })
                 },
                 &chosen,
             )

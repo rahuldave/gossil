@@ -550,6 +550,8 @@ async fn verify_refuses_each_changed_issue_row() {
         let expected = match case {
             "a changed project row" | "a missing project row" => Err(TASK_PROJECT),
             "an artifact whose K is not its tag" => Err(UNSUPPORTED),
+            // Each write command checks the tables that must stay empty.
+            "an attachment" | "a backlink from the ticket" => Err(message),
             _ => Ok(()),
         };
         assert_eq!(write, expected.map_err(str::to_owned), "{case}: write");

@@ -605,6 +605,7 @@ pub(super) struct AdmittedIssue {
 /// * `first_commit` - The receipt of the first private check-in, if any.
 /// * `branch` - The name of the private branch tag.
 /// * `issues` - Every admitted issue.
+/// * `names` - The receipt and the `sym-NAME` tag of each first W of a private branch.
 /// # Returns
 /// The ID of the branch tag, or 0 without a check-in, and each expected
 /// `(tagid, tagname)` row in ID order.
@@ -612,13 +613,22 @@ pub(super) fn assign_tags(
     first_commit: Option<i64>,
     branch: &str,
     issues: &[IssueFact],
+    names: &[(i64, String)],
 ) -> (i64, Vec<Vec<Value>>) {
     let mut created: Vec<(i64, &str)> = issues
         .iter()
         .map(|issue| (issue.receipt, issue.tag.as_str()))
         .chain(first_commit.map(|receipt| (receipt, branch)))
+        .chain(
+            names
+                .iter()
+                .map(|(receipt, name)| (*receipt, name.as_str())),
+        )
         .collect();
     created.sort_unstable();
+    // A name that many first W of private branches share gets its tag at the first.
+    let mut made = std::collections::BTreeSet::new();
+    created.retain(|(_, name)| made.insert(*name));
     let mut branch_id = 0;
     let rows = created
         .into_iter()
@@ -1209,6 +1219,9 @@ impl LocalOwnerRepository {
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
+            // An issue write refuses the tables that must stay empty, and a row of
+            // `g_checkin_scope` that names no W, as each write of the VCS does.
+            tx.require_recording_empty_tables().await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
             fits_rows(&creation, row_ceiling())?;
             if let Some(checkout) = checkout {

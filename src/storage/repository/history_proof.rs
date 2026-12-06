@@ -90,9 +90,21 @@ pub(super) struct Replay {
     tagxref: usize,
     /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
     branch_tag: Option<i64>,
+    /// The count of the rows of `g_checkin_scope` of the check-ins W.
+    pub(super) scope_rows: usize,
+    /// The first W of each private branch whose name is new, as its receipt and the
+    /// name of its tag `sym-NAME`.
+    pub(super) branch_names: Vec<(i64, String)>,
+    /// The receipt of the oldest check-in of the private line, which made its tag.
+    first_line: Option<i64>,
 }
 
 impl Replay {
+    /// Record that the rows of a private branch differ from replay.
+    pub(super) fn differ_branch(&mut self) {
+        self.differ(StorageError::state(DIFFERS));
+    }
+
     /// Start the replay of a history.
     /// # Arguments
     /// * `shared` - The shared root.
@@ -115,6 +127,9 @@ impl Replay {
             mlink: 0,
             tagxref: 0,
             branch_tag: None,
+            scope_rows: 0,
+            branch_names: Vec::new(),
+            first_line: None,
         }
     }
 
@@ -242,13 +257,15 @@ impl Replay {
         let mut private: Vec<i64> = self.private.iter().map(|(rid, _)| *rid).collect();
         private.sort_unstable();
         Ok(ReplayFacts {
-            first_private: self.private.last().map(|(_, receipt)| *receipt),
+            first_private: self.first_line,
             private,
             checkins: self.checkins,
             plink: self.plink,
             mlink: self.mlink,
             tagxref: self.tagxref,
             branch_tag: self.branch_tag,
+            scope_rows: self.scope_rows,
+            branch_names: self.branch_names,
         })
     }
 }
@@ -270,6 +287,10 @@ pub(super) struct ReplayFacts {
     pub(super) tagxref: usize,
     /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
     pub(super) branch_tag: Option<i64>,
+    /// The count of the rows of `g_checkin_scope` of the check-ins W.
+    pub(super) scope_rows: usize,
+    /// The receipt of each first W of a private branch, and the name of its tag.
+    pub(super) branch_names: Vec<(i64, String)>,
 }
 
 /// The facts against which [`WriteTransaction::expect_shared_tables`] checks the
@@ -291,6 +312,8 @@ pub(super) struct SharedTables {
     pub(super) leaves: Vec<Vec<Value>>,
     /// The cluster artifacts that a stock Fossil wrote.
     pub(super) clusters: Clusters,
+    /// The private control artifacts of `branch close` and `branch reopen`.
+    pub(super) controls: super::private_branch::ControlFacts,
 }
 
 /// The cluster artifacts that a stock Fossil server writes into the repository.
@@ -581,6 +604,10 @@ impl WriteTransaction<'_> {
         if parents.private {
             replay.private.push((commit.rid, commit.receipt));
         }
+        // The walk goes newest first, so the last L that it gives is the oldest.
+        if parents.private && parents.branch.is_none() {
+            replay.first_line = Some(commit.receipt);
+        }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
             if named.insert(file.rid) {
@@ -667,6 +694,11 @@ impl WriteTransaction<'_> {
                 matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment))
             });
         self.defer(replay, result)?;
+        if let Some(branch) = parents.branch {
+            return self
+                .replay_branch_tags(replay, (commit.rid, commit.receipt, &date), branch, work)
+                .await;
+        }
         if !parents.private {
             // A check-in of the shared line inherits the two tags of the root.
             replay.tagxref += 2;
@@ -736,6 +768,126 @@ impl WriteTransaction<'_> {
             ]
         });
         self.defer(replay, result)
+    }
+
+    /// Compare the `tagxref` rows of a check-in W of a private branch with replay.
+    ///
+    /// The first W of a branch has the rows of its three T cards: `branch` with the
+    /// name, the cancel of the branch of its first parent, and `sym-NAME`, each with
+    /// the W as its source and origin. A later W inherits `branch` and `sym-NAME` from
+    /// the first W of its branch, with no source, that W as origin, and its date, as
+    /// Fossil's `tag_propagate` gives them.
+    /// # Arguments
+    /// * `replay` - The replay.
+    /// * `checkin` - The RID, the receipt and the stored date of the W.
+    /// * `branch` - Its branch.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// Success, also when a difference waits.
+    /// # Errors
+    /// Refuses a latched provider failure.
+    async fn replay_branch_tags(
+        &mut self,
+        replay: &mut Replay,
+        checkin: (i64, i64, &Value),
+        branch: super::recorded_history::BranchParent<'_>,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let (rid, receipt, date) = checkin;
+        let width = replay.width;
+        let sym = format!("sym-{}", branch.name);
+        // The first W cancels the branch of its parent, which the walk always names.
+        let cancel = if branch.start {
+            let old = branch.cancel.unwrap_or_default();
+            self.tag_id(format!("sym-{old}"), work).await?
+        } else {
+            Some(0)
+        };
+        let (Some(sym_id), Some(cancel)) = (self.tag_id(sym.clone(), work).await?, cancel) else {
+            replay.differ_branch();
+            return Ok(());
+        };
+        let own = Value::Integer(rid);
+        let expected = if branch.start {
+            replay.branch_names.push((receipt, sym));
+            let row = |tag: i64, kind: i64, value: Value| {
+                vec![
+                    Value::Integer(tag),
+                    Value::Integer(kind),
+                    own.clone(),
+                    own.clone(),
+                    value,
+                    date.clone(),
+                    own.clone(),
+                ]
+            };
+            let mut rows = vec![
+                (8, row(8, 2, Value::Text(branch.name.to_owned()))),
+                (cancel, row(cancel, 0, Value::Null)),
+                (sym_id, row(sym_id, 2, Value::Null)),
+            ];
+            rows.sort_by_key(|(id, _)| *id);
+            rows.into_iter().map(|(_, row)| row).collect()
+        } else {
+            let (origin, julian) = branch.origin;
+            let inherited = |tag: i64, value: Value| {
+                vec![
+                    Value::Integer(tag),
+                    Value::Integer(2),
+                    Value::Integer(0),
+                    Value::Integer(origin),
+                    value,
+                    super::native_stored_date(julian),
+                    own.clone(),
+                ]
+            };
+            vec![
+                inherited(8, Value::Text(branch.name.to_owned())),
+                inherited(sym_id, Value::Null),
+            ]
+        };
+        replay.tagxref += expected.len();
+        let result = self
+            .keyed(
+                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND tagid<>9 ORDER BY tagid",
+                own.clone(),
+                expected.len(),
+                width,
+                work,
+            )
+            .await
+            .map(|held| held.is_some_and(|held| held == expected));
+        self.defer(replay, result)
+    }
+
+    /// Give the ID of a tag by its name.
+    /// # Arguments
+    /// * `name` - The name of the tag.
+    /// * `work` - The ledger of the operation.
+    /// # Returns
+    /// The ID, or `None` when no tag has the name.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn tag_id(
+        &mut self,
+        name: String,
+        work: &mut Budget,
+    ) -> Result<Option<i64>, StorageError> {
+        let rows = self
+            .keyed(
+                "SELECT tagid FROM tag WHERE tagname=?1",
+                Value::Text(name),
+                1,
+                64,
+                work,
+            )
+            .await?;
+        if let Some([row]) = rows.as_deref()
+            && let [Value::Integer(id)] = row.as_slice()
+        {
+            return Ok(Some(*id));
+        }
+        Ok(None)
     }
 
     /// Read the rows of one key, when there are exactly as many as replay gives.
@@ -977,7 +1129,8 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await?;
-        if events != n.saturating_add(extra) {
+        let controls = &tables.controls;
+        if events != n.saturating_add(extra).saturating_add(controls.rids.len()) {
             return Err(differs());
         }
         work.count_comparison();
@@ -995,6 +1148,7 @@ impl WriteTransaction<'_> {
                 .tagxref
                 .saturating_add(extra)
                 .saturating_add(tables.clusters.rids.len())
+                .saturating_add(controls.targets)
             || tables.replay.branch_tag.unwrap_or(0) != tables.branch_tag
         {
             return Err(differs());
@@ -1004,7 +1158,7 @@ impl WriteTransaction<'_> {
             self,
             "SELECT tagid,tagname FROM tag WHERE tagid>12 ORDER BY tagid",
             vec![],
-            extra.saturating_add(1),
+            tables.tags.len().max(extra.saturating_add(1)),
             width,
             work,
         )
@@ -1019,7 +1173,7 @@ impl WriteTransaction<'_> {
             self,
             "SELECT rid FROM leaf ORDER BY rid",
             vec![],
-            2,
+            tables.leaves.len().saturating_add(1),
             64,
             work,
         )
@@ -1037,6 +1191,7 @@ impl WriteTransaction<'_> {
             rid == tables.shared_rid
                 || checkins.binary_search(&rid).is_ok()
                 || issue_rids.binary_search(&rid).is_ok()
+                || controls.rids.binary_search(&rid).is_ok()
                 || *file == Value::Integer(1)
         };
         // Each artifact that replay names exists, because the walk read each check-in
@@ -1052,6 +1207,7 @@ impl WriteTransaction<'_> {
             rid != tables.shared_rid
                 && !cluster(rid)
                 && (issue_rids.binary_search(&rid).is_ok()
+                    || controls.rids.binary_search(&rid).is_ok()
                     || private_checkins.binary_search(&rid).is_ok()
                     || (checkins.binary_search(&rid).is_err() && !public_file))
         };
@@ -1173,6 +1329,7 @@ impl WriteTransaction<'_> {
                 if checkins.binary_search(rid).is_err()
                     && *file != Value::Integer(1)
                     && !cluster(*rid)
+                    && controls.rids.binary_search(rid).is_err()
                 {
                     return Err(differs());
                 }
@@ -1195,6 +1352,7 @@ impl WriteTransaction<'_> {
             .into_iter()
             .chain(issues.iter().map(|issue| issue.receipt))
             .chain(clusters.receipts.iter().copied())
+            .chain(controls.receipts.iter().copied())
             .collect();
         self.expect_receipts(tables.shared_receipt, owners, &clusters.receipts, work)
             .await

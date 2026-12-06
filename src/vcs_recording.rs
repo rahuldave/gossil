@@ -30,7 +30,6 @@ pub(crate) const COMMENT_BYTES: usize =
 type Error = Box<dyn std::error::Error>;
 /// The flags of `fossil commit` that this build refuses with status 69.
 const COMMIT_REFUSED: &[&str] = &[
-    "--branch",
     "--tag",
     "--close",
     "--integrate",
@@ -69,10 +68,14 @@ const COMMIT_REFUSED: &[&str] = &[
 /// # Returns
 /// The refusal.
 fn unsupported(flag: &str) -> Error {
-    let hint = if flag == "--private" {
-        ". Gossil's private line takes --scope private; Fossil's --private starts a branch named private"
-    } else {
-        ""
+    let hint = match flag {
+        "--private" => {
+            ". Gossil's private line takes --scope private, and --branch NAME starts a private branch; Fossil's --private starts a branch named private"
+        }
+        "--allow-fork" => {
+            ". Each line of work needs a name: commit with --branch NAME to start a private branch here"
+        }
+        _ => "",
     };
     Box::new(crate::storage::Unsupported(format!(
         "gossil: commit does not support {flag} in this build{hint}"
@@ -103,6 +106,8 @@ struct Options {
     hash: bool,
     /// `-n`/`--dry-run`: run the commit and roll it back.
     dry_run: bool,
+    /// `--branch NAME`: start a new private branch.
+    branch: Option<String>,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -131,6 +136,7 @@ fn options(
     }
     let (mut repository, mut checkout, mut scope) = (None, None, None);
     let (mut actor, mut comment, mut date) = (None, None, None);
+    let mut branch: Option<String> = None;
     let mut comment_flag: Option<&OsStr> = None;
     let mut all = false;
     let (mut hash, mut dry_run, mut nosync) = (false, false, false);
@@ -157,6 +163,14 @@ fn options(
                 return Err(unsupported("FILE"));
             }
         }
+        // Fossil also takes --branch=NAME.
+        if commit
+            && branch.is_none()
+            && let Some(name) = arg.to_str().and_then(|text| text.strip_prefix("--branch="))
+        {
+            branch = Some(name.to_owned());
+            continue;
+        }
         if arg == "--all-tracked" && commit && !all {
             all = true;
             continue;
@@ -178,6 +192,7 @@ fn options(
         let arg: &OsStr = match arg.to_str() {
             Some("-m") if commit => OsStr::new("--comment"),
             Some("-M") if commit => OsStr::new("--message-file"),
+            Some("-b") if commit => OsStr::new("--branch"),
             _ => arg,
         };
         if !matches!(
@@ -191,6 +206,7 @@ fn options(
                     | "--comment"
                     | "--message-file"
                     | "--date-override"
+                    | "--branch"
             )
         ) {
             return Err("unknown or duplicate recording option".into());
@@ -248,6 +264,9 @@ fn options(
             }
             comment = Some(Arc::new(text.to_owned()));
             comment_flag = Some(arg);
+        } else if arg == "--branch" && commit && branch.is_none() {
+            // The storage checks the rules of a new name.
+            branch = Some(text.to_owned());
         } else if arg == "--date-override" && commit && date.is_none() {
             if text.is_empty() || text.len() > 64 {
                 return Err("recording date limit".into());
@@ -278,6 +297,7 @@ fn options(
         date,
         hash,
         dry_run,
+        branch,
     })
 }
 /// The refusal of a commit that lacks one of its required options.
@@ -483,7 +503,18 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         .ok_or("missing recording date")?
                         .as_bytes(),
                 };
-                let outcome = if options.dry_run {
+                let outcome = if let Some(name) = &options.branch {
+                    owner
+                        .commit_to_new_branch(
+                            &view.checkout_id,
+                            request,
+                            name,
+                            options.dry_run,
+                            crate::vcs_open::limits(),
+                            limits(),
+                        )
+                        .await?
+                } else if options.dry_run {
                     owner
                         .dry_run_tracked_files(
                             &view.checkout_id,
@@ -1173,7 +1204,7 @@ mod tests {
         {
             use std::os::unix::ffi::OsStringExt;
             for (raw, named) in [
-                (b"--branch=\xff".to_vec(), "--branch"),
+                (b"--tag=\xff".to_vec(), "--tag"),
                 (b"--private=\xfe\xff".to_vec(), "--private"),
                 (b"a\xff".to_vec(), "FILE"),
                 (b"\xff=--tag".to_vec(), "FILE"),

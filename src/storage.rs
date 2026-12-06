@@ -49,14 +49,14 @@ mod schema;
 pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
-    BranchState, CHECKOUT_ROOT, CatRequest, CheckoutView, CreateOptions, DiffRequest, FileAction,
-    FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
-    LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
-    PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
-    ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
-    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
-    VerifySummary, VersionStamp,
+    BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
+    CHECKOUT_ROOT, CatRequest, CheckoutView, CreateOptions, DiffRequest, FileAction, FileChange,
+    InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
+    MaterializeKind, PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest,
+    PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin,
+    RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove, ScopeOutcome, SharedView,
+    SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine,
+    UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

@@ -88,8 +88,8 @@ Recorded private check-in: d4f1aa7986bbec0fe6d2f8ed37a24d5752c9bcce0029f4ae999b3
 user name, and `--comment` says what the check-in changes.
 
 `--date-override` gives the date of the check-in, in UTC. Each check-in must have a later date than
-every check-in before it, private or shared. This page gives fixed dates, so that its output stays the same in each run. In
-your own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"`
+every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
+that its output stays the same in each run. In your own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"`
 does. Then leave out `--date-override` from `gos v init`, which takes the time of the command.
 
 ## Edit a file and record the second version
@@ -163,8 +163,9 @@ $ cat notes.txt
 Buy milk
 ```
 
-Do not commit an edit while the checkout is at an older version. Gossil cannot make a branch yet, so it
-refuses such a commit with `would fork`. The message says how to keep the edit.
+A commit at an older version would fork the line, so Gossil refuses it with `would fork`. The message
+says how to keep the edit. Start a private branch with `--branch NAME`, as the section
+[keep work on a private branch](#keep-work-on-a-private-branch) shows, or move the edit to the tip.
 
 ## Return to the newest version
 
@@ -361,7 +362,73 @@ trunk
 
 Each command that takes a version also takes a branch or tag name, such as `trunk` or the name of the
 private line. When a private check-in and a shared check-in have the same name, give `private:NAME` or
-`shared:NAME`. Gossil cannot make a branch or a tag yet.
+`shared:NAME`. Gossil makes private branches, as the section
+[keep work on a private branch](#keep-work-on-a-private-branch) shows. It cannot make a shared branch
+or a tag yet.
+
+## Keep work on a private branch
+
+A private branch keeps a line of work apart from the private line and from `trunk`. Each of its
+check-ins holds every tracked file of both scopes as private content, so no clone and no push gets
+any of it. Its first check-in names the check-in that it follows. When that check-in is private, it also
+names the shared check-in that its shared files came from.
+
+Go back one version. The files of that version are the same, because the last commit only changed a
+scope. Edit the notes there. A commit would fork the private line, so Gossil refuses it and changes
+nothing. `--branch NAME` starts a private branch from the check-in of the checkout:
+
+```text
+$ gos v update --repository ~/demo/demo.gossil --checkout work prev
+-------------------------------------------------------------------------------
+checkout:     c28ab35aca85d8b2b08a9dcf39cb81daff2f0048 2026-12-01 09:03:00 UTC
+changes:      None. Already up-to-date.
+ "gos v undo" is available to undo changes to the working checkout.
+$ printf 'Pack for the trip\n' >> notes.txt
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment "Plan a trip" --date-override 2026-12-01T09:04:10  # exit status 1
+would fork: the checkout is at c28ab35aca85d8b2b08a9dcf39cb81daff2f0048719469a593e3b66631983c66, and the tip of the private line is d822bf3864c511871a50c5687fa2a855d8b8b1f8d3b0d4b1cc5b875e33d0e4a4. Each line of work needs a name: commit with --branch NAME to start a new private branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back and commit.
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment "Plan a trip" --date-override 2026-12-01T09:04:10 --branch trip
+Recorded private check-in: a1ceb709e775e9584dca7ea4bd3776b3daf2be8f2ff0b6ad50f481f023ad83c8
+$ gos v branch list --repository ~/demo/demo.gossil --checkout work
+#  gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b
+#* trip
+   trunk
+```
+
+A check-in on the branch also records an edit of a shared file, and keeps it private. `gos v branch
+current` prints the branch of the checkout. A later commit needs no `--branch`:
+
+```text
+$ printf 'Swim in the sea\n' >> plans/summer.txt
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment "Swim on the trip" --date-override 2026-12-01T09:04:20
+Recorded private check-in: 980c1409f99adcc544c25ddf740315663cb2414294306590bf4fe32e15707bbb
+$ gos v branch current --repository ~/demo/demo.gossil --checkout work
+trip
+```
+
+`gos v branch close` marks the branch closed, with a private record, and Gossil refuses a commit on a
+closed branch. `gos v branch reopen` takes the mark back. `gos v update` with no version stays on the
+branch, and `tip` goes back to the private line:
+
+```text
+$ gos v update --repository ~/demo/demo.gossil --checkout work tip
+UPDATE notes.txt
+UPDATE plans/summer.txt
+-------------------------------------------------------------------------------
+updated-from: 980c1409f99adcc544c25ddf740315663cb24142 2026-12-01 09:04:20 UTC
+updated-to:   d822bf3864c511871a50c5687fa2a855d8b8b1f8 2026-12-01 09:04:00 UTC
+changes:      2 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ gos v branch close --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:04:30 trip
+Saved new control artifact 497cfd024e00cca586164d5d090da9faa2fb9637fdabb107ee7d30d667cc7389 (RID 16).
+$ gos v branch list --repository ~/demo/demo.gossil --checkout work --all
+#  gossil-private/153786beffc00b9f10687ae1d56b05afec322b1b
+#  trip
+ * trunk
+```
+
+`gos v branch new NAME BASIS` starts a branch at the check-in BASIS without a commit, and leaves the
+checkout where it is. The [command reference](cli.md#make-a-private-branch) gives every flag and
+refusal.
 
 ## Share files with a team
 
@@ -436,9 +503,10 @@ $ fossil timeline -R ~/demo/team.fossil
 
 ## Features that Gossil lacks
 
-Gossil cannot make branches or tags yet, and it has no renames or merges. It cannot sync, so it cannot send check-ins to
-another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
-[share files with a team](#share-files-with-a-team) shows. An update
-cannot keep an edit. To keep an edit and still move to another version, commit it first. The
+Gossil makes private branches, but it cannot make a shared branch or a tag yet. It has no renames
+or merges. It cannot sync, so it cannot send check-ins to another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
+[share files with a team](#share-files-with-a-team) shows.
+
+An update cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 [command reference](cli.md) gives every flag of each command, and [issues](issues.md) shows how to
 track the tasks of a project in the same repository.
