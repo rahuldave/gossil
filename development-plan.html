@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.40.0:</p>
+<p>Done in 0.41.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -74,6 +74,13 @@ private content. A commit from a version that is not a tip needs <code>--branch<
 write private control artifacts, where stock Fossil writes public ones.
 <code>just branch-oracle</code> checks the history against the pinned Fossil, a rebuild,
 both forms of a stock clone and a push.</li>
+<li><strong>Shared branches.</strong> <code>branch new NAME BASIS --scope shared</code> and
+<code>commit --scope shared --branch NAME</code> start a public branch beside <code>trunk</code>, and
+<code>commit --close</code> closes the new check-in. A shared commit on such a branch
+writes one public check-in, and the private line stays on <code>trunk</code>.
+<code>branch close</code> and <code>reopen</code> of a shared branch write a public control
+artifact, as Fossil does. <code>just branch-oracle</code> checks that Gossil writes the
+same bytes as the pinned Fossil.</li>
 <li><strong>Revert, undo and redo.</strong> <code>revert</code> drops edits, and <code>undo</code> and <code>redo</code> take
 the last revert or update back, with one saved state, as in Fossil. They
 write through the journal of update.</li>
@@ -124,9 +131,9 @@ long as in Fossil, because each parses the manifests in full. A revert of
 <li><strong>Diff options.</strong> <code>diff</code> refuses Fossil’s side-by-side, HTML, Tk, JSON,
 whitespace, line-number and external-command options with status 69. It also
 refuses <code>-R</code> and the diff of a directory with <code>--from DIRECTORY</code>.</li>
-<li><strong>Branches and tags.</strong> Gossil makes private branches, and reads branch and
-tag names. No command makes a shared branch or a tag yet, and none hides a
-branch. Slices 3 to 6 of the branch and tag amendment add them.</li>
+<li><strong>Branches and tags.</strong> Gossil makes private and shared branches, and reads
+branch and tag names. No command makes a tag yet, and none hides a branch.
+Slices 4 to 6 of the branch and tag amendment add them.</li>
 <li><strong>Merge.</strong> No command.</li>
 <li><strong>Sync.</strong> No Gossil command pushes, pulls or clones. A stock <code>fossil push</code> of
 a Gossil repository to a stock clone works, and <code>just issue-demo</code> checks it.</li>
@@ -541,7 +548,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.40.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.41.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

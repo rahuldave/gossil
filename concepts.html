@@ -169,7 +169,8 @@ records the <a href="native-storage.html#change-of-scope">change of scope</a>.
 <code>select_scopes</code> gives one scope to tracked files and to each tracked path below
 a named directory, with the same rules.</p>
 <p><code>commit_private_tracked_files</code> requires every tracked path to have the scope of
-the request. A shared request records a public check-in on <code>trunk</code>, as
+the request. A shared request records a public check-in on <code>trunk</code> or on the
+shared branch of the checkout, as
 <a href="native-storage.html#shared-recording">shared recording</a> says. The rest of this
 section describes a private request.</p>
 <p>The caller supplies the complete path set and the latest <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a>.

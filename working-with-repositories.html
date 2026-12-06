@@ -16,7 +16,7 @@ publishes no locator, the local file that lets commands find and verify a checko
 Catalog1 private content operations follow their separate
 <a href="native-storage.html">native storage contract</a>.</p>
 <p>The private recording library saves the complete tracked tree within the
-<a href="native-storage.html#private-recording-library">resource limits</a> in its storage contract. A commit with <code>--scope shared</code> records shared check-ins on <code>trunk</code> beside the private ones, as
+<a href="native-storage.html#private-recording-library">resource limits</a> in its storage contract. A commit with <code>--scope shared</code> records shared check-ins on <code>trunk</code> or on a shared branch, beside the private ones, as
 <a href="native-storage.html#shared-recording">shared recording</a> says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.</p>
 <section id="try-the-installed-development-preview" class="level2">
@@ -211,8 +211,10 @@ the experiment separate while retaining its starting point. See Fossil’s
 and test the affected work before committing the merge. Fossil’s
 <a href="https://fossil-scm.org/home/help?cmd=merge">merge reference</a> makes that separate
 commit step explicit. Downloading another check-in and merging it into your
-files are different decisions. Gossil’s branches and merge operations remain
-planned; use your existing Git workflow for source-code work now.</p>
+files are different decisions. Gossil makes
+<a href="cli.html#make-a-private-branch">private branches</a> and
+<a href="cli.html#make-a-shared-branch">shared branches</a>, but merge remains planned. Use
+your existing Git workflow for source-code work now.</p>
 </section>
 <section id="distinguish-sharing-history-from-updating-a-checkout" class="level2">
 <h2 class="anchored" data-anchor-id="distinguish-sharing-history-from-updating-a-checkout">Distinguish sharing history from updating a checkout</h2>
