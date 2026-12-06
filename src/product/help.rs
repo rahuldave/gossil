@@ -110,6 +110,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["diff"],
+        usage: "Usage: gossil vcs diff --repository REPO --checkout ID [--path PATH ...] [-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose]",
+        summary: "Show the changes of the working files, or between two versions, as fossil diff does",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["verify"],
         usage: "Usage: gossil vcs verify --repository REPO [--issue ID]",
         summary: "Prove the history and the tickets of the repository, changing nothing",

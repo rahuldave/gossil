@@ -172,6 +172,14 @@ fn reads(home: &Path, ids: &[String]) -> Vec<(Vec<String>, String)> {
             "content ".into(),
         ),
         (
+            [
+                select("diff"),
+                ["-r", "prev", "--to", "current"].map(String::from).to_vec(),
+            ]
+            .concat(),
+            "ADDED   file\n".into(),
+        ),
+        (
             ["v", "verify", "--repository", &repo]
                 .map(String::from)
                 .to_vec(),

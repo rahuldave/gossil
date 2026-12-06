@@ -1460,7 +1460,7 @@ Cat refuses these cases:
 | An unknown or ambiguous version name | 1 | The message of `update` |
 | A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
 | No `--path`, or a file named without `--path` | 1 | The usage line |
-| `-o`, `--out` or `-R` of `fossil cat` | 69 | Names the option |
+| `-o`, `--out` or `-R` of `fossil cat`, also in the form `--out=FILE` | 69 | Names the option |
 
 Cat prints each file as soon as it has read it. When cat refuses a later file, it
 has already printed the files before it, as Fossil does. If a write to standard
@@ -1477,6 +1477,103 @@ the message of a refusal.
 Last, `just cat-oracle` opens a copy with stock Fossil at each version,
 beside the Gossil checkout at the same version. There it compares `cat` with no
 version and with `prev`.
+
+## Show the changes of files
+
+`vcs diff` shows the changes of tracked files, as `fossil diff` does. It takes
+`--repository` and `--checkout` exactly once, and `--path PATH` once for each file
+or folder to show:
+
+```sh
+/path/to/gos v diff --repository /absolute/history.gossil --checkout work --path notes
+```
+
+`-r` or `--from VERSION` names the old version, and `--to VERSION` the new one in
+place of the working files. With neither `-r` nor `--from`, diff compares the version
+that the checkout is at with the working files. `--from` and `--to` take the version names of
+[update](#update-or-check-out-a-version), as `cat` does. `--to` needs `--from`, as in
+Fossil.
+
+A path is relative to the registered root, as in `cat`. A folder shows the files
+below it, and `.` shows every file. With no `--path`, diff shows every file.
+
+The output is the unified diff of `fossil diff`, byte for byte:
+
+- Each changed file starts with a line `Index: PATH` and a line of 66 `=`. Then come
+  a line `--- PATH` and a line `+++ PATH`, each with a tab after the name. Then come
+  the hunks, which are the groups of changed lines, and an empty line. A hunk shows 5
+  unchanged lines of context around a change, and `-c` or `--context N` sets another number. A negative number
+  shows every line.
+- For a binary file, one with a NUL byte or a line over 32,767 bytes, diff prints
+  `cannot compute difference between binary files` in place of the hunks.
+- Diff removes a UTF-8 byte order mark, and converts UTF-16 with a byte order mark
+  to UTF-8, as Fossil does. A change of the final newline alone, or of the byte
+  order mark alone, changes no line. Diff then prints the `Index:` line and no hunk.
+- Against the working files, a pending addition prints `ADDED    PATH`, a pending
+  removal `DELETED  PATH` and a missing file `MISSING  PATH`, with no hunk. Between
+  two versions, these lines are `ADDED   PATH` and `DELETED PATH`, with Fossil's
+  spacing.
+- `-v`, `--verbose`, `-N` or `--new-file` shows the whole text of such a file too,
+  with `/dev/null` as its other name.
+- `--brief` prints `CHANGED  PATH`, or `CHANGED PATH` between two versions, for
+  each changed file, and no hunk.
+
+Diff shows nothing for a change of the executable bit alone, or for a pending scope
+move. Fossil has no scopes, and diff follows Fossil.
+
+Diff finds the changed files as `status` does, and reads a working file only to
+show it. It reads each version of a file through the one reader of stored content.
+It holds in memory only the two versions of one file at a time. The line diff takes
+two versions whose sizes add up to at most 2 GiB, and whose lines add up to at most
+1,000,000. Past either limit, diff prints
+`cannot compute difference between files this large`. Fossil sets no such limit.
+
+For a tracked file that is now a symlink, diff prints
+`cannot compute difference between symlink and regular file`. Fossil
+follows the symlink, but Gossil opens no symlink in the checkout. Under
+`--brief`, diff prints `CHANGED  PATH` for that file, as Fossil does for a
+symlink to other bytes. A directory or a special file in place of a tracked file
+gets the same text, though Fossil refuses it with `not an ordinary file`.
+
+Diff is a [read command](#read-commands-beside-a-writer). It reads one snapshot,
+takes no write lock and writes no row. It prints each file as soon as it has
+compared it.
+
+Diff refuses these cases:
+
+| Refusal | Status | Message |
+|---|---|---|
+| A `--path` that matched no changed file, with nothing at the path | 1 | `not found: 'PATH'`, as in Fossil, after the output of the other files |
+| `--to` with no `--from` | 1 | `must use --from if --to is present`, as in Fossil |
+| An unknown or ambiguous version name | 1 | The message of `update` |
+| A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
+| A file named without `--path`, or an unknown or repeated option | 1 | The usage line |
+| An option of `fossil diff` that this build lacks, also in the form `--name=value` | 69 | Names the option |
+
+This build lacks these options of `fossil diff`:
+
+- other formats: `-b`/`--browser`, `--by`, `--html`, `--json`, `--tcl`, `--tk`,
+  `--tclsh`, `--webpage`, `-y`/`--side-by-side`, `--yy`, `-W`/`--width`, `--dark`
+  and `-n`/`--linenum`
+- other comparisons: `-w`/`--ignore-all-space`, `-Z`/`--ignore-trailing-space`,
+  `--strip-trailing-cr`, `--invert`, `-s`/`--numstat` and `-h`/`--versions`
+- other versions: `--branch`, `-ci`/`--checkin` and `--undo`
+- external programs: `--command`, `--binary`, `--diff-binary`,
+  `--exec-abs-paths`, `--exec-rel-paths` and `--label`
+- the debug options `--debug`, `--noopt`, `--raw` and `--bytoken`.
+
+Diff takes `-i`/`--internal` and `--unified` and ignores them, because its own
+unified diff is the only format that it prints.
+
+`just diff-oracle` runs the pinned `fossil diff` on a copy of one repository. It
+compares each pair of versions of both lines and of the shared root, with `-v`,
+`--brief` and `-c`.
+
+The recipe then opens the copy with stock Fossil at the tip. In both checkouts it
+makes the same edits, a pending addition, a pending removal and a missing file.
+In those checkouts it compares diff against the checkout and against each version, with a path
+filter. It also compares the refusal of a path that matched nothing. Each
+comparison of the recipe covers standard output, standard error and the exit status.
 
 ## Select scopes and record private files
 
@@ -1983,7 +2080,7 @@ flag of the list above also exits with status 69 in that form, and names the
 flag, also when the value is not UTF-8. A positional argument that is not UTF-8
 is refused as `FILE`.
 
-`timeline`, `log`, `info`, `cat`, `verify`, `update`, `checkout`, `revert`, `undo` and
+`timeline`, `log`, `info`, `cat`, `diff`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across the check-ins of both lines. The `private` field of a timeline
 entry is `false` for each shared check-in.
 
@@ -2147,9 +2244,9 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
-cat, info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
+cat, diff, info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
-Add, rm, status, revert, undo, redo and cat use `gos v`, and the other command usage
+Add, rm, status, revert, undo, redo, cat and diff use `gos v`, and the other command usage
 messages use `gossil vcs`.
 The usage lines of the help all use `gossil vcs`.
 
@@ -2206,7 +2303,7 @@ planned version, and not the name that you gave. So `update prev` or
 
 ### Read commands beside a writer
 
-`info`, `status`, `timeline`, `log`, `cat`, `verify`, `task list` and `task show` write
+`info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`, `task list` and `task show` write
 nothing. Each of them opens the repository in one read transaction, which SQLite
 calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
 repository. A commit of another process after the open stays unseen, so a proof
@@ -2240,7 +2337,7 @@ the command does not run again after another refusal whose message holds that
 text, for example in a path.
 
 A second refusal returns the usual failure status of the command. That status is
-1 for `info`, `status` and `timeline`, and 74 for `verify`, `task list` and
+1 for `info`, `status`, `timeline`, `cat` and `diff`, and 74 for `verify`, `task list` and
 `task show`.
 
 A read keeps its snapshot until it ends. So while a long `verify` runs beside
@@ -2351,8 +2448,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
-scope/commit, update, checkout/co, revert, undo, redo, cat, info, timeline/log and
-verify. Diff, rename, sync and Gest record associations remain unsupported.
+scope/commit, update, checkout/co, revert, undo, redo, cat, diff, info, timeline/log and
+verify. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 
@@ -2491,7 +2588,7 @@ no claim that physical database bytes remain identical.
 The command was first released in `v0.8.0`. The section
 [qualification](development-plan.md#recorded-ancestry-cli-qualification) gives the
 record of that release. Fossil's other
-timeline options, such as a starting check-in, and `cat` remain separate work.
+timeline options, such as a starting check-in, remain separate work.
 
 ## Verify a repository
 

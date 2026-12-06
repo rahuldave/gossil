@@ -1,15 +1,19 @@
 //! Compute bounded line edit scripts ported from Fossil's `src/diff.c`.
 //!
-//! This module supplies the normalized-byte line layer of `text_diff`. The
-//! callers must perform `blob_to_utf8_no_bom` conversion separately. Bytes need
-//! not be valid UTF-8. No BOM removal, UTF-16 conversion, token diff, renderer,
-//! regular expression filter, filesystem or repository access occurs here.
+//! This module supplies the line layer of `text_diff`, over bytes that the caller has
+//! already normalized. Callers of [`line_diff`] must do the `blob_to_utf8_no_bom`
+//! conversion themselves. Bytes need not be valid UTF-8. [`line_diff`] removes no byte
+//! order mark (BOM) and converts no UTF-16. The submodule [`unified`] does that
+//! conversion and renders Fossil's unified text. The module has no token diff and no
+//! regular expression filter, and it opens no file and no repository.
 //!
 //! Derived from Fossil b3a1c8efb2731dffbd5cc38c58ac349746de6da6.
 //! Copyright (c) 2007 D. Richard Hipp. Distributed under the 2-Clause BSD license.
 //!
 //! # Recommendations
 //! Normalize inputs before calling this layer and select finite caller limits.
+
+pub mod unified;
 
 /// Whitespace comparison used when hashing and comparing lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

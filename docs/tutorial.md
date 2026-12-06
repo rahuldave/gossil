@@ -129,6 +129,27 @@ $ gos v status --repository ~/demo/hello.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 E	private	"agent-notes/plan.md"
 R	private	"agent-notes/questions.md"
+```
+
+`gos v diff` shows what changed, as `fossil diff` does. A line that starts with `+` is new:
+
+```text
+$ gos v diff --repository ~/demo/hello.gossil --checkout work
+Index: agent-notes/plan.md
+==================================================================
+--- agent-notes/plan.md
++++ agent-notes/plan.md
+@@ -1,3 +1,4 @@
+ # Plan
+
+ - Write a greeting script
++- Take the name from the command line
+
+```
+
+Commit the edit:
+
+```text
 $ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Plan the argument" --date-override 2026-12-01T09:02:00
 Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
 ```
@@ -194,7 +215,8 @@ $ gos v cat --repository ~/demo/hello.gossil --checkout work --path agent-notes/
 - Write a greeting script
 ```
 
-The [VCS guide](vcs.md#print-a-file-of-an-older-version) shows more of `gos v cat`.
+The [VCS guide](vcs.md#print-a-file-of-an-older-version) shows more of `gos v cat`. To see the
+changes between two check-ins, give `gos v diff` the old one with `-r` and the new one with `--to`.
 
 ## Drop an edit with revert, and bring it back with undo
 
@@ -355,7 +377,7 @@ Do not skip step 2. A clone keeps the file that it came from as its remote, and 
 default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil file.
 
 Gossil cannot read a check-in that it did not record. `gos v status`, `gos v info` and `gos i task list`
-still run on that file, but `gos v commit`, `timeline`, `log` and `verify` refuse it with an error about
+still run on that file, but `gos v commit`, `timeline`, `log`, `cat`, `diff` and `verify` refuse it with an error about
 its recorded history. You must then restore the file from a backup. Before you make
 the clone, keep a backup copy of the Gossil file.
 
@@ -515,6 +537,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
 | Print a file of an old version | `git show REV:FILE` | `fossil cat -r REV FILE` | `gos v cat -r REV --path FILE` |
+| Show the changes | `git diff` | `fossil diff` | `gos v diff` |
 | Move to another version | `git checkout REV` | `fossil update REV` or `fossil checkout REV` | `gos v update REV` or `gos v checkout REV` |
 | Drop an edit | `git restore FILE` | `fossil revert FILE` | `gos v revert --path FILE` |
 | Take back the last revert or update | No command | `fossil undo`, `fossil redo` | `gos v undo`, `gos v redo` |
@@ -525,8 +548,6 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **Diff.** Gossil cannot show the changes of a file. Print the old version with `gos v cat`, and
-  compare it with the file.
 - **Branches, tags and merge.** Each repository has one private line and one public line, `trunk`.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.

@@ -614,6 +614,13 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "diff")
+    {
+        return crate::vcs_diff::run(&args[2..]).map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
     if args.first().is_some_and(|arg| arg == "vcs")
         && args.get(1).is_some_and(|arg| arg == "verify")
     {
@@ -799,6 +806,7 @@ mod tests {
             "log",
             "verify",
             "cat",
+            "diff",
             "test-delta-create",
             "test-delta-apply",
             "test-delta",
@@ -808,7 +816,7 @@ mod tests {
             let text = help::command(OsStr::new(name)).unwrap();
             assert!(text.starts_with("Usage: gossil vcs "), "{name}");
         }
-        for name in ["help", "frob", "diff", "push", "-h", ""] {
+        for name in ["help", "frob", "merge", "push", "-h", ""] {
             assert!(!help::is_vcs_command(OsStr::new(name)), "{name}");
             assert!(help::command(OsStr::new(name)).is_none());
         }

@@ -84,10 +84,11 @@ The [concepts guide](concepts.md) explains how these modules fit together.
 Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-out-a-version)
 move a checkout between the versions of the private and the shared line. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
 drop edits and take the last revert or update back. [`cat`](cli.md#print-a-recorded-file) prints a
-recorded file of any version. [`scope`](cli.md#change-the-scope-of-a-recorded-file) moves a recorded file
+recorded file of any version, and [`diff`](cli.md#show-the-changes-of-files) shows the changes of files
+as `fossil diff` does. [`scope`](cli.md#change-the-scope-of-a-recorded-file) moves a recorded file
 to the other scope at the next shared commit.
 
-Sync, diff, branches, merge, the other Gest
+Sync, branches, merge, the other Gest
 commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.

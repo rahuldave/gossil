@@ -1,0 +1,759 @@
+//! Show the changes of tracked files, for `gos v diff`, as `fossil diff` does.
+//!
+//! The diff compares two versions, or a version and the working files of the
+//! checkout. A name selects each version as it selects the target of `update`.
+//! With no names, it compares the version that the checkout is at with the working
+//! files. The output follows `diff_version_to_checkout` and `diff_two_versions` of
+//! Fossil's `src/diffcmd.c`. It prints the `ADDED`, `DELETED`, `MISSING` and `CHANGED`
+//! lines, the `Index:` line, the `---` and `+++` lines and the hunks of
+//! [`crate::diff::unified`]. The diff writes nothing.
+//!
+//! ## Recommendations
+//! Give the output to a buffered writer, as it comes. The diff holds in memory only the
+//! two versions of one file at a time.
+use super::recorded_history::RecordedFile;
+use super::tracking::{TrackingLimits, capture};
+use super::update::Line;
+use super::{AdmissionLimits, LocalOwnerRepository, StorageError, TrackedState};
+use crate::diff::DiffLimits;
+use crate::diff::unified::{self, Text};
+
+/// One request to show the changes of files.
+pub struct DiffRequest<'a> {
+    /// The version name of `--from`, or `None` for the version of the checkout.
+    pub from: Option<&'a str>,
+    /// The version name of `--to`, or `None` for the working files.
+    pub to: Option<&'a str>,
+    /// The files and directories to show, relative to the root. `.` or none shows all.
+    pub paths: &'a [String],
+    /// Print one line for each changed file in place of its changes, as `--brief`.
+    pub brief: bool,
+    /// Show the whole text of an added, removed or missing file, as `-v`.
+    pub verbose: bool,
+    /// The lines of context, from [`crate::diff::unified::context_lines`].
+    pub context: i32,
+}
+
+/// The limits of the line diff of one pair of files.
+///
+/// Fossil sets none. The line diff caps the two files at 2 GiB and 1,000,000 lines
+/// together. Past them, the diff prints [`unified::TOO_LARGE`] for the file.
+const LIMITS: DiffLimits = DiffLimits {
+    max_input_bytes: i32::MAX as usize,
+    max_lines: 1_000_000,
+    max_edits: 1_000_001,
+    max_work: 1 << 36,
+};
+
+/// The output of a diff.
+type Out<'a> = &'a mut dyn FnMut(&[u8]) -> std::io::Result<()>;
+
+/// The files and directories that the command names, and whether each matched.
+struct Filter<'a> {
+    /// Each name and whether a file matched it, or `None` to show every file.
+    names: Option<Vec<(&'a str, bool)>>,
+}
+
+impl<'a> Filter<'a> {
+    /// Build the filter of the names, as Fossil's `diff_cmd` does: `.` shows all.
+    /// # Arguments
+    /// * `paths` - The names.
+    /// # Returns
+    /// The filter.
+    fn new(paths: &'a [String]) -> Self {
+        let all = paths.is_empty() || paths.iter().any(|p| p == ".");
+        Self {
+            names: (!all).then(|| paths.iter().map(|p| (p.as_str(), false)).collect()),
+        }
+    }
+
+    /// Say whether a file is a named file or below a named directory, and mark the
+    /// first name that matches, as Fossil's `file_dir_match` does.
+    /// # Arguments
+    /// * `file` - The path of the file.
+    /// # Returns
+    /// Whether to show the file.
+    fn matches(&mut self, file: &str) -> bool {
+        let Some(names) = &mut self.names else {
+            return true;
+        };
+        let found = names.iter_mut().find(|(name, _)| {
+            file == *name
+                || (file.len() > name.len()
+                    && file.starts_with(*name)
+                    && file.as_bytes()[name.len()] == b'/')
+        });
+        found.map(|(_, used)| *used = true).is_some()
+    }
+}
+
+/// Write to the output, and keep a failure as the cause of the refusal.
+/// # Arguments
+/// * `out` - The output.
+/// * `bytes` - The bytes.
+/// # Returns
+/// Success after the write.
+/// # Errors
+/// Refuses a failed write.
+fn put(out: Out<'_>, bytes: &[u8]) -> Result<(), StorageError> {
+    out(bytes).map_err(|error| StorageError::caused(format!("diff output: {error}"), error))
+}
+
+/// The options of the output, and the output.
+struct Printer<'o> {
+    /// The output.
+    out: Out<'o>,
+    /// Whether `--brief` asks for one `CHANGED` line for each changed file.
+    brief: bool,
+    /// The lines of context.
+    context: i32,
+}
+
+impl Printer<'_> {
+    /// Write bytes.
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn put(&mut self, bytes: &[u8]) -> Result<(), StorageError> {
+        put(self.out, bytes)
+    }
+
+    /// Write the `Index:` line and its rule of 66 `=`, as `diff_print_index` does,
+    /// except under `--brief`.
+    /// # Arguments
+    /// * `path` - The path.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn index(&mut self, path: &str) -> Result<(), StorageError> {
+        if self.brief {
+            return Ok(());
+        }
+        self.put(format!("Index: {path}\n{}\n", "=".repeat(66)).as_bytes())
+    }
+
+    /// Write the `---` and `+++` lines, as `diff_print_filenames` does.
+    /// # Arguments
+    /// * `left` - The old name.
+    /// * `right` - The new name.
+    /// * `side` - Whether the file is added or deleted, which names `/dev/null`.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn names(&mut self, left: &str, right: &str, side: Side) -> Result<(), StorageError> {
+        let left = if side == Side::Added {
+            "/dev/null"
+        } else {
+            left
+        };
+        let right = if side == Side::Deleted {
+            "/dev/null"
+        } else {
+            right
+        };
+        self.put(format!("--- {left}\t\n+++ {right}\t\n").as_bytes())
+    }
+
+    /// Write the hunks, or the binary or size text in their place.
+    /// # Arguments
+    /// * `text` - The comparison.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn body(&mut self, text: &Text<'_>) -> Result<(), StorageError> {
+        match text {
+            Text::Binary => self.put(unified::BINARY.as_bytes()),
+            Text::TooLarge => self.put(unified::TOO_LARGE.as_bytes()),
+            Text::Script(script) => script
+                .write(self.context, self.out)
+                .map_err(|error| StorageError::caused(format!("diff output: {error}"), error)),
+        }
+    }
+
+    /// Show the changes from bytes of a version to a working file, as `diff_file`
+    /// does: one `CHANGED` line under `--brief`, else the names and the hunks, when
+    /// there is a hunk.
+    /// # Arguments
+    /// * `old` - The bytes of the version.
+    /// * `new` - The bytes of the working file, empty when there is none.
+    /// * `path` - The path.
+    /// * `right` - The new name: the path, or `/dev/null` when there is no file.
+    /// * `side` - Whether the file is added or deleted.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn file(
+        &mut self,
+        old: &[u8],
+        new: &[u8],
+        path: &str,
+        right: &str,
+        side: Side,
+    ) -> Result<(), StorageError> {
+        if self.brief {
+            if old != new {
+                self.put(format!("CHANGED  {path}\n").as_bytes())?;
+            }
+            return Ok(());
+        }
+        let (a, b) = (unified::without_bom(old), unified::without_bom(new));
+        let text = unified::text_diff(&a, &b, LIMITS);
+        if matches!(&text, Text::Script(script) if script.is_empty()) {
+            return Ok(());
+        }
+        self.names(path, right, side)?;
+        self.body(&text)?;
+        self.put(b"\n")
+    }
+
+    /// Show the changes between bytes of two versions, as `diff_file_mem` does: the
+    /// names, the hunks and an empty line, even with no hunk.
+    /// # Arguments
+    /// * `old` - The old bytes, empty for an added file.
+    /// * `new` - The new bytes, empty for a deleted file.
+    /// * `path` - The path.
+    /// * `side` - Whether the file is added or deleted.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a failed write.
+    fn versions(
+        &mut self,
+        old: &[u8],
+        new: &[u8],
+        path: &str,
+        side: Side,
+    ) -> Result<(), StorageError> {
+        let (a, b) = (unified::without_bom(old), unified::without_bom(new));
+        let text = unified::text_diff(&a, &b, LIMITS);
+        self.names(path, path, side)?;
+        self.body(&text)?;
+        self.put(b"\n")
+    }
+}
+
+/// Whether a file of the diff is added, deleted or neither, as Fossil's
+/// `DIFF_FILE_ADDED` and `DIFF_FILE_DELETED`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// Neither.
+    Both,
+    /// Added: the old name is `/dev/null`.
+    Added,
+    /// Deleted: the new name is `/dev/null`.
+    Deleted,
+}
+
+/// One row of the comparison of a version with the working files, as a row of the
+/// query of Fossil's `diff_version_to_checkout`.
+struct WorkRow<'a> {
+    /// The path.
+    path: &'a str,
+    /// The file is removed: a pending removal, or a file of the old version only.
+    deleted: bool,
+    /// The checkout record says that the file changed.
+    changed: bool,
+    /// The file is new: a pending addition, or a file of the checkout only.
+    new: bool,
+    /// The hash of the old bytes, or `None` for none.
+    old: Option<&'a str>,
+}
+
+/// List the rows of the comparison of a version with the working files.
+///
+/// With no `--from`, the rows are the tracked files that are not unchanged. With
+/// `--from`, they join the files of that version with the tracked files, as the three
+/// parts of Fossil's query do.
+/// # Arguments
+/// * `changes` - The state of each tracked file, in path order.
+/// * `current` - The files of the version that the checkout is at.
+/// * `from` - The files of the `--from` version, or `None`.
+/// # Returns
+/// The rows, in path order.
+fn work_rows<'a>(
+    changes: &'a [super::TrackedChange],
+    current: &'a [RecordedFile],
+    from: Option<&'a [RecordedFile]>,
+) -> Vec<WorkRow<'a>> {
+    let recorded = |path: &str| {
+        current
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.hash.as_str())
+    };
+    let Some(from) = from else {
+        return changes
+            .iter()
+            .filter(|change| change.state != TrackedState::Unchanged)
+            .map(|change| WorkRow {
+                path: &change.path,
+                deleted: change.state == TrackedState::Removed,
+                changed: true,
+                new: change.state == TrackedState::Added,
+                old: (change.state != TrackedState::Added)
+                    .then(|| recorded(&change.path))
+                    .flatten(),
+            })
+            .collect();
+    };
+    let mut rows = Vec::new();
+    for change in changes {
+        let mine = recorded(&change.path).filter(|_| change.state != TrackedState::Added);
+        match from.iter().find(|file| file.path == change.path) {
+            Some(file) => {
+                if change.state != TrackedState::Unchanged || mine != Some(file.hash.as_str()) {
+                    rows.push(WorkRow {
+                        path: &change.path,
+                        deleted: change.state == TrackedState::Removed,
+                        changed: change.state != TrackedState::Unchanged,
+                        new: change.state == TrackedState::Added,
+                        old: Some(&file.hash),
+                    });
+                }
+            }
+            None => rows.push(WorkRow {
+                path: &change.path,
+                deleted: false,
+                changed: false,
+                new: true,
+                old: None,
+            }),
+        }
+    }
+    for file in from {
+        if !changes.iter().any(|change| change.path == file.path) {
+            rows.push(WorkRow {
+                path: &file.path,
+                deleted: true,
+                changed: false,
+                new: false,
+                old: None,
+            });
+        }
+    }
+    rows.sort_by(|a, b| a.path.cmp(b.path));
+    rows
+}
+
+/// Read the files of a version that a name selects, in path order.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `principal` - The owner.
+/// * `line` - Both lines of the checkout.
+/// * `name` - The version name, or `None` for the version of the checkout.
+/// * `limits` - The ceilings of one artifact and one row.
+/// * `work` - The operation ledger.
+/// * `parse` - The parser ledger.
+/// # Returns
+/// The files.
+/// # Errors
+/// Refuses an unknown or ambiguous name and a version that does not parse.
+async fn files_of(
+    tx: &mut crate::storage::WriteTransaction<'_>,
+    principal: &crate::storage::policy::Principal,
+    line: &Line,
+    name: Option<&str>,
+    limits: AdmissionLimits,
+    work: &mut crate::storage::content::Budget,
+    parse: &mut super::ParseWork,
+) -> Result<Vec<RecordedFile>, StorageError> {
+    let index = line.select(Some(name.unwrap_or("current")))?;
+    let mut files = line
+        .version(tx, principal, index, limits, work, parse)
+        .await?
+        .files;
+    files.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    Ok(files)
+}
+
+/// Read the bytes of a file of a version through the chain reader.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `principal` - The owner.
+/// * `file` - The file, or `None` for no file.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The bytes, empty for no file.
+/// # Errors
+/// Refuses a file over the ceiling of one artifact and corrupt content.
+async fn read_file(
+    tx: &mut crate::storage::WriteTransaction<'_>,
+    principal: &crate::storage::policy::Principal,
+    file: Option<&RecordedFile>,
+    work: &mut crate::storage::content::Budget,
+) -> Result<Vec<u8>, StorageError> {
+    match file {
+        Some(file) => {
+            tx.read_recording_content_budget(principal, &file.hash, work)
+                .await
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
+impl LocalOwnerRepository {
+    /// Show the changes of files between two versions, or between a version and the
+    /// working files, and give the text to `out` as it comes.
+    ///
+    /// In one read transaction, the method makes the checks that every command makes, reads
+    /// both lines of the checkout and selects each version, as `update` does. With `--to`, it compares
+    /// the two versions file by file in path order, as `fossil diff --from A --to B`
+    /// does. Without it, it compares the version of `--from`, or the version that the
+    /// checkout is at, with the working files, as `fossil diff` does. It finds the
+    /// changed files as `status` does, and reads each working file that it shows
+    /// through the checkout root. It reads each version of a file through the chain
+    /// reader.
+    ///
+    /// When a named path matched no file to show, and nothing is at that path under
+    /// the root, the method refuses the path. Like Fossil, it gives the refusal
+    /// `not found: 'PATH'` after the output. It does not refuse a named file that
+    /// exists and did not change.
+    /// # Arguments
+    /// * `checkout` - The admitted checkout.
+    /// * `request` - The versions, the paths and the options of the output.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `tracking` - The path ceilings.
+    /// * `out` - Takes the text.
+    /// # Returns
+    /// Success after `out` took the text.
+    /// # Errors
+    /// Refuses `--to` without `--from`, an invalid path, an unknown or ambiguous
+    /// version name, a named path that matched nothing, a file over the ceiling of one
+    /// artifact and corrupt content. It also refuses a working file that changes while
+    /// the method reads it, the checks of each command and filesystem failures. A
+    /// failure of `out` stops the diff with that failure as its cause.
+    /// # Examples
+    /// ```no_run
+    /// async fn changes(owner: &mut gossil::storage::LocalOwnerRepository,
+    ///     limits: gossil::storage::AdmissionLimits, tracking: gossil::storage::TrackingLimits) {
+    ///     let mut text = Vec::new();
+    ///     let request = gossil::storage::DiffRequest {
+    ///         from: None, to: None, paths: &[], brief: false, verbose: false, context: 5,
+    ///     };
+    ///     owner.diff_files("work", request, limits, tracking, &mut |chunk| {
+    ///         text.extend_from_slice(chunk);
+    ///         Ok(())
+    ///     }).await.unwrap();
+    /// }
+    /// ```
+    pub async fn diff_files(
+        &mut self,
+        checkout: &str,
+        request: DiffRequest<'_>,
+        limits: AdmissionLimits,
+        tracking: TrackingLimits,
+        out: Out<'_>,
+    ) -> Result<(), StorageError> {
+        if request.to.is_some() && request.from.is_none() {
+            return Err(StorageError::state("must use --from if --to is present"));
+        }
+        for path in request.paths.iter().filter(|path| *path != ".") {
+            capture::checked_path(path, tracking)?;
+        }
+        let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
+        let largest = tracking
+            .retained_bytes
+            .min(u64::from(content.max_output_bytes));
+        let limits = AdmissionLimits {
+            content,
+            parser: limits.parser,
+        };
+        let mut printer = Printer {
+            out,
+            brief: request.brief,
+            context: request.context,
+        };
+        let mut filter = Filter::new(request.paths);
+        let mut tx = self.store.begin_read().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut work)
+                .await?;
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
+            let view = tx
+                .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
+                .await?;
+            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let principal = &self.principal;
+            let from = files_of(
+                &mut tx,
+                principal,
+                &line,
+                request.from,
+                limits,
+                &mut work,
+                &mut parse,
+            )
+            .await?;
+            if let Some(to) = request.to {
+                let to = files_of(
+                    &mut tx,
+                    principal,
+                    &line,
+                    Some(to),
+                    limits,
+                    &mut work,
+                    &mut parse,
+                )
+                .await?;
+                let (mut i, mut j) = (0, 0);
+                while i < from.len() || j < to.len() {
+                    let order = match (from.get(i), to.get(j)) {
+                        (Some(a), Some(b)) => a.path.as_bytes().cmp(b.path.as_bytes()),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        _ => std::cmp::Ordering::Greater,
+                    };
+                    let (old, new, side) = match order {
+                        std::cmp::Ordering::Less => {
+                            i += 1;
+                            (Some(&from[i - 1]), None, Side::Deleted)
+                        }
+                        std::cmp::Ordering::Greater => {
+                            j += 1;
+                            (None, Some(&to[j - 1]), Side::Added)
+                        }
+                        std::cmp::Ordering::Equal => {
+                            i += 1;
+                            j += 1;
+                            (Some(&from[i - 1]), Some(&to[j - 1]), Side::Both)
+                        }
+                    };
+                    let path = old.or(new).map_or("", |file| file.path.as_str());
+                    if !filter.matches(path) {
+                        continue;
+                    }
+                    match side {
+                        Side::Deleted => printer.put(format!("DELETED {path}\n").as_bytes())?,
+                        Side::Added => printer.put(format!("ADDED   {path}\n").as_bytes())?,
+                        Side::Both if old.map(|f| &f.hash) == new.map(|f| &f.hash) => continue,
+                        Side::Both if request.brief => {
+                            printer.put(format!("CHANGED {path}\n").as_bytes())?;
+                            continue;
+                        }
+                        Side::Both => {}
+                    }
+                    if request.brief || (side != Side::Both && !request.verbose) {
+                        continue;
+                    }
+                    printer.index(path)?;
+                    let old = read_file(&mut tx, principal, old, &mut work).await?;
+                    let new = read_file(&mut tx, principal, new, &mut work).await?;
+                    printer.versions(&old, &new, path, side)?;
+                }
+            }
+            let changes = if request.to.is_none() {
+                tx.classify_tracked(
+                    checkout,
+                    &view.registered_root,
+                    false,
+                    largest,
+                    tracking,
+                    &mut work,
+                )
+                .await?
+            } else {
+                Vec::new()
+            };
+            let current = if request.to.is_none() && request.from.is_some() {
+                files_of(
+                    &mut tx, principal, &line, None, limits, &mut work, &mut parse,
+                )
+                .await?
+            } else {
+                Vec::new()
+            };
+            let root = tx
+                .open_tracking_root(checkout, &view.registered_root, &mut work)
+                .await?;
+            let protected = tx.tracking_protected_paths()?;
+            let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
+            let guard = tx.tracking_guard(&root)?;
+            let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+            if request.to.is_none() {
+                let (current, from) = if request.from.is_some() {
+                    (current.as_slice(), Some(from.as_slice()))
+                } else {
+                    (from.as_slice(), None)
+                };
+                for row in work_rows(&changes, current, from) {
+                    if !filter.matches(row.path) {
+                        continue;
+                    }
+                    let exists = pass.present(row.path, tracking)?;
+                    let mut side = Side::Both;
+                    let mut old = row.old;
+                    if row.deleted {
+                        printer.put(format!("DELETED  {}\n", row.path).as_bytes())?;
+                        side = Side::Deleted;
+                    } else if !exists {
+                        printer.put(format!("MISSING  {}\n", row.path).as_bytes())?;
+                    } else if row.new {
+                        printer.put(format!("ADDED    {}\n", row.path).as_bytes())?;
+                        side = Side::Added;
+                        old = None;
+                    }
+                    let quiet = row.deleted || !exists || row.new;
+                    if quiet && !request.verbose {
+                        continue;
+                    }
+                    // Fossil reads no working file for a pending removal.
+                    if exists && side != Side::Deleted && !pass.regular_leaf(row.path)? {
+                        // Fossil follows a symlink, and under --brief it names the file.
+                        if request.brief {
+                            printer.put(format!("CHANGED  {}\n", row.path).as_bytes())?;
+                            continue;
+                        }
+                        printer.index(row.path)?;
+                        printer.names(row.path, row.path, side)?;
+                        printer.put(unified::SYMLINK.as_bytes())?;
+                        continue;
+                    }
+                    let old = match old {
+                        Some(hash) => {
+                            tx.read_recording_content_budget(principal, hash, &mut work)
+                                .await?
+                        }
+                        None => Vec::new(),
+                    };
+                    let disk = if exists && side != Side::Deleted {
+                        let read =
+                            pass.observe_and_read(row.path, tracking, largest, &mut work, |_| true);
+                        Some(read?.1.unwrap_or_default())
+                    } else {
+                        None
+                    };
+                    if row.changed && side != Side::Deleted && disk.as_deref() == Some(&old[..]) {
+                        continue;
+                    }
+                    let right = if disk.is_some() {
+                        row.path
+                    } else {
+                        "/dev/null"
+                    };
+                    printer.index(row.path)?;
+                    printer.file(
+                        &old,
+                        disk.as_deref().unwrap_or_default(),
+                        row.path,
+                        right,
+                        side,
+                    )?;
+                }
+            }
+            if let Some(names) = &filter.names {
+                for (name, used) in names {
+                    // Fossil's `file_isdir` is 0 only when nothing is at the path.
+                    if !used && !pass.present(name, tracking)? {
+                        return Err(StorageError::state(format!("not found: '{name}'")));
+                    }
+                }
+            }
+            pass.finish()?;
+            Ok(())
+        }
+        .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Check the parts of the diff that need no repository.
+    use super::*;
+
+    /// A file matches a name or a directory above it, and `.` matches all.
+    #[test]
+    fn names_match_files_and_directories() {
+        let names = vec!["d".to_owned(), "a.txt".to_owned()];
+        let mut filter = Filter::new(&names);
+        assert!(filter.matches("d/x"));
+        assert!(!filter.matches("dx"));
+        assert!(!filter.matches("b.txt"));
+        assert_eq!(
+            filter.names.as_ref().unwrap(),
+            &[("d", true), ("a.txt", false)]
+        );
+        assert!(filter.matches("a.txt"));
+        let all = vec!["x".to_owned(), ".".to_owned()];
+        assert!(Filter::new(&all).matches("y"));
+        assert!(Filter::new(&[]).matches("y"));
+    }
+
+    /// The rows of a version against the working files join both sides, as the three
+    /// parts of Fossil's query.
+    #[test]
+    fn rows_join_a_version_and_the_checkout() {
+        let file = |path: &str, hash: &str| RecordedFile {
+            path: path.into(),
+            hash: hash.into(),
+            rid: 1,
+            mode: 0,
+        };
+        let change = |path: &str, state| super::super::TrackedChange {
+            path: path.into(),
+            state,
+        };
+        let current = [
+            file("a", "1"),
+            file("b", "2"),
+            file("c", "3"),
+            file("r", "5"),
+        ];
+        let changes = [
+            change("a", TrackedState::Unchanged),
+            change("b", TrackedState::Edited),
+            change("c", TrackedState::Unchanged),
+            change("n", TrackedState::Added),
+            change("r", TrackedState::Removed),
+        ];
+        let rows = |from| {
+            work_rows(&changes, &current, from)
+                .iter()
+                .map(|r| {
+                    (
+                        r.path.to_owned(),
+                        r.deleted,
+                        r.changed,
+                        r.new,
+                        r.old.map(str::to_owned),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(
+            rows(None),
+            [
+                ("b".into(), false, true, false, s("2")),
+                ("n".into(), false, true, true, None),
+                ("r".into(), true, true, false, s("5")),
+            ]
+        );
+        let old = [
+            file("a", "1"),
+            file("c", "9"),
+            file("gone", "7"),
+            file("n", "8"),
+        ];
+        assert_eq!(
+            rows(Some(&old)),
+            [
+                ("b".into(), false, false, true, None),
+                ("c".into(), false, false, false, s("9")),
+                ("gone".into(), true, false, false, None),
+                ("n".into(), false, true, true, s("8")),
+                ("r".into(), false, false, true, None),
+            ]
+        );
+    }
+}

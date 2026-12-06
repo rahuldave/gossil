@@ -1478,6 +1478,25 @@ the read, with that failure as its cause.
 
 The source [cat command](cli.md#print-a-recorded-file) exposes this method.
 
+## Show the changes of files
+
+`LocalOwnerRepository::diff_files(checkout, request, limits, tracking, out)` gives
+the text of `fossil diff` for `gos v diff`. A `DiffRequest` holds the names of the
+two versions, the paths, the options `brief` and `verbose`, and the lines of
+context. With no `to`, the method compares the version of `from`, or the version
+that the checkout is at, with the working files. It finds the changed files as
+`checkout_changes` does, and reads a working file through the checkout root only
+to show it. With `to`, it compares the files of the two versions in path order.
+
+The method reads each version of a file through the
+[one chain reader](#one-chain-reader). It holds in memory only the two versions of one
+file at a time, and gives the text of each file to `out` before it reads the next. It writes
+nothing. When a named path matched no file to show, and nothing is at that path
+under the root, the method refuses the path. Like Fossil, it gives the refusal
+`not found: 'PATH'` after the text.
+
+The source [diff command](cli.md#show-the-changes-of-files) exposes this method.
+
 ## Update journal
 
 `LocalOwnerRepository::update_checkout` moves a checkout to another version of

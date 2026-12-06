@@ -6,10 +6,11 @@ line matching and edit ordering without a rendered patch. Bytes need not be vali
 UTF-8. The module opens no files or databases.
 
 Normalize the input before calling this API. Fossil's full `text_diff` wrapper
-uses `blob_to_utf8_no_bom` to remove a byte order mark or convert UTF-16. This
-module does neither. It also supplies no token diff, regular expression filter
+uses `blob_to_utf8_no_bom` to remove a byte order mark or convert UTF-16.
+`line_diff` does neither. It also supplies no token diff, regular expression filter
 or text renderer. Its results describe the supplied bytes, after the caller's
-chosen conversion.
+chosen conversion. The submodule `diff::unified` does the conversion and renders
+the unified text, as the section [render unified text](#render-unified-text) says.
 
 ## Read the edit script
 
@@ -72,6 +73,25 @@ are checked before line-table allocation, and reservations can fail.
 reports the enabled change-count rejection. `Limit` reports a caller bound or fixed cap,
 checked arithmetic failure or allocation failure. A failure returns no partial
 script.
+
+## Render unified text
+
+The submodule `diff::unified` gives the unified text of Fossil's `text_diff`, which
+`gos v diff` prints. Use its parts in this order:
+
+1. `without_bom(bytes)` removes a UTF-8 byte order mark, or converts UTF-16 with a
+   byte order mark to UTF-8, as Fossil's `blob_to_utf8_no_bom` does on Unix.
+2. `text_diff(from, to, limits)` gives `Text::Binary` for a file with a NUL or a
+   line over 32,767 bytes, `Text::TooLarge` past the limits, or a `Script`.
+3. `Script::is_empty()` says whether the script has no hunk. A change of the final
+   LF alone has none.
+4. `Script::write(context, out)` writes the hunks, as Fossil's `contextDiff` does.
+   `context_lines(value)` reads the value of `-c` as Fossil does, with 5 lines by
+   default and every line for a negative value.
+
+The constants `BINARY`, `SYMLINK` and `TOO_LARGE` hold the text that replaces the
+hunks. `just diff-oracle` compares the text of `gos v diff` with the pinned
+`fossil diff`.
 
 ## Evidence and remaining work
 

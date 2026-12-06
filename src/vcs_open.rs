@@ -8,7 +8,7 @@ use crate::{
     storage::{AdmissionLimits, CheckoutView, Limits, LocalOwnerRepository, TrackingLimits},
 };
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
 /// Preserve adapter, storage and filesystem failures through one private result type.
@@ -174,6 +174,25 @@ const SQLITE_BUSY: i32 = 5;
 
 /// The primary result code `SQLITE_PROTOCOL`.
 const SQLITE_PROTOCOL: i32 = 15;
+
+/// Give the name of a flag that a command refuses, in its plain form or in Fossil's
+/// `--name=value` form.
+///
+/// The name comes from the raw bytes, so a value that is not UTF-8 is refused by the
+/// name of its flag too.
+/// # Arguments
+/// * `arg` - One argument.
+/// * `refused` - The flags that the command refuses.
+/// # Returns
+/// The refused flag, or `None`.
+pub(crate) fn refused_flag<'a>(arg: &OsStr, refused: &[&'a str]) -> Option<&'a str> {
+    let bytes = arg.as_encoded_bytes();
+    let name = match bytes.iter().position(|byte| *byte == b'=') {
+        Some(end) if bytes.starts_with(b"-") => &bytes[..end],
+        _ => bytes,
+    };
+    refused.iter().copied().find(|flag| flag.as_bytes() == name)
+}
 
 /// Say whether an error, or any error that caused it, is a lock timeout or a failure
 /// of the WAL locking protocol.
