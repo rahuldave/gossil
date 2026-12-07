@@ -1,4 +1,4 @@
-//! Run the full proof of a catalog 8 repository, or the proof of one issue, on demand.
+//! Run the full proof of a catalog 9 repository, or the proof of one issue, on demand.
 //!
 //! [`LocalOwnerRepository::verify`] replays each check-in and each issue artifact,
 //! and compares each native and typed table with that replay.
@@ -26,6 +26,68 @@ pub(crate) const UNMETERED: u64 = 1 << 60;
 /// issue by key, and most other tables in pages. It still reads a few small tables
 /// whole, such as `tag`, `leaf` and `g_vfile`.
 const ROWS: &str = "SELECT (SELECT count(*) FROM blob)+(SELECT count(*) FROM event)+(SELECT count(*) FROM tag)+(SELECT count(*) FROM tagxref)+(SELECT count(*) FROM rcvfrom)+(SELECT count(*) FROM ticket)+(SELECT count(*) FROM ticketchng)+(SELECT count(*) FROM filename)+(SELECT count(*) FROM plink)+(SELECT count(*) FROM mlink)+(SELECT count(*) FROM g_vfile)+(SELECT count(*) FROM g_path_scope)+(SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";
+
+/// The first artifacts that stock Fossil added above the mark of `g_admitted`, with the
+/// kind, the user and the date of each one that has an event.
+const ARRIVALS: &str = "SELECT CAST(b.uuid AS BLOB),coalesce(e.type,''),CAST(coalesce(e.user,'') AS BLOB),coalesce(strftime('%Y-%m-%d %H:%M:%S',e.mtime),'') FROM blob b LEFT JOIN event e ON e.objid=b.rid WHERE b.rid>(SELECT rid FROM g_admitted) AND NOT EXISTS(SELECT 1 FROM g_receive g WHERE g.rcvid=b.rcvid) ORDER BY e.objid IS NULL,b.rid LIMIT 4";
+
+/// Add to a refusal of the full proof the artifacts that stock Fossil added since the
+/// last write of Gossil, and the recovery.
+///
+/// A refusal of the proof that names no artifact, such as a row of a projection that
+/// differs, then still names what arrived. No write of Gossil runs beside an artifact
+/// that the proof refuses, so the copy of a backup from before the arrival loses no
+/// work of Gossil.
+/// # Arguments
+/// * `error` - The refusal of the proof.
+/// * `arrived` - The rows of [`ARRIVALS`].
+/// # Returns
+/// The refusal, with the artifacts and the recovery when any arrived.
+fn name_arrivals(mut error: StorageError, arrived: &[Vec<Value>]) -> StorageError {
+    if arrived.is_empty() {
+        return error;
+    }
+    let text = |value: Option<&Value>| match value {
+        Some(Value::Blob(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
+        Some(Value::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let names: Vec<String> = arrived
+        .iter()
+        .take(3)
+        .map(|row| {
+            let kind = match text(row.get(1)).as_str() {
+                "ci" => "a check-in",
+                "g" => "a control artifact",
+                "w" => "a wiki page",
+                "e" => "a technote",
+                "f" => "a forum post",
+                "t" => "a ticket change",
+                _ => "a file or another artifact",
+            };
+            let (user, date) = (text(row.get(2)), text(row.get(3)));
+            if user.is_empty() {
+                format!("{} ({kind})", text(row.first()))
+            } else {
+                format!("{} ({kind}, by {user}, {date})", text(row.first()))
+            }
+        })
+        .collect();
+    let more = if arrived.len() > 3 { ", and more" } else { "" };
+    let recovery = if error.operation.contains("Do not push this file")
+        || error.operation.contains("Copy the backup")
+    {
+        String::new()
+    } else {
+        " No gos write has run since they arrived, so copy the backup that you made before they arrived over the repository file. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos.".to_owned()
+    };
+    error.operation = format!(
+        "{}. Stock Fossil added artifacts since the last write of Gossil: {}{more}.{recovery}",
+        error.operation.trim_end_matches('.'),
+        names.join(", ")
+    );
+    error
+}
 
 /// Read one text value of a row.
 /// # Arguments
@@ -90,6 +152,55 @@ pub(super) fn proof_ledgers(
     ))
 }
 
+impl crate::storage::WriteTransaction<'_> {
+    /// Run the full proof: replay every check-in and every issue artifact, and compare
+    /// every native and typed table with that replay.
+    ///
+    /// `verify` runs it from a read, and the first write after stock Fossil added
+    /// artifacts runs it in the write, through
+    /// [`WriteTransaction::admit_arrivals`](crate::storage::WriteTransaction), so both
+    /// admit the same artifacts.
+    /// # Arguments
+    /// * `principal` - Sealed owner binding.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `content` - The content ceilings of the proof, from [`proof_ledgers`].
+    /// * `budget` - The ledger of the proof.
+    /// * `parse` - The parser ledger of the proof.
+    /// # Returns
+    /// The history that the proof replayed, when a checkout is registered.
+    /// # Errors
+    /// Gives the refusal of the first check that fails, and SQL failures.
+    pub(super) async fn full_proof(
+        &mut self,
+        principal: &super::Principal,
+        limits: AdmissionLimits,
+        content: Limits,
+        budget: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<Option<super::recorded_history::RecordedHistory>, StorageError> {
+        let rows = scalar_i64(&self.query_bound(ROWS, vec![]).await?)?;
+        let rows = usize::try_from(rows).map_err(|_| StorageError::state("verify row count"))?;
+        let mut proof = AdmissionLimits {
+            content,
+            parser: limits.parser,
+        };
+        proof.parser.entries = proof.parser.entries.max(rows);
+        // The artifacts that stock Fossil added since the last write, read before the
+        // proof, whose refusal latches the transaction.
+        let arrived = bounded_rows(self, ARRIVALS, vec![], 4, 4096, budget).await?;
+        let result = self
+            .validate_recording_repository_history(principal, proof, budget, parse)
+            .await;
+        let result = result.map_err(|error| name_arrivals(error, &arrived));
+        // The transaction latched the first refusal, which each later call gives, so
+        // the latch takes the named refusal.
+        if let Err(error) = &result {
+            self.failure = Some(error.clone());
+        }
+        result
+    }
+}
+
 impl LocalOwnerRepository {
     /// Run the full proof of the repository and count what it checked.
     ///
@@ -122,21 +233,8 @@ impl LocalOwnerRepository {
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
-            let rows = scalar_i64(&tx.query_bound(ROWS, vec![]).await?)?;
-            let rows =
-                usize::try_from(rows).map_err(|_| StorageError::state("verify row count"))?;
-            let mut proof = AdmissionLimits {
-                content,
-                parser: limits.parser,
-            };
-            proof.parser.entries = proof.parser.entries.max(rows);
             let history = tx
-                .validate_recording_repository_history(
-                    &self.principal,
-                    proof,
-                    &mut budget,
-                    &mut parse,
-                )
+                .full_proof(&self.principal, limits, content, &mut budget, &mut parse)
                 .await?;
             let tags = "SELECT count(*) FROM tag WHERE tagname GLOB 'tkt-*'";
             let issues = scalar_i64(&tx.query_bound(tags, vec![]).await?)?;
@@ -294,6 +392,29 @@ mod tests {
         assert_eq!(
             text(Some(&Value::Integer(1))).unwrap_err().to_string(),
             differs
+        );
+    }
+
+    #[test]
+    /// `name_arrivals` names a ticket change by its kind, and a row with no user or a
+    /// value of another type with an empty name.
+    fn a_ticket_change_and_a_missing_value_are_named() {
+        let row = |hash: Value, kind: &str, user: Value| {
+            vec![
+                hash,
+                Value::Blob(kind.as_bytes().to_vec()),
+                user,
+                Value::Null,
+            ]
+        };
+        let arrived = [
+            row(Value::Blob(b"abc".to_vec()), "t", Value::Null),
+            row(Value::Integer(7), "x", Value::Null),
+        ];
+        let error = name_arrivals(StorageError::state("refused"), &arrived);
+        assert_eq!(
+            error.operation,
+            "refused. Stock Fossil added artifacts since the last write of Gossil: abc (a ticket change),  (a file or another artifact). No gos write has run since they arrived, so copy the backup that you made before they arrived over the repository file. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos."
         );
     }
 }

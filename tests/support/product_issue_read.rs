@@ -1,5 +1,5 @@
 //! Hold the unit controls of the `task list` and `task show` parsers, printers and
-//! handlers. The handler controls build catalog 8 repositories through the library,
+//! handlers. The handler controls build catalog 9 repositories through the library,
 //! with tasks and a project before and after a private check-in.
 use super::*;
 use crate::gest_task_values::{TaskValueInputs, task_from_values};
@@ -577,7 +577,7 @@ fn tracking() -> TrackingLimits {
     }
 }
 
-/// Create a new catalog 8 repository through the library.
+/// Create a new catalog 9 repository through the library.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -666,7 +666,7 @@ async fn check_in(owner: &mut LocalOwnerRepository, root: &std::path::Path, view
     assert!(matches!(outcome, PrivateRecordingOutcome::Recorded { .. }));
 }
 
-/// Build a catalog 8 repository with a project and four tasks, two of them after a
+/// Build a catalog 9 repository with a project and four tasks, two of them after a
 /// private check-in.
 ///
 /// The tasks are `lmo…` (open), `lmp…` (done), `lqr…` (open, after the check-in) and

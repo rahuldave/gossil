@@ -1,12 +1,12 @@
--- Catalog8: catalog 7, with the generations of closed checkouts in g_storage, so that
--- several checkouts can share the repository. New repositories start here, and no
--- migration reaches it.
+-- Catalog9: catalog 8, with g_receive, the receive records that Gossil wrote, and
+-- g_admitted, the mark of what the repository admitted. New repositories start here, and no migration reaches it. Catalog 8 added the generations
+-- of closed checkouts in g_storage, so that several checkouts can share the repository.
 -- Existing native artifacts and entity/file wire versions are unchanged.
 PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=8),
+ storage_version INTEGER NOT NULL CHECK(storage_version=9),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -88,6 +88,22 @@ CREATE TABLE g_public_receipt(
  supporting_root TEXT NOT NULL,
  PRIMARY KEY(native_hash,validation_class,supporting_root)
 ) WITHOUT ROWID;
+-- Each receive record that Gossil wrote, with the time of its rcvfrom row. Stock Fossil
+-- writes each receive record under a new rcvid, so no row of stock Fossil stands in for
+-- one. A public artifact with no receipt under such a record was content of Gossil
+-- that stock Fossil made public.
+CREATE TABLE g_receive(
+ rcvid INTEGER PRIMARY KEY CHECK(rcvid>0),
+ mtime REAL NOT NULL
+);
+-- The mark of what the repository admitted: the largest RID and receive ID at the
+-- last write. A blob or a receive record of stock Fossil above it is new, and the next
+-- write runs the full proof before it moves the mark.
+CREATE TABLE g_admitted(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ rid INTEGER NOT NULL CHECK(rid>0),
+ rcvid INTEGER NOT NULL CHECK(rcvid>0)
+);
 CREATE TABLE g_journal(
  checkout_id TEXT PRIMARY KEY NOT NULL REFERENCES g_checkout(checkout_id),
  operation_id TEXT NOT NULL UNIQUE,

@@ -10,7 +10,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 8, the newest catalog of Gossil storage.
+project. The repository must be at catalog 9, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 
@@ -141,7 +141,7 @@ private mark, typed row and, for a task, its project. It does not claim that no 
 repository names the issue. Only the full proof, `gos v verify` without `--issue`, makes that claim.
 
 It then checks that each table that the full proof keeps empty in every repository has no row, for example
-`cherrypick`, `g_gest_notes` and `g_gest_relationships`. The check takes one fixed query per table. A row
+`g_gest_notes` and `g_gest_relationships`. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with `unsupported nonempty catalog7 table:` and the name
 of the table. A repository with no checkout must also keep `unsent`, `filename`, `mlink`, `plink`,
 `g_path_scope`, `g_project_binding` and `g_checkout_project` empty. The proof does not check those
@@ -211,13 +211,18 @@ The first check-in of each new branch gives its tag `sym-NAME` the next free num
 One shared commit can start a branch and write the first private check-in beside it. Then the tag of
 the branch takes the lower number, and the tag of the private line the next one.
 
+A push or a pull from stock Fossil gives the new tags of its artifacts the next free numbers, in the
+order that Fossil crosslinks the artifacts. The rows do not record that order, so within one push or
+pull Gossil accepts those numbers in any order.
+
 ## Link forms in the text
 
 A J value may hold `[`, and the writer stores it as written. Fossil reads `[` in ticket text as the
 start of a wiki link. Gossil has no port of that code yet, so the writer writes no `backlink` row.
-`gos v verify` and the `vcs` commands that write, such as `add` and `commit`, still require an
-empty `backlink` table. So do `gos v verify --issue` and `gos i task show`. They refuse every
-`backlink` row, whichever issue it names.
+Each command admits only the `backlink` rows that a link in a stock check-in or a wiki page makes, as
+the section "Stock artifacts" of [native storage](native-storage.md#stock-artifacts) says. It refuses
+each other row. `gos v verify --issue` and `gos i task show` also refuse a `backlink` row whose
+source is the artifact of the issue.
 
 Fossil makes these rows in `backlink_extract` of `src/backlink.c`. It makes a row only for a link
 whose target is 4 or more hexadecimal digits, alone or after `/info/`. Examples are `[abcdef1234]`
@@ -236,7 +241,7 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 | `fossil push` to a clone | Sends no private artifact. The repository keeps an empty `backlink`, and `gos v verify` passes. |
 | `fossil clone --private` | The clone holds one `backlink` row for each hash link of the comment and of the ticket. |
 | `fossil rebuild` of a copy | Fills `backlink` and drops the Gossil tables. Gossil refuses the copy with status 78. |
-| `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported nonempty catalog7 table: backlink`. |
+| `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`. |
 
 The command of the last row is an administrative command. So is `fossil test-ticket-rebuild`, which
 writes the same rows. Both commands make `gos v verify` refuse the repository even when no ticket
@@ -341,10 +346,14 @@ Under the same small ceilings, `verify_issue` proves a task and a project, and `
 changes a byte.
 
 Most cases of `the_issue_proof_refuses_each_row_that_names_its_artifact` add one row that names the
-task, by its artifact or by its Gest ID. A `phantom`, `orphan`, `cherrypick`, `g_gest_notes` or
+task, by its artifact or by its Gest ID. A `phantom`, `orphan`, `g_gest_notes` or
 `g_gest_relationships` row makes the proof of the task refuse with the message of that nonempty table.
-An `mlink` row with the artifact as its `mid`, or as its `fid` or `pid` under the root check-in, makes it
-refuse with `stored issue rows differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a
+
+The `cherrypick` table may hold rows, because a Q card of stock Fossil may give them. A `cherrypick` row
+that names the artifact makes the proof of the task refuse with `stored issue rows differ from the ticket
+artifact`, and the full proof with `recording native projection differs`.
+An `mlink` row with the artifact as its `mid`, or as its `fid` or `pid` under the root check-in, makes the
+proof of the task refuse with `stored issue rows differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a
 `g_public_receipt` row with the hash of the artifact and a `combined` project row with the Gest ID of the task.
 
 One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
@@ -373,7 +382,7 @@ The unit test `a_per_artifact_parser_ledger_does_not_accumulate` in
 parse, and still refuses one artifact over its ceiling.
 
 `tests/vcs_verify_cli.rs` checks `gos v verify` in all four forms. It checks the exact summary
-`verified: 1 check-ins, 4 issues, 15 tables compared`. It proves one task by its full ID and by a prefix,
+`verified: 1 check-ins, 4 issues, 16 tables compared`. It proves one task by its full ID and by a prefix,
 and the project by a prefix. It checks the usage line and the status of a usage error. It also checks the statuses of an invalid,
 missing or ambiguous prefix, and the exact count of an ambiguous prefix.
 
@@ -388,7 +397,7 @@ at open, before their own work, and print the same message, and neither changes 
 message.
 
 `verify_counts_no_check_in_and_refuses_an_older_catalog` checks a repository without a commit. It prints
-`verified: 0 check-ins, 3 issues, 15 tables compared`. With stdout closed, the command exits with 1 and
+`verified: 0 check-ins, 3 issues, 16 tables compared`. With stdout closed, the command exits with 1 and
 prints `gossil: unable to write the summary: `. A repository at catalog 4 makes both forms exit with 78
 and print three lines. No case changes a byte of the repository.
 

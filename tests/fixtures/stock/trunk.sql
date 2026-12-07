@@ -1,0 +1,12 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,10,'537f0b6d82d745f294625fbf723a2e8677fa6f12eb42f0677f006a0f3896dbe5',x'0000000a789c5356f048cdc9c9e74ae202000ed702ae');
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(16,16,10,343,'dc50f6874e95f883a27673e34f94c1267eba5d86395a36b0fa68378750530b85',x'00000157789c15cd3b4e83311085d1deabf00688c6f3b4e910091d128aa04169ecdf1e454a48501e05bbc7916e739befbcc6ebedbc1c76d7f36977bd5deea743584704d4a7844f809f509e01e6560010dee276f3b27edfac7e7a143287a63d633716c7c28ae2cd0da9e2c86ae6553de1688c0e8f0ba0159c72d1de86ccd87e1c8fe7d5ef5fec301b8066e4ba344800c54ba325e7ec8ef47088910cb5f4d69ca5422a68606996bbb4f011b5324dae1b26abd6a79b2483a0e964a1d6cea24558b924122ca3771854340fc93ca91eb6914c9333aa67ad8dab401a44392d431916f1257cc54bdddf8fe13b1aa34d61a0755e8aa502a6eaa57641245108ff90e759c1');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(16,'ci',2461376.875,16,NULL,NULL,NULL,NULL,'rahul',NULL,'stock on trunk',NULL,2461376.875);
+DELETE FROM "leaf" WHERE rowid IS 6 AND "rid" IS 6;
+INSERT INTO "leaf"(rowid,"rid") VALUES(16,16);
+INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux") VALUES(8,16,15,6,4,2,0,0,0);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(8,6,16,1,2461376.875,NULL);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461381.86935419,NULL,'127.0.0.1');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,8,2,0,1,'trunk',2461375.875,16);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(22,12,2,0,1,NULL,2461375.875,16);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(15,15);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(16,16);

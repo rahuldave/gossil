@@ -388,7 +388,8 @@ impl LocalOwnerRepository {
             // A shared commit on `trunk` follows the tip of `trunk`.
             if public && new_branch.is_none() && on_branch.is_none() && !off_trunk && shared_head.hash != trunk_tip.hash {
                 let tip = BranchTip { rid: trunk_tip.rid, hash: trunk_tip.hash.clone(), name: String::new(), closed: false, private: false };
-                return Err(StorageError::state(would_fork(&shared_head.hash, &tip, "shared line", None)));
+                let note = tx.stock_note(&tip.hash, &mut work).await?;
+                return Err(StorageError::state(would_fork(&shared_head.hash, &tip, "shared line", None) + &note));
             }
             // A shared commit with --branch starts a shared branch at the shared head, and
             // a shared commit on a shared branch other than `trunk` follows its leaf.
@@ -398,7 +399,8 @@ impl LocalOwnerRepository {
                     let name = &shared_branch;
                     let tip = tx.own_leaf(&walk, &shared_head.hash, name, false, width, &mut work).await?;
                     if tip.hash != shared_head.hash {
-                        return Err(StorageError::state(would_fork(&shared_head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk))));
+                        let note = tx.stock_note(&tip.hash, &mut work).await?;
+                        return Err(StorageError::state(would_fork(&shared_head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk)) + &note));
                     }
                     if tip.closed {
                         return Err(StorageError::state(closed_leaf(&shared_head.hash, &tip, &walk)));
@@ -769,8 +771,8 @@ impl LocalOwnerRepository {
                 spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},
                 files: &files,
                 parents: match &branch_mode {
-                    Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,line_cancel: "trunk", branch:Some(BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
-                    None => Parents{root:&shared_root,primary,included:(!public).then_some(&shared_tip).filter(|_| private_tip.is_some()),private:!public,line_cancel:&line_branch, branch:shared_mode.as_ref().map(|commit| BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
+                    Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,line_cancel: "trunk", branch:Some(BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
+                    None => Parents{root:&shared_root,primary,included:(!public).then_some(&shared_tip).filter(|_| private_tip.is_some()),private:!public,line_cancel:&line_branch, branch:shared_mode.as_ref().map(|commit| BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
                 },
                 after,
                 receipt,
@@ -1043,6 +1045,8 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        self.recording_execute(super::GOSSIL_RECEIVE, vec![], work)
+            .await?;
         recording_boundary(RecordingPhase::Receipt)?;
         bounded_scalar(self, "SELECT max(rcvid) FROM rcvfrom", vec![], work).await
     }

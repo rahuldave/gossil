@@ -489,6 +489,10 @@ pub(crate) async fn admit_existing_read(
 }
 
 /// Admit the locator and the native binding, for writes or for one read snapshot.
+///
+/// A read prints the note [`ARRIVED`] on standard error when stock Fossil added
+/// artifacts since the last write of Gossil, and goes on. A write admits them in its
+/// own transaction, as `verify` does, or refuses them.
 /// # Arguments
 /// * `repository` - Explicit existing repository path.
 /// * `checkout` - Explicit exact registered identity.
@@ -532,6 +536,11 @@ async fn admit(
         .checkout_view_for_root(&selected_root, limits())
         .await?;
     admitted_locator(&repository, &view, &options.checkout, Some(&existing))?;
+    // The next write admits what stock Fossil added since the last write, or refuses
+    // it. A read only says so.
+    if read && owner.unadmitted_arrivals().await? {
+        eprintln!("{ARRIVED}");
+    }
     // An update that a crash or a conflict interrupted is finished by the next
     // command that writes the checkout. A read only says so.
     if owner.unfinished_update(&view.checkout_id).await?.is_some() {
@@ -547,6 +556,9 @@ async fn admit(
     }
     Ok((owner, view))
 }
+
+/// The note of a read when stock Fossil added artifacts since the last write.
+const ARRIVED: &str = "NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.";
 
 /// The note of a read command on a checkout whose last update did not finish.
 const INTERRUPTED: &str = "gossil: an update of this checkout was interrupted; run any write command, such as gos v update, to finish it";

@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 8 repository.
+//! Store and replay private Gest task and project tickets in a catalog 9 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -84,22 +84,25 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 ///
 /// The result is 1, 1, 1 and 0 for an issue whose tag `?1` with ID `?2` has one
 /// `tagxref` row and whose artifact `?3` is private. The last count adds the rows of
-/// the `unclustered`, `leaf`, `phantom`, `orphan` and `backlink` tables that name the
-/// artifact, and the `attachment` rows whose target is the ticket ID `?4`. It also
+/// the `unclustered`, `leaf`, `phantom`, `orphan`, `backlink` and `cherrypick` tables
+/// that name the artifact, and the `attachment` rows whose target is the ticket ID
+/// `?4`. It leaves out a `backlink` row of a wiki page, whose source is a tag ID. It also
 /// adds the `mlink` rows whose `mid` is the artifact, the `plink` rows whose `pid` or
 /// `cid` is the artifact, and the `g_public_receipt` rows of its hash `?5`.
 ///
 /// A private file may hold the bytes of the artifact. A commit then uses the artifact
-/// as the version of the file, as `fossil commit` does: an `mlink` row of the private
+/// as the version of the file, as `fossil commit` does. An `mlink` row of the private
 /// check-in names it as `fid` or `pid`, and an `unsent` row names it. A shared commit
-/// refuses such a file. So the count adds an `mlink` row whose `fid` or `pid` is the
-/// artifact only when its `mid` is not a private check-in, and the `unsent` row only
+/// refuses such a file.
+///
+/// So the count adds an `mlink` row whose `fid` or `pid` is the artifact only when its
+/// `mid` is not a private check-in. It adds the `unsent` row only
 /// when no `mlink` row of a private check-in names the artifact as `fid`. The full
 /// proof checks those rows against the replay of the check-ins.
 ///
 /// Each lookup uses an index or a primary key. No index reaches `mlink.pmid` or
 /// `plink.baseid`, so only the full proof refuses a row that names the artifact there.
-const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3)+(SELECT count(*) FROM attachment WHERE target=?4)+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM g_public_receipt WHERE native_hash=?5)";
+const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment WHERE target=?4)+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)+(SELECT count(*) FROM g_public_receipt WHERE native_hash=?5)";
 
 /// The refusal of every ticket shape other than one private task or project creation.
 const UNSUPPORTED: &str =
@@ -604,55 +607,68 @@ pub(super) struct AdmittedIssue {
 /// The first check-in creates the private branch tag. Each first check-in of a new
 /// branch creates its `sym-NAME` tag, each first use of a tag creates its `sym-NAME`
 /// tag, and each issue creates its `tkt-K` tag. Each takes the next free ID, so the
-/// IDs follow the receipt order. Within one receipt the rank orders them, and then
-/// the name. The rank is 0 for the name of a branch or of a control artifact, and 1
-/// for a tag of an S or a W. It is 2 for the tag of the private line, 3 for a tag of
-/// an L and 4 for an issue.
+/// IDs follow the receipt order.
+///
+/// Within one receipt the order key orders them, then the rank, and then the name. The
+/// order key is 0 for each artifact of Gossil. It is the RID for a check-in, a wiki page
+/// or a control artifact that stock Fossil may have written. A push usually makes its
+/// tags in the order of the RIDs, and the proof accepts any order of them within one
+/// receipt. The rank is 0 for the name of a branch or of a control artifact, and 1 for a
+/// tag of an S or a W. It is 2 for the tag of the private line, 3 for a tag of an L and
+/// 4 for an issue.
 /// # Arguments
 /// * `first_commit` - The receipt of the first private check-in, if any.
 /// * `branch` - The name of the private branch tag.
 /// * `issues` - Every admitted issue.
-/// * `names` - The receipt, the rank and the `sym-NAME` tag of each first check-in of a
-///   branch, private or shared, and of each tag of a check-in or a control artifact.
+/// * `names` - The receipt, the order key, the rank and the `sym-NAME` or `wiki-TITLE`
+///   tag of each first check-in of a branch, private or shared, of each tag of a
+///   check-in or a control artifact, and of each wiki page.
 /// # Returns
-/// The ID of the branch tag, or 0 without a check-in, and each expected
-/// `(tagid, tagname)` row in ID order.
+/// The ID of the branch tag, or 0 without a check-in, each expected `(tagid, tagname)`
+/// row in ID order, and for each row the receipt of a tag that stock Fossil may have
+/// made, or `None`. Fossil numbers the tags of one pull in the order that it crosslinks
+/// the artifacts, and the rows do not record that order. So the tags of stock Fossil
+/// within one receipt may hold their IDs in any order.
 pub(super) fn assign_tags(
     first_commit: Option<i64>,
     branch: &str,
     issues: &[IssueFact],
-    names: &[(i64, u8, String)],
-) -> (i64, Vec<Vec<Value>>) {
+    names: &[(i64, i64, u8, String)],
+) -> (i64, Vec<Vec<Value>>, Vec<Option<i64>>) {
     // A shared commit that starts a branch and writes the first private check-in
     // beside it makes both tags with one receipt: the name of the branch first, as
     // the shared check-in comes first, then the tag of the private line. An issue never
     // shares a receipt with a check-in.
-    let mut created: Vec<(i64, u8, &str)> = issues
+    let mut created: Vec<(i64, i64, u8, &str)> = issues
         .iter()
-        .map(|issue| (issue.receipt, 4, issue.tag.as_str()))
-        .chain(first_commit.map(|receipt| (receipt, 2, branch)))
+        .map(|issue| (issue.receipt, 0, 4, issue.tag.as_str()))
+        .chain(first_commit.map(|receipt| (receipt, 0, 2, branch)))
         .chain(
             names
                 .iter()
-                .map(|(receipt, rank, name)| (*receipt, *rank, name.as_str())),
+                .map(|(receipt, order, rank, name)| (*receipt, *order, *rank, name.as_str())),
         )
         .collect();
     created.sort_unstable();
     // A name that many first W of private branches share gets its tag at the first.
     let mut made = std::collections::BTreeSet::new();
-    created.retain(|(_, _, name)| made.insert(*name));
+    created.retain(|(_, _, _, name)| made.insert(*name));
     let mut branch_id = 0;
+    let groups = created
+        .iter()
+        .map(|(receipt, order, _, _)| (*order != 0).then_some(*receipt))
+        .collect();
     let rows = created
         .into_iter()
         .zip(13..)
-        .map(|((_, _, name), id)| {
+        .map(|((_, _, _, name), id)| {
             if name == branch {
                 branch_id = id;
             }
             vec![Value::Integer(id), Value::Text(name.into())]
         })
         .collect();
-    (branch_id, rows)
+    (branch_id, rows, groups)
 }
 
 impl WriteTransaction<'_> {
@@ -1340,6 +1356,7 @@ impl LocalOwnerRepository {
                 }
             }
             tx.execute_bound("INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)", vec![]).await?;
+            tx.execute_bound(super::GOSSIL_RECEIVE, vec![]).await?;
             issue_boundary(IssuePhase::Receipt)?;
             let rid = tx.put_private_file_content_budget_with_sql(&self.principal, &name, bytes, &mut budget, &mut sql).await?;
             tx.execute_bound("UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1", vec![Value::Integer(rid)]).await?;

@@ -1376,8 +1376,10 @@ fn row_readers_refuse_wrong_shapes() {
     assert_eq!(mode(None, "p").unwrap(), 0);
     assert_eq!(mode(Some(b"x"), "p").unwrap(), 1);
     assert!(message(mode(Some(b"l"), "p").unwrap_err()).contains("symlink"));
+    // Fossil writes `w` for a plain file whose F card also names a prior name.
+    assert_eq!(mode(Some(b"w"), "p").unwrap(), 0);
     assert_eq!(
-        message(mode(Some(b"w"), "p").unwrap_err()),
+        message(mode(Some(b"q"), "p").unwrap_err()),
         "recording file mode"
     );
 }

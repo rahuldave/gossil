@@ -13,7 +13,7 @@
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
 //!
-//! Catalog 8 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Catalog 9 supports native initialization, any number of checkout registrations and exact private recorded history.
 //! Bound catalog1 retains private writes.
 //! A marker of an older Gossil catalog (2, 4, 5, 6 or 7) is refused before any effect, without migration.
 //!
@@ -57,9 +57,9 @@ pub use repository::{
     IssueTicket, LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
     RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
-    ScopeOutcome, SharedView, SkippedPath, TagEntry, TagOutcome, TagRequest, TrackedChange,
-    TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome,
-    UndoRequest, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
+    ScopeOutcome, SharedView, SkippedPath, StockLeaf, TagEntry, TagOutcome, TagRequest,
+    TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
+    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
@@ -662,6 +662,7 @@ impl LocalStore {
             connection: Some(connection),
             failure: None,
             kind,
+            lenient: false,
             #[cfg(test)]
             fail_control: None,
         })
@@ -693,11 +694,24 @@ pub struct WriteTransaction<'a> {
     failure: Option<StorageError>,
     /// How the transaction began, and so how it ends.
     kind: Kind,
+    /// True while a read that is not the full proof walks the history. Such a read shows
+    /// a check-in of stock Fossil with a card that Gossil does not replay, such as an N
+    /// card or the renames of a merge. It also leaves out a public leaf of stock Fossil
+    /// on a `gossil-private/` name. The read refuses neither, and a write and `verify`
+    /// refuse both.
+    pub(crate) lenient: bool,
     #[cfg(test)]
     /// Narrow control-result failure seam; it does not simulate disk failure.
     fail_control: Option<&'static str>,
 }
 impl WriteTransaction<'_> {
+    /// Tell a transaction that may write from a read.
+    /// # Returns
+    /// True for a transaction of `BEGIN IMMEDIATE`, false for a read snapshot.
+    pub(crate) fn writes(&self) -> bool {
+        self.kind == Kind::Write
+    }
+
     /// Read the sole connection without exposing it outside this module.
     /// # Returns
     /// The armed owner's connection; terminal methods never call this after restoration.

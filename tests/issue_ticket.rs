@@ -52,7 +52,7 @@ fn limits() -> IssueLimits {
     }
 }
 
-/// Create a new catalog 8 repository through the product initializer.
+/// Create a new catalog 9 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -1052,7 +1052,7 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
         ),
         (
             "an issue under the receipt of a check-in",
-            "DELETE FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom); UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=(SELECT max(rid) FROM blob)",
+            "DELETE FROM g_receive WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom); DELETE FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom); UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=(SELECT max(rid) FROM blob); UPDATE g_admitted SET rcvid=(SELECT max(rcvid) FROM rcvfrom)",
             "recording unexplained receipt",
         ),
         (

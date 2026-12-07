@@ -1,6 +1,6 @@
 [package]
 name = "gossil"
-version = "0.45.0"
+version = "0.46.0"
 edition = "2024"
 
 [dependencies]
@@ -38,6 +38,10 @@ tempfile = "3"
 [[bin]]
 name = "gossil"
 path = "src/bin/gossil.rs"
+
+[[test]]
+name = "stock_fossil_writes"
+path = "tests/stock_fossil_writes.rs"
 
 [[test]]
 name = "delta_decoder"

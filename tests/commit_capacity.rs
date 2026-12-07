@@ -294,7 +294,7 @@ fn three_hundred_small_files_commit_twice() {
     );
     assert_eq!(
         verify(home),
-        "verified: 2 check-ins, 0 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 0 issues, 16 tables compared\n"
     );
 }
 
@@ -315,7 +315,7 @@ fn files_past_the_old_ceiling_commit_twice() {
     ok(commit(home, 22));
     assert_eq!(
         verify(home),
-        "verified: 2 check-ins, 0 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 0 issues, 16 tables compared\n"
     );
 }
 
@@ -351,7 +351,7 @@ fn a_file_over_the_ceiling_is_refused_by_add_and_commit_and_changes_no_byte() {
     assert_eq!(every_byte(home), before);
     assert_eq!(
         verify(home),
-        "verified: 0 check-ins, 0 issues, 15 tables compared\n"
+        "verified: 0 check-ins, 0 issues, 16 tables compared\n"
     );
 }
 
@@ -484,7 +484,7 @@ fn an_unreadable_file_in_the_middle_changes_no_byte() {
     ok(commit(home, 22));
     assert_eq!(
         verify(home),
-        "verified: 2 check-ins, 0 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 0 issues, 16 tables compared\n"
     );
 }
 

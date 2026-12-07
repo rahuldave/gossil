@@ -1,0 +1,14 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,14,'5e601a6aee361f862e83674f5a9b1ee28efeffce10513c63a6a649940008cee1',x'0000000e789c5356f048cdc9c9e74acecfc92fe202001f79046b');
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(16,16,10,406,'04fd3293b330b2695908b12e9344dc8869476653e5d69c8e08d9e1538f63aa16',x'00000196789c2590cd6a03310c84effb1486de0209927f64bbb7d2a4b74209e9a5f4625b5253b249ca6e72c8dbd76941077dc3301af46ce6cbb91d3ee7761ecfd3b036162c2dd12ec1ee203f02f45901c0f062b69ba7f5eb6675641384000b151147a889ac2447d16b28b9a2884da2a2da0421a06be4ba957ccebee7a426823d6c2fe3785efddc0c03470f3646a7d42a2040d65c5d4b29a95aa750c979eba2a5ccb5aa0f0530db08111588431dde0c15ef4891a3c55822a3150c09828d0440500afb4039f85e015db05998415ca62421f97e8a87ad69984462c41c3427ae5c5d41be1b7dea75120c3bb3a85f7f3f320bf300a00affe2544e6ddfb5f99be52eccb7e3f2be9b45a7e59d2ed3f574e8f86ea6b2bf8ec387a106548b0f9cd8975cc4b9c4a529088966b16ef80564076e6c');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(16,'ci',2461376.875,16,NULL,NULL,'#00ff00',NULL,'rahul',NULL,'stock color',NULL,2461376.875);
+INSERT INTO "leaf"(rowid,"rid") VALUES(16,16);
+INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux") VALUES(8,16,15,6,4,2,0,0,0);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(8,6,16,1,2461376.875,NULL);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.1543986113,NULL,'127.0.0.1');
+INSERT INTO "tag"(rowid,"tagid","tagname") VALUES(20,20,'sym-side');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,1,2,16,16,'#00ff00',2461376.875,16);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(22,8,2,16,16,'side',2461376.875,16);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(23,20,2,16,16,NULL,2461376.875,16);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(24,12,0,16,16,NULL,2461376.875,16);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(15,15);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(16,16);

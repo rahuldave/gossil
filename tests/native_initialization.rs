@@ -6,6 +6,10 @@ use gossil::storage::{
 use libsql::{Connection, Value};
 use std::path::Path;
 
+/// The refusal of the extra public blob, which lies under the receive record of the
+/// root and has no receipt of publication.
+const PUBLISHED: &str = "the artifact 260b00fafd9cfe7aea296c8c7927a3929035a2adc7512ce8f2b831972b170833 was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does; a push from this file would send it. Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
+
 #[path = "support/proof.rs"]
 mod proof;
 
@@ -125,7 +129,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         )
         .await,
         vec![vec![
-            Value::Integer(8),
+            Value::Integer(9),
             Value::Integer(1),
             Value::Integer(0)
         ]]
@@ -135,13 +139,21 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*' ORDER BY name",
     )
     .await;
-    assert_eq!(names.len(), 59);
+    assert_eq!(names.len(), 61);
     for row in names {
         let Value::Text(table) = &row[0] else {
             panic!("table name");
         };
-        let expected =
-            i64::from(["g_storage", "g_local_owner", "g_public_receipt"].contains(&table.as_str()));
+        let expected = i64::from(
+            [
+                "g_storage",
+                "g_local_owner",
+                "g_public_receipt",
+                "g_receive",
+                "g_admitted",
+            ]
+            .contains(&table.as_str()),
+        );
         assert_eq!(
             rows(&c, &format!("SELECT count(*) FROM {table}")).await,
             vec![vec![Value::Integer(expected)]],
@@ -419,10 +431,12 @@ async fn populated_native_history_with_zero_counters_is_refused() {
         vec![vec![Value::Integer(0)]]
     );
     drop(c);
-    // Open reads no history, so only the full proof refuses the extra blob.
+    // Open reads no history, so only the full proof refuses the extra blob. A public
+    // blob under the receive record of Gossil with no receipt is content of Gossil made
+    // public without a publication.
     assert_eq!(
         proof::verify_refusal(&path, admission()).await,
-        (true, "recording native projection differs".to_owned())
+        (true, PUBLISHED.to_owned())
     );
     for sql in [
         "INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)",
@@ -461,7 +475,8 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10",
         "UPDATE g_storage SET checkout_count=1",
     ] {
         // Open checks the schema, the owner, the marker and the counter itself.
@@ -606,13 +621,10 @@ async fn empty_catalog7_refuses_extra_local_owner_row() {
 #[tokio::test]
 /// Without a checkout, the full proof still proves every delta chain first. The root
 /// stored as a delta of an extra full artifact is rebuilt, and then the extra artifact
-/// is refused as a row that replay does not give. A root whose delta does not rebuild
+/// is refused as public content of Gossil with no publication. A root whose delta does not rebuild
 /// it is refused by its hash.
 async fn a_repository_without_a_checkout_proves_its_delta_chains() {
-    for (broken, expected) in [
-        (false, "recording native projection differs"),
-        (true, "native content hash mismatch"),
-    ] {
+    for (broken, expected) in [(false, PUBLISHED), (true, "native content hash mismatch")] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("repo");
         initialize(&path).await;

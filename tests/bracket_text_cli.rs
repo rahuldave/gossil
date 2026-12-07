@@ -285,7 +285,7 @@ fn gossil_tasks_with_brackets_round_trip() {
                 home.join("repo.gossil").to_str().unwrap()
             ]
         ),
-        "verified: 0 check-ins, 31 issues, 15 tables compared\n"
+        "verified: 0 check-ins, 31 issues, 16 tables compared\n"
     );
 }
 
@@ -322,7 +322,7 @@ fn a_comment_with_link_forms_is_committed_and_read_back() {
                 home.join("repo.gossil").to_str().unwrap()
             ]
         ),
-        "verified: 2 check-ins, 2 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 2 issues, 16 tables compared\n"
     );
 }
 
@@ -469,7 +469,7 @@ fn stock_fossil_reads_bracket_text() {
     let verified = verify(&repo);
     assert_eq!(
         String::from_utf8(verified.stdout).unwrap(),
-        "verified: 1 check-ins, 2 issues, 15 tables compared\n"
+        "verified: 1 check-ins, 2 issues, 16 tables compared\n"
     );
 
     // `fossil rebuild` of a copy fills `backlink` and drops the Gossil tables.
@@ -511,7 +511,7 @@ fn stock_fossil_reads_bracket_text() {
     assert_eq!(refused.status.code(), Some(74));
     assert_eq!(
         String::from_utf8(refused.stderr).unwrap(),
-        "unsupported nonempty catalog7 table: backlink\n"
+        "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes\n"
     );
     assert_eq!(backlinks(&repo), "");
 }

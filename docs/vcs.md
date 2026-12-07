@@ -269,7 +269,7 @@ says that `gos v undo` cannot take it back.
 
 ```text
 $ gos v verify --repository ~/demo/demo.gossil
-verified: 2 check-ins, 0 issues, 15 tables compared
+verified: 2 check-ins, 0 issues, 16 tables compared
 ```
 
 ## Record public check-ins beside private files
@@ -588,9 +588,14 @@ branch and no private tag. Its files are the shared files, and not `notes.txt`.
 
 Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil
-repository file. Gossil cannot read a check-in that it did not record. `gos v commit` and
-`gos v verify` then refuse the repository, and you must restore it from a backup. Before you make the
-clone, keep a backup copy of the Gossil repository file.
+repository file. Gossil reads such a check-in as a public check-in of your team, and the section
+[public artifacts that stock Fossil adds](#public-artifacts-that-stock-fossil-adds) says what it
+accepts. But a push back can by mistake send a check-in that Gossil refuses. Before you make
+the clone, keep a backup copy of the Gossil repository file.
+
+Do not run `fossil all` on a computer that opened the Gossil repository file with stock Fossil. A
+`fossil open` of the file adds it to the list of `fossil all list`. A later `fossil all rebuild`
+rebuilds the file and drops the tables of Gossil. Each `gos` command then refuses the file.
 
 `fossil settings autosync off -R ~/demo/team.fossil` also stops the push of each commit. But the clone
 still names the Gossil repository file, so a later `fossil sync` still pushes to it. A teammate who
@@ -634,10 +639,140 @@ Fossil checkouts. Run `gos v update` in the checkout that is behind, then commit
 and keeps its files. The [command reference](cli.md#close-a-checkout) gives the rules of close, and of a
 checkout folder or a repository file that has moved.
 
+## Public artifacts that stock Fossil adds
+
+Stock Fossil can add public artifacts to the Gossil repository file. A stock artifact is an artifact that
+stock Fossil wrote and Gossil did not. It arrives in a push back from a stock clone, or in a pull from a
+stock clone with `fossil pull -R`. A stock command on the file, such as `fossil commit` or
+`fossil tag add`, also adds one. Gossil accepts each of these stock artifacts as public history:
+
+- a check-in on `trunk` or on a shared branch, also a merge, a rename or a cherry-pick
+- a new branch from `fossil branch new` or `fossil commit --branch`
+- a tag of a public check-in, the first check-in of the repository too
+- a close or a reopen of a public check-in other than the tip of `trunk`, and `fossil amend` of its
+  comment or its user
+- a wiki page and an unversioned file
+- a link such as `[1234abcd]` in the comment of a stock check-in or in a wiki page
+
+The read commands show a stock check-in on its branch, the same as a public check-in of Gossil.
+`gos v verify` proves the stock artifacts with the rest of the history.
+
+The first `gos` command that writes after stock artifacts arrive runs the same proof as `gos v verify`
+on every artifact that arrived. So a write accepts exactly what `gos v verify` accepts of them. When the proof refuses the file, the write
+refuses to run, and no `gos` commit is made beside the stock artifacts. Until a write accepts them, each
+read prints this note on standard error, and goes on:
+
+```
+NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.
+```
+
+Some stock commands rewrite rows of the repository file in place, and add no artifact and no receive
+record. Examples are `fossil configuration pull ticket`, the ticket setup page and the debug command
+`fossil test-content-erase`. A write does not see such a change, and goes on. `gos v verify` sees it, as
+it sees any edit of the file in place, and so does the proof of the first write after stock artifacts
+next arrive. Do not run these commands on the Gossil repository file. If `verify` then refuses
+the file, copy the backup over it.
+
+Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.
+
+When a stock check-in moves the tip of the branch of your checkout, `gos v status` says so:
+
+```
+NOTE: stock Fossil moved trunk to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the checkout there.
+```
+
+Run `gos v update`. It moves the checkout to the new tip and keeps your private files, as an update to
+any shared check-in does. When the repository has several checkouts, `gos v status` gives this note in
+each of them, so run `gos v update` in each. `gos v commit` refuses a commit before the update with `would fork`, because
+the commit would start a second line beside the stock tip. The message names the stock check-in, its user and its
+date.
+
+If you have an edit in a file that the stock check-in changed, the update refuses it. Copy the file
+aside. Then run `gos v revert`, run `gos v update`, and make the edit again in the new version of the file.
+
+The update refuses a path that the new tip holds as a shared file while your checkout keeps it as a
+private file. The message names each path, and the update writes nothing. Remove the private file from the private
+line with `gos v rm` and a commit, and move the file aside. Then run `gos v update` again.
+
+Gossil has no merge yet. When a stock clone pushes a check-in whose parent is not the tip, the branch
+gets a second open leaf, and `gos v status` prints a warning. Stock commits can both move the tip on
+and fork it. Then status prints a note for the first leaf that follows your version, and a warning for each
+other leaf. Merge the two leaves in a stock clone with
+`fossil merge` and `fossil commit`, and push the merge back. Gossil then reads the merge, and
+`gos v update` moves to it.
+
+Gossil refuses five kinds of stock artifact, because each one shows private data or breaks the line of
+private work:
+
+- a public artifact that names a private check-in or a private file, which stock `fossil branch close`
+  and `fossil branch reopen` of a private branch write
+- a public ticket change that names the ticket ID of a private task or project, which stock
+  `fossil ticket change` writes
+- a public attachment on a private task or project, which the web pages of stock Fossil write, and
+  whose A card holds the ticket ID
+- a public check-in on a branch whose name starts with `gossil-private/`
+- a stock check-in that makes public the bytes of a private file that Gossil did not publish, or a
+  private artifact, such as a private tag, task or file, that `fossil publish` made public
+
+A stock check-in can hold a file whose bytes equal those of a private file, such as an empty
+`__init__.py`. Gossil accepts an empty file in any stock check-in, because empty bytes show no private
+data. It refuses other equal bytes, whether they came by a push, a pull or a stock commit in the
+repository file. Fossil makes public each file that a public check-in names, even when the sender held
+only the hash of the file. So the repository file cannot show that the bytes came from outside.
+
+To share such bytes, publish the file with `gos v scope` and a shared commit first. Gossil then
+accepts a stock check-in of the same bytes.
+
+A read command still shows the rest of the history. The exception is a stock check-in whose Q card, the
+card of a cherry-pick, names a private check-in. A read such as `gos v timeline` refuses it with status 1.
+A read also refuses after `fossil publish` of the private tip of a checkout, because the head of that
+checkout is then no longer private. Its message names an artifact that the publish made public.
+
+`gos v verify` refuses a file that holds such an artifact. Each command that writes, such as a commit, an
+update, a revert, an add or `gos i task create`, refuses the file too, wherever the artifact is in the
+history. Both use the same rule, so a write
+never goes on beside an artifact that `verify` refuses for showing private data.
+
+The message names the artifact by its hash, and gives the recovery. For a check-in, it also names the
+user and the date. For an artifact that shows private data, the message starts the recovery with
+`Do not push this file`, because a push would send that data to the clone. The recovery has these steps:
+
+1. Copy the backup of the Gossil repository file over the file. This build has no command that
+   removes a stock artifact from the file, so the backup is the only way back.
+2. A stock clone that holds the artifact sends it again on its next push. So in that clone, run
+   `fossil purge checkins HASH` for a check-in, or `fossil purge artifacts HASH` for another artifact.
+3. Make the change again with a `gos` command. Use `gos v branch close` or `gos v branch reopen` for a
+   private branch, or `gos v scope` and a shared commit to publish a file. Change a task only with
+   `gos i`.
+
+Gossil also refuses a stock artifact that it does not read yet. `gos v verify` and each command that
+writes refuse it alike. The message names the artifacts that stock Fossil added since the last `gos`
+write. No `gos` write ran beside them, so copying the backup from before they arrived loses no `gos`
+work. In the stock clone that sent them, purge them with `fossil purge`, or keep them there.
+
+Examples of such artifacts are a technote, a forum post, a merge that renames a file, a check-in from
+`fossil commit --delta` and a branch color. Other examples are a propagating tag from `fossil tag add
+--propagate` or `fossil amend --branch`, and a control artifact that sets another tag, such as one of
+`fossil amend --date`. Gossil also refuses a cancel of `trunk`, a raw `closed` tag and a private
+check-in that stock Fossil writes. It refuses a close of the tip of `trunk`, which Gossil never writes, and a stock
+check-in with the same date as its parent. Gossil cannot read the files of a check-in from `fossil commit --delta`, so a read such as
+`gos v timeline` refuses it too, with status 1.
+
+`gos v verify` also refuses a version of a wiki page whose P card names a version of another page.
+Stock `fossil wiki commit` never writes such a card. The message names the version and gives the same
+recovery.
+
+Each command admits a `backlink` row from a link in a stock check-in or a wiki page. Each command
+refuses any other `backlink` row, such as the rows that a stock `fossil configuration import` of the
+ticket settings writes from the text of a ticket. The message is
+`unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
+Copy the backup of the Gossil repository file over the file.
+
 ## Features that Gossil lacks
 
-Gossil has no renames or merges, and no propagating tags. It cannot sync, so it cannot send check-ins
-to another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
+Gossil has no renames or merges, and no propagating tags. It reads the renames and merges that stock
+Fossil writes. It cannot sync, so it cannot send check-ins to another repository. A stock `fossil push` or
+`fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows.
 
 An update cannot keep an edit. To keep an edit and still move to another version, commit it first. The

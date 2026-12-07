@@ -89,6 +89,8 @@ g_project_binding
 g_project_workspaces
 g_project_workspaces_path
 g_public_receipt
+g_receive
+g_admitted
 g_record_diagnostic
 g_selector
 g_selector_member

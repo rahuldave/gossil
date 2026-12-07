@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.45.0:
+Done in 0.46.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -101,6 +101,11 @@ Done in 0.45.0:
   read tags, and `commit --tag` tags the new check-in. A tag is private unless
   `--scope shared` makes it public, and no clone gets a private tag. `just
   branch-oracle` checks the shared tags against the pinned Fossil.
+- **Stock artifacts.** Gossil reads the public check-ins, tags, closes, amends,
+  wiki pages and unversioned files that stock Fossil adds to the file. They arrive
+  by a push back, a pull or a stock command. `status` names a stock tip, and `update`
+  moves to it. `verify` refuses a stock artifact that shows private data, and
+  names the recovery. `just shared-oracle` runs each case with the pinned Fossil.
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
   the last revert or update back, with one saved state, as in Fossil. They
   write through the journal of update.
@@ -645,7 +650,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.45.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.46.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 
