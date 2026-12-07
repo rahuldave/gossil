@@ -78,7 +78,7 @@ fn unsupported(command: &str, flag: &str) -> Error {
 /// beside `--latest`.
 fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
     let (command, refused) = match kind {
-        MaterializeKind::Update => ("update", UPDATE_REFUSED),
+        MaterializeKind::Update | MaterializeKind::Open => ("update", UPDATE_REFUSED),
         MaterializeKind::Checkout => ("checkout", CHECKOUT_REFUSED),
     };
     let (mut repository, mut checkout, mut version) = (None, None, None);
@@ -153,7 +153,7 @@ fn short(hash: &str) -> &str {
 /// * `verbose` - Whether to print `UNCHANGED` lines.
 /// # Returns
 /// The text, with a final newline.
-fn update_text(outcome: &UpdateOutcome, verbose: bool) -> String {
+pub(crate) fn update_text(outcome: &UpdateOutcome, verbose: bool) -> String {
     let mut out = String::new();
     for change in &outcome.changes {
         if change.action != FileAction::Unchanged || verbose {
@@ -269,7 +269,7 @@ pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error>
     let options = options(args, kind)?;
     let command = crate::vcs_revert::command_line(
         match kind {
-            MaterializeKind::Update => "update",
+            MaterializeKind::Update | MaterializeKind::Open => "update",
             MaterializeKind::Checkout => "checkout",
         },
         args,
@@ -312,7 +312,7 @@ pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error>
             crate::vcs_open::is_locked(&**error)
         }))?;
     let text = match kind {
-        MaterializeKind::Update => update_text(&outcome, options.verbose),
+        MaterializeKind::Update | MaterializeKind::Open => update_text(&outcome, options.verbose),
         MaterializeKind::Checkout => checkout_text(&outcome),
     };
     std::io::stdout().lock().write_all(text.as_bytes())?;

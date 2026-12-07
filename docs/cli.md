@@ -216,7 +216,8 @@ first nonempty value of `GOSSIL_USER`, `USER`, `LOGNAME` and `USERNAME`, or else
 
 A second `init`, or an `init` in a folder below the root, prints the same message
 for the bound project. It changes no byte. Gest also keeps the project that it
-finds. After `init`, every `vcs` command still works, and `init` works
+finds. When the repository holds one live project, made in another checkout,
+`init` binds that project and prints the same message, as Gest does. It writes only the two binding rows, and no ticket. After `init`, every `vcs` command still works, and `init` works
 both before and after the first commit.
 
 `init` accepts `--local`, `--no-color`, `--no-pager` and `-v`, `-vv` or
@@ -234,7 +235,7 @@ follow CLI-05, the list of exit codes in the Gossil CLI specification:
 
 | Case | Status | Message on stderr |
 |---|---|---|
-| Success, also for a checkout with a bound project | 0 | None |
+| Success, also for a checkout with a bound project, or a repository with one live project | 0 | None |
 | An argument that `init` does not take | 2 | `gossil: unexpected argument "X" for issue init` |
 | No marker, a marker without a locator, or a repository without `vcs open` | 78 | `gossil: no open checkout holds this directory; run gos v init and gos v open first` |
 | A malformed locator | 78 | The locator error |
@@ -242,14 +243,15 @@ follow CLI-05, the list of exit codes in the Gossil CLI specification:
 | A repository at an older catalog, or one that lost its Gossil tables | 78 | The message of the [exit section](#exit-status-and-errors) |
 | A local login that is not UTF-8 | 78 | `gossil: the local login is not UTF-8; set GOSSIL_USER` |
 | A failure of storage or admission, for example a changed binding row | 74 | The storage error, such as `unsupported project binding state` |
-| A repository that already holds a project ticket, while the checkout has no project | 74 | The refusal below |
+| A repository that holds a project ticket but not exactly one live project, while the checkout has no project | 74 | The refusal below |
 | A missing repository file, or another I/O failure | 74 | The I/O error |
 | A failed write of the success message to stdout, after the commit | 74 | `gossil: issue init kept the project, and stdout failed: ERROR` |
 
-For a repository that already holds a project, the storage error holds this text:
+For a repository that holds a project ticket but not exactly one live project, the storage error
+holds this text:
 
 ```text
-issue init needs one project creation, a registered checkout with no bound project, and a repository with no project; binding an existing project is not available in this build
+issue init needs one project creation, a registered checkout with no bound project, and a repository with no project
 ```
 
 This build has these limits:
@@ -257,9 +259,10 @@ This build has these limits:
 - The project is private only.
 - `init` writes no audit row and no undo history.
 - `init` writes no selectors, tags or links.
-- `init` does not bind a project that the repository already holds. Gest binds
-  the one live project, or refuses several of them as ambiguous. Gossil refuses
-  both cases with status 74.
+- `init` binds the one live project that the repository already holds, as Gest
+  does. Gest refuses several live projects as ambiguous. Gossil refuses them with
+  status 74. It also refuses with status 74 a repository whose one project a user
+  archived.
 - Repositories of older Gossil versions are not supported.
 
 ### Create a task
@@ -521,7 +524,7 @@ The two read commands exit with these statuses of CLI-05:
 | A prefix that names more than one task | 66 | `gossil: ambiguous id prefix 'PREFIX': matches N entities` |
 | No open checkout holds the directory | 78 | `gossil: no open checkout holds this directory; run gos v init and gos v open first` |
 | The checkout has no bound project | 78 | `gossil: this checkout has no Gest project; run gos i init first` |
-| A failure of storage or admission | 74 | The storage error |
+| A failure of storage or admission, or an I/O failure such as a repository file that is gone | 74 | The storage or I/O error |
 | A failed write to stdout | 74 | `gossil: cannot write the output: ERROR` |
 
 The other failures of the locator and the configuration give the statuses that the
@@ -576,46 +579,71 @@ This guide does not record a new installation or publication.
 
 ## Open a native checkout
 
-First registration binds one existing directory to the initial empty root.
-Reopen also admits the supported private history written by the library. The locator is
-an owner-local lookup file at `ROOT/.gossil/checkout.json`. Neither operation
-selects files, creates file history or restores working files. The source supports open and locator recovery. Installation and publication
-require separate delivery evidence.
+First registration binds one existing directory to a new checkout of the
+repository. A repository holds any number of checkouts, as a Fossil repository
+does. Each has its own working files, version, pending changes, undo state and
+update journal. The locator is an owner-local lookup file at
+`ROOT/.gossil/checkout.json`.
 
 ```sh
-just gossil vcs open --repository PATH --checkout ID --root ROOT
+gos v open --repository PATH --checkout ID --root ROOT [VERSION]
 ```
 
 | Option | Behavior |
 |---|---|
 | `--repository PATH` | Required existing local repository database |
-| `--checkout ID` | Required exact checkout ID, with UTF-8 text |
+| `--checkout ID` | Required exact checkout ID, with UTF-8 text, new for a first registration |
 | `--root ROOT` | Existing directory for explicit first registration or same-root reopen |
+| `VERSION` | The version that a first registration checks out, by any name that `update` takes |
 
 Options take separate values and each may appear once, in any order. Unknown
-options, duplicate options, positional arguments and missing values fail. Open
-has no `--register`, `--name=value` or default repository selection. A lone
-`--help` or `-h` prints the usage of `open`, as the [help section](#get-help) says.
-Use either `gossil` or `gos`, with either `vcs` or `v`.
+options, duplicate options, a second positional argument and missing values
+fail. Open has no `--register`, `--name=value` or default repository selection.
+The flags of `fossil open` that this build lacks, such as `--empty`, `--force`,
+`--keep`, `--nested` and `--reopen`, exit 69. A lone `--help` or `-h` prints the
+usage of `open`, as the [help section](#get-help) says. Use either `gossil` or
+`gos`, with either `vcs` or `v`.
 
 For first registration, create the repository separately with `vcs init`, then
-supply `--root`. Open requires an existing database and never creates one.
+supply `--root`. Open requires an existing database and never creates one. When
+the repository has a check-in other than its shared root, or when `VERSION` is
+given, open then checks out a version, as `fossil open` does. The version is
+`VERSION`, or the tip of `trunk` without it. The new checkout gets no private file of the private line,
+unless `VERSION` names a private check-in. The private files stay in the
+checkouts that hold them.
+
+Open checks out the version through `update`, with all its rules, so the update refuses by name a file
+in the folder that the version would overwrite. When the update is refused, the
+checkout stays registered at the shared root, and the message says to run
+`gos v update`.
+
 The root can contain ordinary files and nested Git repositories. Their bytes
-remain unselected and unchanged. Native VCS open requires no issue, project or
-author initialization. It does not grant Gest project authority.
+remain unselected and unchanged unless the version holds the same path. Native
+VCS open requires no issue, project or author initialization.
 
-The native library admits catalog7 with exactly zero or one registration,
-the supported tracking, scope and private recording history, and private issue
-tickets. Open checks only the facts whose cost does not grow with the history.
-`gos v verify` checks the whole history. Catalog1, unrelated file history and a second registration are outside
-this command. The command refuses a repository at an older Gossil catalog, 2, 4
-or 5, before any effect, with exit 78. The [storage guide](native-storage.md)
-defines those catalog formats.
+A second checkout must not overlap the first, as `fossil open` refuses a nested
+checkout with `there is already an open tree`:
 
-Native admission checks the repository and owner binding,
-canonical root, device/inode, registration and checkout keys. The locator cannot
-replace those checks. See [native storage](native-storage.md#register-one-existing-directory)
-for identity, root and resource limits.
+- A checkout ID that is already registered is refused with
+  `checkout ID is already registered, at ROOT`.
+- A folder inside another checkout is refused, because discovery finds its
+  marker first.
+- A folder that holds another checkout is refused with
+  `this folder holds the open tree of checkout ID, at ROOT`.
+
+Open checks only the facts whose cost does not grow with the history. It checks
+the database facts of every checkout, and reads the folder of the selected
+checkout only. So a moved or deleted folder of one checkout never blocks a
+command of another checkout, `verify` or a command that names only the
+repository. `gos v verify` checks the whole history. The command refuses a
+repository at an older Gossil catalog, 2, 4, 5, 6 or 7, before any effect, with
+exit 78. The [storage guide](native-storage.md) defines those catalog formats.
+
+Native admission of the selected checkout checks the repository and owner
+binding, canonical root, device/inode, registration and checkout keys. The
+locator cannot replace those checks. See
+[native storage](native-storage.md#register-one-existing-directory) for
+identity, root and resource limits.
 
 ### Reopen and recover
 
@@ -722,7 +750,10 @@ identity against malicious database substitution.
 
 Success prints `Opened checkout ID at ROOT (repository REPOSITORY_ID, head HEAD)`
 and returns status 0. `HEAD` is the shared head of the checkout, which a private commit
-does not move. Failures return status 1 with a diagnostic on stderr.
+does not move. A first registration that checks out a version then prints the lines
+of `update`, and `HEAD` is the shared head of that version.
+
+Failures return status 1 with a diagnostic on stderr.
 Locator diagnostics name their publication phase. Internal error categories do
 not change this process exit status. The one exception is a repository at an
 older Gossil catalog, which returns status 78, as
@@ -731,6 +762,81 @@ older Gossil catalog, which returns status 78, as
 A receipt write failure can occur after
 successful publication. It preserves the committed registration and locator,
 so a failed command does not imply that nothing committed.
+
+## Close a checkout
+
+`close` removes the registration of one checkout, as `fossil close` does. It
+keeps every working file, and removes only the locator and the `.gossil` folder.
+
+```sh
+gos v close --repository PATH --checkout ID [-f|--force]
+```
+
+When it runs in the folder of the checkout, close first finishes an update that
+stopped. It then refuses an edit, an addition, a removal or a change of scope that
+no commit holds, with `there are unsaved changes in the current check-out`, as
+Fossil does. `gos v status` lists the paths. `--force`, or `-f`, closes the checkout with
+those changes. The record of the changes is then lost, and the files stay as they are.
+
+A checkout whose folder is gone or moved can be closed from any folder, with
+`--force`. Close never reads the files of such a folder. A folder that still
+holds the checkout but is not the current folder is refused, so that its pending
+changes are never dropped unseen.
+
+With `--force` in a moved folder, close first tries to close the checkout of
+this folder. It then tries to close a checkout whose folder is gone. When both
+fail, close prints the first refusal.
+
+Close refuses the last checkout of a repository that holds a check-in other
+than its shared root, with
+`cannot close the last checkout of a repository with history; open another
+checkout first`. Only check-ins count, so a task or a tag alone does not block
+the close. Fossil lets a user close the last checkout. Gossil keeps at least one checkout, so that the
+generations of the checkouts still bound the walk of the history.
+
+Success prints `Closed checkout ID; its files stay in ROOT`, or
+`Closed checkout ID, whose folder ROOT is gone or moved`.
+
+## Move a checkout or a repository
+
+Each checkout is bound to the device and inode of its folder. Gossil refuses a
+command of a checkout whose folder moved, or was deleted and made again. Its
+message names both ways out:
+
+```text
+checkout root ROOT unavailable; if the folder moved, run gos v open --repository REPO --checkout ID in its new place to bind it again; if it is gone, run gos v close --repository REPO --checkout ID --force to remove the checkout
+```
+
+Run `gos v open --repository REPO --checkout ID` without `--root`, in the new
+folder that holds the moved `.gossil` folder. Open then binds the checkout to that
+folder again, and prints `Bound the moved folder of checkout ID again, at ROOT`.
+It refuses when the old folder still holds the checkout, because the new one is
+then a copy:
+
+```text
+checkout ID is still at OLD, so this folder is a copy; remove its .gossil folder and run gos v open --root . --checkout NEW to open it as a new checkout
+```
+
+Open refuses a locator whose repository ID differs from the ID of the file that
+`--repository` names. It changes nothing:
+
+```text
+the locator of this folder names another repository than PATH; nothing was changed
+```
+
+The same command binds a moved repository file. Only `open` accepts a locator whose
+repository path is gone. Open checks the repository ID of the file
+that `--repository` names against the locator, rewrites the locator, and prints
+`Bound the moved repository of checkout ID again, at ROOT`. Every other command
+refuses such a locator with the same advice. An issue command takes the path from
+the locator. It prints this refusal, and so does a command that names the old path:
+
+```text
+the repository PATH is gone; if it moved, run gos v open --repository NEW --checkout ID in this checkout to bind it again
+```
+
+This refusal is an I/O error, so an issue command exits with status 74. Fossil does the same work with
+`fossil open --reopen` and `fossil test-move-repository`.
 
 ## Add explicit paths and inspect pending additions
 
@@ -2786,7 +2892,7 @@ as a short name for `vcs`. For example, this runs the same round-trip check:
 cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 ```
 
-Use either executable with either group name for initialization, native open,
+Use either executable with either group name for initialization, native open, close,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
 cat, diff, info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
@@ -2810,12 +2916,12 @@ and [`issue task show`](#show-one-task). An unknown group or command returns sta
 as the [help section](#get-help) says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5 or 6,
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6 or 7,
 returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog7, and say to create a new repository
-with `gos v init`. A repository at catalog 7 of Gossil 0.42.0 or earlier, which lacks the column
-`scope` of `g_undo_vfile`, also returns status 78, and the message names both
-releases. The CAT-07 message of the specification also names `gos i init`.
+repository, the catalog found and catalog 8, and say to create a new repository
+with `gos v init`. A repository at catalog 7 of any release, including one of
+Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
+the same message. The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.
 The catalog marker is the `storage_version` value of the `g_storage` table, and
 not the `.gossil` checkout marker.
@@ -2993,7 +3099,7 @@ accepts them, and each fails with status 2, as the [help section](#get-help)
 says. This build recognises the Gest commands other than `init`, `task create`, `task list` and
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
-three delta diagnostics, the glob diagnostic, native open, add/rm/forget/status,
+three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log and
 verify. Rename, sync and Gest record associations remain unsupported.
 

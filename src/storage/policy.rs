@@ -71,13 +71,13 @@ fn stored_version(rows: &[Vec<Value>], admitted: &[i64]) -> Result<i64, StorageE
     }
 }
 
-/// Require the checkout count of catalog 7 to be zero or one, and to equal the registrations.
+/// Require the checkout count to equal the registrations.
 ///
 /// # Arguments
 /// * `rows` - Materialized rows of [`CHECKOUT_INVENTORY`].
 ///
 /// # Returns
-/// Unit when the stored count is zero or one and equals the actual count.
+/// Unit when the stored count is not negative and equals the actual count.
 ///
 /// # Errors
 /// Rejects any other count, and a malformed row.
@@ -86,7 +86,7 @@ fn check_inventory(rows: &[Vec<Value>]) -> Result<(), StorageError> {
         rows,
         [row] if matches!(
             row.as_slice(),
-            [Value::Integer(count @ (0 | 1)), Value::Integer(actual)] if count == actual
+            [Value::Integer(count), Value::Integer(actual)] if count == actual && *count >= 0
         )
     );
     if !exact {
@@ -168,7 +168,7 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `principal` - Sealed local repository and owner binding.
     /// # Returns
-    /// Success when durable policy matches the sealed local binding and catalog7 has an exact zero-or-one checkout count.
+    /// Success when durable policy matches the sealed local binding and the checkout count equals the registrations.
     /// # Errors
     /// Rejects absent or mismatched complete policy and owner bindings, corrupt rows and SQL failures.
     pub(super) async fn validate_principal(

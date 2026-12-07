@@ -504,7 +504,15 @@ impl LocalOwnerRepository {
             let view = tx
                 .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(
+                &mut tx,
+                &self.principal,
+                checkout,
+                limits,
+                &mut work,
+                &mut parse,
+            )
+            .await?;
             let principal = &self.principal;
             let from = files_of(
                 &mut tx,

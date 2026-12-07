@@ -216,21 +216,32 @@ fn file_bytes(path: &Path) -> (Vec<u8>, Vec<u8>) {
 /// Store one private project through the library, without a binding.
 /// # Arguments
 /// * `repo` - The repository file, with no open owner.
-fn store_project(repo: &Path) {
+/// * `letter` - The letter that repeats to make its Gest ID.
+/// * `archived` - Whether the project is archived.
+fn store_project(repo: &Path, letter: char, archived: bool) {
     use gossil::gest_project_values::{ProjectValueInputs, project_from_values};
     use gossil::storage::{IssueLimits, LocalOwnerRepository, PathScope, PrivateIssueRequest};
     let stamp = serde_json::json!("2026-11-18T12:00:00Z");
     let project = project_from_values(ProjectValueInputs {
-        gest_id: serde_json::json!("p".repeat(32)),
-        archived_at: serde_json::Value::Null,
+        gest_id: serde_json::json!(letter.to_string().repeat(32)),
+        archived_at: if archived {
+            serde_json::json!("2026-11-18T12:00:00Z")
+        } else {
+            serde_json::Value::Null
+        },
         created_at: stamp.clone(),
         updated_at: stamp,
     })
     .unwrap();
     let date = gossil::native_date::NativeDate::parse(b"2026-11-18T12:00:00Z").unwrap();
-    let artifact =
-        gossil::gest_ticket::project_creation_bytes(&project, &[b'0'; 40], b"tester", date, 65_536)
-            .unwrap();
+    let artifact = gossil::gest_ticket::project_creation_bytes(
+        &project,
+        &[b'0' + (letter as u8 - b'p'); 40],
+        b"tester",
+        date,
+        65_536,
+    )
+    .unwrap();
     let limits = IssueLimits {
         admission: gossil::storage::AdmissionLimits {
             content: gossil::storage::Limits {
@@ -327,7 +338,7 @@ fn initialized(id: &str, root: &Path) -> String {
 /// CAT-T06 and CLI-01: after `v init` and `v open`, each of the four forms of
 /// `init` creates one private project and binds the checkout to it. The root keeps
 /// its one locator, unchanged, and both groups resolve the same repository and
-/// checkout IDs. The repository stays at catalog 7 (CAT-T01).
+/// checkout IDs. The repository stays at catalog 8 (CAT-T01).
 fn each_form_binds_the_open_checkout() {
     for (binary, group) in forms() {
         let temp = tempfile::tempdir().unwrap();
@@ -380,7 +391,7 @@ fn each_form_binds_the_open_checkout() {
         );
         assert_eq!(
             rows(&repo, "SELECT storage_version FROM g_storage"),
-            [vec![Value::Integer(7)]]
+            [vec![Value::Integer(8)]]
         );
     }
 }
@@ -511,7 +522,7 @@ fn init_outside_an_open_checkout_refuses_with_78() {
 /// no checkout binds give 74. An argument that `init` does not take gives 2.
 fn refusals_on_an_open_checkout_keep_every_byte() {
     let older = "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4";
-    let cases: [(&str, u8, &str); 8] = [
+    let cases: [(&str, u8, &str); 7] = [
         ("argument", 2, "gossil: unexpected argument \"--json\""),
         ("locator", 78, "invalid or incomplete checkout locator"),
         (
@@ -522,7 +533,7 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
         (
             "older",
             78,
-            "is at catalog 4, and this build needs catalog 7.",
+            "is at catalog 4, and this build needs catalog 8.",
         ),
         (
             "login",
@@ -530,12 +541,7 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
             "gossil: the local login is not UTF-8; set GOSSIL_USER",
         ),
         ("binding", 74, "unsupported project binding state"),
-        ("missing", 74, "No such file or directory"),
-        (
-            "unbound",
-            74,
-            "binding an existing project is not available in this build",
-        ),
+        ("missing", 74, "is gone; if it moved, run gos v open"),
     ];
     for (case, status, message) in cases {
         let temp = tempfile::tempdir().unwrap();
@@ -564,7 +570,6 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
                 assert!(gos(home, &["i", "init"]).status.success());
                 execute(&repo, "UPDATE g_project_binding SET root=root||'/x'");
             }
-            "unbound" => store_project(&repo),
             _ => std::fs::rename(&repo, home.join("moved")).unwrap(),
         }
         let kept = if case == "missing" {
@@ -751,4 +756,63 @@ fn stock_fossil_reads_a_repository_after_issue_init() {
     }
     assert!(tasks[0]["gest_id"].starts_with(&format!("\"{}", quiet.trim_end())));
     assert_eq!(tasks[0]["metadata"], "{\"k\":\"v\"}");
+}
+
+#[test]
+/// A repository that holds one live project and no binding, such as one whose other
+/// checkout was closed, gets that project bound to this checkout. Init writes no new
+/// project, and prints the project that it bound.
+fn init_binds_the_one_live_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = open_checkout(home);
+    let repo = home.join("repo");
+    store_project(&repo, 'p', false);
+    let out = run_env(
+        env!("CARGO_BIN_EXE_gos"),
+        home,
+        &root,
+        &[OsStr::new("i"), OsStr::new("init")],
+        &[],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(&"p".repeat(8)), "{stdout}");
+    assert_eq!(
+        rows(&repo, "SELECT count(*) FROM g_project_binding"),
+        [vec![Value::Integer(1)]]
+    );
+    assert_eq!(
+        rows(&repo, "SELECT count(*) FROM private"),
+        [vec![Value::Integer(1)]]
+    );
+}
+
+#[test]
+/// A repository with no binding and two live projects, or with one archived project
+/// alone, has no one project to bind: init exits 74 and keeps every byte.
+fn init_refuses_two_live_projects_or_an_archived_one() {
+    for projects in [&[('p', false), ('q', false)][..], &[('p', true)][..]] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = open_checkout(home);
+        let repo = home.join("repo");
+        for &(letter, archived) in projects {
+            store_project(&repo, letter, archived);
+        }
+        let before = file_bytes(&repo);
+        let out = run_env(
+            env!("CARGO_BIN_EXE_gos"),
+            home,
+            &root,
+            &[OsStr::new("i"), OsStr::new("init")],
+            &[],
+        );
+        assert_eq!(out.status.code(), Some(74), "{projects:?} {out:?}");
+        assert_eq!(file_bytes(&repo), before, "{projects:?}");
+        assert_eq!(
+            rows(&repo, "SELECT count(*) FROM g_project_binding"),
+            [vec![Value::Integer(0)]]
+        );
+    }
 }

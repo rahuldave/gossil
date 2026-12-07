@@ -28,12 +28,15 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 7 repository and reads it again; its guide is
+  creation in a catalog 8 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
   in `g_project_binding` and `g_checkout_project`, and `bound_project` reads that
-  binding. Admission accepts both tables empty or with exactly that one binding.
+  binding. `bind_live_project` binds the one live project to another checkout, so
+  `issue init` in a second checkout shares the project of the first. Admission
+  accepts both tables empty, or one binding row in each for each bound checkout,
+  all naming one project.
   `g_identity` and `g_contributor` stay required-empty.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
@@ -107,20 +110,40 @@ may hold `[`, stored as written. Backlinks are not built yet, so Gossil writes n
 `backlink` row, and `just issue-ticket-interop` records what stock Fossil does
 with such text.
 
-Native local storage supports checkout-free initialization, then one library
-checkout registration at the empty root. Open checks only the facts whose cost
+Native local storage supports checkout-free initialization, then any number of
+checkout registrations, as Fossil does. Each checkout owns its rows of the
+per-checkout tables, keyed by `checkout_id`. Open checks only the facts whose cost
 does not grow with the history. They are the catalog, the owner, the
-configuration, the policy and the one registration. Each command checks what it
-reads and writes, and `gos v verify` gives the full proof of the history.
+configuration, the policy and the database facts of each registration, and it
+refuses a row of a checkout that is not registered. Open reads no folder, so a
+moved or deleted folder of one checkout blocks no other checkout and no `verify`.
+Each command checks what it reads and writes, and `gos v verify` gives the full
+proof of the history.
 
-ID and exact-root views authenticate existing registrations;
+ID and exact-root views authenticate the folder of one registration;
 the library methods publish no locator. The source `vcs open` adapter registers
-or reopens that checkout and publishes or reconstructs its owner-local locator.
+or reopens a checkout and publishes or reconstructs its owner-local locator.
 It requires explicit repository and checkout selection, with `--root` for first
-registration. It selects no files.
+registration. A first registration refuses an ID or a root that overlaps
+another checkout, then updates to the tip of trunk or to `VERSION`, as
+`fossil open` does, through `MaterializeKind::Open` in `update.rs`. It carries no
+private file of the private line, unless `VERSION` names a private check-in. Open without `--root` binds a moved folder or a moved
+repository file again, through `rebind_checkout` in
+`src/storage/repository/checkout_close.rs`, and refuses a copy.
 
-New repositories start at catalog 7, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5 or 6 with exit 78 and a message to create a new
+`gos v close`, in `src/vcs_close.rs`, removes a registration through
+`close_checkout`. It refuses unsaved changes as `fossil close` does, unless
+`--force`, and closes a checkout whose folder is gone only with `--force`. It
+refuses the last checkout of a repository with a check-in other than its
+shared root; a task or a tag does not count. The walk of the
+history is bounded by the sum of the generations of all checkouts and
+`closed_generation` of `g_storage`. `tests/multi_checkout.rs` runs each command
+with three checkouts, and `just checkout-oracle` compares two checkouts with two
+`fossil open` of the pinned Fossil. The design is
+`multi-checkout-amendment.md` of the specification.
+
+New repositories start at catalog 8, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6 or 7 with exit 78 and a message to create a new
 repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -128,8 +151,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore the repository from a backup.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog7. The metered private put admits
-only catalog7, and the issue ticket writer is its one caller. A fresh open
+Generic private content writes refuse catalog 8. The metered private put admits
+only catalog 8, and the issue ticket writer is its one caller. A fresh open
 admits the private ticket rows and the project binding that it writes.
 
 The private recording library requires the complete tracked set, explicit
@@ -355,9 +378,11 @@ check-in of a private commit. `validate_recorded_history` compares each
 of its basis. `just branch-oracle` also checks a history of tags against the
 pinned Fossil, a rebuild, both clone forms and a push.
 
-Catalog 7 of 0.43.0 adds the column `scope` to `g_undo_vfile` in place. Each
-command refuses a catalog 7 repository of 0.42.0 or earlier, by its schema
-fingerprint, with exit 78 and a message to create a new repository.
+Catalog 8 adds `closed_generation` to `g_storage`, and lets the `g_journal` row
+of a first update lift the pending version to two above the new generation, in
+`next_pending` of `src/storage/repository/update.rs`. Each command refuses every
+catalog 7 repository, by its schema fingerprint, with exit 78 and a message to
+create a new repository.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
@@ -591,7 +616,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.44.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.45.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

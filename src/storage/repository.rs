@@ -8,6 +8,8 @@ use std::path::Path;
 
 /// Register and authenticate the sole supported native empty-root checkout.
 mod checkout;
+mod checkout_close;
+pub use checkout_close::CloseRequest;
 /// Compare the native tables with the replay of the history, one check-in at a time.
 mod history_proof;
 /// Persist and read explicit tracked-path scope choices, and find each change of scope.
@@ -88,7 +90,7 @@ pub use verification::{IssueMatch, VerifySummary};
 /// Fixed scalar predicates bound returned data, not total SQLite scan work.
 /// The admitted root cannot produce other artifact types or a current file/merge selection.
 /// Catalog1 historical rows, diagnostics, opaque content and target-only references retain no root authority.
-/// Catalog7 admission separately requires an exact zero-or-one registration and one native root.
+/// Catalog 8 admission separately requires a checkout count equal to its registrations and one native root.
 const ROOT_PROJECTION_CONFLICTS: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM plink WHERE pid=?1 OR cid=?1 OR baseid=?1),",
     "EXISTS(SELECT 1 FROM mlink WHERE mid=?1 OR fid=?1 OR pmid=?1 OR pid=?1),",
@@ -118,14 +120,14 @@ const ROOT_PROJECTION_FLAGS: usize = 21;
 /// Finite content and parser bounds for complete supported repository admission.
 #[derive(Clone, Copy)]
 pub struct AdmissionLimits {
-    /// Envelope, reconstruction and cumulative work bounds, including catalog7 metadata and history.
+    /// Envelope, reconstruction and cumulative work bounds, including catalog 8 metadata and history.
     pub content: Limits,
-    /// Structural parser bounds, shared across root and private manifest validation in catalog7.
+    /// Structural parser bounds, shared across root and private manifest validation in catalog 8.
     pub parser: crate::artifact::ParseLimits,
 }
 /// What a later command checks against the admission of the open.
 ///
-/// For catalog7, only `content_limits` is set. Each catalog7 command checks the facts
+/// For catalog 8, only `content_limits` is set. Each catalog 8 command checks the facts
 /// that it reads in its own transaction, so it needs no snapshot. Catalog1 keeps the
 /// snapshot and the counters. Its private content operations check only the
 /// principal, so the snapshot refuses a repository that changed after the open.
@@ -136,12 +138,12 @@ struct AdmissionProof {
     total_changes: u64,
     /// Exact durable policy, checkout and supported root authority rows, for catalog1.
     authority: Vec<Vec<Vec<Value>>>,
-    /// The caller's content limits, set only for catalog7.
+    /// The caller's content limits, set only for catalog 8.
     content_limits: Option<Limits>,
 }
 
 impl AdmissionProof {
-    /// Give the admission of a catalog7 repository.
+    /// Give the admission of a catalog 8 repository.
     /// # Arguments
     /// * `limits` - The caller's content limits.
     /// # Returns
@@ -284,7 +286,7 @@ impl LocalOwnerRepository {
     /// * `path` - New literal native filename; keep its namespace stable through engine cleanup.
     /// * `options` - Explicit administrator, password, date, hash policy and finite limits.
     /// # Returns
-    /// An admitted owner of the canonical empty catalog7 repository.
+    /// An admitted owner of the canonical empty catalog 8 repository.
     /// Initialization stores no file tree. [`Self::register_checkout`] can register one existing directory; then explicitly track paths and select private scopes before [`Self::commit_private_tracked_files`].
     /// No environment variables, preference database or templates supply defaults.
     /// # Examples
@@ -351,11 +353,11 @@ impl LocalOwnerRepository {
         )
         .await
     }
-    /// Construct either the existing bound catalog1 or the unbound native catalog7.
+    /// Construct either the existing bound catalog1 or the unbound native catalog 8.
     /// # Arguments
     /// * `path` - Exclusively created literal destination.
     /// * `options` - Canonical root fields and optional bound checkout fields.
-    /// * `native` - Implemented native settings, selecting unbound catalog7 when present.
+    /// * `native` - Implemented native settings, selecting unbound catalog 8 when present.
     /// # Returns
     /// A complete admitted owner.
     /// # Errors
@@ -441,7 +443,7 @@ impl LocalOwnerRepository {
             tx.decode_full_content(&hash, bytes.len() as i64, &packed, options.content_limits)?;
             tx.execute_bound("INSERT INTO config(name,value,mtime) VALUES('project-code',?1,unixepoch()),('content-schema','2',unixepoch()),('aux-schema','2015-01-24',unixepoch()),('server-code',lower(hex(randomblob(20))),unixepoch())", vec![Value::Text(options.repository_id.into())]).await?;
             if native.is_some() {
-                tx.execute_bound("INSERT INTO g_storage VALUES(1,?1,?2,'gest-ticket-v1',0,0)", vec![Value::Text(options.repository_id.into()), Value::Integer(NEWEST_CATALOG)]).await?;
+                tx.execute_bound("INSERT INTO g_storage VALUES(1,?1,?2,'gest-ticket-v1',0,0,0)", vec![Value::Text(options.repository_id.into()), Value::Integer(NEWEST_CATALOG)]).await?;
             } else {
             tx.execute_bound("INSERT INTO g_storage VALUES(1,?1,1,'gest-ticket-v1',0)", vec![Value::Text(options.repository_id.into())]).await?;
             }
@@ -505,9 +507,9 @@ impl LocalOwnerRepository {
     ///
     /// The durable repository and owner identities are read from this file rather
     /// than accepted as caller-selected capability strings.
-    /// Supports bound catalog1 and the exact catalog7 initialized, tracked and private recorded-history family with zero or one checkout registration, without migration.
+    /// Supports bound catalog1 and the exact catalog 8 initialized, tracked and private recorded-history family with any number of checkout registrations, without migration.
     /// A marker of an older Gossil catalog (2, 4, 5 or 6) is refused before any effect, with the three-line message of CAT-07 that names `path`.
-    /// Catalog7 requires the immutable shared root and exact supported registration, tracking, scope and native history projections; unrelated local tables remain empty.
+    /// Catalog 8 requires the immutable shared root and exact supported registration, tracking, scope and native history projections; unrelated local tables remain empty.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.
     /// * `admission_limits` - Explicit finite root decode and parser budgets.
@@ -642,7 +644,7 @@ impl LocalOwnerRepository {
     /// ```
     /// # Errors
     /// Rejects policy, hash, size, codec and limit errors, or required unresolved crosslinks.
-    /// Private writes are unsupported for the empty-root catalog7 scope.
+    /// Private writes are unsupported for the empty-root catalog 8 scope.
     pub async fn put_private_file_content(
         &mut self,
         native_name: &str,
@@ -774,7 +776,7 @@ async fn precheck_catalog(path: &Path) -> Result<(), StorageError> {
 ///
 /// Each is refused before any effect (CAT-07). Catalog 3 was never defined, so its
 /// marker is unknown, as is every marker above [`NEWEST_CATALOG`].
-const OLDER_CATALOGS: [i64; 4] = [2, 4, 5, 6];
+const OLDER_CATALOGS: [i64; 5] = [2, 4, 5, 6, 7];
 
 /// Decode the fixed-size supported-catalog aggregate without owning raw markers.
 /// # Arguments
@@ -821,7 +823,7 @@ impl super::WriteTransaction<'_> {
 
     /// Capture durable authority metadata without reading any content envelope.
     /// # Returns
-    /// Owned exact durable authority rows, including catalog7 checkout keys and native receive records.
+    /// Owned exact durable authority rows, including catalog 8 checkout keys and native receive records.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors.
     async fn authority_snapshot(&mut self) -> Result<Vec<Vec<Vec<Value>>>, StorageError> {
@@ -868,12 +870,12 @@ impl super::WriteTransaction<'_> {
     }
     /// Capture authority and connection counters after successful validation.
     /// # Arguments
-    /// * `limits` - Finite admission ceilings for the bounded catalog7 authority snapshot.
+    /// * `limits` - Finite admission ceilings for the bounded catalog 8 authority snapshot.
     /// # Returns
     /// The sealed authority snapshot and current connection counters.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors while capturing authority.
-    /// For catalog7, also rejects invalid limits, exhausted work, invalid authority
+    /// For catalog 8, also rejects invalid limits, exhausted work, invalid authority
     /// metadata, allocation failures and failed provider observations.
     async fn capture_admission(
         &mut self,
@@ -894,7 +896,7 @@ impl super::WriteTransaction<'_> {
     }
     /// Check the owner before each operation, by the rule of its catalog.
     ///
-    /// Catalog 7 runs the checks of each command, which read nothing that grows with
+    /// Catalog 8 runs the checks of each command, which read nothing that grows with
     /// the history. Catalog 1 keeps its snapshot of the authority rows and the change
     /// counters. Its operations do not check what they read, so they rely on the
     /// full proof at open, and any later change requires explicit readmission.
@@ -966,7 +968,7 @@ impl super::WriteTransaction<'_> {
         }.await;
         self.record(result)
     }
-    /// Refuse every unimplemented local/native state in the unregistered catalog7 scope.
+    /// Refuse every unimplemented local/native state in the unregistered catalog 8 scope.
     ///
     /// The repository holds the native empty root at RID 1 and receipt 1, and any
     /// number of private issue creations. Every other row is refused.
@@ -1207,8 +1209,7 @@ impl super::WriteTransaction<'_> {
         {
             return Err(StorageError::state("native server identity unavailable"));
         }
-        self.validate_initial_checkout(principal, 1, root, limits)
-            .await?;
+        self.validate_initial_checkout().await?;
         Ok(())
     }
     /// Validate every supported public receipt and checkout root from exact bytes.
@@ -1738,13 +1739,13 @@ mod tests {
         let cases = [
             (vec![], None),
             (vec![(Value::Integer(1), Value::Integer(1))], Some(1)),
-            (vec![(Value::Integer(1), Value::Integer(7))], Some(7)),
+            (vec![(Value::Integer(1), Value::Integer(8))], Some(8)),
             (vec![(Value::Integer(1), Value::Text("7".into()))], None),
             (vec![(Value::Integer(1), Value::Blob(b"7".to_vec()))], None),
             (vec![(Value::Integer(1), Value::Real(7.0))], None),
             (vec![(Value::Integer(1), Value::Null)], None),
             (vec![(Value::Integer(1), Value::Integer(3))], None),
-            (vec![(Value::Integer(1), Value::Integer(8))], None),
+            (vec![(Value::Integer(1), Value::Integer(9))], None),
             (vec![(Value::Integer(1), Value::Text("4".into()))], None),
             (vec![(Value::Integer(0), Value::Integer(7))], None),
             (vec![(Value::Integer(0), Value::Integer(4))], None),
@@ -3583,7 +3584,7 @@ mod tests {
     /// Catalog dispatch refuses malformed aggregate shapes without inspecting raw identities.
     #[test]
     fn catalog_scalar_decoder_accepts_only_one_supported_marker() {
-        for version in [1, 7] {
+        for version in [1, 8] {
             assert_eq!(
                 supported_catalog_from_rows(&[vec![
                     Value::Integer(1),
@@ -3595,7 +3596,7 @@ mod tests {
             );
         }
         // One marker of an older Gossil catalog is an older-catalog refusal (CAT-07).
-        for version in [2, 4, 5, 6] {
+        for version in [2, 4, 5, 6, 7] {
             let error = supported_catalog_from_rows(&[vec![
                 Value::Integer(1),
                 Value::Integer(1),
@@ -3608,13 +3609,13 @@ mod tests {
             );
             assert_eq!(
                 error.operation,
-                format!("repository is at catalog {version}, and this build needs catalog 7")
+                format!("repository is at catalog {version}, and this build needs catalog 8")
             );
             let named = error.naming_repository(Path::new("/r/old.gossil"));
             assert_eq!(
                 named.operation,
                 format!(
-                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 7.\n\
+                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 8.\n\
                      Gossil has no upgrade path before its first real release.\n\
                      Create a new repository with gos v init."
                 )
@@ -3637,7 +3638,7 @@ mod tests {
             vec![vec![
                 Value::Integer(1),
                 Value::Integer(1),
-                Value::Integer(8),
+                Value::Integer(9),
             ]],
             vec![vec![
                 Value::Integer(2),

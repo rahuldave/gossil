@@ -579,6 +579,19 @@ impl Prepared {
     pub(crate) fn publish(self) -> Result<(), Error> {
         self.publish_inner().map_err(after_commit)
     }
+    /// Replace the locator in one rename, for a repository file that moved.
+    ///
+    /// The rename is atomic, so a crash leaves the old locator or the new one.
+    /// # Returns
+    /// Success after the rename and the directory sync.
+    /// # Errors
+    /// Returns the rename failure, and a failure of the directory sync.
+    pub(crate) fn replace(self) -> Result<(), Error> {
+        let destination = self.marker.join("checkout.json");
+        fs::rename(&self.temporary.path, &destination)
+            .map_err(|e| Error::caused(74, "locator replacement failed", e))?;
+        sync_present(&self.marker)
+    }
     /// Link without replacing a destination after the caller has confirmed its commit.
     /// # Returns
     /// Success after exclusive link or identical-destination validation, directory sync and matching temporary cleanup.
@@ -919,6 +932,34 @@ mod additional_boundary_tests {
 mod cleanup_boundary_tests {
     use super::*;
     use std::error::Error as _;
+    #[test]
+    /// A replacement renames the prepared file over the old locator, and a rename that
+    /// fails gives status 74 and keeps the old locator.
+    /// # Panics
+    /// Panics if the new bytes are not in place, or a failed rename changes the locator.
+    fn replace_renames_over_the_old_locator_or_keeps_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join(".gossil");
+        prepare_directory(&marker).unwrap();
+        let destination = marker.join("checkout.json");
+        fs::write(&destination, b"old").unwrap();
+        let value = Locator::new(
+            Path::new("/tmp/repository"),
+            "a".repeat(40),
+            "checkout".into(),
+        )
+        .unwrap();
+        let prepared = Prepared::new(&marker, &value).unwrap();
+        let expected = fs::read(&prepared.temporary.path).unwrap();
+        prepared.replace().unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), expected);
+        let prepared = Prepared::new(&marker, &value).unwrap();
+        fs::remove_file(&prepared.temporary.path).unwrap();
+        let error = prepared.replace().unwrap_err();
+        assert_eq!(error.code, 74);
+        assert_eq!(fs::read(&destination).unwrap(), expected);
+    }
+
     #[test]
     /// Retain the real cleanup ENOTDIR cause after link and directory sync, preserving the destination.
     /// # Panics

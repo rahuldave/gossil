@@ -45,7 +45,7 @@ pub struct CheckoutView {
 /// Success for a nonempty, NUL-free identity within both ceilings.
 /// # Errors
 /// Rejects empty, NUL-containing and oversized identities.
-fn check_id(id: &str, limits: AdmissionLimits) -> Result<(), StorageError> {
+pub(super) fn check_id(id: &str, limits: AdmissionLimits) -> Result<(), StorageError> {
     if id.is_empty() || id.contains('\0') || id.len() > ID_BYTES.min(limits.parser.input_bytes) {
         return Err(StorageError::state("checkout identity limit or spelling"));
     }
@@ -60,7 +60,7 @@ fn check_id(id: &str, limits: AdmissionLimits) -> Result<(), StorageError> {
 /// Canonical UTF-8 directory and its observed metadata.
 /// # Errors
 /// Rejects missing or non-directory roots, invalid text, excessive paths and changed canonical components.
-fn real_directory(
+pub(super) fn real_directory(
     root: &Path,
     limits: AdmissionLimits,
 ) -> Result<(PathBuf, std::fs::Metadata), StorageError> {
@@ -112,7 +112,8 @@ fn observe_canonical_directory(
 }
 
 impl LocalOwnerRepository {
-    /// Atomically register exactly one existing directory at the native public initial root.
+    /// Atomically register one existing directory as a new checkout at the native public
+    /// initial root. A repository holds any number of checkouts, each at its own root.
     /// Ordinary files within the directory are neither read nor tracked. This changes only the database.
     /// # Arguments
     /// * `checkout_id` - Explicit nonempty NUL-free identity, at most 1024 bytes and parser input bytes.
@@ -121,7 +122,8 @@ impl LocalOwnerRepository {
     /// # Returns
     /// Authenticated persisted registration after a checked commit and admission refresh.
     /// # Errors
-    /// Refuses catalog1, occupied catalog7, a changed owner, invalid roots, unsupported state,
+    /// Refuses catalog1, an ID or a root that a registration holds, a root inside a
+    /// registered root or holding one, a changed owner, invalid roots, unsupported state,
     /// resource limits and provider failures. A failed operation never refreshes authority.
     /// # Examples
     /// ```no_run
@@ -167,22 +169,16 @@ impl LocalOwnerRepository {
                 tx.require_native_checkout().await?;
                 tx.check_recording_state(&self.principal, limits, &mut budget)
                     .await?;
-                if tx
-                    .query_bound("SELECT count(*) FROM g_checkout", vec![])
-                    .await?
-                    != vec![vec![Value::Integer(0)]]
-                {
-                    return Err(StorageError::state(
-                        "checkout already registered; only one registration supported",
-                    ));
-                }
-                let heads = tx
-                    .query_bound(
-                        "SELECT supporting_root FROM g_public_receipt LIMIT 2",
-                        vec![],
-                    )
+                let count = tx.checkout_inventory().await?;
+                // The admission above checked each registration, so each row decodes.
+                let registered = tx
+                    .query_bound("SELECT CAST(c.checkout_id AS BLOB),CAST(c.root AS BLOB),CAST(o.root_device AS BLOB),CAST(o.root_inode AS BLOB) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id ORDER BY c.checkout_id", vec![])
                     .await?;
-                let head = initial_head(&heads)?;
+                for row in &registered {
+                    let (id, other, _, _) = super::recording_admission::decode_registration_row(row)?;
+                    refuse_overlap(checkout_id, &root, &id, Path::new(&other))?;
+                }
+                let head = tx.public_root().await?;
                 registration_boundary(8)?;
                 tx.execute_bound(
                     "INSERT INTO g_checkout VALUES(?1,?2,?3,NULL,0,0,'ready')",
@@ -206,8 +202,8 @@ impl LocalOwnerRepository {
                 .await?;
                 registration_boundary(2)?;
                 require_checkout_count_update(tx.execute_bound(
-                "UPDATE g_storage SET checkout_count=1 WHERE singleton=1 AND checkout_count=0",
-                vec![],
+                "UPDATE g_storage SET checkout_count=checkout_count+1 WHERE singleton=1 AND checkout_count=?1",
+                vec![Value::Integer(i64::try_from(count).map_err(|_| StorageError::state("checkout count overflow"))?)],
             ).await?)?;
                 registration_boundary(3)?;
                 let fingerprint = tx
@@ -355,7 +351,7 @@ impl LocalOwnerRepository {
             tx.require_native_checkout().await?;
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             let rows = tx.query_bound("SELECT c.checkout_id FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id WHERE c.root=?1 AND o.root_device=?2 AND o.root_inode=?3", vec![Value::Text(root.to_str().unwrap().into()), Value::Text(metadata.dev().to_string()), Value::Text(metadata.ino().to_string())]).await?;
-            let [row] = rows.as_slice() else { return Err(StorageError::state("checkout for root unavailable")); };
+            let [row] = rows.as_slice() else { return Err(StorageError::state(format!("no checkout is registered at {}; {}", root.display(), super::checkout_close::MOVED_HINT))); };
             let [Value::Text(id)] = row.as_slice() else { return Err(StorageError::state("invalid checkout for root")); };
             tx.read_checkout_view_budgeted(&self.principal, id, &mut budget).await
         }.await;
@@ -401,7 +397,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for exact catalog7.
+    /// Success only for the exact newest catalog, catalog 8.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {
@@ -439,90 +435,24 @@ impl WriteTransaction<'_> {
         fingerprint_receipt(&rows)
     }
 
-    /// Validate the complete zero-or-one initial registration inventory independently on reopen.
-    /// # Arguments
-    /// * `principal` - Sealed repository and owner identity.
-    /// * `rid` - Authenticated public initial RID.
-    /// * `head` - Authenticated public initial name.
-    /// * `limits` - Root/parser bounds and registration text ceilings.
+    /// Validate that a repository with no registration holds no row of a checkout.
+    ///
+    /// The full proof runs it for a repository whose `checkout_count` is 0. A
+    /// repository with a registration goes through the admission of each checkout
+    /// instead.
     /// # Returns
-    /// Success for exact empty or single-registration native state.
+    /// Success for the exact empty registration state.
     /// # Errors
-    /// Refuses extra/missing rows, invalid text, root replacement, and noncanonical native keys.
-    pub(super) async fn validate_initial_checkout(
-        &mut self,
-        principal: &Principal,
-        rid: i64,
-        head: &str,
-        limits: AdmissionLimits,
-    ) -> Result<(), StorageError> {
-        let counts = self.query_bound("SELECT (SELECT count(*) FROM g_checkout),(SELECT count(*) FROM g_checkout_owner),(SELECT count(*) FROM g_vvar),checkout_count FROM g_storage WHERE singleton=1", vec![]).await?;
-        if counts == vec![vec![Value::Integer(0); 4]] {
-            if self
-                .query_bound("SELECT EXISTS(SELECT 1 FROM g_vfile)", vec![])
-                .await?
-                != vec![vec![Value::Integer(0)]]
-            {
-                return Err(StorageError::state("unregistered native tracked inventory"));
-            }
-            return Ok(());
+    /// Refuses a tracked row of no checkout, and any checkout, owner or key row.
+    pub(super) async fn validate_initial_checkout(&mut self) -> Result<(), StorageError> {
+        let orphans = self.query_bound("SELECT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id NOT IN(SELECT checkout_id FROM g_checkout))", vec![]).await?;
+        if orphans != vec![vec![Value::Integer(0)]] {
+            return Err(StorageError::state("unregistered native tracked inventory"));
         }
-        if counts
-            != vec![vec![
-                Value::Integer(1),
-                Value::Integer(1),
-                Value::Integer(3),
-                Value::Integer(1),
-            ]]
-        {
+        let counts = self.query_bound("SELECT (SELECT count(*) FROM g_checkout),(SELECT count(*) FROM g_checkout_owner),(SELECT count(*) FROM g_vvar),checkout_count FROM g_storage WHERE singleton=1", vec![]).await?;
+        if counts != vec![vec![Value::Integer(0); 4]] {
             return Err(StorageError::state("unsupported native checkout inventory"));
         }
-        // Refuse unsupported scalar types and values before retaining their raw provider values.
-        let scalars = self.query_bound("SELECT typeof(combined_head)='null' AND typeof(generation)='integer' AND generation IS 0 AND typeof(pending_version)='integer' AND pending_version >= 0 FROM g_checkout", vec![]).await?;
-        if scalars != vec![vec![Value::Integer(1)]] {
-            return Err(StorageError::state(
-                "unsupported initial checkout scalar state",
-            ));
-        }
-        // Bound provider-retained text before selecting any persisted registration strings.
-        let sizes = self.query_bound("SELECT length(CAST(c.checkout_id AS BLOB)),length(CAST(c.root AS BLOB)),length(CAST(c.shared_head AS BLOB)),length(CAST(c.availability AS BLOB)),length(CAST(o.owner_id AS BLOB)),length(CAST(o.root_device AS BLOB)),length(CAST(o.root_inode AS BLOB)) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id", vec![]).await?;
-        if !matches!(sizes.as_slice(), [row] if matches!(row.as_slice(), [Value::Integer(id),Value::Integer(root),Value::Integer(head),Value::Integer(availability),Value::Integer(owner),Value::Integer(device),Value::Integer(inode)] if *id>0 && *root>0 && *id as u64 <= ID_BYTES.min(limits.parser.input_bytes) as u64 && *root as u64 <= ROOT_BYTES.min(limits.parser.input_bytes) as u64 && (0..=64).contains(head) && (0..=5).contains(availability) && *owner>=0 && *owner as u64 <= principal.owner.len() as u64 && (1..=20).contains(device) && (1..=20).contains(inode)))
-        {
-            return Err(StorageError::state("persisted checkout text limit"));
-        }
-        let rows = self.query_bound("SELECT c.checkout_id,c.root,c.shared_head,c.combined_head,c.generation,c.pending_version,c.availability,o.owner_id,o.root_device,o.root_inode FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id", vec![]).await?;
-        let InitialCheckoutRow {
-            id,
-            path,
-            shared,
-            availability,
-            owner,
-            device,
-            inode,
-            pending,
-        } = initial_checkout_row(&rows)?;
-        check_id(id, limits)?;
-        let (canonical, metadata) = real_directory(Path::new(path), limits)?;
-        if canonical.as_os_str() != Path::new(path).as_os_str()
-            || shared != head
-            || availability != "ready"
-            || owner != &principal.owner
-            || device != &metadata.dev().to_string()
-            || inode != &metadata.ino().to_string()
-        {
-            return Err(StorageError::state(
-                "registered checkout root or authority differs",
-            ));
-        }
-        let fingerprint = self
-            .initial_checkout_fingerprint(limits.parser.input_bytes)
-            .await?;
-        let exact = self.query_bound("SELECT count(*) FROM g_vvar WHERE checkout_id=?1 AND typeof(value)='text' AND ((name='checkout' AND value=?2) OR (name='checkout-hash' AND value=?3) OR (name='fingerprint' AND value=?4))", vec![Value::Text(id.to_owned()), Value::Text(rid.to_string()), Value::Text(head.into()), Value::Text(fingerprint)]).await?;
-        if exact != vec![vec![Value::Integer(3)]] {
-            return Err(StorageError::state("initial native checkout keys differ"));
-        }
-        self.validate_added_files(principal, id, rid, pending, limits)
-            .await?;
         Ok(())
     }
 
@@ -548,6 +478,11 @@ impl WriteTransaction<'_> {
         )?;
         let sizes = self.query_bound("SELECT count(*),coalesce(sum(length(CAST(root AS BLOB))+length(CAST(shared_head AS BLOB))+coalesce(length(CAST(combined_head AS BLOB)),0)),0) FROM g_checkout WHERE checkout_id=?1", vec![Value::Text(id.into())]).await?;
         charge_checkout_view(&sizes, principal, id, budget)?;
+        // Admission reads no folder, so that a moved folder of one checkout blocks no
+        // other. A command reads the view of its own checkout, whose folder must still
+        // be the directory that the registration holds.
+        let (root, device, inode) = self.registration(id).await?;
+        super::recording_admission::authenticate_registered_root(&root, &device, &inode)?;
         self.read_checkout_view(principal, id).await
     }
 
@@ -574,23 +509,6 @@ impl WriteTransaction<'_> {
     }
 }
 
-/// Decode the sole admitted initial head without cloning provider-owned text.
-/// # Arguments
-/// * `rows` - Initial receipt head query result.
-/// # Returns
-/// The borrowed exact initial head.
-/// # Errors
-/// Rejects missing or ambiguous results and non-text heads.
-fn initial_head(rows: &[Vec<Value>]) -> Result<&String, StorageError> {
-    let [row] = rows else {
-        return Err(StorageError::state("initial root unavailable"));
-    };
-    let [Value::Text(head)] = row.as_slice() else {
-        return Err(StorageError::state("invalid initial root"));
-    };
-    Ok(head)
-}
-
 /// Decode the sole native RID without numeric coercion.
 /// # Arguments
 /// * `rows` - Native identity query result.
@@ -615,7 +533,7 @@ fn initial_rid(rows: &[Vec<Value>]) -> Result<&i64, StorageError> {
 /// Success only for one changed row.
 /// # Errors
 /// Rejects absent or ambiguous updates.
-fn require_checkout_count_update(changed: u64) -> Result<(), StorageError> {
+pub(super) fn require_checkout_count_update(changed: u64) -> Result<(), StorageError> {
     if changed != 1 {
         return Err(StorageError::state(
             "checkout registration count unavailable",
@@ -658,65 +576,49 @@ fn fingerprint_receipt(rows: &[Vec<Value>]) -> Result<String, StorageError> {
     ))
 }
 
-/// Borrow the exact typed registration fields after scalar and size preflights.
-struct InitialCheckoutRow<'a> {
-    /// Nonnegative admitted pending additions generation.
-    pending: i64,
-    /// Persisted checkout identity.
-    id: &'a String,
-    /// Canonical registered path.
-    path: &'a String,
-    /// Native initial shared head.
-    shared: &'a String,
-    /// Current availability marker.
-    availability: &'a String,
-    /// Sealed local owner binding.
-    owner: &'a String,
-    /// Retained directory device identity.
-    device: &'a String,
-    /// Retained directory inode identity.
-    inode: &'a String,
-}
-
-/// Decode a provider row only after the caller's scalar and retained-text preflights.
+/// Refuse a new registration that repeats a registered ID or root, or whose root lies
+/// inside a registered root or holds one, as `fossil open` refuses an open inside
+/// another checkout.
 /// # Arguments
-/// * `rows` - Bounded registration and owner join query result.
+/// * `id` - The new checkout ID.
+/// * `root` - The canonical root of the new checkout.
+/// * `other_id` - A registered checkout ID.
+/// * `other` - Its registered root.
 /// # Returns
-/// Borrowed typed fields without cloning or allocating their contents.
+/// Success when the two do not overlap.
 /// # Errors
-/// Rejects missing or ambiguous owners and unsupported field types or scalar values.
-fn initial_checkout_row(rows: &[Vec<Value>]) -> Result<InitialCheckoutRow<'_>, StorageError> {
-    let [row] = rows else {
-        return Err(StorageError::state("checkout owner binding unavailable"));
-    };
-    let [
-        Value::Text(id),
-        Value::Text(path),
-        Value::Text(shared),
-        Value::Null,
-        Value::Integer(0),
-        Value::Integer(pending),
-        Value::Text(availability),
-        Value::Text(owner),
-        Value::Text(device),
-        Value::Text(inode),
-    ] = row.as_slice()
-    else {
-        return Err(StorageError::state("unsupported initial checkout state"));
-    };
-    if *pending < 0 {
-        return Err(StorageError::state("unsupported initial checkout state"));
+/// Names the registered checkout and its root.
+pub(super) fn refuse_overlap(
+    id: &str,
+    root: &Path,
+    other_id: &str,
+    other: &Path,
+) -> Result<(), StorageError> {
+    if id == other_id {
+        return Err(StorageError::state(format!(
+            "checkout {other_id} is already registered, at {}",
+            other.display()
+        )));
     }
-    Ok(InitialCheckoutRow {
-        pending: *pending,
-        id,
-        path,
-        shared,
-        availability,
-        owner,
-        device,
-        inode,
-    })
+    if root == other {
+        return Err(StorageError::state(format!(
+            "there is already an open tree at {}, checkout {other_id}",
+            other.display()
+        )));
+    }
+    if root.starts_with(other) {
+        return Err(StorageError::state(format!(
+            "there is already an open tree at {}, checkout {other_id}, which holds this folder",
+            other.display()
+        )));
+    }
+    if other.starts_with(root) {
+        return Err(StorageError::state(format!(
+            "this folder holds the open tree of checkout {other_id}, at {}",
+            other.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Construct the lean public snapshot from an already admitted bounded result.
@@ -898,35 +800,14 @@ mod defensive_controls {
     }
 
     #[test]
-    /// Decode valid head/RID results and reject malformed provider cardinalities and types.
+    /// Decode valid RID results and reject malformed provider cardinalities and types.
     /// # Panics
     /// Panics if a decoder accepts malformed rows or changes its exact error class.
     fn initial_identity_decoders_preserve_exact_shapes() {
-        let heads = vec![vec![Value::Text("head".into())]];
-        assert_eq!(initial_head(&heads).unwrap(), "head");
-        assert!(matches!(
-            &heads[0][0],
-            Value::Text(head) if std::ptr::eq(initial_head(&heads).unwrap(), head)
-        ));
         for rows in [vec![], vec![vec![], vec![]]] {
-            assert_eq!(
-                initial_head(&rows).unwrap_err().operation,
-                "initial root unavailable"
-            );
             assert_eq!(
                 initial_rid(&rows).unwrap_err().operation,
                 "initial root RID unavailable"
-            );
-        }
-        for row in [
-            vec![],
-            vec![Value::Null],
-            vec![Value::Integer(1)],
-            vec![Value::Text("head".into()), Value::Null],
-        ] {
-            assert_eq!(
-                initial_head(&[row]).unwrap_err().operation,
-                "invalid initial root"
             );
         }
         let ids = vec![vec![Value::Integer(1)]];
@@ -1103,67 +984,6 @@ mod defensive_controls {
     }
 
     #[test]
-    /// Decode bounded owner rows by borrowing fields; reject malformed join cardinality or shape.
-    /// # Panics
-    /// Panics if a typed owner row changes or malformed provider values are accepted.
-    fn checkout_owner_decoder_borrows_exact_initial_fields() {
-        let valid = vec![
-            Value::Text("work".into()),
-            Value::Text("/root".into()),
-            Value::Text("head".into()),
-            Value::Null,
-            Value::Integer(0),
-            Value::Integer(0),
-            Value::Text("ready".into()),
-            Value::Text("owner".into()),
-            Value::Text("1".into()),
-            Value::Text("2".into()),
-        ];
-        let rows = vec![valid.clone()];
-        let decoded = initial_checkout_row(&rows).unwrap();
-        assert_eq!(
-            (
-                decoded.id.as_str(),
-                decoded.path.as_str(),
-                decoded.shared.as_str(),
-                decoded.availability.as_str(),
-                decoded.owner.as_str(),
-                decoded.device.as_str(),
-                decoded.inode.as_str()
-            ),
-            ("work", "/root", "head", "ready", "owner", "1", "2")
-        );
-        assert!(matches!(
-            &rows[0][0],
-            Value::Text(id) if std::ptr::eq(decoded.id, id)
-        ));
-        for malformed in [vec![], vec![valid.clone(), valid.clone()]] {
-            assert_eq!(
-                initial_checkout_row(&malformed).err().unwrap().operation,
-                "checkout owner binding unavailable"
-            );
-        }
-        let mut negative = valid.clone();
-        negative[5] = Value::Integer(-1);
-        assert_eq!(
-            initial_checkout_row(&[negative]).err().unwrap().operation,
-            "unsupported initial checkout state"
-        );
-        for index in 0..valid.len() {
-            let mut row = valid.clone();
-            row[index] = if index == 3 {
-                Value::Text("unsupported".into())
-            } else {
-                Value::Null
-            };
-            assert_eq!(
-                initial_checkout_row(&[row]).err().unwrap().operation,
-                "unsupported initial checkout state"
-            );
-        }
-    }
-
-    #[test]
     /// Build a lean admitted snapshot and reject malformed view rows without SQL authority bypass.
     /// # Panics
     /// Panics if a valid view differs or malformed provider results are accepted.
@@ -1270,15 +1090,8 @@ mod defensive_controls {
         ] {
             tx.execute(sql).await.unwrap();
         }
-        let principal = Principal {
-            repository: "repo".into(),
-            owner: "owner".into(),
-        };
         assert_eq!(
-            tx.validate_initial_checkout(&principal, 1, "head", limits())
-                .await
-                .unwrap_err()
-                .operation,
+            tx.validate_initial_checkout().await.unwrap_err().operation,
             "unregistered native tracked inventory"
         );
         tx.rollback().await.unwrap();

@@ -644,6 +644,50 @@ $ gos v tag find --repository ~/demo/hello.gossil --checkout work v0.1
 NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` takes a tag off. The
 [command reference](cli.md#tag-a-check-in) gives every rule of tags.
 
+## Open a second checkout
+
+One repository can have several checkouts, as in Fossil. Each checkout has its own files, version,
+pending changes and undo. A second checkout suits a review of the shared files while your own work stays
+as it is. Make a new folder and open a checkout there with a new ID. Open then checks out the tip of
+`trunk`, as `fossil open` does, and prints the lines of `update`:
+
+```text
+$ mkdir ~/demo/review
+$ cd ~/demo/review
+$ gos v open --repository ~/demo/hello.gossil --checkout review --root ~/demo/review
+Opened checkout review at ~/demo/review (repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b, head 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0)
+ADD README.md
+ADD agent-notes/plan.md
+ADD hello.py
+-------------------------------------------------------------------------------
+updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+updated-to:   5d27006855a1c117694c10b767234d7328429a87 2026-12-01 09:06:00 UTC
+changes:      3 files modified.
+$ gos v status --repository ~/demo/hello.gossil --checkout review
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	shared	"README.md"
+R	shared	"agent-notes/plan.md"
+R	shared	"hello.py"
+```
+
+The private files stay in `~/demo/hello`, and the new checkout holds only the shared files of `trunk`.
+So a second checkout shows the shared files alone.
+A commit in one checkout changes nothing in the other. When both commit on the same branch, the second
+commit is refused as `would fork`. Run `gos v update` in that checkout first, to move it to the new tip.
+
+`gos v close` removes a checkout and keeps its files. Run it in the folder of the checkout:
+
+```text
+$ gos v close --repository ~/demo/hello.gossil --checkout review
+Closed checkout review; its files stay in ~/demo/review
+$ cd ~/demo/hello
+```
+
+Close refuses a checkout with an edit that no commit holds, as `fossil close` does. If you moved the
+folder of a checkout, run `gos v open` in the new place to bind the checkout to it again. If the folder
+is gone, run `gos v close` with `--force` from any folder. The
+[command reference](cli.md#move-a-checkout-or-a-repository) gives the rules.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -677,10 +721,10 @@ commands follows the parts.
 - **Fossil** keeps the whole repository in one file, apart from the working folder. Fossil calls the
   working folder a checkout. `fossil open FILE` makes a checkout, and one repository file can serve
   several checkouts. Fossil keeps the state of each checkout in the file `.fslckout` in the checkout.
-- **Gossil** also keeps one repository file apart from the checkout. This build opens one checkout for
-  each repository, and `gos v open` of a second checkout fails. Gossil keeps the state of the checkout in
-  the repository file. It writes only `.gossil/checkout.json` into the checkout, which names the
-  repository.
+- **Gossil** also keeps one repository file apart from the checkout, and one repository can serve
+  several checkouts too. `gos v open` with a new `--checkout ID` and `--root` makes another one, and
+  `gos v close` removes one. Gossil keeps the state of each checkout in the repository file. It writes
+  only `.gossil/checkout.json` into the checkout, which names the repository.
 
 Git and Fossil find the repository from the current folder. Each `gos v` command, except `init` and
 `verify`, must run inside the checkout, and it also needs `--repository` and `--checkout`. `gos i`
@@ -955,8 +999,6 @@ The features below are planned, and this build does not have them. Look for them
 - **Merge.** Gossil makes, closes and reopens private and shared branches, and adds and cancels tags.
   It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
-- **The shared files alone.** An update to a shared check-in keeps your private files, so no command
-  shows the shared files alone. A stock Fossil clone holds only the shared files.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.

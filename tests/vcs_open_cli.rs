@@ -327,13 +327,15 @@ async fn exact_root_recovery_rejects_absent_replaced_or_wrong_repository_without
     assert!(open(temp.path(), &repository, &root, &[]).status.success());
     assert_eq!(state(&repository).await, before);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    // Replace the whole root while preserving locator bytes: device/inode admission must reject.
+    // Replace the whole root while preserving locator bytes, as a restore from a backup
+    // does. Open binds the checkout to the new directory again, and says so.
     let moved = temp.path().join("moved-root");
     std::fs::rename(&root, &moved).unwrap();
     std::fs::create_dir(&root).unwrap();
     std::fs::rename(moved.join(".gossil"), root.join(".gossil")).unwrap();
-    assert!(!open(temp.path(), &repository, &root, &[]).status.success());
-    assert_eq!(state(&repository).await, before);
+    let rebound = open(temp.path(), &repository, &root, &[]);
+    assert!(rebound.status.success(), "{rebound:?}");
+    assert!(String::from_utf8_lossy(&rebound.stdout).starts_with("Bound the moved folder"));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 /// Source controls inherited from the adopted config composition run in separate processes.

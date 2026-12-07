@@ -195,6 +195,17 @@ update-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_update_cli stock_fossil_matches_updates -- --ignored --exact
 
+# Run two checkouts of one repository in gos and two fossil open of one repository in the pinned Fossil reference, and check that a new checkout gets the tree of the tip, that a commit behind the tip is refused as a fork in both, and that close refuses an edit in both and keeps the files with --force. Then check that stock Fossil opens a copy of the Gossil file at the version of each checkout with the same tree, and that fossil test-integrity passes; exit 5 means not-run.
+checkout-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test multi_checkout stock_fossil_matches_two_checkouts -- --ignored --exact
+
 # Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes. Then record shared check-ins beside private files, and check that a fossil rebuild gives the same rows, that fossil open gives each tree of both lines, that both forms of a stock clone and a push hold nothing private, and that gos still verifies. Then move a private file to the shared scope and a shared file to the private scope, and check that the shared manifests and the public blobs equal those of the Fossil commits, that a rebuild gives the same rows, that both forms of a stock clone and a push hold exactly the public set, and that no public blob is a delta of a private one; exit 5 means not-run.
 shared-oracle:
     #!/usr/bin/env bash

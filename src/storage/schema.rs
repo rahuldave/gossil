@@ -1,10 +1,10 @@
-//! Install six accepted DDL inputs for catalog1 or empty catalog7 inside the borrowed writer.
+//! Install six accepted DDL inputs for catalog1 or empty catalog 8 inside the borrowed writer.
 //!
 //! ## Recommendations
 //! Install only as part of complete repository initialization; validate before admission.
 use super::{StorageError, WriteTransaction, content::Budget, metered_query::SqlWork};
 
-/// Exact catalog1 schema inputs; catalog7 substitutes its adapter and its checkout
+/// Exact catalog1 schema inputs; catalog 8 substitutes its adapter and its checkout
 /// tables at installation.
 const DDL: [&str; 6] = [
     include_str!("schema/native-repository.sql"),
@@ -57,19 +57,21 @@ fn encode_catalog_value(value: libsql::Value, bytes: &mut Vec<u8>) -> Result<(),
 /// The catalog that this build creates and that new routes admit (CAT-04).
 ///
 /// Older routes still admit catalog 1. A metered route admits only this catalog.
-pub(super) const NEWEST_CATALOG: i64 = 7;
+pub(super) const NEWEST_CATALOG: i64 = 8;
 
-/// The registered raw schema fingerprint of catalog 7 (CAT-04), which CAT-T02 compares.
+/// The registered raw schema fingerprint of catalog 8 (CAT-04), which CAT-T02 compares.
 ///
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
-const CATALOG7_FINGERPRINT: &str =
-    "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889";
+const CATALOG8_FINGERPRINT: &str =
+    "46ce701fcaf2b5dde6365ba8451f8a438d4afc70a5b51a46df2a7ae059f35a5e";
 
-/// The fingerprint of catalog 7 of Gossil 0.42.0 and earlier, before `g_undo_vfile` had
-/// the column `scope`. Each command refuses it as an older catalog, with exit 78.
-pub(super) const OLD_CATALOG7_FINGERPRINT: &str =
-    "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66";
+/// The fingerprints of catalog 7, of Gossil 0.43.0 and of 0.42.0 and earlier. Each
+/// command refuses them as an older catalog, with exit 78.
+const CATALOG7_FINGERPRINTS: [&str; 2] = [
+    "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889",
+    "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66",
+];
 
 /// Every schema object outside SQLite's own, with its stored definition, in a fixed order.
 const CATALOG_ROWS: &str = "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name";
@@ -114,7 +116,7 @@ fn encoded_catalog_len(rows: &[Vec<libsql::Value>]) -> Result<usize, StorageErro
 fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     use std::collections::BTreeSet;
     let required: BTreeSet<&str> = include_str!("schema/required-names.txt").lines().collect();
-    let required7: BTreeSet<&str> = include_str!("schema/required-names-catalog7.txt")
+    let required7: BTreeSet<&str> = include_str!("schema/required-names-catalog8.txt")
         .lines()
         .collect();
     let mut seen = BTreeSet::new();
@@ -152,8 +154,8 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG7_FINGERPRINT => Ok(NEWEST_CATALOG),
-        OLD_CATALOG7_FINGERPRINT => Err(StorageError::older_catalog(NEWEST_CATALOG)),
+        CATALOG8_FINGERPRINT => Ok(NEWEST_CATALOG),
+        hash if CATALOG7_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(7)),
         hash => Err(StorageError::state(format!(
             "unsupported repository catalog: {hash}"
         ))),
@@ -257,7 +259,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn install_schema(&mut self) -> Result<(), StorageError> {
         self.install_schema_catalog(false).await
     }
-    /// Install the exact catalog7 adapter and checkout tables with the four unchanged
+    /// Install the exact catalog 8 adapter and checkout tables with the four unchanged
     /// base DDL inputs.
     /// # Returns
     /// Success after all schema inputs execute inside the owned writer.
@@ -280,8 +282,8 @@ impl WriteTransaction<'_> {
         let result = async {
             for (index, sql) in DDL.into_iter().enumerate() {
                 let sql = match (newest, index) {
-                    (true, 1) => include_str!("schema/adapter-catalog7.sql"),
-                    (true, 2) => include_str!("schema/checkout-catalog7.sql"),
+                    (true, 1) => include_str!("schema/adapter-catalog8.sql"),
+                    (true, 2) => include_str!("schema/checkout-catalog8.sql"),
                     _ => sql,
                 };
                 self.connection().execute_batch(sql).await?;

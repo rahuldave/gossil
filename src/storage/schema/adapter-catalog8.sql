@@ -1,14 +1,16 @@
--- Catalog7 local audit bookkeeping and the scope rows of private branch check-ins;
--- new repositories start here, and no migration reaches it.
+-- Catalog8: catalog 7, with the generations of closed checkouts in g_storage, so that
+-- several checkouts can share the repository. New repositories start here, and no
+-- migration reaches it.
 -- Existing native artifacts and entity/file wire versions are unchanged.
 PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=7),
+ storage_version INTEGER NOT NULL CHECK(storage_version=8),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
- checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0)
+ checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
+ closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)='integer' AND closed_generation>=0)
 );
 CREATE TABLE g_local_owner(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -91,7 +93,7 @@ CREATE TABLE g_journal(
  operation_id TEXT NOT NULL UNIQUE,
  expected_generation INTEGER NOT NULL,
  expected_pending_version INTEGER NOT NULL CHECK(expected_pending_version>=0),
- resulting_pending_version INTEGER NOT NULL CHECK(resulting_pending_version=expected_pending_version+1),
+ resulting_pending_version INTEGER NOT NULL CHECK(resulting_pending_version=max(expected_pending_version+1,expected_generation+3)),
  resulting_generation INTEGER NOT NULL CHECK(resulting_generation=expected_generation+1),
  old_shared TEXT NOT NULL, old_combined TEXT,
  new_shared TEXT NOT NULL, new_combined TEXT,

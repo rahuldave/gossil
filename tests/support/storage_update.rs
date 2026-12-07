@@ -929,13 +929,26 @@ async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
             "a blocked checkout with a pending journal",
             format!("UPDATE g_checkout SET availability='blocked';{JOURNAL}"),
         ),
-        (
-            "a file row of another checkout",
-            format!(
-                "{RECOVERING}{JOURNAL}INSERT INTO g_journal_file VALUES('other','a',NULL,NULL,NULL,NULL,'pending','absent','absent');"
-            ),
-        ),
     ];
+    // A file row of a checkout that is not registered is refused by the check of the
+    // rows of each checkout.
+    let f = Fixture::new().await;
+    tamper(
+        &f.repository,
+        &format!(
+            "{RECOVERING}{JOURNAL}INSERT INTO g_journal_file VALUES('other','a',NULL,NULL,NULL,NULL,'pending','absent','absent');"
+        ),
+    )
+    .await;
+    let error = LocalOwnerRepository::open(&f.repository, bounds())
+        .await
+        .err()
+        .map(|e| e.operation);
+    assert_eq!(
+        error.as_deref(),
+        Some("checkout rows name no registered checkout")
+    );
+    f.holds(V3);
     for (case, sql) in cases {
         let f = Fixture::new().await;
         tamper(&f.repository, &sql).await;

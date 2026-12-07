@@ -22,7 +22,33 @@ struct Options {
     checkout: String,
     /// Explicit registration root, or absence for existing registration discovery.
     root: Option<PathBuf>,
+    /// The version that a new checkout updates to, as `fossil open REPO VERSION` does.
+    version: Option<String>,
+    /// True for `vcs open`, which may bind a moved checkout or repository again.
+    rebind: bool,
 }
+
+/// The options of `fossil open` that this build refuses with status 69.
+const OPEN_REFUSED: [&str; 14] = [
+    "--empty",
+    "-f",
+    "--force",
+    "--force-missing",
+    "-k",
+    "--keep",
+    "--nested",
+    "--nosync",
+    "--proxy",
+    "--reopen",
+    "--repodir",
+    "--setmtime",
+    "--verbose",
+    "--workdir",
+];
+
+/// The usage line of `vcs open`.
+const OPEN_USAGE: &str =
+    "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT] [VERSION]";
 /// Parse one unambiguous explicit native open command before observing storage.
 /// # Arguments
 /// * `args` - Open-command arguments after the executable, group and open subcommand.
@@ -34,8 +60,14 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
     let mut repository = None;
     let mut checkout = None;
     let mut root = None;
+    let mut version = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if let Some(flag) = refused_flag(arg, &OPEN_REFUSED) {
+            return Err(Box::new(crate::storage::Unsupported(format!(
+                "gossil: open does not support {flag} in this build"
+            ))));
+        }
         if arg == "--repository" && repository.is_none() {
             repository = Some(PathBuf::from(
                 args.next().ok_or("--repository requires PATH")?,
@@ -50,16 +82,18 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
             );
         } else if arg == "--root" && root.is_none() {
             root = Some(PathBuf::from(args.next().ok_or("--root requires ROOT")?));
+        } else if version.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
+            version = Some(arg.to_str().ok_or("VERSION must be UTF-8")?.to_owned());
         } else {
-            return Err(
-                "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT]".into(),
-            );
+            return Err(OPEN_USAGE.into());
         }
     }
     Ok(Options {
         repository: repository.ok_or("open requires --repository PATH")?,
         checkout: checkout.ok_or("open requires --checkout ID")?,
         root,
+        version,
+        rebind: true,
     })
 }
 /// The largest file, in bytes, that `add` reads and `commit` stores: 2,147,418,109.
@@ -301,6 +335,9 @@ struct Selection {
     selected_root: PathBuf,
     /// Nearest marker and its optional complete assertion.
     found: Option<(PathBuf, Option<locator::Locator>)>,
+    /// True when the locator names a repository file that no longer exists, so the
+    /// explicit repository may be the same file after a move.
+    moved_repository: bool,
 }
 /// Resolve explicit selections through the one invocation/config/marker policy.
 /// No registration, locator publication or database allocation occurs here.
@@ -332,7 +369,23 @@ fn selection(options: &Options) -> Result<Selection, Error> {
     }
     let selected_root = found.as_ref().map(|(root, _)| root.clone()).unwrap_or(root);
     // Canonicalize an EXISTING repository only: this command never creates a database.
-    let repository = std::fs::canonicalize(&options.repository)?;
+    let repository = std::fs::canonicalize(&options.repository).map_err(|error| -> Error {
+        match &found {
+            // An I/O error keeps the status that the issue commands give a missing file.
+            Some((_, Some(value))) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::io::Error::new(
+                    error.kind(),
+                    format!(
+                        "the repository {} is gone; if it moved, run gos v open --repository NEW --checkout {} in this checkout to bind it again",
+                        options.repository.display(),
+                        value.checkout_id
+                    ),
+                )
+                .into()
+            }
+            _ => error.into(),
+        }
+    })?;
     locator::validate_path(&repository)?;
     if let Some(directory) = config.explicit {
         // An explicit config directory is a selection request, even with an explicit CLI path.
@@ -342,9 +395,28 @@ fn selection(options: &Options) -> Result<Selection, Error> {
             return Err("configured storage conflicts with explicit repository".into());
         }
     }
+    let mut moved_repository = false;
     if let Some((_, Some(value))) = &found {
-        if value.path()? != repository {
-            return Err("explicit repository conflicts with checkout locator".into());
+        let named = value.path()?;
+        if named != repository {
+            if std::fs::symlink_metadata(&named).is_ok() {
+                return Err(format!(
+                    "explicit repository conflicts with checkout locator, which names {}",
+                    named.display()
+                )
+                .into());
+            }
+            if registration_requested || !options.rebind {
+                return Err(format!(
+                    "the repository of this checkout was at {}, which is gone; if it moved to {}, run gos v open --repository {} --checkout {} in this checkout to bind it again",
+                    named.display(),
+                    repository.display(),
+                    repository.display(),
+                    value.checkout_id
+                )
+                .into());
+            }
+            moved_repository = true;
         }
         if options.checkout != value.checkout_id {
             return Err("explicit checkout conflicts with checkout locator".into());
@@ -357,6 +429,7 @@ fn selection(options: &Options) -> Result<Selection, Error> {
         repository,
         selected_root,
         found,
+        moved_repository,
     })
 }
 
@@ -436,11 +509,14 @@ async fn admit(
         repository,
         checkout,
         root: None,
+        version: None,
+        rebind: false,
     };
     let Selection {
         repository,
         selected_root,
         found,
+        ..
     } = selection(&options)?;
     let Some((_, Some(existing))) = found else {
         return Err(
@@ -475,20 +551,37 @@ async fn admit(
 /// The note of a read command on a checkout whose last update did not finish.
 const INTERRUPTED: &str = "gossil: an update of this checkout was interrupted; run any write command, such as gos v update, to finish it";
 
+/// What `vcs open` did.
+struct Opened {
+    /// The checkout after the command.
+    view: CheckoutView,
+    /// The update of a new checkout, when it moved from the shared root.
+    update: Option<crate::storage::UpdateOutcome>,
+    /// What the command bound again, if anything.
+    rebound: Option<&'static str>,
+}
+
 /// Admit existing storage and exact root before constructing or publishing any lookup assertion.
+///
+/// A first registration then updates the new checkout to VERSION, or to the version
+/// that plain `update` selects when the repository holds more than its shared root.
+/// Without `--root`, a checkout whose folder moved, or whose repository file moved, is
+/// bound again.
 /// # Arguments
 /// * `options` - Explicit repository/checkout selection and optional exact registration root.
 /// # Returns
-/// An admitted checkout view after required locator publication or recovery; no working files are selected or materialized.
+/// The admitted checkout view after required locator publication or recovery, and the
+/// update of a new checkout.
 /// # Errors
 /// Reject selection/configuration conflicts, invalid roots, native admission failures and locator preparation or publication failures.
 /// A committed registration survives publication or later output failure; locator errors retain their phase.
-async fn open(options: Options) -> Result<CheckoutView, Error> {
+async fn open(options: Options) -> Result<Opened, Error> {
     let registration_requested = options.root.is_some();
     let Selection {
         repository,
         selected_root,
         found,
+        moved_repository,
     } = selection(&options)?;
     let mut owner = LocalOwnerRepository::open(&repository, limits()).await?;
     let marker = selected_root.join(".gossil");
@@ -499,28 +592,140 @@ async fn open(options: Options) -> Result<CheckoutView, Error> {
         let value = locator::Locator::new(&repository, repository_id, id.clone())?;
         locator::prepare_directory(&marker)?;
         let prepared = locator::Prepared::new(&marker, &value)?;
-        let view = owner
-            .register_checkout(id, &selected_root, limits())
-            .await?;
+        let view = match owner.register_checkout(id, &selected_root, limits()).await {
+            Ok(view) => view,
+            Err(error) => {
+                // A refused registration leaves no marker, so that the folder and the
+                // folders under it can still be opened. Discovery found no marker here,
+                // so this command made it.
+                drop(prepared);
+                let _ = std::fs::remove_dir(&marker);
+                return Err(error.into());
+            }
+        };
         // The successful API return is the checked commit boundary.
         registration_matches(&view, &value, &selected_root)?;
         prepared.publish()?;
-        return Ok(view);
+        let update = first_update(&mut owner, &view, options.version.as_deref()).await?;
+        return Ok(Opened {
+            view,
+            update,
+            rebound: None,
+        });
+    }
+    if options.version.is_some() {
+        return Err(
+            "open takes VERSION only with --root, for a new checkout; use gos v update VERSION"
+                .into(),
+        );
+    }
+    let existing = found.as_ref().and_then(|(_, existing)| existing.as_ref());
+    let mut rebound = None;
+    if moved_repository {
+        let (repository_id, _) = owner.initialization_identity().await?;
+        if existing.is_some_and(|value| value.repository_id != repository_id) {
+            return Err(
+                "the explicit repository is another repository than the one of this checkout"
+                    .into(),
+            );
+        }
+        rebound = Some("repository");
     }
     // Missing locator reconstruction uses exactly one authorized existing registration.
-    let view = owner
-        .checkout_view_for_root(&selected_root, limits())
-        .await?;
+    let view = match owner.checkout_view_for_root(&selected_root, limits()).await {
+        Ok(view) => view,
+        Err(error) => {
+            // A folder that moved, or that a backup restored, has the locator of its
+            // checkout and a new root, device or inode. Bind it again, unless the
+            // registered folder is still there, which makes this folder a copy.
+            let Some(value) = existing else {
+                return Err(error.into());
+            };
+            // The locator of another repository at the same path never takes over a
+            // registration of this one.
+            let (repository_id, _) = owner.initialization_identity().await?;
+            if value.repository_id != repository_id {
+                return Err(format!(
+                    "the locator of this folder names another repository than {}; nothing was changed",
+                    repository.display()
+                )
+                .into());
+            }
+            // A folder that is still registered makes this folder a copy, and the
+            // rebind refuses it by name.
+            rebound = Some(rebound.map_or("folder", |_| "folder and repository"));
+            owner
+                .rebind_checkout(&value.checkout_id, &selected_root, limits())
+                .await?
+        }
+    };
     let value = admitted_locator(
         &repository,
         &view,
         &options.checkout,
-        found.as_ref().and_then(|(_, existing)| existing.as_ref()),
+        if moved_repository { None } else { existing },
     )?;
     locator::prepare_directory(&marker)?;
-    // This path mutates no application state; the registration was already durably committed.
-    locator::publish(&marker, &value)?;
-    Ok(view)
+    if moved_repository {
+        // The registration did not change; only the path of the repository did.
+        locator::Prepared::new(&marker, &value)?.replace()?;
+    } else {
+        // This path mutates no application state; the registration was already durably committed.
+        locator::publish(&marker, &value)?;
+    }
+    Ok(Opened {
+        view,
+        update: None,
+        rebound,
+    })
+}
+
+/// Update a new checkout from the shared root, as `fossil open` checks out a version.
+///
+/// It runs when VERSION is given, or when the repository holds more than its shared
+/// root. A refusal leaves the checkout registered at the shared root, and says so.
+/// # Arguments
+/// * `owner` - The repository.
+/// * `view` - The new checkout.
+/// * `version` - The version of the command line.
+/// # Returns
+/// The update, or `None` when the repository holds only its shared root.
+/// # Errors
+/// Gives the refusal of the update, after a note on standard error.
+async fn first_update(
+    owner: &mut LocalOwnerRepository,
+    view: &CheckoutView,
+    version: Option<&str>,
+) -> Result<Option<crate::storage::UpdateOutcome>, Error> {
+    if version.is_none() && !owner.has_history(limits()).await? {
+        return Ok(None);
+    }
+    let planned = std::sync::Mutex::new(None::<String>);
+    let outcome = owner
+        .update_checkout(
+            &view.checkout_id,
+            crate::storage::UpdateRequest {
+                expected: view,
+                version,
+                kind: crate::storage::MaterializeKind::Open,
+                dry_run: false,
+                command: "open",
+                planned: &planned,
+            },
+            limits(),
+            tracking_limits(),
+        )
+        .await;
+    match outcome {
+        Ok(outcome) => Ok(Some(outcome)),
+        Err(error) => {
+            eprintln!(
+                "gossil: checkout {} is open at the shared root, and its update failed; fix the cause and run gos v update",
+                view.checkout_id
+            );
+            Err(error.into())
+        }
+    }
 }
 /// Check returned committed facts against the bounded payload prepared before mutation.
 /// # Arguments
@@ -589,18 +794,33 @@ fn admitted_locator(
 /// Panics if called from within an already running Tokio runtime.
 pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
     let options = options(args)?;
-    let view = tokio::runtime::Builder::new_current_thread()
+    let opened = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(open(options))?;
     use std::io::Write;
-    writeln!(
-        std::io::stdout().lock(),
-        "Opened checkout {} at {} (repository {}, head {})",
+    // After the update of a first open, the head is the shared head that it moved to.
+    let view = opened
+        .update
+        .as_ref()
+        .map_or(&opened.view, |update| &update.view);
+    let mut text = opened.rebound.map_or_else(String::new, |what| {
+        format!(
+            "Bound the moved {what} of checkout {} again, at {}\n",
+            view.checkout_id,
+            view.registered_root.display()
+        )
+    });
+    text.push_str(&format!(
+        "Opened checkout {} at {} (repository {}, head {})\n",
         view.checkout_id,
         view.registered_root.display(),
         view.repository_id,
         view.shared_head
-    )?;
+    ));
+    if let Some(update) = &opened.update {
+        text.push_str(&crate::vcs_update::update_text(update, false));
+    }
+    std::io::stdout().lock().write_all(text.as_bytes())?;
     Ok(())
 }
 

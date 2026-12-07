@@ -819,7 +819,7 @@ async fn an_owner_opened_before_another_commit_needs_no_second_open() {
         (refused.status, refused.message.as_str()),
         (
             74,
-            "issue init needs one project creation, a registered checkout with no bound project, and a repository with no project; binding an existing project is not available in this build"
+            "issue init needs one project creation, a registered checkout with no bound project, and a repository with no project"
         )
     );
     let reopened = reopen(temp.path().to_path_buf()).await.unwrap();

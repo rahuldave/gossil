@@ -10,7 +10,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 7, the newest catalog of Gossil storage.
+project. The repository must be at catalog 8, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 
@@ -69,8 +69,14 @@ changes anything, it refuses an artifact that is not one project creation, a che
 a checkout that already has a project. It also refuses a repository that already holds a project
 ticket, for example one that `create_private_issue` wrote. The refusal for these cases is
 `issue init needs one project creation, a registered checkout with no bound project, and a repository
-with no project; binding an existing project is not available in this build`. A failure before the
+with no project`. A failure before the
 commit leaves every byte of the repository files unchanged.
+
+`bind_live_project` binds a checkout with no project to the one live project of the repository, as Gest
+binds the live project of a repository. It writes no ticket, only the two binding rows of the checkout.
+With no live project, or with more than one, it writes nothing and returns `None`.
+`gos i init` calls it before `init_private_project`, so `init` in a second checkout shares the project of
+the first.
 
 `bound_project` returns the Gest ID of the project bound to a checkout, or `None` when the checkout has
 no binding. It runs the checks of each command first, and it writes nothing.
@@ -254,9 +260,9 @@ Issues are private only. A write can fail and roll back after its checks passed.
 its checks again in its own transaction, so a failed write does not lock out the stored tickets.
 
 Open and each command accept the binding tables `g_project_binding` and `g_checkout_project` in two states only.
-In the first, both tables are empty. In the second, each table holds the one row that
-`init_private_project` writes. Both rows then name the registered checkout and the Gest ID of one
-project that is not archived. The row of `g_project_binding` also holds the exact root of the
+In the first, both tables are empty. In the second, each table holds one row for each bound checkout, as
+`init_private_project` and `bind_live_project` write them. The two rows of a checkout name that checkout
+and the Gest ID of a project that is not archived, and every row names the same project. The row of `g_project_binding` also holds the exact root of the
 checkout, and each ID must be text. Open refuses every other state with
 `unsupported project binding state`, and so does each command.
 
@@ -265,7 +271,7 @@ In a repository without a checkout registration, open refuses every binding row.
 The tables `g_identity` and `g_contributor` stay empty, and the full proof refuses a row in either of
 them.
 The writer writes no audit row and no undo history. `init_private_project` does not bind a project that
-the repository already holds.
+the repository already holds. `bind_live_project` binds such a project.
 
 The writer writes no selectors, tags of Gest or links. The scope key is the literal `combined`, and not
 the full key of the specification, because the full key needs selectors.

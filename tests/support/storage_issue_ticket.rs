@@ -155,7 +155,7 @@ fn artifact_for(k: &str, letter: &str) -> Vec<u8> {
     crate::task_ticket::task_creation_bytes(&task, k.as_bytes(), b"agent", date, 65_536).unwrap()
 }
 
-/// Create a new catalog 7 repository through the product initializer.
+/// Create a new catalog 8 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -776,7 +776,7 @@ fn htmlize_escapes_the_five_fossil_characters() {
 /// The refusal of the binding admission.
 const BINDING_STATE: &str = "unsupported project binding state";
 
-/// Create a catalog 7 repository with the checkout `work` registered at `DIR/root`.
+/// Create a catalog 8 repository with the checkout `work` registered at `DIR/root`.
 /// # Arguments
 /// * `dir` - An empty directory, which gets the repository `repo` and the root `root`.
 /// # Returns
@@ -1049,13 +1049,18 @@ async fn admission_refuses_a_binding_of_another_checkout() {
             .unwrap();
         drop(connection);
         // Open does not run the foreign key check, whose cost grows with the history,
-        // but its check of the binding refuses a checkout ID that is not text.
+        // but its check of the rows of each checkout refuses a checkout ID that is not
+        // the text ID of a registered checkout.
         let files = file_bytes(&path);
         let refused = LocalOwnerRepository::open(&path, limits().admission)
             .await
             .err()
             .unwrap();
-        assert_eq!(refused.to_string(), BINDING_STATE, "{sql}");
+        assert_eq!(
+            refused.to_string(),
+            "checkout rows name no registered checkout",
+            "{sql}"
+        );
         assert_eq!(file_bytes(&path), files, "{sql}");
     }
 }

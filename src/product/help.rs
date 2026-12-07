@@ -33,8 +33,14 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["open"],
-        usage: "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT]",
-        summary: "Register a checkout at an existing directory, or reopen it",
+        usage: "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT] [VERSION]",
+        summary: "Register a checkout at an existing directory, or reopen it or bind it again after a move",
+        own_help: false,
+    },
+    VcsCommand {
+        names: &["close"],
+        usage: "Usage: gossil vcs close --repository PATH --checkout ID [-f|--force]",
+        summary: "Remove a checkout from the repository, and keep its files",
         own_help: false,
     },
     VcsCommand {

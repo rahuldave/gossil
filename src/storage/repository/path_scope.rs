@@ -525,16 +525,16 @@ impl WriteTransaction<'_> {
         let tracked = self
             .read_scope_tracked_paths(checkout, limits, budget)
             .await?;
-        let invalid = self.query_bound("SELECT EXISTS(SELECT 1 FROM g_path_scope s WHERE typeof(s.checkout_id)<>'text' OR s.checkout_id IS NOT ?1 OR typeof(s.path)<>'text' OR typeof(s.scope)<>'text' OR s.scope NOT IN('shared','private') OR NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=s.checkout_id AND v.pathname=s.path))", vec![Value::Text(checkout.into())]).await?;
+        let invalid = self.query_bound("SELECT EXISTS(SELECT 1 FROM g_path_scope s WHERE s.checkout_id=?1 AND (typeof(s.path)<>'text' OR typeof(s.scope)<>'text' OR s.scope NOT IN('shared','private') OR NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=s.checkout_id AND v.pathname=s.path)))", vec![Value::Text(checkout.into())]).await?;
         if invalid != vec![vec![Value::Integer(0)]] {
             return Err(StorageError::state("scope inventory invalid"));
         }
-        let counts = self.query_bound("SELECT count(*),coalesce(max(length(CAST(path AS BLOB))),0),coalesce(sum(length(CAST(path AS BLOB))),0) FROM g_path_scope", vec![]).await?;
+        let counts = self.query_bound("SELECT count(*),coalesce(max(length(CAST(path AS BLOB))),0),coalesce(sum(length(CAST(path AS BLOB))),0) FROM g_path_scope WHERE checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
         charge_scope_rows(&counts, tracked.len(), limits, budget)?;
         let rows = self
             .query_bound(
-                "SELECT CAST(path AS BLOB),scope FROM g_path_scope ORDER BY path",
-                vec![],
+                "SELECT CAST(path AS BLOB),scope FROM g_path_scope WHERE checkout_id=?1 ORDER BY path",
+                vec![Value::Text(checkout.into())],
             )
             .await?;
         scopes_from_rows(rows, &tracked, limits)
@@ -563,17 +563,17 @@ impl WriteTransaction<'_> {
         {
             return Err(StorageError::state("scope limits must be nonzero"));
         }
-        let invalid = self.query_bound("SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(pathname)<>'text')", vec![Value::Text(checkout.into())]).await?;
+        let invalid = self.query_bound("SELECT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1 AND typeof(pathname)<>'text')", vec![Value::Text(checkout.into())]).await?;
         if invalid != vec![vec![Value::Integer(0)]] {
             return Err(StorageError::state("scope tracked inventory invalid"));
         }
-        let counts = self.query_bound("SELECT count(*),coalesce(max(length(CAST(pathname AS BLOB))),0),coalesce(sum(length(CAST(pathname AS BLOB))),0) FROM g_vfile", vec![]).await?;
+        let counts = self.query_bound("SELECT count(*),coalesce(max(length(CAST(pathname AS BLOB))),0),coalesce(sum(length(CAST(pathname AS BLOB))),0) FROM g_vfile WHERE checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
         let total = scope_tracked_bytes(&counts, limits)?;
         budget.charge_decoded(total)?;
         let rows = self
             .query_bound(
-                "SELECT CAST(pathname AS BLOB),deleted FROM g_vfile ORDER BY pathname",
-                vec![],
+                "SELECT CAST(pathname AS BLOB),deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY pathname",
+                vec![Value::Text(checkout.into())],
             )
             .await?;
         scope_tracked_from_rows(rows, limits)
@@ -1328,6 +1328,7 @@ mod budget_controls {
         tx.execute("INSERT INTO g_vfile(checkout_id,pathname) VALUES('foreign','alpha')")
             .await
             .unwrap();
+        // The row of another checkout is not a path of this one.
         assert_eq!(
             tx.read_scope_tracked_paths(
                 "work",
@@ -1335,9 +1336,8 @@ mod budget_controls {
                 &mut Budget::new(budget_limits(128)).unwrap()
             )
             .await
-            .unwrap_err()
-            .operation,
-            "scope tracked inventory invalid"
+            .unwrap(),
+            Vec::<String>::new()
         );
         tx.rollback().await.unwrap();
     }

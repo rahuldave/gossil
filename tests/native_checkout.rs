@@ -158,7 +158,9 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
 }
 
 #[tokio::test]
-/// Refuse missing/duplicate identities, second registration, and retain catalog7 private-write refusal.
+/// Refuse missing and duplicate identities and an alias of a registered root, admit a
+/// second checkout at a folder that does not overlap, and retain the catalog 8
+/// private-write refusal.
 /// # Panics
 /// Panics if fixture setup fails or an asserted registration or admission result differs.
 async fn selection_and_duplicate_errors_never_change_binding() {
@@ -187,13 +189,17 @@ async fn selection_and_duplicate_errors_never_change_binding() {
             expected
         );
     }
+    // A second folder that does not overlap the first is a second checkout.
     let other = temp.path().join("other");
     std::fs::create_dir(&other).unwrap();
-    assert!(
-        owner
-            .register_checkout("other", &other, limits())
-            .await
-            .is_err()
+    let second = owner
+        .register_checkout("other", &other, limits())
+        .await
+        .unwrap();
+    assert_eq!(second.checkout_id, "other");
+    assert_eq!(
+        owner.checkout_view("work", limits()).await.unwrap(),
+        expected
     );
     drop(owner);
     let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
@@ -369,6 +375,16 @@ async fn registration_tamper_inventory_is_rejected() {
         c.execute_batch("PRAGMA foreign_keys=OFF").await.unwrap();
         c.execute_batch(sql).await.unwrap();
         drop(c);
+        // A device or inode that differs is what a moved or restored folder gives. Open
+        // and the full proof read no folder, so they admit it, and only the view of
+        // that checkout refuses, with the commands that recover it.
+        if sql.contains("root_device='0'") || sql.contains("root_inode='0'") {
+            let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+            owner.verify(limits()).await.unwrap();
+            let view = owner.checkout_view("work", limits()).await.unwrap_err();
+            assert!(view.to_string().contains("gos v close"), "{sql}: {view}");
+            continue;
+        }
         let (proof_opened, proof) = proof::verify_refusal(&path, limits()).await;
         assert_eq!(proof_opened, opened, "{sql}");
         // The view reads the registration and the checkout keys, and no other history.
@@ -413,13 +429,22 @@ async fn root_replacement_and_symlink_are_rejected() {
         }
         assert!(owner.checkout_view("work", limits()).await.is_err());
         drop(owner);
-        assert!(LocalOwnerRepository::open(&path, limits()).await.is_err());
+        // Open reads no folder, so the repository still opens, and the view of the
+        // checkout whose folder was replaced still refuses.
+        let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+        let refused = owner.checkout_view("work", limits()).await.unwrap_err();
+        // A new directory at the same path names the commands that recover it. A
+        // symbolic link is refused as a root that differs.
+        assert!(
+            symbolic || refused.to_string().contains("gos v open"),
+            "{refused}"
+        );
     }
 }
 
 #[tokio::test]
 /// An owner opened before another handle registers a checkout sees that registration,
-/// and its own second registration refuses.
+/// and its own registration at the same root refuses.
 /// # Panics
 /// Panics if fixture setup fails or an asserted registration or admission result differs.
 async fn an_earlier_owner_sees_another_registration() {
@@ -439,7 +464,13 @@ async fn an_earlier_owner_sees_another_registration() {
             .err()
             .map(|error| error.to_string())
             .as_deref(),
-        Some("checkout already registered; only one registration supported")
+        Some(
+            format!(
+                "there is already an open tree at {}, checkout work",
+                std::fs::canonicalize(&root).unwrap().display()
+            )
+            .as_str()
+        )
     );
     // The first owner reads the registration that the other handle committed.
     assert_eq!(
@@ -776,4 +807,62 @@ async fn checkout_entry_work_limits_leave_registration_and_owner_proof_unchanged
         owner.checkout_view_for_root(&root, limits()).await.unwrap(),
         view
     );
+}
+
+#[tokio::test]
+/// Close refuses a view that another command changed, and an ID with no
+/// registration. The one checkout of a repository with no check-in closes, and the
+/// repository then opens with no checkout.
+/// # Panics
+/// Panics if a stale or unknown close passes, or the last close of an empty
+/// repository refuses.
+async fn close_refuses_a_changed_view_and_closes_the_last_empty_checkout() {
+    use gossil::storage::{CloseRequest, TrackingLimits};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("repo");
+    let root = checkout_root(temp.path());
+    let mut owner = initialize(&path).await;
+    let stale = owner
+        .register_checkout("work", &root, limits())
+        .await
+        .unwrap();
+    std::fs::write(root.join("a"), b"a").unwrap();
+    let tracking = TrackingLimits {
+        paths: 64,
+        path_bytes: 4096,
+        components: 32,
+        retained_bytes: 16384,
+        io_buffer_bytes: 1024,
+    };
+    owner
+        .add_files("work", &["a"], &stale, limits(), tracking)
+        .await
+        .unwrap();
+    let request = |expected| CloseRequest {
+        expected,
+        force: false,
+    };
+    let refused = owner
+        .close_checkout("work", request(Some(&stale)), limits())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), "close: the checkout changed");
+    let refused = owner
+        .close_checkout("nobody", request(None), limits())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "checkout nobody is not registered in this repository"
+    );
+    let now = owner.checkout_view("work", limits()).await.unwrap();
+    let closed = owner
+        .close_checkout("work", request(Some(&now)), limits())
+        .await
+        .unwrap();
+    assert_eq!(closed, root);
+    drop(owner);
+    let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
+    owner.verify(limits()).await.unwrap();
+    assert!(owner.checkout_view("work", limits()).await.is_err());
 }

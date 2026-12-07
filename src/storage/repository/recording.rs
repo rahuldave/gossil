@@ -333,7 +333,7 @@ impl LocalOwnerRepository {
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
             let root = tx.public_root().await?;
-            let walk = tx.walk_recorded_history(&self.principal, &root, limits, &mut work, &mut parse, Reach::Parent).await?;
+            let walk = tx.walk_recorded_history(&self.principal, &root, limits, &mut work, &mut parse, Reach::Parent, Some(checkout)).await?;
             let public = request.scope == PathScope::Shared;
             let trunk_tip = walk.trunk().clone();
             let private_tip = walk.tip(true).cloned();
