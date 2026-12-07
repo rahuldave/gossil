@@ -21,8 +21,8 @@
 //! that stock Fossil wrote as a patch in `tests/fixtures/stock/`, the output of
 //! `sqldiff` between the file before and after the stock command, when
 //! `GOSSIL_WRITE_STOCK_PATCHES` is set. The Gossil side of the fixture is the same in
-//! every run, because it fixes the server code and every date. So each test that is
-//! not ignored builds the same file, applies the patch, and runs the checks of the
+//! every run, because it fixes the server code, the user and every date. So each test
+//! that is not ignored builds the same file, applies the patch, and runs the checks of the
 //! oracle that need no Fossil on the real binaries.
 use std::{
     path::{Path, PathBuf},
@@ -476,12 +476,18 @@ impl Fixture {
         exec(&self.repo, &format!("BEGIN;{patch}COMMIT;"));
     }
 
-    /// Run `gos` in the Gossil checkout.
+    /// Run `gos` in the Gossil checkout. `gos v init` names the administrator from the
+    /// user of the shell, so each run gives the user of the Fossil runs, and the rows of
+    /// the patches match on any host.
     fn gos(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_gos"))
             .args(args)
             .current_dir(&self.ck)
             .env("HOME", &self.home)
+            .env("USER", "rahul")
+            .env("LOGNAME", "rahul")
+            .env_remove("GOSSIL_USER")
+            .env_remove("USERNAME")
             .output()
             .unwrap()
     }
@@ -589,6 +595,10 @@ impl Fixture {
             .args(&all)
             .current_dir(dir)
             .env("HOME", &self.home)
+            .env("USER", "rahul")
+            .env("LOGNAME", "rahul")
+            .env_remove("GOSSIL_USER")
+            .env_remove("USERNAME")
             .output()
             .unwrap()
     }
