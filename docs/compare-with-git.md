@@ -32,6 +32,9 @@ read its tasks. The other issue commands remain planned.
 See the [current limits](development-plan.md) and
 [CLI reference](cli.md) before trying a command.
 
+The tutorial section [if you know Git or Fossil](tutorial.md#if-you-know-git-or-fossil)
+maps each idea of Git to the commands of this build.
+
 ## What each history records
 
 In Git, the working tree contains the files you edit. The index is the staging

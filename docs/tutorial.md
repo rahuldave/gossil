@@ -5,6 +5,9 @@ and a list of tasks. It uses each command for files and tasks that this build ru
 little Git and nothing of Fossil or Gossil. The order of the tasks follows the
 [quick start guide of Fossil](https://fossil-scm.org/home/doc/trunk/www/quickstart.wiki).
 
+If you come from Git, read the section [if you know Git or Fossil](#if-you-know-git-or-fossil) first. It
+says which idea of Fossil and Gossil takes the place of each idea of Git.
+
 Gossil keeps the history of your files and the tasks of your project in one repository file. Stock
 Fossil 2.29 can read that file. Gossil adds a private scope. A file of the private scope stays in your
 repository, and Gossil does not publish it. Use it for the notes of a coding agent, such as its plans and
@@ -343,8 +346,8 @@ Each command that takes a version also takes a branch or tag name, such as `trun
 Gossil cannot sync yet, so stock Fossil 2.29 carries the public check-ins to your team.
 
 Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the Gossil repository file.
-A stock Fossil server gives each private check-in, file and task to any reader who asks for it by its
-hash. A private clone copies them too.
+A stock Fossil server lists each private check-in in its timeline. It serves each private file and
+task to any reader, even one who has not logged in. A private clone copies them too.
 
 Instead, share a separate clone:
 
@@ -380,8 +383,9 @@ Do not skip step 2. A clone keeps the file that it came from as its remote, and 
 default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil file.
 
 Gossil cannot read a check-in that it did not record. `gos v status`, `gos v info` and `gos i task list`
-still run on that file, but `gos v commit`, `timeline`, `log`, `cat`, `diff` and `verify` refuse it with an error about
-its recorded history. You must then restore the file from a backup. Before you make
+still run on that file, but `gos v commit`, `update`, `revert`, `undo`, `cat`, `diff` and `verify` refuse it with an error about
+its recorded history. `gos v timeline` and `gos v log` refuse it too, and only a short page, such as
+`--limit 2`, may still list the stock check-in. You must then restore the file from a backup. Before you make
 the clone, keep a backup copy of the Gossil file.
 
 After each later shared commit, push the new public check-ins into the clone. With `--once`, the Gossil
@@ -660,6 +664,184 @@ the project and the two tasks.
 
 ## If you know Git or Fossil
 
+Most ideas of Gossil come from Fossil, and the scope of a file is new in Gossil. Each part below says
+what Git does, what Fossil does and what Gossil does. The facts of Fossil come from its
+[Git to Fossil translation guide](https://fossil-scm.org/home/doc/trunk/www/gitusers.md) and from
+[Fossil versus Git](https://fossil-scm.org/home/doc/trunk/www/fossil-v-git.wiki). A table of the
+commands follows the parts.
+
+### The repository and the checkout
+
+- **Git** keeps the repository in the folder `.git` inside the working tree. One clone gives one
+  working tree, and `git worktree add` makes more of them.
+- **Fossil** keeps the whole repository in one file, apart from the working folder. Fossil calls the
+  working folder a checkout. `fossil open FILE` makes a checkout, and one repository file can serve
+  several checkouts. Fossil keeps the state of each checkout in the file `.fslckout` in the checkout.
+- **Gossil** also keeps one repository file apart from the checkout. This build opens one checkout for
+  each repository, and `gos v open` of a second checkout fails. Gossil keeps the state of the checkout in
+  the repository file. It writes only `.gossil/checkout.json` into the checkout, which names the
+  repository.
+
+Git and Fossil find the repository from the current folder. Each `gos v` command, except `init` and
+`verify`, must run inside the checkout, and it also needs `--repository` and `--checkout`. `gos i`
+finds both through the checkout. Git reads your name from its settings, and takes the date from the
+clock. `gos v commit` needs `--user` and `--date-override`.
+
+### A commit with no staging area
+
+- **Git** copies the bytes of a file into the index, which is the staging area, at `git add`.
+  `git commit` records the index, so you can stage part of your edits. `git commit -a` first stages
+  each changed tracked file.
+- **Fossil** has no index. `fossil add` marks a path as tracked, and `fossil commit` records each changed
+  tracked file. A file name after `fossil commit` limits the commit to that file.
+- **Gossil** has no index either. `gos v add` marks a path, and reads no byte of the file. A commit
+  records each tracked file of one scope, and `--all-tracked` says so. It refuses a file name with
+  status 69. An edit of a file of the other scope stays for a later commit.
+
+`git status` also lists the files that nobody tracks. `fossil status` and `gos v status` list only the
+tracked files. Fossil lists the others with `fossil extras`, and Gossil has no such command.
+
+### Shared and private files
+
+A scope is new in Gossil. It is a setting of each tracked file.
+
+- **Git** tracks a file, and each clone gets it, or Git does not track it. The file `.gitignore` names
+  the files that Git does not offer to track. A file that Git never tracked has no history.
+- **Fossil** has no setting for one file. `fossil commit --private` makes a whole check-in private. Its
+  branch then stays in your repository. A clone, sync, push or pull carries it only with `--private`.
+- **Gossil** gives each tracked file the `shared` or the `private` scope. A shared file goes into public
+  check-ins. A private file has a full history in your repository, and no later public check-in holds
+  it. So a private file is like a file that `.gitignore` names, but with a history. A file that was
+  shared before stays in each earlier public check-in, and in each clone of it.
+
+A new file has no scope until `gos v scope` gives it one, and a commit refuses a tracked file with no
+scope. Gossil does not read `.gitignore`. When `gos v add` walks a folder, it skips the paths that the
+setting `ignore-glob` of the repository names. `gos v init` sets it to the Git folder `.git`. To change
+the setting, run `fossil settings ignore-glob LIST -R FILE`. A reader of `.gitignore` is planned, as
+an option that you turn on.
+
+### The shared line and the private line
+
+- **Git** keeps each commit local until `git push` copies it to a remote. You choose the branches
+  that you push.
+- **Fossil** turns on autosync by default. Then `fossil commit` pushes the new check-in to the remote
+  at once, and `fossil update` pulls first. A sync carries every branch, ticket and wiki page. It
+  carries no private branch unless the command has `--private`.
+- **Gossil** records two lines. The shared line, on `trunk`, holds the public check-ins, and they hold
+  only the shared files. A stock Fossil clone gets this line. The private line is a private branch,
+  named `gossil-private/` and the server ID. Its check-ins hold the files of both scopes, and a
+  clone or push carries them only with `--private`.
+
+A private commit adds a check-in to the private line only. A shared commit records a public check-in.
+When the private line has a check-in, the commit also records a private check-in that includes the
+public one, as the section [make a shared commit](#make-a-shared-commit-and-see-what-is-public) shows.
+`gos v info` prints the head of each line. Nobody can take a public check-in back, so run a shared
+commit with `--dry-run` first.
+
+### Branches
+
+- **Git** keeps a branch as a name that points to one commit, and the name moves at each commit. A
+  commit does not record its branch. `git branch -d` deletes the name, and `git rebase` or
+  `git push --force` can change the commits of a branch.
+- **Fossil** records the branch as a tag that each check-in of the branch carries, and each clone sees
+  the same names. Fossil deletes a branch only with a command that removes check-ins from one
+  repository, such as `fossil purge`, `fossil scrub` or `fossil shun`. In normal work,
+  `fossil branch close` marks the newest check-in of the branch closed, and the branch stays in the
+  history. Fossil has no rebase. `fossil amend` adds a record that changes how Fossil shows a
+  check-in, and the old check-in stays.
+- **Gossil** records the branch as Fossil does. It has no rebase, no amend and no command that
+  removes a check-in. `gos v branch close` and `gos v branch reopen` mark a branch.
+
+A branch of Gossil is private by default. `gos v commit --branch NAME` or `gos v branch new NAME BASIS`
+starts one, and its check-ins stay in your repository. `gos v branch new` with `--scope shared` starts
+a shared branch, which a clone and a push carry. When a private branch and a shared branch have one
+name, write `private:NAME` or `shared:NAME`.
+
+### Forks
+
+A fork is a branch with two newest check-ins.
+
+- **Git** cannot hold two tips of one branch in one repository, because the name points to one
+  commit. Two clones can each commit on one branch. Then `git push` refuses until you merge or rebase.
+- **Fossil** calls the two newest check-ins of a branch a fork. `fossil commit` refuses a commit that
+  would fork, unless the command has `--branch NAME`, `--allow-fork` or `--force`, or the check-in is
+  private. A sync between two clones can still make a fork.
+- **Gossil** refuses such a commit with `would fork`, and it has no `--allow-fork`. Commit with
+  `--branch NAME` to keep the work on a new private branch.
+
+### No detached HEAD
+
+- **Git** has a detached HEAD after `git checkout HASH`. HEAD then names a commit and no branch. A
+  commit there belongs to no branch, and after a switch away only `git reflog` may still name it.
+- **Fossil** has no detached state. Each check-in belongs to a branch, and the timeline lists it.
+- **Gossil** has no detached state either. `gos v update VERSION` can move to any check-in. A commit
+  at a check-in that is not the newest of its line would fork the line. Gossil refuses it, and asks for
+  `--branch NAME`.
+
+### Update, checkout, switch and pull
+
+- **Git** moves to a branch with `git switch NAME` or `git checkout NAME`. It carries your edits along,
+  and refuses when the move would write over one. `git pull` fetches commits and merges them.
+- **Fossil** does both with `fossil update`. With no version it goes to the newest check-in of the
+  branch of the checkout, and with autosync it pulls first. Given a version, it goes there. It merges
+  your edits into the new files.
+- **Gossil** has `gos v update`. With no version, it goes to the newest check-in of the branch of
+  the checkout. It never goes back to an older private check-in. It does not pull, because Gossil cannot sync.
+
+`gos v update` and `gos v checkout` refuse to run while the checkout has an edit, and name each edit.
+An update to a shared check-in, such as `trunk`, keeps your private files.
+
+### Revert, undo and redo
+
+- **Git** drops an edit with `git restore FILE`. `git stash` puts edits aside. `git reflog` lists where
+  HEAD and each branch pointed, so you can find a commit again after `git reset`.
+- **Fossil** drops an edit with `fossil revert FILE`, and `fossil stash` puts edits aside.
+  `fossil undo` takes back the last update, merge, revert or stash command. `fossil redo` takes back
+  the undo.
+- **Gossil** has `gos v revert`, `gos v undo` and `gos v redo`. Undo takes back the last revert or
+  update. Gossil keeps one level of undo, and a commit clears it.
+
+Gossil has no stash. Commit the edit, or copy the file aside. Gossil needs no reflog, because no
+command removes a check-in, and `gos v timeline` lists each one.
+
+### Hashes and version names
+
+- **Git** names a commit by a SHA-1 hash of 40 hexadecimal digits, or SHA-256 in a repository made
+  for it. Other names are `HEAD`, `HEAD~1` and a branch name such as `main`.
+- **Fossil** names a check-in by a SHA3-256 hash of 64 hexadecimal digits, or by a unique prefix of at
+  least 4 digits. Other names are `current`, `prev`, `next`, `tip`, `trunk` and a branch or tag name.
+- **Gossil** writes the same hashes, so stock Fossil gives a check-in the same name. It reads most names
+  of Fossil, and adds `latest`. `tip` and `latest` name the newest check-in of the private line, or
+  of the shared line when the private line has no check-in. In Fossil, `tip` names the newest
+  check-in of the repository.
+
+`current` takes the place of `HEAD`, `prev` of `HEAD~1` and `trunk` of `main`. `trunk` names the
+newest check-in of the shared line. Gossil does not yet read a date as a version, or a prefix such
+as `date:` or `root:`. The [version names](cli.md#update-or-check-out-a-version) of the command
+reference give every rule.
+
+### Sync
+
+- **Git** names each remote, and copies commits with `git fetch`, `git pull` and `git push`.
+- **Fossil** copies the whole repository with `fossil clone`. Then `fossil sync`, `fossil push` and
+  `fossil pull` carry every public artifact of the repository, and autosync runs them for you.
+- **Gossil** has no sync, clone, pull or push yet. Push the public check-ins to a stock Fossil clone,
+  as the section [share with a team](#share-with-a-team-through-a-stock-fossil-clone) shows.
+
+### Issues
+
+- **Git** keeps no issues. A service such as GitHub keeps them outside the repository.
+- **Fossil** keeps tickets in the repository, and a sync carries them.
+- **Gossil** keeps the tasks of Gest in the repository file, each as a private Fossil ticket. So a
+  clone or push carries them only with `--private`.
+
+### What Gossil lacks
+
+Gossil lacks some features of Git and Fossil, such as merge and renames. The section
+[not yet in Gossil](#not-yet-in-gossil) lists them.
+
+### Commands of Git, Fossil and Gossil
+
 The table maps each task of this page to its command in Git, in Fossil and in Gossil. Most `gos v`
 commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify` takes only
 `--repository`.
@@ -670,7 +852,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Open a checkout | Part of `git init` and `git clone` | `fossil open FILE` | `gos v open --root DIR` |
 | Track files | `git add` | `fossil add` | `gos v add --path PATH` |
 | Keep a file from the public history | No command; a file is shared or not tracked | `fossil commit --private`, for a whole branch | `gos v scope --scope private --path PATH` |
-| Publish a private file | No command | No command | `gos v scope --scope shared --path FILE`, then `gos v commit --scope shared` |
+| Publish a private file | No command | `fossil publish`, for whole check-ins or a branch | `gos v scope --scope shared --path FILE`, then `gos v commit --scope shared` |
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
@@ -688,6 +870,67 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Take back the last revert or update | No command | `fossil undo`, `fossil redo` | `gos v undo`, `gos v redo` |
 | Check the repository | `git fsck` | `fossil test-integrity` | `gos v verify` |
 | Track tasks | No command | `fossil ticket` | `gos i task create`, `list`, `show` |
+
+## Gossil and Fossil
+
+Gossil writes a Fossil repository file, and adds the private scope to it. Stock Fossil means the
+`fossil` program of the Fossil project, at version 2.29.
+
+### What stays compatible
+
+- **The file.** A Gossil repository is a Fossil repository file. Stock Fossil reads it, for example
+  with `fossil timeline -R FILE`, `fossil cat -R FILE` and `fossil clone`. `fossil push` copies its
+  public check-ins from the Gossil file to a stock clone.
+- **The public check-ins.** A shared commit writes the same bytes as `fossil commit` writes for the same
+  files, comment, user and date. Gossil uses the hashes, manifests and deltas of Fossil, so a check-in
+  has the same hash in both programs. A manifest is the record of one check-in, and a delta stores a
+  file version as its changes from another version.
+- **The proof.** Recipes of the source tree, such as `just shared-oracle`, `just branch-oracle` and
+  `just delta-oracle`, run the same work in Gossil and in stock Fossil 2.29, and compare the results.
+
+### What Gossil adds
+
+- **A scope for each file.** Fossil makes only a whole check-in private, on a private branch. Gossil
+  gives each file the shared or the private scope.
+- **The private line.** A private line follows `trunk` and each shared branch. Its check-ins hold the
+  private files beside the shared ones.
+- **Its own tables.** Gossil keeps the state of the checkout, the scopes and the receipts of public
+  check-ins in tables whose names start with `g_`. Stock Fossil does not read them.
+- **Private records of a close.** `fossil branch close` of a private branch writes a public record,
+  which names the private check-in. `gos v branch close` of a private branch keeps the record private.
+- **Stricter branch names.** Fossil takes any branch name. Gossil refuses a name with a space or a
+  colon, a keyword such as `tip`, the name `trunk`, and a name that starts with `gossil-private/`. So
+  a branch name never reads as another kind of version name.
+- **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`.
+- **Tasks.** Gossil keeps the tasks of Gest as private Fossil tickets.
+- **Explicit names.** Each `gos v` command, except `init` and `verify`, names the repository and the
+  checkout with `--repository` and `--checkout`.
+
+### What is unsafe with stock Fossil
+
+- **Do not run `fossil rebuild` on the Gossil file.** The rebuild drops each `g_` table. Each later `gos`
+  command then exits with status 78, and asks you to restore the file from a backup.
+- **Do not run stock `fossil server` or `fossil ui` on the Gossil file.** A server lists each private
+  check-in in its timeline. It serves each private file and task to any reader, even one who has not
+  logged in.
+- **Do not run `fossil scrub` on the Gossil file.** With `--private` or `--verily`, it deletes each
+  private check-in, file and task.
+- **Do not use `--private` with a clone, push, pull or sync of the Gossil file.** With `--private`,
+  stock Fossil copies each private check-in, file and task. Share a stock clone instead, as the section
+  [share with a team](#share-with-a-team-through-a-stock-fossil-clone) shows.
+- **Do not let a stock commit reach the Gossil file.** A commit in a checkout of a clone, with
+  autosync, pushes its check-in into the Gossil file. So does a `fossil commit` in a `fossil open` of
+  the Gossil file. Gossil cannot read a check-in that it did not record. `gos v commit`, `update`,
+  `revert`, `undo`, `cat`, `diff` and `verify` then refuse the file with an error such as
+  `recording noncanonical full manifest`, which does not name the cause. `gos v timeline` and
+  `gos v log` refuse it too, and only a short page, such as `--limit 2`, may still list the stock
+  check-in. Restore the file from a backup.
+
+### What Fossil has and Gossil lacks
+
+Fossil has features that this build of Gossil lacks. Examples are tags, merge, sync, renames, the stash,
+the web interface, the wiki and the forum. The section [not yet in Gossil](#not-yet-in-gossil) lists
+the planned ones.
 
 ## Not yet in Gossil
 

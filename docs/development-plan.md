@@ -113,7 +113,9 @@ Done in 0.43.0:
 - **Tutorial.** The [tutorial](tutorial.md) takes a new user through each
   command for files and tasks of this build, and through a share with a stock
   Fossil clone. `tests/tutorial.rs` runs each of its commands, and
-  `just tutorial-fossil` also runs its stock Fossil steps.
+  `just tutorial-fossil` also runs its stock Fossil steps. One of its sections
+  maps each idea of Git to Gossil. Another says what Gossil keeps, adds and
+  lacks beside stock Fossil.
 - **Capacity.** `just capacity` measures an update across 20,000 files, an
   update to the shared root and back with a file of 100,000,000 bytes, and a
   revert of 1,000 edited files, beside Fossil and Git. It also measures a
