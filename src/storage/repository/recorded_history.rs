@@ -231,10 +231,13 @@ pub(super) struct Walk {
     pub(super) branch: String,
     /// The ID of the sole checkout.
     pub(super) checkout_id: String,
-    /// The hash of the version that the checkout is at, or `None` when it is at the
-    /// shared root. It is the combined head, or the shared head when the checkout has
-    /// no combined head. The walk starts at the tips, which can be later versions.
+    /// The hash of the version that the checkout is at, or `None` when it has no
+    /// combined head and is at the shared root. It is the combined head, or the shared
+    /// head when the checkout has no combined head. The walk starts at the tips, which can be later versions.
     pub(super) current: Option<String>,
+    /// The shared head of the checkout. In a carried pair it is not the included S of
+    /// the combined head.
+    pub(super) shared_head: String,
     /// The generation of the checkout. Each update adds 1, and each commit adds the
     /// count of check-ins that it writes, so it is at least the count of check-ins.
     pub(super) generation: i64,
@@ -330,6 +333,9 @@ pub(super) struct Parents<'a> {
     /// of the branch, its T cards of a new branch. Its base S is `included`, or the
     /// first parent when it has one parent.
     pub(super) branch: Option<BranchParent<'a>>,
+    /// The branch that the card `T -sym-OLD *` of a first L cancels: the branch of its
+    /// S, or `trunk` for the root. Only a first L reads it.
+    pub(super) line_cancel: &'a str,
 }
 
 /// What a check-in W of a private branch adds to its parents.
@@ -517,6 +523,7 @@ fn check_recorded_commit(
             close: false,
         },
         (true, None) => PrivateParents::First {
+            cancel: parents.line_cancel,
             shared: parent(primary),
             paired,
         },
@@ -945,40 +952,6 @@ fn shared_parent(parents: &[String]) -> Result<&str, StorageError> {
         [parent] => Ok(parent),
         _ => Err(StorageError::state(PAIRED)),
     }
-}
-
-/// Check that each included S is on the shared line, and that the included S of each
-/// private check-in, newest first, never goes to a newer S.
-/// # Arguments
-/// * `shared_line` - The hashes of the shared line, newest first.
-/// * `root` - The hash of the shared root, which follows the shared line.
-/// * `included` - The included S of each private check-in, newest first.
-/// # Returns
-/// Success when the private line names the shared line in order.
-/// # Errors
-/// Refuses an included S that is not on the shared line, and one that is newer than
-/// the included S of a later private check-in.
-fn check_included_order(
-    shared_line: &[String],
-    root: &str,
-    included: &[String],
-) -> Result<(), StorageError> {
-    let position: BTreeMap<&str, usize> = shared_line
-        .iter()
-        .enumerate()
-        .map(|(index, hash)| (hash.as_str(), index))
-        .chain([(root, shared_line.len())])
-        .collect();
-    let mut newer = 0;
-    for hash in included {
-        let index = position
-            .get(hash.as_str())
-            .copied()
-            .filter(|index| *index >= newer)
-            .ok_or(StorageError::state(PAIRED))?;
-        newer = index;
-    }
-    Ok(())
 }
 
 /// Require the immutable shared root to have neither files nor parents.
@@ -1804,6 +1777,32 @@ impl WriteTransaction<'_> {
         Ok(tips)
     }
 
+    /// Give the branch of a public version: `trunk` for the root, and otherwise the
+    /// branch of its `branch` tag.
+    /// # Arguments
+    /// * `root` - The shared root.
+    /// * `version` - The public version.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The name of the branch.
+    /// # Errors
+    /// Refuses a version with no branch, and SQL failures.
+    pub(super) async fn shared_branch_name(
+        &mut self,
+        root: &RecordedCommit,
+        version: &RecordedCommit,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<String, StorageError> {
+        if version.hash == root.hash {
+            return Ok("trunk".to_owned());
+        }
+        self.checkin_branch(version.rid, width, work)
+            .await?
+            .ok_or(StorageError::state("recording shared branch shape"))
+    }
+
     /// Give the branch of a check-in, from its `branch` tag in `tagxref`.
     /// # Arguments
     /// * `rid` - The RID of the check-in.
@@ -2078,6 +2077,16 @@ impl WriteTransaction<'_> {
             pending,
         } = checkout_facts(&checkout)?;
         let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
+        let heads = bounded_rows(
+            self,
+            "SELECT shared_head FROM g_checkout",
+            vec![],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        let shared_head = super::update::one_text(&heads, "recording sole checkout required")?;
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
         let tips = self.line_tips(srid, &branch, limits, work).await?;
@@ -2087,6 +2096,7 @@ impl WriteTransaction<'_> {
             branch,
             checkout_id,
             current,
+            shared_head,
             generation,
             pending,
             branch_tips: tips.branches.clone(),
@@ -2193,6 +2203,7 @@ impl WriteTransaction<'_> {
                     primary: &parent,
                     included: None,
                     private: false,
+                    line_cancel: "trunk",
                     branch: None,
                 },
                 &walk.branch,
@@ -2215,13 +2226,22 @@ impl WriteTransaction<'_> {
                     parse,
                 )
                 .await?;
-            // A shared commit beside a private line writes its private check-in too, so
-            // the private tip includes the tip of the shared line.
+            // The private tip includes an S of any shared branch, or the root: the S of
+            // the last commit, which need not be the tip of `trunk`.
             let trunk = walk.trunk().clone();
-            if tip.commit.last_parent() != Some(trunk.hash.as_str()) {
-                return Err(StorageError::state(PAIRED));
-            }
-            // The parse admits one parent or two, and the last is the tip of trunk.
+            let hash = tip.commit.last_parent().unwrap_or_default().to_owned();
+            let included = if hash == trunk.hash {
+                trunk
+            } else if hash == walk.shared.hash {
+                walk.shared.clone()
+            } else {
+                ensure(!self.artifact_is_private(&hash, work).await?, PAIRED)?;
+                self.recorded_version(principal, &hash, limits, work, parse)
+                    .await?
+            };
+            // The walk read each check-in only when the included S is one that it saw.
+            complete &= included.hash == walk.shared.hash || seen.contains(&included.hash);
+            // The parse admits one parent or two, and the last is the included S.
             let previous = match tip.commit.parents.as_slice() {
                 [previous, _] => {
                     counted(previous, &mut seen)?;
@@ -2237,18 +2257,23 @@ impl WriteTransaction<'_> {
                             parse,
                         )
                         .await?;
-                    complete &= previous.commit.parents.len() == 1;
+                    complete &= matches!(previous.commit.parents.as_slice(), [first] if *first == walk.shared.hash || seen.contains(first));
                     Some(previous.commit)
                 }
                 _ => None,
             };
+            // A first L cancels the branch of its S.
+            let cancel = self
+                .shared_branch_name(&walk.shared, &included, width, work)
+                .await?;
             check_recorded_commit(
                 (&tip, length.unwrap_or_default()),
                 Parents {
                     root: &walk.shared,
-                    primary: previous.as_ref().unwrap_or(&trunk),
-                    included: previous.as_ref().map(|_| &trunk),
+                    primary: previous.as_ref().unwrap_or(&included),
+                    included: previous.as_ref().map(|_| &included),
                     private: true,
+                    line_cancel: &cancel,
                     branch: None,
                 },
                 &walk.branch,
@@ -2339,6 +2364,7 @@ impl WriteTransaction<'_> {
             primary: &parent,
             included: facts.base.as_ref(),
             private: walked.private,
+            line_cancel: "trunk",
             branch: Some(BranchParent {
                 name,
                 cancel: facts.cancel.as_deref(),
@@ -2415,11 +2441,16 @@ impl WriteTransaction<'_> {
                 .await;
         }
         // A W that follows its base S names it alone; every other W names its first
-        // parent and then the base S of that parent.
+        // parent and then the base S of that parent. The first W of a branch from a
+        // carried pair follows L, and names the shared head of that pair, which the
+        // proof requires to be an S of a shared branch.
         let shape = commit.parents.len() <= 2
             && match commit.parents.get(1) {
                 None => parent_public,
-                Some(last) => !parent_public && parent.last_parent() == Some(last.as_str()),
+                Some(last) => {
+                    !parent_public
+                        && (parent.last_parent() == Some(last.as_str()) || walked.start.is_some())
+                }
             };
         ensure(shape, SHAPE)?;
         let base = match commit.parents.as_slice() {
@@ -2681,7 +2712,6 @@ impl WriteTransaction<'_> {
             Reach::Proof | Reach::Parent => (0, usize::MAX, true),
         };
         let root = walk.shared.clone();
-        let trunk_tip = tips.shared.clone().unwrap_or_else(|| root.hash.clone());
         // Line 0 is the shared line, line 1 the private line, and each later line a
         // private branch from one of its leaves.
         let mut lines = vec![
@@ -2706,7 +2736,7 @@ impl WriteTransaction<'_> {
         // Each S of the shared line, newest first, the included S of each private
         // check-in, newest first, the base S of each W, and each S of a shared branch
         // other than `trunk`.
-        let mut shared_line: Vec<String> = Vec::new();
+        let mut shared_line: BTreeSet<String> = BTreeSet::new();
         let mut branch_line: BTreeSet<String> = BTreeSet::new();
         let mut included: Vec<String> = Vec::new();
         let mut bases: Vec<String> = Vec::new();
@@ -2800,14 +2830,11 @@ impl WriteTransaction<'_> {
             };
             match kind {
                 LineKind::Private => {
-                    // The tip of the private line includes the tip of the shared line.
-                    if lines[index].first && walked.commit.last_parent() != Some(trunk_tip.as_str())
-                    {
-                        return Err(StorageError::state(PAIRED));
-                    }
                     included.push(walked.commit.last_parent().unwrap_or_default().to_owned());
                 }
-                LineKind::Shared => shared_line.push(hash.clone()),
+                LineKind::Shared => {
+                    shared_line.insert(hash.clone());
+                }
                 LineKind::SharedBranch => {
                     branch_line.insert(hash.clone());
                 }
@@ -2888,14 +2915,14 @@ impl WriteTransaction<'_> {
             // The version that the checkout is at must be a check-in of the history.
             current_on_line(true, walk.current.as_ref(), &seen)?;
             if proof {
-                // Each included S is on the shared line, and each private check-in
-                // includes the S of the one before it or a later one. Each base S of a
-                // W is an S of a shared branch, or the root.
-                check_included_order(&shared_line, &root.hash, &included)?;
-                for base in &bases {
-                    if !branch_line.contains(base) {
-                        check_included_order(&shared_line, &root.hash, std::slice::from_ref(base))?;
-                    }
+                // Each included S of an L, and each base S of a W, is an S of a shared
+                // branch, or the root. An included S need not follow the included S of
+                // the L before it, since an update can move the private line to any S.
+                for hash in included.iter().chain(&bases) {
+                    let shared = *hash == root.hash
+                        || shared_line.contains(hash)
+                        || branch_line.contains(hash);
+                    ensure(shared, PAIRED)?;
                 }
             }
         }
@@ -3016,6 +3043,7 @@ impl WriteTransaction<'_> {
                 primary: parent,
                 included: facts.base.as_ref(),
                 private,
+                line_cancel: "trunk",
                 branch: Some(BranchParent {
                     name: &name,
                     cancel: facts.cancel.as_deref(),
@@ -3035,6 +3063,13 @@ impl WriteTransaction<'_> {
             self.replay_checkin(replay, &mut walked, parents, work)
                 .await?;
         } else {
+            // A first L cancels the branch of its S, which is its first parent.
+            let cancel = if private && walked.commit.parents.len() == 1 {
+                self.shared_branch_name(root, parent, limits.parser.input_bytes, work)
+                    .await?
+            } else {
+                "trunk".to_owned()
+            };
             // A later private check-in includes the S of its last parent.
             let included = if private && walked.commit.parents.len() == 2 {
                 let hash = walked.commit.last_parent().unwrap_or_default().to_owned();
@@ -3050,6 +3085,7 @@ impl WriteTransaction<'_> {
                 primary: parent,
                 included: included.as_ref(),
                 private,
+                line_cancel: &cancel,
                 branch: None,
             };
             check_recorded_commit(
@@ -3246,8 +3282,28 @@ impl WriteTransaction<'_> {
                 }
             },
         };
-        let shared_part = self
-            .included_shared(principal, selected, &history.shared, limits, work, parse)
+        // The tracked rows hold the tree of the pair, which may be carried.
+        let shared_head = bounded_rows(
+            self,
+            "SELECT shared_head FROM g_checkout WHERE checkout_id=?1",
+            vec![Value::Text(checkout_id.clone())],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        let shared_head =
+            super::update::one_text(&shared_head, "recording sole checkout required")?;
+        let pair = self
+            .checkout_tree(
+                principal,
+                &history.shared,
+                selected,
+                &shared_head,
+                limits,
+                work,
+                parse,
+            )
             .await?;
         // The racy stamp of a commit or an update, and the undo keys, may stand beside
         // the three native keys.
@@ -3256,7 +3312,7 @@ impl WriteTransaction<'_> {
                 self,
                 "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
                 vec![Value::Text(checkout_id.clone())],
-                7,
+                8,
                 width,
                 work,
             )
@@ -3301,7 +3357,7 @@ impl WriteTransaction<'_> {
         }
         self.validate_recorded_tracking(
             checkout_id,
-            (selected, shared_part.as_ref()),
+            (&pair.tree, pair.part.as_ref()),
             *generation,
             *pending,
             limits,
@@ -3866,10 +3922,23 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        // A first L cancels the branch of its S, and a later L cancels `trunk`. The tag
+        // of that branch exists, since its S has it.
+        let cancel = if parents.included.is_some() {
+            12
+        } else {
+            bounded_scalar(
+                self,
+                "SELECT tagid FROM tag WHERE tagname=?1",
+                vec![Value::Text(format!("sym-{}", parents.line_cancel))],
+                work,
+            )
+            .await?
+        };
         // Issues may hold lower tag IDs. The post-state admission checks this ID.
         for (id, type_, value) in [
             (8, 2, Value::Text(branch.to_owned())),
-            (12, 0, Value::Null),
+            (cancel, 0, Value::Null),
             (tag, 2, Value::Null),
         ] {
             self.recording_execute("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,?2,?3,?3,?4,?5,?3)",vec![Value::Integer(id),Value::Integer(type_),Value::Integer(rid),value,Value::Real(julian)],work).await?;
@@ -3993,16 +4062,6 @@ mod controls {
         for parents in [&[][..], &["p", "q"]] {
             refuses(shared_parent(&hashes(parents)).map(|_| ()), PAIRED);
         }
-        let line = hashes(&["s3", "s2", "s1"]);
-        for included in [&[][..], &["s3", "s3", "s1", "root"], &["s2", "root"]] {
-            check_included_order(&line, "root", &hashes(included)).unwrap();
-        }
-        for included in [&["s1", "s2"][..], &["root", "s1"], &["other"]] {
-            refuses(
-                check_included_order(&line, "root", &hashes(included)),
-                PAIRED,
-            );
-        }
         struct Dates;
         impl crate::artifact::DateProvider for Dates {
             async fn julianday(
@@ -4081,6 +4140,7 @@ mod controls {
                 primary: &previous,
                 included: Some(&shared),
                 private: true,
+                line_cancel: "trunk",
                 branch: None,
             },
             "gossil-private/x",
@@ -4157,6 +4217,7 @@ mod controls {
                     primary,
                     included: None,
                     private: true,
+                    line_cancel: "trunk",
                     branch: None,
                 },
             )
@@ -4192,6 +4253,7 @@ mod controls {
                     primary: &previous,
                     included: Some(included),
                     private: true,
+                    line_cancel: "trunk",
                     branch: None,
                 },
             )
@@ -4494,6 +4556,7 @@ mod controls {
         let private = build_private_manifest(
             &PrivateManifestSpec {
                 parents: PrivateParents::First {
+                    cancel: "trunk",
                     shared: ManifestParent {
                         hash: &empty_hash,
                         date: b"2026-11-20T00:00:00",

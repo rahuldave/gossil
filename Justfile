@@ -253,6 +253,7 @@ branch-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_reads_the_same_names -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_private_branches -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_shared_branches -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_the_private_line_on_shared_branches -- --ignored --exact
 
 # Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.
 diff-oracle:

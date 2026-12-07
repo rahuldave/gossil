@@ -145,7 +145,14 @@ impl Checkout {
 
     /// Commit every tracked file in the private scope, as `fossil commit` does.
     fn commit(&self) {
-        ok(self.verb("scope", &["--scope", "private", "--path", "."]));
+        self.commit_in("private");
+    }
+
+    /// Commit every tracked file in one scope. A case that goes back to the root
+    /// commits in the shared scope, because an update to a shared version keeps the
+    /// private files.
+    fn commit_in(&self, scope: &str) {
+        ok(self.verb("scope", &["--scope", scope, "--path", "."]));
         let second = self.second.get();
         self.second.set(second + 1);
         let date = format!("2026-11-21T00:{:02}:{:02}", second / 60, second % 60);
@@ -153,7 +160,7 @@ impl Checkout {
             "commit",
             &[
                 "--scope",
-                "private",
+                scope,
                 "--all-tracked",
                 "--user",
                 "tester",
@@ -163,7 +170,10 @@ impl Checkout {
                 &date,
             ],
         ));
-        assert!(out.starts_with("Recorded private check-in: "), "{out}");
+        assert!(
+            out.starts_with(&format!("Recorded {scope} check-in: ")),
+            "{out}"
+        );
     }
 
     /// Give the state letter of each tracked path that is not recorded and clean, as
@@ -357,7 +367,7 @@ fn update_conflict_standard() {
     let c = Checkout::new();
     c.write("f", "1\n");
     c.add(&["f"]);
-    c.commit();
+    c.commit_in("shared");
     ok(c.verb("update", &["prev"]));
     c.write("f", "2\n");
     c.add(&["f"]);
@@ -375,7 +385,7 @@ fn update_add_overwrites() {
     let c = Checkout::new();
     c.write("f", "1\n");
     c.add(&["f"]);
-    c.commit();
+    c.commit_in("shared");
     ok(c.verb("update", &["prev"]));
     assert!(!c.exists("f"));
     c.write("f", "mine\n");
@@ -397,7 +407,7 @@ fn update_add_standard() {
     let c = Checkout::new();
     c.write("f", "1\n");
     c.add(&["f"]);
-    c.commit();
+    c.commit_in("shared");
     ok(c.verb("update", &["prev"]));
     assert_eq!(c.update(&[]), ["ADD f"]);
     assert_eq!(c.read("f"), "1\n");

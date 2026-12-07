@@ -23,7 +23,8 @@
 //!
 //! The ignored test `stock_fossil_reads_shared_commits_beside_private_files` records
 //! shared check-ins beside private files. It checks that `fossil rebuild` gives the
-//! same rows, that `fossil open` gives each tree of both lines, and that both forms of
+//! same rows, that `fossil open` gives each tree of both lines, less the private files
+//! that a Gossil checkout at a shared check-in keeps, and that both forms of
 //! a stock clone and a push hold nothing private.
 //!
 //! Run both with `just shared-oracle`.
@@ -384,6 +385,26 @@ fn refused(output: Output, code: i32) -> String {
 }
 
 /// Read rows of a repository with the library engine of the test, each value as text,
+/// Give the tree of the checkout, less each file that `status` prints with the private
+/// scope when the checkout is at the shared check-in `hash`. There the checkout keeps
+/// the private files, which a Fossil checkout of `hash` lacks.
+fn shared_part(c: &Checkout, hash: &str) -> BTreeMap<String, (Vec<u8>, bool)> {
+    let mut files = tree(&c.root);
+    let private = rows(
+        &c.repo,
+        &format!("SELECT count(*) FROM private JOIN blob USING(rid) WHERE uuid='{hash}'"),
+    );
+    if private == ["0"] {
+        for line in ok(c.verb("status", &[])).lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if let [_, "private", path] = parts.as_slice() {
+                files.remove(path.trim_matches('"'));
+            }
+        }
+    }
+    files
+}
+
 /// with each real rounded to a millisecond of a day.
 fn rows(repo: &Path, sql: &str) -> Vec<String> {
     tokio::runtime::Builder::new_current_thread()
@@ -574,8 +595,8 @@ fn a_dry_run_names_what_it_would_publish_and_writes_nothing() {
 #[test]
 /// Each refusal exits with its status, names the cause and changes nothing: a flag of
 /// `fossil commit` that this build lacks and a positional FILE exit 69, a private file
-/// in a shared commit and the other line exit 69, and a shared commit while a private
-/// tip exists exits 1 with `would fork`.
+/// in a shared commit and the other line exit 69, and a shared commit behind the tip
+/// of the shared line exits 1 with `would fork`.
 fn refusals_name_the_cause_and_change_nothing() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let [v1, ..] = versions();
@@ -667,16 +688,30 @@ fn refusals_name_the_cause_and_change_nothing() {
     let empty = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let error = refused(empty.commit("shared", 1, &[]), 1);
     assert_eq!(error, "unsupported shared recording request\n");
-    // A private commit from an older version of the shared line would fork.
+    // With no private line, a private commit from an older version of the shared line
+    // starts the private line there, and a shared commit from there would fork.
     ok(c.verb("revert", &[]));
     ok(c.verb("update", &["prev"]));
+    let older = c.info("shared-head: ");
+    assert_ne!(older, first);
     std::fs::write(c.root.join("q"), b"private at the root\n").unwrap();
     ok(c.verb("add", &["--path", "q"]));
     ok(c.verb("scope", &["--scope", "private", "--path", "q"]));
+    let line = recorded(
+        &ok(c.commit("private", 2, &[])),
+        "Recorded private check-in: ",
+    );
+    let text = String::from_utf8(artifact(
+        &c.repo,
+        &format!("(SELECT rid FROM blob WHERE uuid='{line}')"),
+    ))
+    .unwrap();
+    assert!(text.contains(&format!("\nP {older}\n")), "{text}");
+    c.verify();
+    std::fs::write(c.root.join("x"), b"later\n").unwrap();
     let before = snapshot(&c.repo);
-    let error = refused(c.commit("private", 2, &[]), 1);
+    let error = refused(c.commit("shared", 3, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
-    // With no private line, the commit starts from the tip of the shared line.
     assert!(
         error.contains(&format!("the tip of its shared line is {first}.")),
         "{error}"
@@ -685,8 +720,7 @@ fn refusals_name_the_cause_and_change_nothing() {
     // A directory never changes the stored scope of a recorded file.
     let p = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     p.stage(&[], &v1, "private");
-    let tip = ok(p.commit("private", 1, &[]));
-    let tip = tip.trim_end().rsplit(' ').next().unwrap().to_owned();
+    ok(p.commit("private", 1, &[]));
     let before = snapshot(&p.repo);
     let error = refused(p.verb("scope", &["--scope", "shared", "--path", "."]), 1);
     assert!(
@@ -696,13 +730,17 @@ fn refusals_name_the_cause_and_change_nothing() {
     assert_eq!(snapshot(&p.repo), before);
     // A shared commit from a version behind the tip of the private line would fork,
     // and so would a private one.
-    ok(p.verb("update", &["trunk"]));
-    assert_eq!(tree(&p.root), BTreeMap::new());
+    std::fs::write(p.root.join("a"), b"edited\n").unwrap();
+    let tip = recorded(
+        &ok(p.commit("private", 2, &[])),
+        "Recorded private check-in: ",
+    );
+    ok(p.verb("update", &["prev"]));
     std::fs::write(p.root.join("n"), b"new at the root\n").unwrap();
     ok(p.verb("add", &["--path", "n"]));
     ok(p.verb("scope", &["--scope", "shared", "--path", "n"]));
     let before = snapshot(&p.repo);
-    let error = refused(p.commit("shared", 2, &[]), 1);
+    let error = refused(p.commit("shared", 3, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
     assert!(error.contains(&tip), "{error}");
     assert!(
@@ -714,9 +752,9 @@ fn refusals_name_the_cause_and_change_nothing() {
         error.contains("copy the file aside, drop the edit with gos v revert --path PATH, run gos v update tip,"),
         "{error}"
     );
-    // The checkout is on the shared line, and a private commit starts from the tip of
-    // the private line, which the refusal names as such.
-    let error = refused(p.commit("private", 2, &[]), 1);
+    // A private commit starts from the tip of the private line, which the refusal
+    // names as such.
+    let error = refused(p.commit("private", 3, &[]), 1);
     assert!(error.starts_with("would fork"), "{error}");
     assert!(
         error.contains(&format!("the tip of its private line is {tip}.")),
@@ -736,22 +774,22 @@ fn refusals_name_the_cause_and_change_nothing() {
     ok(p.verb("scope", &["--scope", "shared", "--path", "n"]));
     // From the private tip, the shared commit records the shared check-in and the
     // private check-in that includes it.
-    let out = ok(p.commit("shared", 3, &[]));
+    let out = ok(p.commit("shared", 4, &[]));
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");
     assert!(lines[0].starts_with("Recorded shared check-in: "), "{out}");
     assert!(lines[1].starts_with("Recorded private check-in: "), "{out}");
     p.verify();
-    ok(p.verb("update", &["trunk"]));
-    assert_eq!(
-        tree(&p.root).keys().map(String::as_str).collect::<Vec<_>>(),
-        ["n"]
-    );
-    ok(p.verb("update", &["tip"]));
+    // The tip of trunk is the S of the private tip, so an update there keeps the
+    // private files.
     let mut expected: Vec<String> = v1.iter().map(|f| f.0.clone()).collect();
     expected.push("n".into());
     expected.sort();
-    assert_eq!(tree(&p.root).keys().cloned().collect::<Vec<_>>(), expected);
+    for name in ["trunk", "tip"] {
+        ok(p.verb("update", &[name]));
+        assert_eq!(tree(&p.root).keys().cloned().collect::<Vec<_>>(), expected);
+        assert_eq!(std::fs::read(p.root.join("a")).unwrap(), b"edited\n");
+    }
     p.verify();
 }
 
@@ -866,9 +904,19 @@ fn shared_commits_beside_private_files_keep_both_lines() {
     );
     assert_eq!(order.len(), 9, "{root}");
     // Each check-in of both lines checks out with its tree.
-    for (hash, _, files) in log.iter().rev() {
+    // A check-in of the shared line keeps the private file of the checkout beside it.
+    for (hash, private, files) in log.iter().rev() {
         ok(c.verb("checkout", &[hash]));
-        assert_eq!(tree(&c.root), *files, "{hash}");
+        let tree = tree(&c.root);
+        if *private {
+            assert_eq!(tree, *files, "{hash}");
+        } else {
+            let (own, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = tree
+                .into_iter()
+                .partition(|(path, _)| files.contains_key(path));
+            assert_eq!(own, *files, "{hash}");
+            assert!(kept.keys().all(|path| path == "secret/plan"), "{hash}");
+        }
         c.verify();
     }
     // `prev` follows the first parent, and `next` the line of the version.
@@ -878,24 +926,39 @@ fn shared_commits_beside_private_files_keep_both_lines() {
         ok(c.verb("update", &["prev"]));
         assert_eq!(c.info("checkout: "), expected);
     }
+    // The S of l1 is the root, so `prev` keeps l1.
     ok(c.verb("update", &["prev"]));
-    assert_eq!(tree(&c.root), BTreeMap::new());
+    assert_eq!(c.info("checkout: "), l1);
+    // From an S beside l1, `next` follows the shared line and keeps the private file.
+    ok(c.verb("update", &[s1]));
+    assert_eq!(c.info("checkout: "), l1);
+    assert_eq!(c.info("shared-head: "), s1);
     ok(c.verb("update", &["next"]));
-    assert_eq!(c.info("checkout: "), s1);
-    ok(c.verb("update", &["next"]));
-    assert_eq!(c.info("checkout: "), s2);
+    assert_eq!(c.info("shared-head: "), s2);
+    assert_eq!(c.info("checkout: "), l1);
     ok(c.verb("update", &["trunk"]));
-    assert_eq!(c.info("checkout: "), s3);
-    assert_eq!(c.info("private-head: "), "none");
+    assert_eq!(c.info("shared-head: "), s3);
+    assert_eq!(c.info("private-head: "), l1);
+    assert!(c.root.join("secret/plan").exists());
     let refused_next = refused(c.verb("update", &["next"]), 1);
     assert!(refused_next.contains("no next version"), "{refused_next}");
-    // Undo of a move from the private tip to trunk brings the private file back.
+    // Undo of a move from the private tip to an older S brings the newer S back.
     ok(c.verb("update", &["tip"]));
-    ok(c.verb("update", &["trunk"]));
-    assert!(!c.root.join("secret/plan").exists());
+    ok(c.verb("update", &[s1]));
+    assert_eq!(c.info("shared-head: "), s1);
+    assert_eq!(c.info("checkout: "), l5);
     ok(c.verb("undo", &[]));
     assert_eq!(tree(&c.root), log[7].2);
     assert_eq!(c.info("checkout: "), l5);
+    assert_eq!(c.info("shared-head: "), s3);
+    c.verify();
+    // Redo goes back to the carried pair, and undo again to the tip.
+    ok(c.verb("redo", &[]));
+    assert_eq!(c.info("shared-head: "), s1);
+    assert_eq!(c.info("checkout: "), l5);
+    c.verify();
+    ok(c.verb("undo", &[]));
+    assert_eq!(c.info("shared-head: "), s3);
     c.verify();
     // A later shared commit from the tip carries the private file of the tip.
     std::fs::write(c.root.join("c"), b"sea change\n").unwrap();
@@ -933,7 +996,8 @@ fn shared_commits_beside_private_files_keep_both_lines() {
 
 #[test]
 /// The first private check-in may follow a shared check-in. It names that check-in as
-/// its only parent, and `update prev` from it goes to that check-in. A private commit
+/// its only parent, and `update prev` from it keeps it, since an update to a shared
+/// version keeps the private files. A private commit
 /// must be later than that check-in. A later shared commit must be later than the tip
 /// of the private line too, though that tip is not its parent, and the refusal names
 /// the tip and its date. Each refusal changes nothing.
@@ -957,15 +1021,16 @@ fn the_first_private_check_in_follows_a_shared_one() {
     assert_eq!(c.info("private-head: "), l1);
     assert_eq!(c.info("shared-head: "), s1);
     c.verify();
-    ok(c.verb("update", &["prev"]));
-    assert_eq!(c.info("checkout: "), s1);
-    assert!(!c.root.join("p").exists());
+    // `prev` of l1 is s1, and an update to s1 keeps the private file, which gives l1
+    // again.
+    let out = ok(c.verb("update", &["prev"]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(c.info("checkout: "), l1);
+    assert_eq!(c.info("shared-head: "), s1);
     c.verify();
-    // `next` follows the line of the version, and the tip of trunk has no next one.
+    // l1, the tip, has no next version.
     let error = refused(c.verb("update", &["next"]), 1);
     assert!(error.contains("no next version"), "{error}");
-    ok(c.verb("update", &[]));
-    assert_eq!(c.info("checkout: "), l1);
     assert!(c.root.join("p").exists());
     c.verify();
     // A shared commit between the two tips, or at the date of the private tip, is
@@ -1159,6 +1224,133 @@ fn revert_undo_and_redo_keep_both_scopes_at_a_private_check_in() {
     );
     assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"secret/plan\""));
     c.verify();
+}
+
+#[test]
+/// At a carried pair, an older shared check-in beside the private tip, revert, undo
+/// and redo keep both heads and the private files, and a private commit there with no
+/// change writes a private check-in that includes that shared check-in. Verify refuses
+/// such an included check-in when it is private or on no shared branch.
+fn revert_undo_and_redo_keep_a_carried_pair() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let log = c.two_lines();
+    // The order of the log: L1, S1, L2, S2, L3, L4, S3, L5.
+    let (s2, l5) = (&log[3], &log[7]);
+    ok(c.verb("update", &[&s2.0]));
+    let plan = l5.2["secret/plan"].0.clone();
+    let check = |edited: bool| {
+        assert_eq!(c.info("shared-head: "), s2.0);
+        assert_eq!(c.info("private-head: "), l5.0);
+        let a = if edited {
+            b"edited\n".to_vec()
+        } else {
+            s2.2["a"].0.clone()
+        };
+        let p = if edited {
+            b"SECRET edited\n".to_vec()
+        } else {
+            plan.clone()
+        };
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), a);
+        assert_eq!(std::fs::read(c.root.join("secret/plan")).unwrap(), p);
+        c.verify();
+    };
+    check(false);
+    std::fs::write(c.root.join("a"), b"edited\n").unwrap();
+    std::fs::write(c.root.join("secret/plan"), b"SECRET edited\n").unwrap();
+    check(true);
+    ok(c.verb("revert", &[]));
+    check(false);
+    ok(c.verb("undo", &[]));
+    check(true);
+    ok(c.verb("redo", &[]));
+    check(false);
+    // A private commit with no change records the check-in that includes S2.
+    let out = ok(c.commit("private", 9, &[]));
+    let l6 = recorded(&out, "Recorded private check-in: ");
+    let cards = rows(
+        &c.repo,
+        &format!(
+            "SELECT group_concat(p.uuid, ' ') FROM (SELECT b.uuid FROM plink k JOIN blob b ON b.rid=k.pid WHERE k.cid=(SELECT rid FROM blob WHERE uuid='{l6}') ORDER BY k.isprim DESC) p"
+        ),
+    );
+    assert_eq!(cards, [format!("{} {}", l5.0, s2.0)]);
+    assert_eq!(c.info("shared-head: "), s2.0);
+    c.verify();
+    // The included S of the tip is S2. An S2 that is private, or on no shared branch,
+    // is refused, by the check of the checkout heads or of the native rows, before the
+    // walk meets it.
+    let s2_rid = format!("(SELECT rid FROM blob WHERE uuid='{}')", s2.0);
+    for (case, message, statements) in [
+        (
+            "private",
+            "unsupported recording checkout state",
+            format!("INSERT INTO private(rid) VALUES({s2_rid})"),
+        ),
+        (
+            "private beside another shared head",
+            "public content has a private delta source",
+            format!(
+                "INSERT INTO private(rid) VALUES({s2_rid}); UPDATE g_checkout SET shared_head='{}'",
+                log[6].0
+            ),
+        ),
+        (
+            "on no shared branch",
+            "recording native projection differs",
+            format!(
+                "DELETE FROM tagxref WHERE rid={s2_rid} AND tagid=(SELECT tagid FROM tag WHERE tagname='sym-trunk')"
+            ),
+        ),
+    ] {
+        let copy = c.home.join("tampered.fossil");
+        std::fs::copy(&c.repo, &copy).unwrap();
+        sql(&copy, &statements);
+        let before = std::fs::read(&copy).unwrap();
+        let output = c.run(&["v", "verify", "--repository", copy.to_str().unwrap()]);
+        assert!(!output.status.success(), "{case}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{case}: {stderr}");
+        assert_eq!(std::fs::read(&copy).unwrap(), before, "{case}");
+        std::fs::remove_file(&copy).unwrap();
+    }
+}
+
+#[test]
+/// With no private line, a shared commit that starts a branch and withdraws a file
+/// writes the first private check-in beside the first check-in of the branch, and
+/// verify proves both, whatever the order of the names of their tags.
+fn a_shared_branch_with_a_withdrawal_starts_the_private_line() {
+    for name in ["rel", "abc"] {
+        let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+        let files = vec![
+            ("s".to_owned(), b"s1\n".to_vec(), false),
+            ("u".to_owned(), b"u1\n".to_vec(), false),
+        ];
+        c.stage(&[], &files, "shared");
+        ok(c.commit("shared", 1, &[]));
+        ok(c.verb("scope", &["--scope", "private", "--path", "u"]));
+        let out = ok(c.commit("shared", 2, &["--branch", name]));
+        let s1 = recorded(&out, "Recorded shared check-in: ");
+        let l1 = recorded(&out, "Recorded private check-in: ");
+        let tags = rows(
+            &c.repo,
+            "SELECT t.tagname FROM tag t WHERE t.tagid>12 ORDER BY t.tagid",
+        );
+        assert_eq!(tags[0], format!("sym-{name}"), "{tags:?}");
+        assert!(tags[1].starts_with("sym-gossil-private/"), "{tags:?}");
+        assert_eq!(
+            rows(
+                &c.repo,
+                &format!(
+                    "SELECT count(*) FROM private JOIN blob USING(rid) WHERE uuid IN ('{s1}','{l1}')"
+                )
+            ),
+            ["1"]
+        );
+        assert_eq!(std::fs::read(c.root.join("u")).unwrap(), b"u1\n");
+        c.verify();
+    }
 }
 
 /// Set the modification time of a file, as `touch -d` does.
@@ -1533,8 +1725,8 @@ fn verify_refuses_each_broken_rule_of_two_lines() {
             format!("UPDATE blob SET rcvid=(SELECT rcvid FROM blob WHERE rid={s1}) WHERE rid={l1}"),
         ),
         (
-            "an older shared head beside the private head",
-            "recording checkout heads differ from the selected version",
+            "an older shared head that the tracked rows do not hold",
+            "recording tracked/manifest mismatch",
             format!("UPDATE g_checkout SET shared_head='{}'", log[3].0),
         ),
         (
@@ -2039,8 +2231,10 @@ fn stock_fossil_reads_shared_commits_beside_private_files() {
             &["open", &copy_text, hash, "--force"],
         );
         ok(c.verb("checkout", &[hash]));
-        assert_eq!(tree(&opened), tree(&c.root), "{hash}");
-        assert_eq!(tree(&c.root), *files, "{hash}");
+        // At a shared check-in, the Gossil checkout also keeps the private files.
+        let ours = shared_part(&c, hash);
+        assert_eq!(tree(&opened), ours, "{hash}");
+        assert_eq!(ours, *files, "{hash}");
         fossil_ok(&fossil, &home, &opened, &["close", "--force"]);
     }
     ok(c.verb("update", &["tip"]));
@@ -2321,8 +2515,9 @@ fn a_named_file_moves_to_the_shared_scope_and_back() {
     let status = ok(c.verb("status", &[]));
     assert!(status.contains("R\tprivate\t\"a\""), "{status}");
     c.verify();
+    // The tip of trunk is the S of the private tip, so an update there keeps both.
     ok(c.verb("update", &["trunk"]));
-    assert!(!c.root.join("a").exists());
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), kept);
     assert_eq!(std::fs::read(c.root.join("p")).unwrap(), b"public three\n");
     ok(c.verb("update", &[]));
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), kept);
@@ -2331,12 +2526,16 @@ fn a_named_file_moves_to_the_shared_scope_and_back() {
 
 #[test]
 /// A shared commit that withdraws a file when there is no private line writes the
-/// first private check-in, whose only parent is the new shared check-in.
+/// first private check-in, whose only parent is the new shared check-in. An update to
+/// the S before it, which holds the file as a shared file, is refused by name.
 fn a_withdrawal_with_no_private_line_starts_one() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let [v1, ..] = versions();
     c.stage(&[], &v1, "shared");
-    ok(c.commit("shared", 1, &[]));
+    let s1 = recorded(
+        &ok(c.commit("shared", 1, &[])),
+        "Recorded shared check-in: ",
+    );
     ok(c.verb("scope", &["--scope", "private", "--path", "a"]));
     let out = ok(c.commit("shared", 2, &[]));
     assert_eq!(out.lines().count(), 3, "{out}");
@@ -2346,11 +2545,16 @@ fn a_withdrawal_with_no_private_line_starts_one() {
     assert_eq!(c.info("private-head: "), l1);
     c.verify();
     let kept = std::fs::read(c.root.join("a")).unwrap();
-    ok(c.verb("update", &["prev"]));
-    assert_eq!(c.info("checkout: "), s2);
-    assert!(!c.root.join("a").exists());
-    ok(c.verb("update", &[]));
+    let before = snapshot(&c.repo);
+    let error = refused(c.verb("update", &[&s1]), 1);
+    assert!(
+        error.contains("holds each of these paths as a shared file, and the checkout keeps it as a private file:\n  a\n"),
+        "{error}"
+    );
+    assert!(error.ends_with("Nothing was changed.\n"), "{error}");
+    assert_eq!(snapshot(&c.repo), before);
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), kept);
+    assert_eq!(c.info("checkout: "), l1);
     c.verify();
 }
 
@@ -2373,8 +2577,9 @@ fn two_files_swap_scopes_in_one_commit() {
     assert!(out.contains("Now private: s."), "{out}");
     assert_eq!(classes(&c.repo, b"private\n"), ("0".into(), "1".into()));
     c.verify();
+    // The tip of trunk is the S of the private tip, so an update there keeps s.
     ok(c.verb("update", &["trunk"]));
-    assert!(!c.root.join("s").exists());
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared\n");
     assert_eq!(std::fs::read(c.root.join("p")).unwrap(), b"private\n");
     c.verify();
 }
@@ -2590,8 +2795,9 @@ fn a_private_commit_keeps_a_racy_edit_of_a_withdrawn_file_pending() {
         assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"s\""));
         ok(c.commit("private", 5, &[]));
         assert_eq!(classes(&c.repo, b"sec2\n"), ("1".into(), "0".into()));
+        // The private file stays through an update to trunk.
         ok(c.verb("update", &["trunk"]));
-        assert!(!c.root.join("s").exists());
+        assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"sec2\n");
         ok(c.verb("update", &[]));
         assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"sec2\n");
         c.verify();
@@ -2730,7 +2936,8 @@ fn stock_fossil_matches_a_change_of_scope() {
     let mut trunk = expected(&v1);
     trunk.remove("a");
     trunk.insert("notes/p".into(), (one.clone(), false));
-    assert_eq!(tree(&c.root), trunk);
+    assert_eq!(shared_part(&c, &s3), trunk);
+    assert!(c.root.join("a").exists());
     let ftrunk: BTreeMap<_, _> = tree(&work)
         .into_iter()
         .filter(|(path, _)| path != "a")
@@ -2907,7 +3114,10 @@ fn undo_keeps_a_change_of_scope_or_refuses_without_a_commit() {
     c.verify();
     // Undo of an update to another version refuses the change of scope.
     ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
-    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    ok(c.commit("shared", 3, &[]));
+    ok(c.verb("update", &["prev"]));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared\n");
     ok(c.verb("scope", &["--scope", "private", "--path", "s"]));
     let before = snapshot(&c.repo);
     let error = refused(c.verb("undo", &[]), 1);
@@ -2921,5 +3131,6 @@ fn undo_keeps_a_change_of_scope_or_refuses_without_a_commit() {
     ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
     ok(c.verb("undo", &[]));
     assert!(c.root.join("p").exists());
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared two\n");
     c.verify();
 }

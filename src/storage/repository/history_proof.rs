@@ -92,7 +92,7 @@ pub(super) struct Replay {
     branch_tag: Option<i64>,
     /// The count of the rows of `g_checkin_scope` of the check-ins W.
     pub(super) scope_rows: usize,
-    /// The first W of each private branch whose name is new, as its receipt and the
+    /// The first check-in of each branch, private or shared, as its receipt and the
     /// name of its tag `sym-NAME`.
     pub(super) branch_names: Vec<(i64, String)>,
     /// The receipt of the oldest check-in of the private line, which made its tag.
@@ -737,6 +737,13 @@ impl WriteTransaction<'_> {
             return self.defer(replay, result);
         }
         replay.tagxref += 3;
+        // A first L cancels the branch of its S, and a later L cancels `trunk`.
+        let cancel = if parents.included.is_none() {
+            self.tag_id(format!("sym-{}", parents.line_cancel), work)
+                .await?
+        } else {
+            Some(12)
+        };
         let result = self
             .keyed(
                 "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
@@ -747,9 +754,10 @@ impl WriteTransaction<'_> {
             )
             .await
             .map(|held| {
-            let Some(held) = held else { return false };
-            // The third row names the tag of the private branch, above the 12 built-in tags.
-            let tag = match held.get(2).and_then(|row| row.first()) {
+            let (Some(held), Some(cancel)) = (held, cancel) else { return false };
+            // The row of the tag of the private line is the one other than `branch` and
+            // the cancel, above the 12 built-in tags.
+            let tag = match held.iter().filter_map(|row| row.first()).find(|tag| !matches!(tag, Value::Integer(id) if *id == 8 || *id == cancel)) {
                 Some(Value::Integer(tag)) if *tag > 12 => *tag,
                 _ => return false,
             };
@@ -768,11 +776,13 @@ impl WriteTransaction<'_> {
                     rid.clone(),
                 ]
             };
-            held == [
-                row(8, 2, Value::Text(replay.branch.clone())),
-                row(12, 0, Value::Null),
-                row(tag, 2, Value::Null),
-            ]
+            let mut expected = vec![
+                (8, row(8, 2, Value::Text(replay.branch.clone()))),
+                (cancel, row(cancel, 0, Value::Null)),
+                (tag, row(tag, 2, Value::Null)),
+            ];
+            expected.sort_by_key(|(id, _)| *id);
+            held.into_iter().eq(expected.into_iter().map(|(_, row)| row))
         });
         self.defer(replay, result)
     }

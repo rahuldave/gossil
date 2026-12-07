@@ -8,8 +8,9 @@
 //!
 //! The ignored test `stock_fossil_cats_every_version` reads the same repository with
 //! the pinned Fossil 2.29: `fossil cat -R` at every version of both lines, and
-//! `fossil cat` in a Fossil checkout of a copy at each version. Run it with
-//! `just cat-oracle`.
+//! `fossil cat` in a Fossil checkout of a copy at each version. At a shared version the
+//! Gossil checkout keeps the private files of the last private check-in, and `cat`
+//! reads them there, where Fossil has no such file. Run it with `just cat-oracle`.
 #[path = "support/closed_stdout.rs"]
 mod closed_stdout;
 
@@ -519,6 +520,20 @@ fn cat_changes_nothing_and_reports_a_closed_output() {
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
 }
 
+/// Give the paths that `status` prints with the private scope.
+fn private_paths(status: Output) -> Vec<String> {
+    ok(status)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            parts.next()?;
+            let scope = parts.next()?;
+            let path = parts.next()?.trim_matches('"');
+            (scope == "private").then(|| path.to_owned())
+        })
+        .collect()
+}
+
 /// Run the pinned Fossil reference through jlog in a folder.
 fn fossil(fossil: &Path, home: &Path, dir: &Path, args: &[&str]) -> Output {
     Command::new("jlog")
@@ -602,12 +617,29 @@ fn stock_fossil_cats_every_version() {
         &["open", &copy_text, &log[0].0, "--force"],
     );
     assert!(opened.status.success(), "{opened:?}");
-    for (hash, _) in &log {
+    // At a shared check-in, the Gossil checkout keeps the private files of the last
+    // private check-in, and `cat` of a current file reads them there, where Fossil has
+    // no such file.
+    let mut last = log[0].0.clone();
+    for (hash, private) in &log {
+        if *private {
+            last = hash.clone();
+        }
         let moved = fossil(&binary, &c.home, &work, &["checkout", hash, "--force"]);
         assert!(moved.status.success(), "{moved:?}");
         ok(c.verb("checkout", &[hash]));
+        let kept = private_paths(c.verb("status", &[]));
         for path in &paths {
             let ours = c.cat(&["--path", path]);
+            if !private && kept.iter().any(|p| p == path) {
+                assert_eq!(
+                    ours.stdout,
+                    c.cat(&["--path", path, "-r", &last]).stdout,
+                    "{path} at the checkout {hash}"
+                );
+                assert!(ours.status.success(), "{path} at the checkout {hash}");
+                continue;
+            }
             let theirs = fossil(&binary, &c.home, &work, &["cat", path]);
             same(ours, theirs, &format!("{path} at the checkout {hash}"));
             if hash != &log.last().unwrap().0 {

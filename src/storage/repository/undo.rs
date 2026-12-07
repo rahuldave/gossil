@@ -44,6 +44,10 @@ const AVAILABLE: &str = "undo_available";
 const VERSION: &str = "undo_checkout";
 /// The key of `g_vvar` that holds the command line that the saved state takes back.
 const COMMAND: &str = "undo_cmdline";
+/// The key of `g_vvar` that names the shared head of a saved carried pair. Fossil has
+/// no such key. A saved state of any other pair has none, and its version gives both
+/// heads.
+const SHARED: &str = "undo_shared";
 
 /// What `update` says about undo after a move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +208,8 @@ pub(super) struct Keys {
     version: i64,
     /// The command line.
     command: String,
+    /// The shared head of a carried pair to swap to.
+    shared: Option<String>,
 }
 
 /// Where the saved bytes of a reverted path come from.
@@ -227,7 +233,7 @@ enum Saved {
 pub(super) fn without_undo_keys(vars: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     vars.into_iter()
         .filter(|row| {
-            !matches!(row.first(), Some(Value::Text(name)) if [AVAILABLE, VERSION, COMMAND].contains(&name.as_str()))
+            !matches!(row.first(), Some(Value::Text(name)) if [AVAILABLE, VERSION, COMMAND, SHARED].contains(&name.as_str()))
         })
         .collect()
 }
@@ -361,9 +367,9 @@ impl LocalOwnerRepository {
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
-            let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
-            let current_part = line.shared_part(&mut tx, &self.principal, &current, limits, &mut work, &mut parse).await?;
-            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
+            let pair = line.current_pair(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let (current, current_part) = (&pair.tree, pair.part.as_ref());
+            tx.validate_recorded_tracking(checkout, (current, current_part), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let target = match request.revision {
                 Some(name) => {
                     let index = line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?;
@@ -377,7 +383,7 @@ impl LocalOwnerRepository {
             let files = |version: &RecordedCommit| -> BTreeMap<String, RecordedFile> {
                 version.files.iter().map(|file| (file.path.clone(), file.clone())).collect()
             };
-            let current_files = files(&current);
+            let current_files = files(current);
             let target_files = target.as_ref().map_or_else(|| current_files.clone(), files);
             // Read each named file before any write, so that a revert that changes no
             // file and no row keeps the saved state of the command before it.
@@ -448,7 +454,7 @@ impl LocalOwnerRepository {
             // The racy stamp is the second at which the revert began, as for an update.
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let began = began.as_real().copied().and_then(super::signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
-            tx.begin_undo(checkout, current.rid, request.command, &mut work).await?;
+            tx.begin_undo(checkout, pair.saved(), request.command, &mut work).await?;
             let mut steps = Vec::new();
             let mut hints = Hints::new();
             let mut dropped = false;
@@ -496,11 +502,11 @@ impl LocalOwnerRepository {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("revert:{}", generation + 1);
-                write_journal(&mut tx, checkout, &before, checkout_pair(&current, current_part.as_ref()), &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before, checkout_pair(current, current_part), &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
-            tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), generation, pending, limits, &mut work).await?;
+            tx.validate_recorded_tracking(checkout, (current, current_part), generation, pending, limits, &mut work).await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             let view = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
             Ok(Ok((RevertOutcome { changes, saved: true, view }, !steps.is_empty(), hints)))
@@ -588,21 +594,27 @@ impl LocalOwnerRepository {
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
             let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
-            let current = line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
-            let current_part = line.shared_part(&mut tx, &self.principal, &current, limits, &mut work, &mut parse).await?;
-            let moves = tx.validate_recorded_tracking(checkout, (&current, current_part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
+            let current = line.current_pair(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let moves = tx.validate_recorded_tracking(checkout, (&current.tree, current.part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let index = line.versions.iter().position(|version| version.rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
-            let target = line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?;
+            // The saved state is the pair of its version, or a carried pair that names its
+            // shared head.
+            let target = match &keys.shared {
+                None => line.own_pair(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?,
+                Some(shared) => {
+                    let version = line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?;
+                    tx.checkout_tree(&self.principal, &line.walk.shared, &version, shared, limits, &mut work, &mut parse).await?
+                }
+            };
             // A swap to another version writes the scope of each file from that version,
             // so it would lose a change of the scope of a recorded file. It refuses one.
             // A commit would clear the saved state, so the way out is to drop the change.
             // The undo of a revert stays at the version, and keeps each change of scope.
-            let moved = target.hash != current.hash;
+            let moved = !target.same(&current);
             if moved && !moves.is_empty() {
                 let refusal = super::update::unsaved(&[], (&moves, UNDO_MOVES));
                 return Err(StorageError::state(refusal));
             }
-            let target_part = line.shared_part(&mut tx, &self.principal, &target, limits, &mut work, &mut parse).await?;
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let began = began.as_real().copied().and_then(super::signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
             let redo_of_revert = request.direction == UndoDirection::Redo && keys.command.starts_with("revert");
@@ -737,24 +749,24 @@ impl LocalOwnerRepository {
             }
             // Each file of another version takes the scope that the version gives it.
             if moved {
-                write_scopes(&mut tx, checkout, &current, (&target, target_part.as_ref()), &mut work).await?;
+                write_scopes(&mut tx, checkout, &current.tree, (&target.tree, target.part.as_ref()), &mut work).await?;
             }
-            tx.set_undo_keys(checkout, 3 - keys.available, current.rid, &mut work).await?;
+            tx.set_undo_keys(checkout, 3 - keys.available, current.saved(), &mut work).await?;
             if moved {
-                tx.set_checkout_version(checkout, &target, width, &mut work).await?;
+                tx.set_checkout_version(checkout, &target.tree, width, &mut work).await?;
             }
             let (generation, pending) = counters(&before)?;
             let (generation, pending) = if steps.is_empty() && !moved {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("{}:{}", request.direction.name(), generation + 1);
-                write_journal(&mut tx, checkout, &before, checkout_pair(&target, target_part.as_ref()), &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before, checkout_pair(&target.tree, target.part.as_ref()), &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
-            tx.validate_recorded_tracking(checkout, (&target, target_part.as_ref()), generation, pending, limits, &mut work).await?;
+            tx.validate_recorded_tracking(checkout, (&target.tree, target.part.as_ref()), generation, pending, limits, &mut work).await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
-            let moved = if moved { Some(stamp(&mut tx, &target, &mut work).await?) } else { None };
+            let moved = if moved { Some(stamp(&mut tx, target.version(), &mut work).await?) } else { None };
             let journal = generation != i64::try_from(before.generation).map_err(super::update::because("undo generation"))?;
             let view = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
             Ok(Ok((UndoOutcome { available: Some(request.direction), command: keys.command, changes, moved, view }, journal, hints)))
@@ -823,7 +835,7 @@ impl WriteTransaction<'_> {
         for sql in [
             "DELETE FROM g_file_undo WHERE checkout_id=?1",
             "DELETE FROM g_undo_vfile WHERE checkout_id=?1",
-            "DELETE FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline')",
+            "DELETE FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline','undo_shared')",
         ] {
             self.recording_execute(sql, vec![Value::Text(checkout.into())], work)
                 .await?;
@@ -838,7 +850,8 @@ impl WriteTransaction<'_> {
     /// keeps a time that a later stamp would trust.
     /// # Arguments
     /// * `checkout` - The checkout.
-    /// * `version` - The RID of the version that the checkout is at.
+    /// * `version` - The RID of the version that the checkout is at, and the shared head
+    ///   of a carried pair.
     /// * `command` - The command line.
     /// * `work` - The operation ledger.
     /// # Returns
@@ -848,7 +861,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn begin_undo(
         &mut self,
         checkout: &str,
-        version: i64,
+        version: (i64, Option<&str>),
         command: &str,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
@@ -882,7 +895,8 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `checkout` - The checkout.
     /// * `available` - 1 for undo, 2 for redo.
-    /// * `version` - The RID of the version to swap to.
+    /// * `version` - The RID of the version to swap to, and the shared head of a
+    ///   carried pair, which the key `undo_shared` holds.
     /// * `work` - The operation ledger.
     /// # Returns
     /// Success.
@@ -892,9 +906,24 @@ impl WriteTransaction<'_> {
         &mut self,
         checkout: &str,
         available: i64,
-        version: i64,
+        version: (i64, Option<&str>),
         work: &mut Budget,
     ) -> Result<(), StorageError> {
+        let (version, shared) = version;
+        self.recording_execute(
+            "DELETE FROM g_vvar WHERE checkout_id=?1 AND name='undo_shared'",
+            vec![Value::Text(checkout.into())],
+            work,
+        )
+        .await?;
+        if let Some(shared) = shared {
+            self.recording_execute(
+                "INSERT INTO g_vvar(checkout_id,name,value) VALUES(?1,'undo_shared',?2)",
+                vec![Value::Text(checkout.into()), Value::Text(shared.into())],
+                work,
+            )
+            .await?;
+        }
         for (name, value) in [(AVAILABLE, available), (VERSION, version)] {
             let count = self
                 .recording_execute(
@@ -960,7 +989,8 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `principal` - The owner, for the reads of content.
     /// * `checkout` - The checkout.
-    /// * `version` - The RID of the version that the checkout is at.
+    /// * `version` - The RID of the version that the checkout is at, and the shared head
+    ///   of a carried pair.
     /// * `command` - The command line.
     /// * `saves` - Each path that the update changes, with its state before and after.
     /// * `largest` - The most bytes of one row, of which `undo_payload` gives the
@@ -978,7 +1008,7 @@ impl WriteTransaction<'_> {
         &mut self,
         principal: &crate::storage::policy::Principal,
         checkout: &str,
-        version: i64,
+        version: (i64, Option<&str>),
         command: &str,
         saves: &[(&str, &State, &State)],
         largest: u64,
@@ -1162,14 +1192,21 @@ impl WriteTransaction<'_> {
         const KEYS: &str = "malformed undo keys";
         let rows = bounded_rows(
             self,
-            "SELECT value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline') ORDER BY name",
+            "SELECT value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline','undo_shared') ORDER BY name",
             vec![Value::Text(checkout.into())],
-            3,
+            4,
             width,
             work,
         )
         .await?;
-        match rows.as_slice() {
+        let (rows, shared) = match rows.as_slice() {
+            [first @ .., shared] if rows.len() == 4 => {
+                let [shared] = columns(shared, KEYS)?;
+                (first, Some(text_value(shared, KEYS)?))
+            }
+            all => (all, None),
+        };
+        match rows {
             [] => Ok(None),
             [available, version, command] => {
                 let number = |row: &[Value]| -> Result<i64, StorageError> {
@@ -1183,6 +1220,7 @@ impl WriteTransaction<'_> {
                     available: number(available)?,
                     version: number(version)?,
                     command: text_value(command, KEYS)?,
+                    shared,
                 }))
             }
             _ => Err(StorageError::state(KEYS)),
@@ -1310,14 +1348,46 @@ impl WriteTransaction<'_> {
         const STATE: &str = "the saved undo state does not match the checkout";
         let keys = bounded_rows(
             self,
-            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline') ORDER BY name",
+            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline','undo_shared') ORDER BY name",
             vec![Value::Text(checkout.into())],
-            3,
+            4,
             width,
             budget,
         )
         .await?;
-        let values: Vec<&Value> = keys.iter().filter_map(|row| row.get(1)).collect();
+        let names: Vec<&Value> = keys.iter().filter_map(|row| row.first()).collect();
+        let named = |list: &[&str]| {
+            names.len() == list.len()
+                && names
+                    .iter()
+                    .zip(list)
+                    .all(|(name, key)| matches!(name, Value::Text(name) if name == key))
+        };
+        ensure(
+            names.is_empty()
+                || named(&[AVAILABLE, VERSION, COMMAND])
+                || named(&[AVAILABLE, VERSION, COMMAND, SHARED]),
+            STATE,
+        )?;
+        let mut values: Vec<&Value> = keys.iter().filter_map(|row| row.get(1)).collect();
+        // The key `undo_shared` of a carried pair names a public check-in, or the root,
+        // and stands beside the three keys of Fossil.
+        if let [_, _, _, shared] = values.as_slice() {
+            let Value::Text(shared) = shared else {
+                return Err(StorageError::state(STATE));
+            };
+            let public = bounded_rows(
+                self,
+                "SELECT EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid))",
+                vec![Value::Text(shared.clone())],
+                1,
+                64,
+                budget,
+            )
+            .await?;
+            ensure(public == vec![vec![Value::Integer(1)]], STATE)?;
+            values.pop();
+        }
         let (bad, args) = match values.as_slice() {
             [] => (
                 "SELECT EXISTS(SELECT 1 FROM g_file_undo) OR EXISTS(SELECT 1 FROM g_undo_vfile)",

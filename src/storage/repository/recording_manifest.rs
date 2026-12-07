@@ -44,12 +44,15 @@ pub(super) enum PrivateParents<'a> {
     },
     /// First L uses exactly P S.
     First {
-        /// Authenticated tip S of the shared line, or the root, the sole first-recording
+        /// Authenticated S of any shared branch, or the root, the sole first-recording
         /// parent.
         shared: ManifestParent<'a>,
         /// True when the shared commit that writes S also writes this L, which then
         /// takes the date of S. A first L that a private commit writes has a later date than S.
         paired: bool,
+        /// The branch of S, whose `sym-` tag the card `T -sym-OLD *` cancels, as
+        /// `fossil commit --branch` cancels the propagating tag of its first parent.
+        cancel: &'a str,
     },
     /// Later L uses exactly P Lprev S, with distinct native identities.
     Later {
@@ -155,6 +158,21 @@ fn token_size(bytes: &[u8], max: usize, what: &str) -> Result<usize, StorageErro
     }
     crate::token_codec::fossilized_size(bytes, max)
         .map_err(|e| StorageError::caused(format!("{what} token size"), e))
+}
+
+/// Give the branch that the card `T -sym-OLD *` of a check-in of the private line
+/// cancels.
+/// # Arguments
+/// * `parents` - The parents of the manifest.
+/// # Returns
+/// The branch of the S of a first L, `trunk` for a later L, and `None` for a check-in
+/// of a shared or a private branch.
+fn line_cancel<'a>(parents: &PrivateParents<'a>) -> Option<&'a str> {
+    match parents {
+        PrivateParents::First { cancel, .. } => Some(cancel),
+        PrivateParents::Later { .. } => Some("trunk"),
+        PrivateParents::Shared { .. } | PrivateParents::Branch { .. } => None,
+    }
 }
 
 /// Name the kind of a manifest in a refusal.
@@ -277,7 +295,7 @@ fn measure<'a, 'f>(
     // private branch follows each of its parents.
     let (primary, secondary) = match spec.parents {
         PrivateParents::Shared { parent, .. } => ((parent, true), None),
-        PrivateParents::First { shared, paired } => ((shared, !paired), None),
+        PrivateParents::First { shared, paired, .. } => ((shared, !paired), None),
         PrivateParents::Later { previous, shared } => {
             if previous.hash == shared.hash {
                 return Err(StorageError::state("duplicate private manifest parents"));
@@ -310,8 +328,12 @@ fn measure<'a, 'f>(
     if named {
         add(&mut total, b"T *branch * \nT *sym- *\n".len())?;
     }
-    if line {
-        add(&mut total, b"T -sym-trunk *\n".len())?;
+    // A first L cancels the branch of its S, and a later L cancels `trunk`, which its
+    // first parent, the L before it, does not carry. The name of the cancel is not
+    // charged as a temporary token, as when every L cancelled `trunk`.
+    if let Some(cancel) = line_cancel(&spec.parents) {
+        add(&mut total, b"T -sym- *\n".len())?;
+        add(&mut total, token_size(cancel.as_bytes(), max, what)?)?;
     }
     if close {
         add(&mut total, b"T +closed *\n".len())?;
@@ -485,7 +507,9 @@ pub(super) fn build_private_manifest(
         | PrivateParents::Branch { start, close, .. } => {
             (start.is_some(), close, start.and_then(|s| s.cancel))
         }
-        PrivateParents::First { .. } | PrivateParents::Later { .. } => (true, false, Some("trunk")),
+        PrivateParents::First { .. } | PrivateParents::Later { .. } => {
+            (true, false, line_cancel(&spec.parents))
+        }
     };
     if named {
         out.extend_from_slice(b"\nT *branch * ");
@@ -561,6 +585,7 @@ mod tests {
     fn spec<'a>(files: &'a [ManifestFile<'a>]) -> PrivateManifestSpec<'a> {
         PrivateManifestSpec {
             parents: PrivateParents::First {
+                cancel: "trunk",
                 shared: ManifestParent {
                     hash: SHARED,
                     date: OLD,
@@ -748,6 +773,7 @@ mod tests {
             build_private_manifest(
                 &PrivateManifestSpec {
                     parents: PrivateParents::First {
+                        cancel: "trunk",
                         shared: ManifestParent {
                             hash: SHARED,
                             date: OLD,
@@ -805,6 +831,7 @@ mod tests {
                     close: false,
                 },
                 _ => PrivateParents::First {
+                    cancel: "trunk",
                     shared: bad_parent,
                     paired: false,
                 },
@@ -867,6 +894,7 @@ mod tests {
                     close: false,
                 },
                 _ => PrivateParents::First {
+                    cancel: "trunk",
                     shared: late,
                     paired: false,
                 },
@@ -1005,6 +1033,7 @@ mod tests {
         same.date = OLD;
         assert!(build_private_manifest(&same, &mut budget(10000), 4096).is_err());
         same.parents = PrivateParents::First {
+            cancel: "trunk",
             shared: ManifestParent {
                 hash: SHARED,
                 date: OLD,
@@ -1076,6 +1105,7 @@ mod tests {
         };
         assert!(build_private_manifest(&changed, &mut budget(10000), 4096).is_err());
         changed.parents = PrivateParents::First {
+            cancel: "trunk",
             shared: ManifestParent {
                 hash: "bad",
                 date: OLD,

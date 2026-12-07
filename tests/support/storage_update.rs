@@ -360,8 +360,8 @@ fn clear() {
     write::HOOK.with(|slot| *slot.borrow_mut() = None);
 }
 
-/// Moves forward, backward, to the root and back give exact trees. Each empty
-/// directory goes, and the proof passes at each step.
+/// Moves forward and backward give exact trees, and a move to the root keeps the
+/// private files. Each empty directory goes, and the proof passes at each step.
 #[tokio::test]
 async fn updates_move_between_versions_and_keep_the_proof() {
     let mut f = Fixture::new().await;
@@ -419,22 +419,21 @@ async fn updates_move_between_versions_and_keep_the_proof() {
     // next, then the root, then the tip.
     f.update("next").await.unwrap();
     f.holds(V2);
+    // Each private version includes the root, and an update to the root keeps the
+    // private files, so it gives the same version and writes nothing.
     let shared = f.versions[0].clone();
-    f.update(&shared).await.unwrap();
-    f.holds(&[]);
+    let outcome = f.update(&shared).await.unwrap();
+    assert!(!outcome.wrote && outcome.modified == 0);
+    f.holds(V2);
     f.verified().await;
-    assert_eq!(f.view.combined_head, None);
-    assert!(
-        f.update("prev")
-            .await
-            .unwrap_err()
-            .operation
-            .contains("no previous")
+    assert_eq!(
+        f.view.combined_head.as_deref(),
+        Some(f.versions[2].as_str())
     );
     let outcome = f.run(None, MaterializeKind::Update, false).await.unwrap();
     f.holds(V3);
     f.verified().await;
-    assert!(outcome.changes.iter().all(|c| c.action == FileAction::Add));
+    assert!(outcome.changes.iter().any(|c| c.action == FileAction::Add));
     // At the tip, update changes nothing and says so.
     let outcome = f.update("tip").await.unwrap();
     assert!(!outcome.wrote && outcome.modified == 0);

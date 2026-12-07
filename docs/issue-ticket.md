@@ -201,6 +201,9 @@ local audit tables `transactions`, `transaction_events` and `g_command_audit` st
 Tag IDs above 12 follow the order of the writes. When a ticket comes before the first check-in, that
 ticket takes `tagid` 13, and the first check-in gives its branch tag the next free number. When the
 first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.
+The first check-in of each new branch gives its tag `sym-NAME` the next free number in the same way.
+One shared commit can start a branch and write the first private check-in beside it. Then the tag of
+the branch takes the lower number, and the tag of the private line the next one.
 
 ## Link forms in the text
 

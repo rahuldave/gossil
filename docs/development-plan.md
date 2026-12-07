@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.41.0:
+Done in 0.42.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -54,7 +54,7 @@ Done in 0.41.0:
   `scope` selects the scope of a path or of each path below a directory.
 - **Private commits.** `commit` takes `--comment` or `--message-file` and records
   every tracked file of the private scope in a private check-in, beside the files
-  of the tip of the shared line. A commit without `--scope` is private. It stores the old version of each
+  of the shared check-in of the checkout. A commit without `--scope` is private. It stores the old version of each
   changed file and the parent manifest as deltas, as `fossil commit` does. A
   commit with no change stores the new time of each touched file, so the next
   status or commit does not read it again.
@@ -72,9 +72,11 @@ Done in 0.41.0:
   scope. `update` and `checkout` refuse a pending move as an unsaved change, and
   so do `undo` and `redo` to another version.
 - **Update and checkout.** `update` and `checkout`, or `co`, move the checkout
-  to any version of either line, and write its files, as Fossil does. `update`
-  with no version goes to the tip of the private line when it exists. The name
-  `trunk` selects the tip of the shared line.
+  to any version of either line, and write its files, as Fossil does. An update
+  to a shared check-in keeps the private files of the checkout, and refuses by
+  name a private file that the shared check-in holds. `update` with no version
+  stays on the branch of the checkout, and never goes back to an older private
+  check-in. The name `trunk` selects the tip of the shared line.
   Each refuses an edit or an untracked file in the way before any write. A
   journal lets the next write command finish an update that stopped.
 - **Private branches.** `commit --branch NAME` and `branch new NAME BASIS`
@@ -86,8 +88,10 @@ Done in 0.41.0:
   both forms of a stock clone and a push.
 - **Shared branches.** `branch new NAME BASIS --scope shared` and
   `commit --scope shared --branch NAME` start a public branch beside `trunk`, and
-  `commit --close` closes the new check-in. A shared commit on such a branch
-  writes one public check-in, and the private line stays on `trunk`.
+  `commit --close` closes the new check-in. The private line follows the
+  checkout to any shared branch. A shared commit there writes the public
+  check-in and the private one beside it, and a private commit there writes a
+  private check-in that includes the leaf of the branch.
   `branch close` and `reopen` of a shared branch write a public control
   artifact, as Fossil does. `just branch-oracle` checks that Gossil writes the
   same bytes as the pinned Fossil.
@@ -629,7 +633,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.41.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.42.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

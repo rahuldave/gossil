@@ -382,8 +382,9 @@ fn names_select_versions_in_every_command() {
     assert_eq!(entries[1]["branch"], "trunk");
     assert_eq!(entries[1]["tags"], serde_json::json!(["trunk", "v1"]));
     // update, checkout, diff and revert read the same names.
+    // An update to an S keeps the private files.
     ok(c.verb("update", &["v1"]));
-    assert!(!c.root.join("a").exists());
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
     assert_eq!(ok(c.branch(&["current"])), "trunk\n");
     ok(c.verb("checkout", &["wip"]));
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
@@ -635,7 +636,7 @@ fn name_refusals_name_the_cause() {
 #[test]
 /// A shared leaf whose branch is the name of the private line is refused by name. A
 /// shared leaf of another name is the tip of a shared branch, so when a changed row
-/// renames the tip of trunk, trunk has no tip and the walk refuses the paired parents.
+/// renames the tip of trunk, the walk finds fewer check-ins than the checkout counts.
 fn a_leaf_of_another_branch_is_refused() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let shared = c.shared_tip();
@@ -660,7 +661,10 @@ fn a_leaf_of_another_branch_is_refused() {
         ),
     );
     let error = refused(c.verb("timeline", &[]), 1);
-    assert!(error.contains("recording exact paired parents"), "{error}");
+    assert!(
+        error.contains("recording generation/history mismatch"),
+        "{error}"
+    );
     sql(
         &c.repo,
         &format!(
@@ -866,8 +870,12 @@ fn fossil_hash(binary: &Path, c: &Checkout, name: &str) -> Option<String> {
     Some(rest[..40].to_owned())
 }
 
-/// Give the 40 digits of the hash that `gos v update -n NAME` would move to, from the
-/// shared root, or the exit status and the refusal.
+/// Give the 40 digits of the hash that `gos v update -n NAME` would move to, or the
+/// exit status and the refusal.
+///
+/// An update to an S keeps the private files of the checkout, so when the S is the S of
+/// the private check-in of the checkout, the summary names that private check-in.
+/// [`reaches`] maps that case.
 fn gos_hash(c: &Checkout, name: &str) -> Result<String, (Option<i32>, String)> {
     let out = c.verb("update", &["-n", name]);
     if !out.status.success() {
@@ -876,9 +884,21 @@ fn gos_hash(c: &Checkout, name: &str) -> Result<String, (Option<i32>, String)> {
     let text = String::from_utf8(out.stdout).unwrap();
     let line = text
         .lines()
-        .find_map(|line| line.strip_prefix("updated-to:"))
+        .find_map(|line| {
+            line.strip_prefix("updated-to:")
+                .or_else(|| line.strip_prefix("checkout:"))
+        })
         .unwrap_or_else(|| panic!("{name}: {text}"));
     Ok(line.trim_start()[..40].to_owned())
+}
+
+/// Say whether `gos v update` to a name reached the check-in that Fossil names: the
+/// same check-in, or a private check-in whose S it is, which keeps the private files.
+fn reaches(c: &Checkout, ours: &str, theirs: &str) -> bool {
+    ours == theirs
+        || c.value(&format!(
+            "SELECT count(*) FROM plink p JOIN blob k ON k.rid=p.cid JOIN blob s ON s.rid=p.pid WHERE k.uuid LIKE '{ours}%' AND s.uuid LIKE '{theirs}%' AND (p.isprim=0 OR NOT EXISTS(SELECT 1 FROM plink q WHERE q.cid=p.cid AND q.isprim=0)) AND k.rid IN (SELECT rid FROM private)"
+        )) == "1"
 }
 
 #[test]
@@ -891,7 +911,8 @@ fn gos_hash(c: &Checkout, name: &str) -> Result<String, (Option<i32>, String)> {
 ///
 /// Each deviation that the branch and tag amendment chooses is a mapped case. The cases
 /// are a name of both scopes, a name with a colon, the prefixes `private:` and `shared:`,
-/// and the branch of a checkout at a check-in of the private line.
+/// the branch of a checkout at a check-in of the private line, and an update to an S
+/// that keeps the private files.
 fn stock_fossil_reads_the_same_names() {
     let binary = PathBuf::from(
         std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
@@ -949,15 +970,17 @@ fn stock_fossil_reads_the_same_names() {
         &shared,
     ] {
         let theirs = fossil_hash(&binary, &c, name).unwrap_or_else(|| panic!("fossil {name}"));
-        assert_eq!(gos_hash(&c, name).unwrap(), theirs, "{name}");
+        let ours = gos_hash(&c, name).unwrap();
+        assert!(reaches(&c, &ours, &theirs), "{name}: {ours} {theirs}");
         compared += 1;
     }
     assert_eq!(compared, 14);
     if !shared.starts_with("cafe0123") && !private.starts_with("cafe0123") {
-        assert_eq!(
-            gos_hash(&c, "cafe0123").unwrap(),
-            fossil_hash(&binary, &c, "cafe0123").unwrap()
-        );
+        assert!(reaches(
+            &c,
+            &gos_hash(&c, "cafe0123").unwrap(),
+            &fossil_hash(&binary, &c, "cafe0123").unwrap()
+        ));
     }
     // Mapped: Fossil gives the newest check-in of a name of both scopes, and Gossil asks
     // for a prefix, which selects the check-in of each scope.
@@ -967,12 +990,20 @@ fn stock_fossil_reads_the_same_names() {
     assert_eq!(code, Some(1));
     assert!(error.contains("give private:dup or shared:dup"), "{error}");
     assert_eq!(gos_hash(&c, "private:dup").unwrap(), private[..40]);
-    assert_eq!(gos_hash(&c, "shared:dup").unwrap(), shared[..40]);
+    assert!(reaches(
+        &c,
+        &gos_hash(&c, "shared:dup").unwrap(),
+        &shared[..40]
+    ));
     assert_eq!(fossil_hash(&binary, &c, "private:dup"), None);
     // Mapped: Fossil reads a:b as a tag name, and Gossil refuses the prefix a: with 69.
     assert_eq!(fossil_hash(&binary, &c, "a:b").unwrap(), shared[..40]);
     assert_eq!(gos_hash(&c, "a:b").unwrap_err().0, Some(69));
-    assert_eq!(gos_hash(&c, "shared:a:b").unwrap(), shared[..40]);
+    assert!(reaches(
+        &c,
+        &gos_hash(&c, "shared:a:b").unwrap(),
+        &shared[..40]
+    ));
     // The timeline gives the branch and the tags of each check-in, as Fossil does.
     let theirs = fossil(
         &binary,
@@ -1693,6 +1724,11 @@ fn verify_refuses_a_changed_private_branch() {
                 "UPDATE tagxref SET mtime=mtime+1 WHERE rid=(SELECT rid FROM blob WHERE uuid='{w1}') AND tagid=(SELECT tagid FROM tag WHERE tagname='sym-feat')"
             ),
             "recording native projection differs",
+        ),
+        // A W stands beside its base S, and never in a carried pair.
+        (
+            "UPDATE g_checkout SET shared_head=(SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci'))".to_owned(),
+            "recording checkout heads differ from the selected version",
         ),
     ] {
         std::fs::copy(&copy, &c.repo).unwrap();
@@ -2910,7 +2946,18 @@ fn stock_fossil_matches_shared_branches() {
             &["open", &copy_text, hash, "--force"],
         );
         ok(c.verb("checkout", &[hash]));
-        assert_eq!(tree(&opened), tree(&c.root), "{hash}");
+        // The checkout keeps the private files of the private tip beside the S.
+        let (own, kept): (
+            std::collections::BTreeMap<_, _>,
+            std::collections::BTreeMap<_, _>,
+        ) = tree(&c.root)
+            .into_iter()
+            .partition(|(path, _)| path != "a" && path != "secret-path");
+        assert_eq!(tree(&opened), own, "{hash}");
+        assert!(
+            kept.values().all(|bytes| bytes.starts_with(b"SECRET")),
+            "{hash}"
+        );
         fossil_ok(&binary, &home, &opened, &["close", "--force"]);
     }
     // Both forms of a stock clone hold every S and no private hash, path, branch name,
@@ -3018,9 +3065,9 @@ fn stock_fossil_matches_shared_branches() {
 }
 
 #[test]
-/// A shared branch takes shared commits at its leaf, and the private line stays on
-/// `trunk`. An update to an S of a branch gives the shared head alone, and a plain
-/// update there goes to the leaf of its branch.
+/// A shared branch takes shared commits at its leaf, and each writes the next private
+/// check-in beside its S. An update to an S of the branch keeps the private files, and
+/// a private commit there includes the leaf of the branch.
 fn a_shared_branch_takes_shared_commits() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let trunk = c.shared_tip();
@@ -3071,57 +3118,69 @@ fn a_shared_branch_takes_shared_commits() {
     // The checkout stays at the private line.
     assert_eq!(line_tip(), line);
     verified(&c);
+    // An update to the branch keeps the private file.
     ok(c.verb("update", &["feat"]));
     assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
+    assert_eq!(c.value("SELECT combined_head FROM g_checkout"), line);
     verified(&c);
+    // Each shared commit on the branch writes the next private check-in beside it.
     std::fs::write(c.root.join("s"), b"feat one\n").unwrap();
-    let f2 = named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    let out = ok(shared_with(&c, &[], 4));
+    let f2 = named(&out, "Recorded shared check-in:");
+    let l2 = named(&out, "Recorded private check-in:");
     assert_eq!(cards(&artifact(&c, &f2), 'P'), vec![feat.clone()]);
     assert!(!artifact(&c, &f2).contains("\nT "));
+    assert_eq!(cards(&artifact(&c, &l2), 'P'), vec![format!("{line} {f2}")]);
     std::fs::write(c.root.join("s"), b"feat two\n").unwrap();
-    let f3 = named(&ok(shared_with(&c, &[], 5)), "Recorded shared check-in:");
-    // No private check-in follows a shared commit on the branch.
-    assert_eq!(line_tip(), line);
+    let out = ok(shared_with(&c, &[], 5));
+    let f3 = named(&out, "Recorded shared check-in:");
+    let l3 = named(&out, "Recorded private check-in:");
+    assert_eq!(line_tip(), l3);
     verified(&c);
-    // A private commit there would start a private line on the branch.
-    let before = snapshot(&c);
-    let error = refused(commit_with(&c, &[], 6), 69);
-    assert!(
-        error.contains("the checkout is at the shared branch \"feat\""),
-        "{error}"
-    );
-    assert_eq!(snapshot(&c), before);
+    // A private commit there writes an L that includes the leaf of the branch.
+    std::fs::write(c.root.join("a"), b"private on feat\n").unwrap();
+    let l4 = named(&ok(commit_with(&c, &[], 6)), "Recorded private check-in:");
+    assert_eq!(cards(&artifact(&c, &l4), 'P'), vec![format!("{l3} {f3}")]);
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    verified(&c);
     // A shared commit at an older S of the branch would fork, and names the leaf.
     ok(c.verb("update", &[&f2]));
+    assert_eq!(
+        std::fs::read(c.root.join("a")).unwrap(),
+        b"private on feat\n"
+    );
     std::fs::write(c.root.join("s"), b"forked\n").unwrap();
-    let error = refused(shared_with(&c, &[], 6), 1);
+    let error = refused(shared_with(&c, &[], 7), 1);
     assert!(
         error.contains(&format!("the tip of its shared branch \"feat\" is {f3}")),
         "{error}"
     );
     ok(c.verb("revert", &["--path", "s"]));
-    // A plain update goes to the leaf of the branch.
+    // A plain update goes to the tip of the private line, whose S is the leaf.
     ok(c.verb("update", &[]));
     assert_eq!(c.value("SELECT shared_head FROM g_checkout"), f3);
-    assert_eq!(
-        c.value("SELECT coalesce(combined_head,'none') FROM g_checkout"),
-        "none"
-    );
-    // A private branch from an S of the branch cancels the branch of the S.
+    assert_eq!(c.value("SELECT combined_head FROM g_checkout"), l4);
+    // A private branch from there starts at the private check-in, with the leaf of
+    // the branch as its base.
     std::fs::write(c.root.join("s"), b"private on feat\n").unwrap();
     let w = named(
-        &ok(commit_with(&c, &["--branch", "wip"], 6)),
+        &ok(commit_with(&c, &["--branch", "wip"], 7)),
         "Recorded private check-in:",
     );
-    let text = artifact(&c, &w);
-    assert_eq!(cards(&text, 'P'), vec![f3.clone()]);
-    assert!(text.contains("T -sym-feat *\n"), "{text}");
+    assert_eq!(cards(&artifact(&c, &w), 'P'), vec![format!("{l4} {f3}")]);
     verified(&c);
-    // A shared commit back on trunk still writes the paired private check-in.
-    ok(c.verb("update", &["tip"]));
+    // A shared commit back on trunk writes the next private check-in, which includes
+    // the new S of trunk.
+    ok(c.verb("update", &["trunk"]));
+    assert_eq!(c.value("SELECT combined_head FROM g_checkout"), l4);
     std::fs::write(c.root.join("s"), b"trunk two\n").unwrap();
-    let out = ok(shared_with(&c, &[], 7));
-    assert!(out.contains("Recorded private check-in:"), "{out}");
+    let out = ok(shared_with(&c, &[], 8));
+    let s2 = named(&out, "Recorded shared check-in:");
+    let l5 = named(&out, "Recorded private check-in:");
+    assert_eq!(cards(&artifact(&c, &s2), 'P'), vec![trunk.clone()]);
+    assert_eq!(cards(&artifact(&c, &l5), 'P'), vec![format!("{l4} {s2}")]);
+    assert_eq!(ok(c.branch(&["current"])), "trunk\n");
     verified(&c);
     let timeline = ok(c.verb("timeline", &[]));
     assert!(
@@ -3138,13 +3197,14 @@ fn a_shared_fork_takes_a_name_and_may_close() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     let trunk = c.shared_tip();
     let line = c.private_tip();
-    // From the private line a shared branch would publish a private hash.
-    let before = snapshot(&c);
-    let error = refused(shared_with(&c, &["--branch", "fork"], 3), 1);
-    assert!(
-        error.contains("a private check-in cannot carry a public name"),
-        "{error}"
+    // From the private line a shared branch starts at the shared head, so with no
+    // change it records nothing. A commit with no change may store new file times, so
+    // the snapshot follows it.
+    assert_eq!(
+        ok(shared_with(&c, &["--branch", "fork"], 3)),
+        "No changes\n"
     );
+    let before = snapshot(&c);
     // --close of trunk and of the private line.
     let error = refused(commit_with(&c, &["--close"], 3), 1);
     assert!(
@@ -3228,24 +3288,33 @@ fn a_shared_fork_takes_a_name_and_may_close() {
 }
 
 #[test]
-/// A file of a shared branch other than `trunk` cannot move to the private scope,
-/// since no private check-in keeps it there.
-fn a_shared_branch_refuses_a_withdrawal() {
+/// A file of a shared branch other than `trunk` moves to the private scope: the new S
+/// of the branch leaves it out, and the new private check-in keeps it.
+fn a_shared_branch_takes_a_withdrawal() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
-    ok(branch_at(
-        &c,
-        &["new", "feat", "trunk", "--scope", "shared"],
-        3,
-    ));
+    let line = c.private_tip();
+    let feat = named(
+        &ok(branch_at(
+            &c,
+            &["new", "feat", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
     ok(c.verb("update", &["feat"]));
     ok(c.verb("scope", &["--scope", "private", "--path", "s"]));
-    let before = snapshot(&c);
-    let error = refused(shared_with(&c, &[], 4), 69);
-    assert!(
-        error.contains("\"s\" moves to the private scope"),
-        "{error}"
-    );
-    assert_eq!(snapshot(&c), before);
+    let out = ok(shared_with(&c, &[], 4));
+    let f2 = named(&out, "Recorded shared check-in:");
+    let l2 = named(&out, "Recorded private check-in:");
+    let shared = artifact(&c, &f2);
+    assert_eq!(cards(&shared, 'P'), vec![feat]);
+    assert!(!shared.contains("\nF s "), "{shared}");
+    let private = artifact(&c, &l2);
+    assert_eq!(cards(&private, 'P'), vec![format!("{line} {f2}")]);
+    assert!(private.contains("\nF s "), "{private}");
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared one\n");
+    verified(&c);
 }
 
 #[test]
@@ -3445,7 +3514,8 @@ fn verify_refuses_changed_shared_branch_rows() {
 
 #[test]
 /// A fork of a line of a private branch names the leaf of that line, and says that it
-/// is closed, when a second line of the name stands beside it.
+/// is closed, when a second line of the name stands beside it. That leaf cannot be
+/// reopened while the other line is open, so the refusal names the open leaf.
 fn a_fork_names_the_leaf_of_its_own_line() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     std::fs::write(c.root.join("a"), b"one\n").unwrap();
@@ -3469,7 +3539,39 @@ fn a_fork_names_the_leaf_of_its_own_line() {
         )),
         "{error}"
     );
-    assert!(!error.contains(&other), "{error}");
+    assert!(
+        error.contains(&format!(
+            "another line of that name is open at {other}, so that leaf cannot be reopened. Run gos v update {other}"
+        )),
+        "{error}"
+    );
+    assert!(!error.contains("Reopen it"), "{error}");
+}
+
+#[test]
+/// A commit behind the closed leaf of the only line of its name names the reopen of
+/// that leaf.
+fn a_fork_behind_a_closed_leaf_names_the_reopen() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("a"), b"one\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "feat"], 3)),
+        "Recorded private check-in:",
+    );
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    let w2 = named(&ok(commit_with(&c, &[], 4)), "Recorded private check-in:");
+    ok(branch_at(&c, &["close", "feat"], 5));
+    ok(c.verb("update", &[&w1]));
+    std::fs::write(c.root.join("a"), b"three\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &[], 6), 1);
+    assert!(
+        error.contains(&format!(
+            "the leaf of its private branch \"feat\" is {w2}, which is closed. Reopen it with gos v branch reopen {w2}"
+        )),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
 }
 
 #[test]
@@ -3634,4 +3736,625 @@ fn a_shared_branch_from_an_older_shared_check_in() {
     check(&again, &fork, "fork");
     assert_eq!(file(&again, "s"), file(&fork, "s"));
     verified(&b);
+}
+
+#[test]
+/// With no private line, a private commit at an S of a shared branch writes the first
+/// private check-in there. It names that S as its only parent and cancels the branch of
+/// that S, as `fossil commit --private --branch` does.
+fn the_first_private_check_in_on_a_shared_branch() {
+    let c = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"shared one\n").unwrap();
+    ok(c.verb("add", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    c.commit("shared", 1);
+    let release = named(
+        &ok(branch_at(
+            &c,
+            &["new", "release-1", "trunk", "--scope", "shared"],
+            2,
+        )),
+        "New branch:",
+    );
+    ok(c.verb("update", &["release-1"]));
+    std::fs::write(c.root.join("p"), b"private\n").unwrap();
+    ok(c.verb("add", &["--path", "p"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
+    let l1 = named(&ok(commit_with(&c, &[], 3)), "Recorded private check-in:");
+    let text = artifact(&c, &l1);
+    assert_eq!(cards(&text, 'P'), vec![release.clone()]);
+    let line = c.line();
+    assert!(
+        text.contains(&format!(
+            "T *branch * {line}\nT *sym-{line} *\nT -sym-release-1 *\n"
+        )),
+        "{text}"
+    );
+    assert_eq!(ok(c.branch(&["current"])), "release-1\n");
+    verified(&c);
+    // A shared commit on the branch writes the next private check-in, which keeps
+    // the private file and includes the new S.
+    std::fs::write(c.root.join("s"), b"release two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 4));
+    let r2 = named(&out, "Recorded shared check-in:");
+    let l2 = named(&out, "Recorded private check-in:");
+    assert_eq!(cards(&artifact(&c, &r2), 'P'), vec![release]);
+    let text = artifact(&c, &l2);
+    assert_eq!(cards(&text, 'P'), vec![format!("{l1} {r2}")]);
+    assert!(text.contains("T -sym-trunk *\n"), "{text}");
+    verified(&c);
+}
+
+#[test]
+/// Plain `update` never changes the shared branch of the checkout, and never goes back
+/// to an older private check-in. It goes to the tip of the private line when the S of
+/// that tip is on the branch, and otherwise to the leaf of the branch, beside the tip.
+fn plain_update_stays_on_its_shared_branch() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let trunk = c.shared_tip();
+    let l1 = c.private_tip();
+    let f1 = named(
+        &ok(branch_at(
+            &c,
+            &["new", "feat", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
+    ok(c.verb("update", &["feat"]));
+    std::fs::write(c.root.join("s"), b"feat two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 4));
+    let f2 = named(&out, "Recorded shared check-in:");
+    let l2 = named(&out, "Recorded private check-in:");
+    let heads = || {
+        (
+            c.value("SELECT shared_head FROM g_checkout"),
+            c.value("SELECT combined_head FROM g_checkout"),
+        )
+    };
+    // From an older S of the branch, plain update goes to the tip, whose S is the leaf.
+    ok(c.verb("update", &[&f1]));
+    assert_eq!(heads(), (f1.clone(), l2.clone()));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared one\n");
+    ok(c.verb("update", &[]));
+    assert_eq!(heads(), (f2.clone(), l2.clone()));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"feat two\n");
+    // At the private tip, whose S is the leaf of the branch, plain update stays there,
+    // also after a private commit, and from an older L of the branch it goes to the tip.
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (f2.clone(), l2.clone()));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    std::fs::write(c.root.join("a"), b"private on feat\n").unwrap();
+    let l2b = named(&ok(commit_with(&c, &[], 5)), "Recorded private check-in:");
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (f2.clone(), l2b.clone()));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    ok(c.verb("update", &[&l2]));
+    assert_eq!(heads(), (f2.clone(), l2.clone()));
+    ok(c.verb("update", &[]));
+    assert_eq!(heads(), (f2.clone(), l2b.clone()));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    let l2 = l2b;
+    // On trunk, the S of the tip is on another branch, so plain update stays at the
+    // leaf of trunk beside the tip, and never goes back to l1, the older L on trunk.
+    ok(c.verb("update", &["trunk"]));
+    assert_eq!(heads(), (trunk.clone(), l2.clone()));
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (trunk.clone(), l2.clone()));
+    assert_ne!(heads().1, l1);
+    assert_eq!(
+        std::fs::read(c.root.join("a")).unwrap(),
+        b"private on feat\n"
+    );
+    assert_eq!(ok(c.branch(&["current"])), "trunk\n");
+    verified(&c);
+    // A private commit there moves the private line back to trunk.
+    std::fs::write(c.root.join("a"), b"private on trunk\n").unwrap();
+    let l3 = named(&ok(commit_with(&c, &[], 6)), "Recorded private check-in:");
+    assert_eq!(
+        cards(&artifact(&c, &l3), 'P'),
+        vec![format!("{l2} {trunk}")]
+    );
+    ok(c.verb("update", &[]));
+    assert_eq!(heads(), (trunk, l3));
+    verified(&c);
+}
+
+#[test]
+/// `commit --branch` at a carried pair starts a private branch whose first check-in
+/// follows the private check-in and takes the shared head as its base, with the tree
+/// of the checkout.
+fn a_private_branch_from_a_carried_pair_follows_its_private_check_in() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let s1 = c.shared_tip();
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 3));
+    let l2 = named(&out, "Recorded private check-in:");
+    ok(c.verb("update", &[&s1]));
+    assert_eq!((c.shared_tip(), c.private_tip()), (s1.clone(), l2.clone()));
+    std::fs::write(c.root.join("s"), b"on wip\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "wip"], 4)),
+        "Recorded private check-in:",
+    );
+    let text = artifact(&c, &w1);
+    assert_eq!(cards(&text, 'P'), vec![format!("{l2} {s1}")]);
+    let line = c.value(&format!(
+        "SELECT substr(value,1) FROM tagxref WHERE tagid=8 AND rid=(SELECT rid FROM blob WHERE uuid='{l2}')"
+    ));
+    assert!(
+        cards(&text, 'T').contains(&format!("-sym-{line} *")),
+        "{text}"
+    );
+    assert!(
+        cards(&text, 'F').iter().any(|card| card.starts_with("a ")),
+        "{text}"
+    );
+    assert_eq!(ok(c.branch(&["current"])), "wip\n");
+    verified(&c);
+    ok(c.verb("update", &["trunk"]));
+    ok(c.verb("update", &["wip"]));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"on wip\n");
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
+    verified(&c);
+}
+
+#[test]
+/// Plain update at the leaf of a shared branch beside a private tip whose S is on
+/// trunk stays on that branch, and from an older private check-in on trunk, when the
+/// S of the private tip is on another branch, it goes to the leaf of trunk with the
+/// private files of the tip.
+fn plain_update_keeps_the_branch_and_the_private_tip() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let s1 = c.shared_tip();
+    let l2 = c.private_tip();
+    let heads = || (c.shared_tip(), c.private_tip());
+    ok(branch_at(
+        &c,
+        &["new", "feat", "trunk", "--scope", "shared"],
+        3,
+    ));
+    ok(c.verb("update", &["feat"]));
+    std::fs::write(c.root.join("s"), b"feat two\n").unwrap();
+    let f2 = named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("a"), b"private three\n").unwrap();
+    let l3 = named(&ok(commit_with(&c, &[], 5)), "Recorded private check-in:");
+    assert_eq!(heads(), (s1.clone(), l3.clone()));
+    // At the leaf of feat beside l3, whose S is on trunk, plain update stays on feat.
+    ok(c.verb("update", &["feat"]));
+    assert_eq!(heads(), (f2.clone(), l3.clone()));
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (f2.clone(), l3.clone()));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"feat two\n");
+    // A private commit there makes a tip whose S is on feat. From the older l2 on
+    // trunk, plain update goes to the leaf of trunk and keeps the private files of the
+    // tip, never those of l2.
+    std::fs::write(c.root.join("a"), b"private four\n").unwrap();
+    let l4 = named(&ok(commit_with(&c, &[], 6)), "Recorded private check-in:");
+    ok(c.verb("update", &[&l2]));
+    assert_eq!(heads(), (s1.clone(), l2.clone()));
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
+    ok(c.verb("update", &[]));
+    assert_eq!(heads(), (s1.clone(), l4.clone()));
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private four\n");
+    assert_eq!(ok(c.branch(&["current"])), "trunk\n");
+    // `--latest` names the tip, l4 beside f2, where plain update stays on trunk.
+    for verb in ["update", "checkout"] {
+        ok(c.verb("update", &[&l2]));
+        ok(c.verb(verb, &["--latest"]));
+        assert_eq!(heads(), (f2.clone(), l4.clone()), "{verb}");
+        assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"feat two\n");
+    }
+    verified(&c);
+}
+
+#[test]
+/// A private branch whose first check-in names a shared check-in of the shared branch
+/// of the same name as its base is refused by name, before any write, from a carried
+/// pair, from a private check-in and through `branch new`. Another name is taken.
+fn a_private_branch_never_takes_the_name_of_the_branch_of_its_base() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let f1 = named(
+        &ok(branch_at(
+            &c,
+            &["new", "fix", "trunk", "--scope", "shared"],
+            3,
+        )),
+        "New branch:",
+    );
+    ok(c.verb("update", &["fix"]));
+    std::fs::write(c.root.join("a"), b"private on fix\n").unwrap();
+    let refusal = format!("the shared check-in {f1} is on the shared branch \"fix\"");
+    // From the carried pair of f1 and the private tip.
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &["--branch", "fix"], 4), 1);
+    assert!(error.contains(&refusal), "{error}");
+    assert_eq!(snapshot(&c), before);
+    // From a private check-in that includes f1.
+    let l3 = named(&ok(commit_with(&c, &[], 5)), "Recorded private check-in:");
+    std::fs::write(c.root.join("a"), b"private again\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &["--branch", "fix"], 6), 1);
+    assert!(error.contains(&refusal), "{error}");
+    let error = refused(branch_at(&c, &["new", "fix", &l3], 6), 1);
+    assert!(error.contains(&refusal), "{error}");
+    assert_eq!(snapshot(&c), before);
+    // Another name starts the branch.
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "fix-private"], 7)),
+        "Recorded private check-in:",
+    );
+    assert_eq!(cards(&artifact(&c, &w1), 'P'), vec![format!("{l3} {f1}")]);
+    verified(&c);
+}
+
+#[test]
+/// A change of scope and a pending private addition at the leaf of a shared branch
+/// block an update, and the way out that the refusal names works there.
+fn the_way_out_of_an_update_works_on_a_shared_branch() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(branch_at(
+        &c,
+        &["new", "feat", "trunk", "--scope", "shared"],
+        3,
+    ));
+    ok(c.verb("update", &["feat"]));
+    // A move of a shared file to the private scope.
+    ok(c.verb("scope", &["--scope", "private", "--path", "s"]));
+    let before = snapshot(&c);
+    let error = refused(c.verb("update", &["trunk"]), 1);
+    assert!(error.contains("  SCOPE    s (shared>private)"), "{error}");
+    assert!(error.contains("gos v commit --scope shared"), "{error}");
+    assert_eq!(snapshot(&c), before);
+    ok(shared_with(&c, &[], 4));
+    verified(&c);
+    // A pending private addition.
+    std::fs::write(c.root.join("n"), b"new\n").unwrap();
+    ok(c.verb("add", &["--path", "n"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "n"]));
+    let error = refused(c.verb("update", &["trunk"]), 1);
+    assert!(error.contains("gos v commit"), "{error}");
+    ok(commit_with(&c, &[], 5));
+    assert_eq!(ok(c.branch(&["current"])), "feat\n");
+    verified(&c);
+}
+
+#[test]
+/// `--close` with no branch names the line that it would close: the private line for a
+/// private commit, though no private line exists yet, and `trunk` for a shared one.
+fn close_names_the_line_with_no_private_line() {
+    let c = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"shared one\n").unwrap();
+    ok(c.verb("add", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    c.commit("shared", 1);
+    std::fs::write(c.root.join("p"), b"private\n").unwrap();
+    ok(c.verb("add", &["--path", "p"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "p"]));
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &["--close"], 2), 1);
+    assert!(
+        error.starts_with("Gossil refuses to close the private line"),
+        "{error}"
+    );
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let error = refused(shared_with(&c, &["--close"], 2), 1);
+    assert!(
+        error.starts_with("Gossil refuses to close trunk"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+}
+
+#[test]
+/// A commit at a closed leaf names the open leaf of another line of the name, which a
+/// reopen would skip. When every line of the name is closed, it names the leaf by hash.
+fn a_closed_leaf_names_the_open_line_of_its_name() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("a"), b"one\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "feat"], 3)),
+        "Recorded private check-in:",
+    );
+    ok(branch_at(&c, &["close", "feat"], 4));
+    let other = named(
+        &ok(branch_at(&c, &["new", "feat", "trunk"], 5)),
+        "New branch:",
+    );
+    ok(c.verb("update", &[&w1]));
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &[], 6), 1);
+    assert!(
+        error.contains(&format!(
+            "cannot commit against a closed leaf: {w1} is the closed leaf of the private branch \"feat\". Another line of that name is open at {other}, so this leaf cannot be reopened. Run gos v update {other} to commit on that line, or start a new branch with --branch NAME"
+        )),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    // With the other line closed too, the reopen names the leaf by its hash.
+    ok(c.verb("revert", &[]));
+    ok(branch_at(&c, &["close", &other], 6));
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    let error = refused(commit_with(&c, &[], 7), 1);
+    assert!(
+        error.contains(&format!("Reopen it with gos v branch reopen {w1}, or")),
+        "{error}"
+    );
+    ok(c.verb("revert", &[]));
+    ok(branch_at(&c, &["reopen", &w1], 7));
+    std::fs::write(c.root.join("a"), b"two\n").unwrap();
+    ok(commit_with(&c, &[], 8));
+    verified(&c);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just branch-oracle"]
+/// The private line on a shared branch other than `trunk`, compared with the pinned
+/// Fossil on one history.
+///
+/// The test checks result 7 of the branch and tag amendment, with results 2, 4 and 5:
+///
+/// - The first L on `release-1` equals the manifest of `fossil commit --private --branch
+///   gossil-private/<server-code>` from the same S.
+/// - The history moves the private line to `trunk` and back, with a shared commit on
+///   each branch. A `fossil open` of a copy at each L gives the tree of `gos v checkout`.
+/// - A `fossil rebuild` of a copy gives the same native rows.
+/// - Both forms of a stock clone hold every S and no private hash, path, branch name or
+///   comment, and a push sends a later S and nothing private.
+fn stock_fossil_matches_the_private_line_on_shared_branches() {
+    let binary = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let c = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"shared one\n").unwrap();
+    ok(c.verb("add", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    c.commit("shared", 1);
+    let trunk = c.shared_tip();
+    let release = named(
+        &ok(branch_at(
+            &c,
+            &["new", "release-1", "trunk", "--scope", "shared"],
+            2,
+        )),
+        "New branch:",
+    );
+    let home = c.home.clone();
+    let repo_text = c.repo.to_str().unwrap().to_owned();
+    let frepo = home.join("fossil.repo");
+    std::fs::copy(&c.repo, &frepo).unwrap();
+    let frepo_text = frepo.to_str().unwrap().to_owned();
+    let work = home.join("fossil-work");
+    std::fs::create_dir(&work).unwrap();
+    fossil_ok(
+        &binary,
+        &home,
+        &work,
+        &["open", &frepo_text, &release, "--force"],
+    );
+    fossil_ok(&binary, &home, &work, &["settings", "repo-cksum", "0"]);
+    fossil_ok(&binary, &home, &work, &["settings", "autosync", "0"]);
+    // The first L on release-1, in gos and in Fossil.
+    ok(c.verb("update", &["release-1"]));
+    for root in [&c.root, &work] {
+        std::fs::write(root.join("secret-p"), b"SECRET p\n").unwrap();
+    }
+    ok(c.verb("add", &["--path", "secret-p"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "secret-p"]));
+    let mut flags = vec!["--comment", "SECRET line"];
+    flags.extend(
+        commit_flags(3)
+            .into_iter()
+            .filter(|flag| *flag != "change" && *flag != "--comment"),
+    );
+    let l1 = named(&ok(c.verb("commit", &flags)), "Recorded private check-in:");
+    let line = c.line();
+    fossil_ok(&binary, &home, &work, &["add", "secret-p"]);
+    let stock = named(
+        &fossil_ok(
+            &binary,
+            &home,
+            &work,
+            &[
+                "commit",
+                "-m",
+                "SECRET line",
+                "--user-override",
+                "tester",
+                "--no-warnings",
+                "--hash",
+                "--date-override",
+                "2026-11-20 00:00:03",
+                "--private",
+                "--branch",
+                &line,
+            ],
+        ),
+        "New_Version:",
+    );
+    assert_eq!(l1, stock);
+    assert_eq!(
+        fossil_ok(&binary, &home, &home, &["artifact", &l1, "-R", &repo_text]),
+        fossil_ok(&binary, &home, &home, &["artifact", &l1, "-R", &frepo_text]),
+    );
+    verified(&c);
+    // The private line moves to trunk, takes a shared commit there, and moves back to
+    // release-1 for a shared commit there.
+    let mut lines = vec![l1.clone()];
+    let mut shared = vec![trunk.clone(), release.clone()];
+    ok(c.verb("update", &["trunk"]));
+    std::fs::write(c.root.join("secret-p"), b"SECRET p on trunk\n").unwrap();
+    let mut flags = vec!["--comment", "SECRET two"];
+    flags.extend(
+        commit_flags(4)
+            .into_iter()
+            .filter(|flag| *flag != "change" && *flag != "--comment"),
+    );
+    lines.push(named(
+        &ok(c.verb("commit", &flags)),
+        "Recorded private check-in:",
+    ));
+    std::fs::write(c.root.join("s"), b"trunk two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 5));
+    shared.push(named(&out, "Recorded shared check-in:"));
+    lines.push(named(&out, "Recorded private check-in:"));
+    ok(c.verb("update", &["release-1"]));
+    assert_eq!(
+        std::fs::read(c.root.join("secret-p")).unwrap(),
+        b"SECRET p on trunk\n"
+    );
+    std::fs::write(c.root.join("s"), b"release two\n").unwrap();
+    let out = ok(shared_with(&c, &[], 6));
+    shared.push(named(&out, "Recorded shared check-in:"));
+    lines.push(named(&out, "Recorded private check-in:"));
+    assert_eq!(ok(c.branch(&["current"])), "release-1\n");
+    verified(&c);
+    // A rebuild gives the same rows, apart from its time fudge of a shared check-in
+    // that shares its date with its private check-in.
+    let rebuilt = home.join("rebuilt.fossil");
+    std::fs::copy(&c.repo, &rebuilt).unwrap();
+    let rebuilt_text = rebuilt.to_str().unwrap().to_owned();
+    fossil_ok(&binary, &home, &home, &["rebuild", &rebuilt_text]);
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            &rebuilt_text,
+            "UPDATE event SET mtime=omtime WHERE omtime IS NOT NULL",
+        ],
+    );
+    assert_eq!(native(&c.repo), native(&rebuilt));
+    let integrity = fossil_ok(&binary, &home, &home, &["test-integrity", "-R", &repo_text]);
+    assert!(integrity.contains(" 0 errors"), "{integrity}");
+    // Stock Fossil opens a copy at each L and each S with the tree of gos v checkout.
+    let copy = home.join("copy.fossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    let copy_text = copy.to_str().unwrap().to_owned();
+    for (index, hash) in lines.iter().enumerate() {
+        let opened = home.join(format!("opened-{index}"));
+        std::fs::create_dir(&opened).unwrap();
+        fossil_ok(
+            &binary,
+            &home,
+            &opened,
+            &["open", &copy_text, hash, "--force"],
+        );
+        ok(c.verb("checkout", &[hash]));
+        assert_eq!(tree(&opened), tree(&c.root), "{hash}");
+        fossil_ok(&binary, &home, &opened, &["close", "--force"]);
+    }
+    // Both forms of a stock clone hold every S and no private content.
+    let private_names = rows(
+        &c.repo,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid ORDER BY b.uuid",
+    );
+    for hash in &lines {
+        assert!(private_names.contains(hash), "{hash}");
+    }
+    let leaks = |clone: &Path, shared: &[String]| {
+        let clone_text = clone.to_str().unwrap().to_owned();
+        let names = rows(clone, "SELECT uuid FROM blob");
+        for name in &private_names {
+            assert!(!names.contains(name), "{name}");
+        }
+        for name in shared {
+            assert!(names.contains(name), "{name}");
+        }
+        for query in [
+            "SELECT count(*) FROM private",
+            "SELECT count(*) FROM phantom",
+            "SELECT count(*) FROM tag WHERE tagname LIKE '%secret%' OR tagname LIKE '%gossil-private%'",
+            "SELECT count(*) FROM tagxref WHERE value LIKE '%secret%' OR value LIKE '%gossil-private%'",
+            "SELECT count(*) FROM event WHERE comment LIKE '%SECRET%' OR comment LIKE '%secret%'",
+            "SELECT count(*) FROM filename WHERE name LIKE '%secret%'",
+            "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'g\\_%' ESCAPE '\\'",
+        ] {
+            assert_eq!(rows(clone, query), ["0"], "{query}");
+        }
+        let held = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &[
+                "sql",
+                "-R",
+                &clone_text,
+                "SELECT count(*) FROM blob WHERE CAST(content(uuid) AS TEXT) LIKE '%SECRET%' OR CAST(content(uuid) AS TEXT) LIKE '%secret%' OR CAST(content(uuid) AS TEXT) LIKE '%gossil-private%'",
+            ],
+        );
+        assert_eq!(held.trim(), "0", "{held}");
+        let bytes = std::fs::read(clone).unwrap();
+        for name in private_names.iter().map(String::as_bytes).chain([
+            &b"secret-p"[..],
+            b"SECRET",
+            line.as_bytes(),
+        ]) {
+            assert!(
+                !bytes.windows(name.len()).any(|window| window == name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        let integrity = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &["test-integrity", "-R", &clone_text],
+        );
+        assert!(integrity.contains(" 0 errors"), "{integrity}");
+    };
+    let plain = home.join("plain.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["clone", &repo_text, plain.to_str().unwrap()],
+    );
+    leaks(&plain, &shared);
+    let url = home.join("url.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "clone",
+            &format!("file://{repo_text}"),
+            url.to_str().unwrap(),
+        ],
+    );
+    leaks(&url, &shared);
+    // A push to the stock clone sends a later S of release-1 and nothing private.
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["remote", "off", "-R", plain.to_str().unwrap()],
+    );
+    ok(c.verb("update", &["release-1"]));
+    std::fs::write(c.root.join("s"), b"release three\n").unwrap();
+    let out = ok(shared_with(&c, &[], 7));
+    shared.push(named(&out, "Recorded shared check-in:"));
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["push", plain.to_str().unwrap(), "-R", &repo_text, "--once"],
+    );
+    leaks(&plain, &shared);
+    verified(&c);
+    // A commit and an update after the push still pass.
+    std::fs::write(c.root.join("secret-p"), b"SECRET p after\n").unwrap();
+    ok(commit_with(&c, &[], 8));
+    ok(c.verb("update", &["trunk"]));
+    verified(&c);
 }
