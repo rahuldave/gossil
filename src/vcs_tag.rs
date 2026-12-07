@@ -22,7 +22,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME";
+const USAGE: &str = "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME";
 
 /// The flags of each subcommand of `fossil tag` that this build refuses with status 69.
 const ADD_REFUSED: &[&str] = &["--propagate", "--raw", "--root", "--user-override"];
@@ -135,16 +135,51 @@ fn refuse(name: &str, flag: &str) -> Error {
     reason = "one parser reads the options of each subcommand of tag"
 )]
 fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+    if args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
         return Ok(None);
     }
     // The subcommand is the first argument that is neither an option nor its value.
+    // `-n` and `-t` take a value only in `find`, so before the subcommand they take
+    // the next argument as their value unless it names a subcommand. Each argument
+    // after `--` is an argument of the subcommand, so a name or a value may start
+    // with `-`.
     let mut name = None;
     let mut rest = Vec::new();
-    let mut iter = args.iter();
+    let mut tail: Vec<String> = Vec::new();
+    let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         let text = arg.to_str();
-        if text.is_some_and(|text| VALUED.contains(&text)) {
+        if arg == "--" {
+            for arg in iter.by_ref() {
+                let text = arg
+                    .to_str()
+                    .ok_or("tag arguments must be UTF-8")?
+                    .to_owned();
+                if name.is_none() {
+                    name = Some(text);
+                } else {
+                    tail.push(text);
+                }
+            }
+            break;
+        }
+        let short = matches!(text, Some("-n" | "-t"));
+        let takes_value = text.is_some_and(|text| VALUED.contains(&text))
+            || (short
+                && match name.as_deref() {
+                    Some(name) => name == "find",
+                    None => iter.peek().is_some_and(|next| {
+                        !matches!(
+                            next.to_str(),
+                            Some("add" | "cancel" | "list" | "ls" | "find")
+                        )
+                    }),
+                });
+        if takes_value {
             rest.push(arg);
             if let Some(value) = iter.next() {
                 rest.push(value);
@@ -256,6 +291,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
             }
         }
     }
+    positional.extend(tail);
     let subcommand = match name {
         "add" | "cancel" => {
             let cancel = name == "cancel";
@@ -524,6 +560,72 @@ mod tests {
         );
         assert!(parse(&["list", "--help"]).unwrap().is_none());
         assert!(options(&os(&["-h"])).unwrap().is_none());
+    }
+
+    /// `-n` and `-t` before the subcommand take a value for `find`, and `-n` stays the
+    /// dry run of `add` and `cancel`. After `--`, a name or a value may start with `-`.
+    #[test]
+    fn short_options_and_the_end_of_options() {
+        let write = ["--user", "u", "--date-override", "d"];
+        for args in [
+            vec!["-n", "1", "find", "v1"],
+            vec!["-t", "ci", "-n", "1", "find", "v1"],
+            vec!["--limit", "1", "find", "v1"],
+        ] {
+            assert_eq!(
+                parse(&args).unwrap().unwrap().subcommand,
+                Subcommand::Find {
+                    name: "v1".into(),
+                    limit: 1
+                },
+                "{args:?}"
+            );
+        }
+        let error = parse(&["-t", "w", "find", "v1"]).unwrap_err();
+        assert!(crate::storage::unsupported(&*error), "{error}");
+        for sub in ["add", "cancel"] {
+            let mut args = vec!["-n", sub];
+            args.extend_from_slice(&write);
+            args.extend_from_slice(&["v1", "tip"]);
+            assert!(
+                matches!(
+                    parse(&args).unwrap().unwrap().subcommand,
+                    Subcommand::Write { dry_run: true, .. }
+                ),
+                "{args:?}"
+            );
+        }
+        let mut args = vec!["add"];
+        args.extend_from_slice(&write);
+        args.extend_from_slice(&["-n", "--", "-dash", "tip", "-note"]);
+        assert_eq!(
+            parse(&args).unwrap().unwrap().subcommand,
+            Subcommand::Write {
+                cancel: false,
+                name: "-dash".into(),
+                version: "tip".into(),
+                value: Some("-note".into()),
+                shared: false,
+                user: "u".into(),
+                date: "d".into(),
+                dry_run: true,
+            }
+        );
+        // The subcommand may follow `--`, and a flag after `--` is an argument.
+        let mut args = write.to_vec();
+        args.extend_from_slice(&["--", "cancel", "-x", "tip"]);
+        assert!(matches!(
+            parse(&args).unwrap().unwrap().subcommand,
+            Subcommand::Write { cancel: true, ref name, .. } if name == "-x"
+        ));
+        assert!(parse(&["find", "--", "-h"]).unwrap().is_some());
+        assert!(
+            parse(&["find", "--", "--raw"]).unwrap().unwrap().subcommand
+                == Subcommand::Find {
+                    name: "--raw".into(),
+                    limit: FIND_LIMIT
+                }
+        );
     }
 
     /// Each value of an option must be there, be UTF-8, hold no NUL and fit its ceiling,

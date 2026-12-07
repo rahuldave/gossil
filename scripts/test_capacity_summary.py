@@ -90,7 +90,7 @@ class Summary(unittest.TestCase):
     def test_every_ignored_test_of_the_suite_has_a_case(self):
         source = Path(__file__).parent.parent.joinpath("tests", "capacity.rs").read_text()
         ignored = set(re.findall(r"^#\[ignore[^\n]*\n(?:///[^\n]*\n)*fn (\w+)\(", source, re.MULTILINE))
-        self.assertEqual(len(ignored), 14)
+        self.assertEqual(len(ignored), 16)
         self.assertEqual(ignored, set(SUMMARY.TEST_CASES))
 
     def main_status(self, records, cases=()):

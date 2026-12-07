@@ -5403,3 +5403,89 @@ fn a_commit_tag_cannot_name_the_branch_that_it_leaves() {
         assert_eq!(snapshot(&c), before, "{flags:?}");
     }
 }
+
+#[test]
+/// The reads and dry runs of `tag` give the results of Fossil: `find -n 1` gives the
+/// newest check-in, and `list` drops a name whose every instance is cancelled. A dry
+/// run names a public cancel with `PUBLISH tag NAME` and a private one with no such
+/// line, and so does a dry run of `commit --tag`. `-n` and `-t` may come before the
+/// subcommand, and after `--` a name or a value may start with `-`.
+fn tag_reads_and_dry_runs_follow_fossil() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let shared = c.shared_tip();
+    let root =
+        c.value("SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci')");
+    // `find -n 1` of trunk gives the shared tip, and not the root, before or after the
+    // subcommand.
+    for flags in [
+        &["find", "-n", "1", "trunk"][..],
+        &["-n", "1", "find", "trunk"],
+    ] {
+        let found = ok(c.verb("tag", flags));
+        assert_eq!(found.lines().count(), 1, "{flags:?}: {found}");
+        assert!(found.contains(&format!("\"hash\":\"{shared}\"")), "{found}");
+    }
+    let both = ok(c.verb("tag", &["-t", "ci", "find", "trunk"]));
+    assert_eq!(both, ok(c.verb("tag", &["find", "trunk"])));
+    assert_eq!(both.lines().count(), 2, "{both}");
+    assert!(both.lines().nth(1).unwrap().contains(&root), "{both}");
+    // One name in both scopes: a public tag on the S and a private one on the private
+    // tip, with `-n` before the subcommand.
+    ok(tag_at(&c, &["add", "--scope", "shared", "x", "trunk"], 3));
+    ok(tag_at(&c, &["-n", "add", "x", "tip"], 4));
+    assert!(!ok(c.verb("tag", &["list"])).is_empty());
+    ok(tag_at(&c, &["add", "x", "tip"], 4));
+    let before = snapshot(&c);
+    let public = ok(tag_at(&c, &["cancel", "-n", "shared:x", "trunk"], 5));
+    assert_eq!(
+        public.lines().take(2).collect::<Vec<_>>(),
+        ["PUBLISH tag x", "D 2026-11-20T00:00:05.000"],
+        "{public}"
+    );
+    assert!(public.contains(&format!("T -sym-x {shared}\n")), "{public}");
+    let private = ok(tag_at(&c, &["-n", "cancel", "private:x", "tip"], 5));
+    assert!(
+        private.starts_with("D 2026-11-20T00:00:05.000\n"),
+        "{private}"
+    );
+    assert!(!private.contains("PUBLISH"), "{private}");
+    // The dry run of a private commit with a tag names no tag, and of a shared one names
+    // it.
+    std::fs::write(c.root.join("a"), b"private two\n").unwrap();
+    let dry = ok(commit_with(&c, &["--tag", "mine", "-n"], 6));
+    assert!(!dry.contains("PUBLISH"), "{dry}");
+    assert!(dry.contains("the private check-in"), "{dry}");
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let dry = ok(shared_with(&c, &["--tag", "rel", "-n"], 6));
+    assert!(dry.starts_with("PUBLISH tag rel\n"), "{dry}");
+    assert_eq!(snapshot(&c), before);
+    // A name and a value that start with `-` follow `--`.
+    let repo = c.repo.to_str().unwrap();
+    ok(c.run(&[
+        "v",
+        "tag",
+        "add",
+        "--repository",
+        repo,
+        "--checkout",
+        "work",
+        "--user",
+        "tester",
+        "--date-override",
+        "2026-11-20T00:00:07.000",
+        "--",
+        "-dash",
+        "trunk",
+        "-note",
+    ]));
+    assert!(ok(c.verb("tag", &["ls", "trunk"])).contains("\n-dash=-note\n"));
+    // A cancel of every instance of a name takes it out of `list`, as in Fossil.
+    assert!(ok(c.verb("tag", &["list"])).contains("\nx\n"));
+    ok(tag_at(&c, &["cancel", "shared:x", "trunk"], 8));
+    assert!(ok(c.verb("tag", &["list"])).contains("\nx\n"));
+    ok(tag_at(&c, &["cancel", "x", "tip"], 9));
+    let names = ok(c.verb("tag", &["list"]));
+    assert!(!names.lines().any(|name| name == "x"), "{names}");
+    assert!(names.lines().any(|name| name == "-dash"), "{names}");
+    verified(&c);
+}

@@ -1814,8 +1814,10 @@ artifact for that check-in and name. Two control artifacts with the same date fo
 are refused, because a rebuild could take either. The scope of a version name
 of a tag is the scope of the artifact that set its row.
 
-`branch new` and `commit --branch` cancel only the branch of the basis, so a new
-branch keeps the plain tags of its basis. Fossil cancels each `sym-` tag there.
+`branch new` and `commit --branch` cancel only the branch of the basis.
+`fossil commit --branch` also cancels only propagating tags, so its cards are the
+same. `fossil branch new` writes a cancel card for each `sym-` tag of the basis,
+including the plain tags, though a plain tag never reaches the new check-in.
 
 ## Schema and remaining work
 

@@ -327,7 +327,7 @@ Close and reopen write private control
 artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
 the names, and a history of private branches against the pinned Fossil, a
 rebuild, an open at each W, both clone forms and a push. The design is the
-branch and tag amendment of the specification, and this build has its slice 5.
+branch and tag amendment of the specification, and this build has all six of its slices.
 
 Shared branches: `branch new --scope shared`, in `new_shared_branch` of
 `private_branch.rs`, and `commit --scope shared --branch NAME` write a public
@@ -359,7 +359,11 @@ Catalog 7 of 0.43.0 adds the column `scope` to `g_undo_vfile` in place. Each
 command refuses a catalog 7 repository of 0.42.0 or earlier, by its schema
 fingerprint, with exit 78 and a message to create a new repository.
 
-Broader crosslinks, merge,
+`just capacity` measures many branches and tags, and a branch of a large tree,
+against the pinned Fossil, in the cases many-branches and branch-large-tree of
+`docs/capacity.md`.
+
+Broader crosslinks, merge, propagating tags, hidden branches,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -390,7 +394,8 @@ one issue, and changes nothing. See the "Verify a repository" section of `docs/c
 ## Commands and evidence
 
 Use `just capacity` to compare `gos` with the pinned Fossil and with Git on large
-trees, long histories, shared commits and many tasks. It takes about 25 minutes, and writes one
+trees, long histories, shared commits, many tasks and many branches and tags. It takes about 32
+minutes, and writes one
 JSON record of each case to a new folder under `evidence/capacity/`. Exit 1 means
 an unexpected failure. Its small tier runs in `just check`. See `docs/capacity.md`.
 
@@ -586,7 +591,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.43.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.44.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

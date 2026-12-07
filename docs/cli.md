@@ -1834,9 +1834,13 @@ holds a phantom of the private check-in that it names. Gossil writes it private.
 A commit at the closed tip of a branch exits 1, and names `branch reopen`.
 
 A new branch cancels only the branch of its basis, with the card `-sym-OLD *`.
-Fossil cancels each `sym-` tag of the basis, so its new branch also drops the
-plain tags of the basis. Gossil keeps them, so that the first check-in of a
-shared branch never names a private tag.
+`fossil branch new` writes a cancel card for each `sym-` tag of the basis, and
+`fossil commit --branch` writes one for each propagating `sym-` tag only. A plain
+tag names one check-in and never reaches the new one, so neither card changes the
+tags of a check-in. The cards of `commit --branch` are those of Fossil, because
+the only propagating tag that Gossil writes is a branch. The cards of `branch new` from a
+tagged basis differ from Fossil, so that the first check-in of a shared branch
+never names a private tag.
 
 `new`, `close` and `reopen` need `--user USER` and `--date-override DATE`. The
 date of the check-in of `new` must follow each check-in of the repository, as for
@@ -2002,6 +2006,14 @@ gos v tag list --repository R --checkout W trunk
 | `list ?VERSION?` or `ls ?VERSION?` | Print each tag name, or each tag of one check-in |
 | `find NAME` | Print the timeline row of each check-in with the tag NAME |
 
+The options of `tag` may come before the subcommand, as those of `branch` may.
+Before the subcommand, `-n` and `-t` take the next argument as their value,
+unless it names a subcommand. So `tag -n 1 find v1` reads `-n 1` as the limit of
+`find`, and `tag -n add v1 trunk` reads `-n` as the dry run of `add`. Each
+argument after `--` is a NAME, VERSION or VALUE, so a name or a value may start
+with `-`, as in `tag add --user me --date-override DATE -- -rc trunk`. `--help`
+or `-h` before `--` prints the usage.
+
 ### Add and cancel a tag
 
 `add` and `cancel` need `--user USER` and `--date-override DATE`. The date must
@@ -2035,15 +2047,17 @@ each tag.
 
 `list` with no VERSION prints each tag name that a check-in holds, one on each
 line, as `fossil tag list` does. It includes the branch names and the name of
-the private line, because each of them is a tag. With VERSION it prints each tag
-of that check-in, with the prefix `sym-` taken off, and as `NAME=VALUE` when the
-tag has a value. Both sort as Fossil sorts. Case is ignored, and a run of digits
+the private line, because each of them is a tag. A name is left out when a
+cancel took it off each check-in that had it, as in Fossil.
+
+With VERSION it prints each tag of that check-in, with the prefix `sym-` taken
+off, and as `NAME=VALUE` when the tag has a value. Both sort as Fossil sorts. Case is ignored, and a run of digits
 compares as a number. A byte above 0x7F sorts before each ASCII byte, as in
 Fossil.
 
 `find NAME` prints one line of NDJSON for each check-in with the tag NAME, newest
 first, as `gos v timeline` does. Fossil prints its own timeline format. `-n N` or
-`--limit N` keeps the first N lines, and the default is 2000. `-t ci` or `--type
+`--limit N` keeps the first N lines, which are the newest, and the default is 2000. `-t ci` or `--type
 ci` changes nothing, because each tag names a check-in. A name with the prefix
 `private:` or `shared:` keeps the tags of that scope.
 
@@ -2066,6 +2080,7 @@ The `tags` field of each line of `timeline` lists the tag names of the check-in.
 | `add` or `cancel` with `--raw`, `--root` or `--user-override`, and `add --propagate` | 69 |
 | `list --raw`, `--prefix`, `-t`/`--tagtype`, `--values`, `--sep`, `-v`/`--inverse` or `--root` | 69 |
 | `find --raw`, or `-t`/`--type` with any type but `ci` | 69 |
+| An unknown subcommand or option, a repeated option, or a wrong count of arguments | 1 |
 
 `gos v verify` proves each tag. A control artifact must parse, name a check-in
 other than the root, follow the name rules, and have the event row of Fossil. A

@@ -10,6 +10,9 @@ a large private file, and a long history of both lines. Each case checks the pas
 9 of the limits plan. A condition that today's Gossil cannot meet stays in the record as an expected failure,
 with the name of the feature that it lacks.
 
+The cases many-branches and branch-large-tree measure branches and tags. The first makes 1,000 branches
+and 1,000 tags on one history, and the second makes a branch of a large tree.
+
 ## Run the suite
 
 Run every case in a release build:
@@ -18,7 +21,7 @@ Run every case in a release build:
 just capacity
 ```
 
-The run takes about 25 minutes. It needs about 3 GB of free memory and about 1 GB of free disk in the
+The run takes about 32 minutes. It needs about 3 GB of free memory and about 1 GB of free disk in the
 scratch folder. The publication case makes a repository of about 200 MB in each tool, one tool at a
 time. The file of 100 MB and the copy of that file for the tool stay on the disk beside it. To run
 only some cases, name their tests:
@@ -66,6 +69,10 @@ Each case is one test in `tests/capacity.rs`:
 | busy-writer | Another connection holds the write lock for 20 s during `commit`, and until `task list` ends | `commit` waits, then succeeds and records a check-in, and `task list` succeeds while the lock is still held |
 | file-over-ceiling | A file one byte over 2,147,418,109 bytes | `add` refuses the file, and changes no byte of the repository, its write-ahead log or its journal |
 | file-at-ceiling | A file of exactly 2,147,418,109 bytes | `gos` stores the file, and Fossil checks the repository |
+| many-branches | 1,000 rounds on a tree of 100 files of 2,000 bytes. Each round makes a commit of one changed file on `trunk`, a `branch new` from its tip, private in an odd round and shared in an even one, and a shared tag on that tip. Then `branch list -a`, `tag list`, an update to a shared branch from the middle, five commits on it, an update to `prev`, a plain update and `verify`. A second `gos` repository holds one line of 2,000 check-ins, then five commits | `branch list -a`, `tag list`, the update to the branch and the plain update each take at most 2 times as long as in Fossil. The median commit on the branch takes at most 1.2 times the median commit on the one line, and `verify` at most 2 times the `verify` of the one line. Both lists name every branch and tag, the plain update returns to the leaf of the branch, and each `verify` counts every check-in |
+| branch-large-tree | 20,000 shared files of 1 KB in one shared commit, then `branch new` from it, an update to the branch, a commit of one changed line on it, and an update to `trunk` and back | `branch new` and the two updates each take at most 2 times as long as in Fossil. `branch new` adds one artifact, the manifest, public and stored in full, and each update writes the file of its branch |
+
+Git has no part in the two branch cases, so their records give Git as `not-applicable`.
 
 Each case also checks that every `gos` command succeeds, and that every Fossil and Git command gives its
 expected status. Seven cases give the `gos` repository to Fossil with `fossil test-integrity --parse`,
@@ -145,7 +152,7 @@ An expected failure and an incomplete case do not change the exit status.
 meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
 the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
 
-Today the list holds four lines. Three are for the case many-files:
+Today the list holds seven lines. Three are for the case many-files:
 
 - **A commit with no change after a touch of 20,000 files.** It takes 2.9 to 3.3
   times as long as in Fossil, 1.04 s against 0.32 s to 0.36 s. Up to 0.31.0 it
@@ -170,12 +177,25 @@ The fourth is for the case long-history-shared:
   empty. In a run of 400 check-ins, 1.38 MB of the 1.68 MB of the table `blob` was unused. Gest task
   `oowszmkx` tracks the fix.
 
+Two are for the case many-branches, with 1,000 branches and 1,000 tags:
+
+- **`tag list`.** It takes about 14 times as long as in Fossil, 0.042 s against 0.003 s. It reads the
+  tip of every branch before it lists the names.
+- **An update to a branch by its name.** It takes about 12 times as long as in Fossil, 0.57 s against
+  0.048 s. A plain update on the branch reads the same tips and takes 0.068 s, so the cost is in the move to
+  another branch. Gest task `wyvqunwm` tracks the search for it.
+
+One is for the case branch-large-tree, with 20,000 files:
+
+- **The update from the branch to `trunk` and back.** It takes 4.6 times as long as in Fossil, 3.2 s
+  against 0.70 s, for the same reason as the update of the case many-files.
+
 Every other condition must pass. The test of the statuses gives its case a list of
 its own, so it does not depend on a line of `EXPECTED_FAILURES`.
 
 ## The small tier in `just check`
 
-The small tier runs the same code at a smaller size, as nine ordinary tests whose names start with
+The small tier runs the same code at a smaller size, as eleven ordinary tests whose names start with
 `small_`. They run in `just check`, in the debug build with coverage, and write their records under
 `target/capacity/small/`:
 
@@ -190,6 +210,8 @@ The small tier runs the same code at a smaller size, as nine ordinary tests whos
 | deltas | A file of 200,000 bytes, then one added line |
 | many-issues | 1,000 tasks |
 | busy-writer | A lock held for 3 s during `commit`, and until `task list` ends |
+| many-branches | 25 rounds, and one line of 50 check-ins |
+| branch-large-tree | 2,000 files of 1 KB |
 
 The small tier runs only `gos`, with two exceptions. Fossil reads the `gos` repositories of the cases
 deltas, many-issues and publication, and it clones the one of long-history-shared. To keep the tier
@@ -429,3 +451,41 @@ The gos diff took 3.75 times as long as the Fossil diff, under the limit of 5. I
 the files of the two versions with the working files, in a time that grows with the square of the
 count. On the same 20,000 files it took 1.6 s, 12 times as long as Fossil. If that slowdown comes back,
 the diff step fails its limit of 5.
+
+## Results of the branch cases of version 0.44.0
+
+Version 0.44.0 adds the cases many-branches and branch-large-tree. Their full tier ran three times on
+Linux on 7 December 2026, from release builds. The first run used the source before its commit, on top
+of `2ce45ec`. The second ran the whole suite on the commit, and the third ran the two cases alone on
+it. Where a cell of the table gives two values, the first is from the first run and the second is from
+the third run.
+
+| Case | Step | gos | Fossil |
+|---|---|---|---|
+| many-branches | `branch list -a` of 1,001 branches | 0.009 s, then 0.010 s | 0.005 s |
+| many-branches | `tag list` of 2,001 names | 0.042 s | 0.003 s |
+| many-branches | Update to a shared branch from the middle | 0.57 s, then 0.58 s | 0.048 s |
+| many-branches | Plain update back to the leaf of the branch | 0.068 s, then 0.065 s | 0.038 s |
+| many-branches | `branch new`, median of the first 10, then of the last 10 | 0.026 s, then 0.051 s | 0.012 s, then 0.021 s |
+| many-branches | `tag add`, median of the first 10, then of the last 10 | 0.026 s, then 0.050 s | 0.011 s, then 0.019 s |
+| many-branches | Median commit on the branch, against the one line | 1.18 times, then 0.98 times | none |
+| many-branches | `verify` of 2,005 check-ins, against the one line | 1.64 times, then 1.77 times | none |
+| branch-large-tree | `branch new` from 20,000 files | 0.43 s, then 0.26 s | 0.14 s |
+| branch-large-tree | Update to `trunk` and back to the branch | 3.18 s, then 2.35 s | 0.70 s |
+
+The medians of `branch new` and `tag add` come from the first run. Both take about twice as long after
+1,000 rounds as after 10, because each reads the tip of every branch. `branch new` stores one manifest
+in full, as the condition requires.
+
+`branch new` from 20,000 files took 3 times as long as in Fossil in the first run. In the second and
+third runs it took 1.6 and 1.9 times as long. So its condition is not an expected failure, but it is
+close to the limit of 2.
+
+The second run shared the machine with other test suites. In it, three conditions of many-branches
+failed:
+
+- The plain update took 2.25 times as long as in Fossil.
+- The commit on the branch took 1.57 times the commit on the one line.
+- `verify` took 2.20 times the `verify` of the one line.
+
+The third run ran alone, and all three passed in it. Run the suite on a machine with no other load.

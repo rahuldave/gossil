@@ -123,7 +123,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["tag"],
-        usage: "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME",
+        usage: "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME",
         summary: "Add a private or shared tag to a check-in, cancel one, list the tags, and find the check-ins of a tag, as fossil tag does",
         own_help: true,
     },

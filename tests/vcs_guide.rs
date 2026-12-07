@@ -35,8 +35,8 @@ fn guide() -> Vec<Step> {
 /// when its last command is not the stock Fossil read of a clone after a push.
 fn covers_every_feature(steps: &[Step]) {
     // The guide walks init, open, add, scope, commit, edit, status, update to an older
-    // version, update back, cat, diff, revert, undo, redo and verify, then shares through a
-    // clone.
+    // version, update back, cat, diff, revert, undo, redo and verify. It then works on
+    // private and shared branches and tags, and shares through a clone.
     for verb in [
         "gos v init ",
         "gos v open ",
@@ -52,8 +52,13 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v undo ",
         "gos v redo ",
         "gos v verify ",
+        "gos v branch list ",
+        "gos v branch current ",
+        "gos v branch new ",
+        "gos v branch close ",
         "gos v tag add ",
         "gos v tag list ",
+        "gos v tag find ",
         "fossil clone ",
         "fossil remote off ",
         "fossil push ",
@@ -64,6 +69,13 @@ fn covers_every_feature(steps: &[Step]) {
         );
     }
     assert!(steps.iter().any(|step| step.status == 1));
+    // The section "Work on a branch" names a version by each scope prefix.
+    for prefix in ["-r private:", "-r shared:"] {
+        assert!(
+            steps.iter().any(|step| step.command.contains(prefix)),
+            "the guide names no version with {prefix}"
+        );
+    }
     // The guide ends with a push of a later shared commit to the stock clone, and the
     // timeline of the clone after it.
     let push = steps

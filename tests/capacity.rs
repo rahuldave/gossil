@@ -80,10 +80,29 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 /// Each shared commit writes two manifests, where Fossil writes one. Each manifest is
 /// stored in full, fills most of a page, and the next commit rewrites it as a small delta,
 /// which leaves the page mostly empty.
+///
+/// In many-branches on 2026-12-07, with 1,000 branches and 1,000 tags, `tag list` took
+/// 0.042 s against 0.003 s, and an update to a branch by its name 0.57 s against
+/// 0.048 s. `tag list` reads the tip of every branch before it starts. A plain update,
+/// which reads the same tips, took 0.068 s, so the cost of the update is in the move to
+/// another branch. In branch-large-tree, the update from the branch to
+/// `trunk` and back took 3.2 s against 0.70 s, as the update of many-files does.
 const EXPECTED_FAILURES: &[(&str, &str)] = &[
+    (
+        "branch-large-tree/updates-between-branches-within-2x-fossil",
+        "an update that does not parse the manifests of the current and the target version in full",
+    ),
     (
         "long-history-shared/repository-within-1.5x-fossil",
         "storage of the two manifests of a shared commit that does not leave a mostly empty page for each",
+    ),
+    (
+        "many-branches/tag-list-within-2x-fossil",
+        "a tag list that does not read the tip of every branch first",
+    ),
+    (
+        "many-branches/update-to-a-branch-within-2x-fossil",
+        "an update by name whose cost does not grow with the count of branches and the length of the history",
     ),
     (
         "many-files/touched-no-change-commit-within-2x-fossil",
@@ -4632,6 +4651,620 @@ fn file_at_the_ceiling() {
     case.finish();
 }
 
+/// Give the date of a `gos` command, as `--date-override` reads it.
+/// # Arguments
+/// * `seconds` - Seconds after 2026-11-21T00:00:00, below one day.
+/// # Returns
+/// The date.
+fn gos_date(seconds: u32) -> String {
+    commit_verb(seconds).pop().unwrap()
+}
+
+/// Count the rows that one query gives in a repository.
+/// # Arguments
+/// * `repo` - A `gos` or Fossil repository.
+/// * `query` - A query that gives one integer.
+/// # Returns
+/// The integer.
+fn count_of(repo: &Path, query: &str) -> i64 {
+    runtime().block_on(async {
+        let db = libsql::Builder::new_local(repo).build().await.unwrap();
+        let conn = db.connect().unwrap();
+        let mut rows = conn.query(query, ()).await.unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        match row.get_value(0).unwrap() {
+            libsql::Value::Integer(count) => count,
+            other => panic!("count {other:?}"),
+        }
+    })
+}
+
+/// Give the name of the branch or the tag of one round of many-branches.
+/// # Arguments
+/// * `kind` - `br` for a branch, `tg` for a tag.
+/// * `round` - The round, from 1.
+/// # Returns
+/// The name, such as `br-0001`.
+fn round_name(kind: &str, round: u32) -> String {
+    format!("{kind}-{round:04}")
+}
+
+/// Compare the time of one `gos` step with 2 times the time of the same Fossil step.
+/// # Arguments
+/// * `case` - The case.
+/// * `id` - The name of the condition.
+/// * `what` - What the step does, for the text of the condition.
+/// * `times` - The time of the gos step and of the Fossil step, when each ran.
+fn within_2x_fossil(case: &mut Case, id: &str, what: &str, times: (Option<f64>, Option<f64>)) {
+    let (g, f) = times;
+    case.check_time(
+        id,
+        &format!("{what} in gos takes no longer than 2 times the same step in Fossil"),
+        g.zip(f).map(|(g, f)| (g, 2.0 * f)),
+        "the step of gos or of Fossil did not run or failed",
+        json!({
+            "gos_s": g.map(round),
+            "fossil_s": f.map(round),
+            "ratio": g.zip(f).map(|(g, f)| g / f),
+            "limit": 2.0,
+        }),
+    );
+}
+
+/// The time of a step that succeeded.
+/// # Arguments
+/// * `run` - The step.
+/// # Returns
+/// The seconds, or `None` for a step that failed.
+fn time_of(run: &Run) -> Option<f64> {
+    run.ok().then_some(run.time.as_secs_f64())
+}
+
+/// Many branches and tags on a history of one-file check-ins, against the same history in
+/// Fossil and against one line of the same length in `gos`.
+///
+/// Each round makes a check-in on `trunk`, a new branch from the tip of `trunk` with
+/// `branch new`, and a tag on that tip. The branch of an odd round is private, and of an
+/// even round shared, and every tag is shared. The first round commits every file. So
+/// the history holds 2 check-ins for each round. The case then lists the branches and the
+/// tags, updates to a shared branch from the middle of the history, makes five commits
+/// on it, goes back one version and returns with a plain update, and verifies.
+///
+/// A second `gos` repository holds the same count of check-ins on one line, from the
+/// library writer, and then five commits through the CLI. The full tier compares the
+/// commits on the branch with those on the one line, and `verify` of both. Fossil makes
+/// the same rounds with `commit`, `branch new` and `tag add`. Git has no part.
+/// # Arguments
+/// * `tier` - The tier: 25 rounds in the small tier, and 1,000 in the full tier.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case runs both gos repositories and Fossil, in the order of its record"
+)]
+fn many_branches(tier: Tier) {
+    let rounds: u32 = if tier == Tier::Small { 25 } else { 1_000 };
+    let checkins = 2 * rounds;
+    let mut case = Case::new(
+        "many-branches",
+        tier,
+        "rounds of a one-file commit on trunk, a branch new from its tip and a tag on it, on a tree of 100 files of 2,000 bytes; then branch list -a, tag list, an update to a branch, five commits on it, a plain update and verify, beside one line of as many check-ins",
+        json!({"rounds": rounds, "checkins": checkins, "branches": rounds, "tags": rounds, "files": 100, "file_bytes": 2000}),
+    );
+    case.set(
+        "git",
+        "not-applicable",
+        "the case compares branches and tags with Fossil",
+    );
+    let tree = case.dir().join("tree");
+    let names: Vec<String> = (0..100).map(|n| format!("f{n:03}.txt")).collect();
+    for name in &names {
+        text_file(&tree.join(name), 2000, name);
+    }
+    let base = case.dir().join("run");
+    // A shared branch from the middle of the history.
+    let middle = rounds / 2 / 2 * 2;
+    let branch = round_name("br", middle);
+    // The seconds of the five commits on the branch, after every round.
+    let after = 3 * rounds + 10;
+    let changed = |k: u32| &names[usize::try_from(k % 100).unwrap()];
+    let (mut list_g, mut tags_g, mut update_g, mut plain_g) = (None, None, None, None);
+    let (mut branch_commits, mut line_commits) = (None, None);
+    let (mut verify_g, mut verify_line) = (None, None);
+    let (mut branch_lines, mut tag_lines) = (None, None);
+    let g = place(&base, "gos", Some(&tree));
+    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
+        gos_commit_in(&mut case, &g, "round 1 commit, every file", 3, "shared");
+        let mut commits = Series::new("commit on trunk of rounds 2 to the last, one file each");
+        let mut branches = Series::new("branch new of each round, private when odd");
+        let mut tags = Series::new("tag add --scope shared of each round");
+        for k in 1..=rounds {
+            if k > 1 {
+                append(&g.root.join(changed(k)), &format!("round {k}"));
+                let mut command = gos_commit_command_in(&g, 3 * k, "shared");
+                case.series_step(&mut commits, &mut command, Expect::Success);
+            }
+            let name = round_name("br", k);
+            let date = gos_date(3 * k + 1);
+            let scope = if k % 2 == 1 { "private" } else { "shared" };
+            let mut command = gos_v(
+                &g,
+                &[
+                    "branch",
+                    "new",
+                    "--user",
+                    "tester",
+                    "--date-override",
+                    &date,
+                    "--scope",
+                    scope,
+                    &name,
+                    "trunk",
+                ],
+            );
+            case.series_step(&mut branches, &mut command, Expect::Success);
+            let tag = round_name("tg", k);
+            let date = gos_date(3 * k + 2);
+            let mut command = gos_v(
+                &g,
+                &[
+                    "tag",
+                    "add",
+                    "--user",
+                    "tester",
+                    "--date-override",
+                    &date,
+                    "--scope",
+                    "shared",
+                    &tag,
+                    "trunk",
+                ],
+            );
+            case.series_step(&mut tags, &mut command, Expect::Success);
+        }
+        case.series("gos", commits);
+        case.series("gos", branches);
+        case.series("gos", tags);
+        let run = case.step(
+            "gos",
+            "branch list -a",
+            &mut gos_v(&g, &["branch", "list", "-a"]),
+            Expect::Success,
+        );
+        list_g = time_of(&run);
+        branch_lines = Some(run.out().lines().count());
+        let run = case.step(
+            "gos",
+            "tag list",
+            &mut gos_v(&g, &["tag", "list"]),
+            Expect::Success,
+        );
+        tags_g = time_of(&run);
+        tag_lines = Some(run.out().lines().count());
+        let run = case.step(
+            "gos",
+            "update to a shared branch from the middle",
+            &mut gos_v(&g, &["update", &branch]),
+            Expect::Success,
+        );
+        update_g = time_of(&run);
+        let mut times = Vec::new();
+        for n in 0..EDITS {
+            append(&g.root.join(&names[0]), "on the branch");
+            let name = format!("commit on the branch, {} of {EDITS}", n + 1);
+            let run = gos_commit_in(&mut case, &g, &name, after + n, "shared");
+            times.extend(time_of(&run));
+        }
+        branch_commits = (times.len() == EDITS as usize)
+            .then(|| median(&times))
+            .flatten();
+        case.step(
+            "gos",
+            "update prev",
+            &mut gos_v(&g, &["update", "prev"]),
+            Expect::Success,
+        );
+        let run = case.step(
+            "gos",
+            "plain update",
+            &mut gos_v(&g, &["update"]),
+            Expect::Success,
+        );
+        plain_g = time_of(&run);
+        let run = case.step(
+            "gos",
+            "branch current",
+            &mut gos_v(&g, &["branch", "current"]),
+            Expect::Success,
+        );
+        let tip = count_of(
+            &g.repo,
+            &format!(
+                "SELECT count(*) FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.value='{branch}' JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch'"
+            ),
+        );
+        case.check(
+            "plain-update-returns-to-the-tip-of-the-branch",
+            "after the update to the branch, five commits and an update to prev, a plain update stays on the branch and returns to its leaf",
+            run.out().trim_end() == branch && tip == 1,
+            json!({"branch_current": run.out(), "expected": branch, "at_the_leaf": tip == 1}),
+        );
+        let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
+        verify_g = time_of(&run);
+        let expected = format!("verified: {} check-ins, ", checkins + EDITS);
+        case.check(
+            "verify-counts-every-check-in",
+            "verify proves every check-in of the branches and of trunk",
+            run.out().starts_with(&expected),
+            json!({"stdout": run.out(), "expected_start": expected}),
+        );
+        case.size("gos", "repository", &g.repo);
+    }
+    std::fs::remove_dir_all(&g.home).unwrap();
+    // One line of as many check-ins, from the library writer, then five CLI commits.
+    let l = place(&base, "gos-line", Some(&tree));
+    if gos_init(&mut case, &l) && gos_track_in(&mut case, &l, "shared") {
+        gos_commit_in(&mut case, &l, "one line: commit 1, every file", 1, "shared");
+        let changes: Vec<(usize, u32)> = (2..=checkins)
+            .map(|k| (usize::try_from(k % 100).unwrap(), k))
+            .collect();
+        library_commits(&l, &names, &changes, PathScope::Shared);
+        case.notes.push(format!(
+            "gos made the check-ins 2 to {checkins} of the one line through the library writer"
+        ));
+        let mut times = Vec::new();
+        for n in 0..EDITS {
+            append(&l.root.join(&names[0]), "on the line");
+            let name = format!("one line: commit, {} of {EDITS}", n + 1);
+            let run = gos_commit_in(&mut case, &l, &name, after + n, "shared");
+            times.extend(time_of(&run));
+        }
+        line_commits = (times.len() == EDITS as usize)
+            .then(|| median(&times))
+            .flatten();
+        let run = case.step(
+            "gos",
+            "one line: verify",
+            &mut gos_verify(&l),
+            Expect::Success,
+        );
+        verify_line = time_of(&run);
+        let expected = format!("verified: {} check-ins, ", checkins + EDITS);
+        case.check(
+            "one-line-verify-counts-every-check-in",
+            "verify proves every check-in of the one line",
+            run.out().starts_with(&expected),
+            json!({"stdout": run.out(), "expected_start": expected}),
+        );
+        case.size("gos", "one-line repository", &l.repo);
+    }
+    std::fs::remove_dir_all(&l.home).unwrap();
+    let (mut list_f, mut tags_f, mut update_f, mut plain_f) = (None, None, None, None);
+    let (mut branch_lines_f, mut tag_lines_f) = (None, None);
+    if tier == Tier::Small {
+        case.set("fossil", "not-run", SMALL_TIER);
+    }
+    if case.runs("fossil") {
+        let f = place(&base, "fossil", Some(&tree));
+        if fossil_init(&mut case, &f) {
+            case.step(
+                "fossil",
+                "add",
+                &mut fossil(&f, &["add", "."]),
+                Expect::Success,
+            );
+            let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "save"]);
+            case.step(
+                "fossil",
+                "round 1 commit, every file",
+                &mut command,
+                Expect::Success,
+            );
+            let mut commits = Series::new("commit on trunk of rounds 2 to the last, one file each");
+            let mut branches = Series::new("branch new of each round, private when odd");
+            let mut tags = Series::new("tag add of each round");
+            for k in 1..=rounds {
+                if k > 1 {
+                    append(&f.root.join(changed(k)), &format!("round {k}"));
+                    let message = format!("round {k}");
+                    let mut command = fossil(&f, &["commit", "--no-warnings", "-m", &message]);
+                    case.series_step(&mut commits, &mut command, Expect::Success);
+                }
+                let name = round_name("br", k);
+                let mut args = vec!["branch", "new", &name, "trunk"];
+                if k % 2 == 1 {
+                    args.push("--private");
+                }
+                case.series_step(&mut branches, &mut fossil(&f, &args), Expect::Success);
+                let tag = round_name("tg", k);
+                let mut command = fossil(&f, &["tag", "add", &tag, "trunk"]);
+                case.series_step(&mut tags, &mut command, Expect::Success);
+            }
+            case.series("fossil", commits);
+            case.series("fossil", branches);
+            case.series("fossil", tags);
+            let mut command = fossil(&f, &["branch", "list", "-a"]);
+            let run = case.step("fossil", "branch list -a", &mut command, Expect::Success);
+            list_f = time_of(&run);
+            branch_lines_f = Some(run.out().lines().count());
+            let run = case.step(
+                "fossil",
+                "tag list",
+                &mut fossil(&f, &["tag", "list"]),
+                Expect::Success,
+            );
+            tags_f = time_of(&run);
+            tag_lines_f = Some(run.out().lines().count());
+            let mut command = fossil(&f, &["update", &branch]);
+            let run = case.step(
+                "fossil",
+                "update to a shared branch from the middle",
+                &mut command,
+                Expect::Success,
+            );
+            update_f = time_of(&run);
+            for n in 0..EDITS {
+                append(&f.root.join(&names[0]), "on the branch");
+                let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "branch"]);
+                let name = format!("commit on the branch, {} of {EDITS}", n + 1);
+                case.step("fossil", &name, &mut command, Expect::Success);
+            }
+            case.step(
+                "fossil",
+                "update prev",
+                &mut fossil(&f, &["update", "prev"]),
+                Expect::Success,
+            );
+            let run = case.step(
+                "fossil",
+                "plain update",
+                &mut fossil(&f, &["update"]),
+                Expect::Success,
+            );
+            plain_f = time_of(&run);
+            let mut command = fossil(&f, &["test-integrity"]);
+            case.step("fossil", "test-integrity", &mut command, Expect::Success);
+            case.size("fossil", "repository", &f.repo);
+        }
+        std::fs::remove_dir_all(&f.home).unwrap();
+    }
+    // trunk and each branch, and in tag list also each tag.
+    let wanted = (rounds as usize + 1, 2 * rounds as usize + 1);
+    case.check(
+        "lists-name-every-branch-and-tag",
+        "branch list -a lists trunk and each branch, and tag list each branch and tag name, as many lines as in Fossil when it ran",
+        branch_lines == Some(wanted.0)
+            && tag_lines == Some(wanted.1)
+            && branch_lines_f.is_none_or(|n| n == wanted.0)
+            && tag_lines_f.is_none_or(|n| n == wanted.1),
+        json!({
+            "gos_branch_lines": branch_lines,
+            "gos_tag_lines": tag_lines,
+            "fossil_branch_lines": branch_lines_f,
+            "fossil_tag_lines": tag_lines_f,
+            "expected": [wanted.0, wanted.1],
+        }),
+    );
+    within_2x_fossil(
+        &mut case,
+        "branch-list-within-2x-fossil",
+        "branch list -a",
+        (list_g, list_f),
+    );
+    within_2x_fossil(
+        &mut case,
+        "tag-list-within-2x-fossil",
+        "tag list",
+        (tags_g, tags_f),
+    );
+    within_2x_fossil(
+        &mut case,
+        "update-to-a-branch-within-2x-fossil",
+        "the update to a branch by its name",
+        (update_g, update_f),
+    );
+    within_2x_fossil(
+        &mut case,
+        "plain-update-within-2x-fossil",
+        "the plain update back to the leaf of the branch",
+        (plain_g, plain_f),
+    );
+    case.check_time(
+        "branch-commit-within-1.2x-one-line",
+        "the median gos commit on a branch among the others takes no longer than 1.2 times the median gos commit on one line of as many check-ins",
+        branch_commits.zip(line_commits).map(|(b, l)| (b, 1.2 * l)),
+        "the commits on the branch or on the one line did not run or failed",
+        json!({
+            "branch_median_s": branch_commits.map(round),
+            "one_line_median_s": line_commits.map(round),
+            "ratio": branch_commits.zip(line_commits).map(|(b, l)| b / l),
+            "limit": 1.2,
+        }),
+    );
+    case.check_time(
+        "verify-within-2x-one-line",
+        "verify of the history with the branches and tags takes no longer than 2 times verify of the one line",
+        verify_g.zip(verify_line).map(|(g, l)| (g, 2.0 * l)),
+        "a verify did not run or failed",
+        json!({
+            "verify_s": verify_g.map(round),
+            "one_line_verify_s": verify_line.map(round),
+            "ratio": verify_g.zip(verify_line).map(|(g, l)| g / l),
+            "limit": 2.0,
+        }),
+    );
+    case.finish();
+}
+
+/// A branch of a large tree: `branch new` from a shared check-in of many files, a commit
+/// on the branch, and the updates between the branch and `trunk`.
+///
+/// `gos` tracks every file in the shared scope and records them in one shared commit. It
+/// then makes the shared branch `big` from the tip of `trunk`, updates to it, changes one
+/// line, commits on the branch, updates to `trunk` and back to `big`. Fossil runs the same
+/// steps. Git has no part.
+/// # Arguments
+/// * `tier` - The tier: 2,000 files in the small tier, and 20,000 in the full tier.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case runs gos and Fossil, in the order of its record"
+)]
+fn branch_of_a_large_tree(tier: Tier) {
+    let count = if tier == Tier::Small { 2_000 } else { 20_000 };
+    let mut case = Case::new(
+        "branch-large-tree",
+        tier,
+        "files of 1 KB in one shared commit, then branch new from it, an update to the branch, a commit of one changed line on it, an update to trunk and back, and verify",
+        json!({"files": count, "file_bytes": 1024}),
+    );
+    case.set(
+        "git",
+        "not-applicable",
+        "the case compares branches with Fossil",
+    );
+    let tree = case.dir().join("tree");
+    let path = |n: usize| format!("a{:02}/b{:02}/f{n:05}.txt", n / 1000, (n / 50) % 20);
+    for n in 0..count {
+        text_file(&tree.join(path(n)), 1024, &format!("file {n}"));
+    }
+    let changed = path(count / 2);
+    let base = case.dir().join("run");
+    let (mut new_g, mut new_f) = (None, None);
+    let (mut moves_g, mut moves_f) = (None, None);
+    let g = place(&base, "gos", Some(&tree));
+    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
+        gos_commit_in(&mut case, &g, "shared commit of every file", 1, "shared");
+        let before = count_of(&g.repo, "SELECT count(*) FROM blob");
+        let date = gos_date(2);
+        let mut command = gos_v(
+            &g,
+            &[
+                "branch",
+                "new",
+                "--user",
+                "tester",
+                "--date-override",
+                &date,
+                "--scope",
+                "shared",
+                "big",
+                "trunk",
+            ],
+        );
+        let run = case.step("gos", "branch new", &mut command, Expect::Success);
+        new_g = time_of(&run);
+        let hash = run
+            .out()
+            .trim_end()
+            .strip_prefix("New branch: ")
+            .map(str::to_owned);
+        let after = count_of(&g.repo, "SELECT count(*) FROM blob");
+        let state = hash.as_deref().and_then(|hash| blob_state(&g.repo, hash));
+        case.check(
+            "branch-new-holds-one-manifest",
+            "branch new adds one artifact, the manifest of the branch, public and stored in full",
+            after - before == 1 && state == Some((None, false)),
+            json!({"new_blobs": after - before, "hash": hash, "delta_source_and_private": state}),
+        );
+        let mut command = gos_v(&g, &["update", "big"]);
+        case.step("gos", "update to the branch", &mut command, Expect::Success);
+        append(&g.root.join(&changed), "on the branch");
+        let edited = std::fs::read(g.root.join(&changed)).unwrap();
+        gos_commit_in(&mut case, &g, "commit on the branch", 3, "shared");
+        let mut command = gos_v(&g, &["update", "trunk"]);
+        let back = case.step("gos", "update to trunk", &mut command, Expect::Success);
+        let on_trunk = std::fs::read(g.root.join(&changed)).unwrap();
+        let mut command = gos_v(&g, &["update", "big"]);
+        let again = case.step(
+            "gos",
+            "update to the branch again",
+            &mut command,
+            Expect::Success,
+        );
+        let on_branch = std::fs::read(g.root.join(&changed)).unwrap();
+        moves_g = time_of(&back).zip(time_of(&again)).map(|(a, b)| a + b);
+        case.check(
+            "updates-write-the-file-of-each-branch",
+            "the update to trunk takes the changed line out of the file, and the update to the branch puts it back",
+            on_branch == edited && on_trunk.len() + "on the branch\n".len() == edited.len(),
+            json!({"edited_bytes": edited.len(), "on_trunk_bytes": on_trunk.len(), "on_branch_bytes": on_branch.len()}),
+        );
+        let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
+        case.check(
+            "verify-counts-every-check-in",
+            "verify proves the commit, the branch and the commit on it",
+            run.out().starts_with("verified: 3 check-ins, "),
+            json!({"stdout": run.out()}),
+        );
+        case.size("gos", "repository", &g.repo);
+    }
+    std::fs::remove_dir_all(&g.home).unwrap();
+    if tier == Tier::Small {
+        case.set("fossil", "not-run", SMALL_TIER);
+    }
+    if case.runs("fossil") {
+        let f = place(&base, "fossil", Some(&tree));
+        if fossil_init(&mut case, &f) {
+            case.step(
+                "fossil",
+                "add",
+                &mut fossil(&f, &["add", "."]),
+                Expect::Success,
+            );
+            let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "save"]);
+            case.step(
+                "fossil",
+                "commit of every file",
+                &mut command,
+                Expect::Success,
+            );
+            let mut command = fossil(&f, &["branch", "new", "big", "trunk"]);
+            let run = case.step("fossil", "branch new", &mut command, Expect::Success);
+            new_f = time_of(&run);
+            let mut command = fossil(&f, &["update", "big"]);
+            case.step(
+                "fossil",
+                "update to the branch",
+                &mut command,
+                Expect::Success,
+            );
+            append(&f.root.join(&changed), "on the branch");
+            let mut command = fossil(&f, &["commit", "--no-warnings", "-m", "branch"]);
+            case.step(
+                "fossil",
+                "commit on the branch",
+                &mut command,
+                Expect::Success,
+            );
+            let mut command = fossil(&f, &["update", "trunk"]);
+            let back = case.step("fossil", "update to trunk", &mut command, Expect::Success);
+            let mut command = fossil(&f, &["update", "big"]);
+            let again = case.step(
+                "fossil",
+                "update to the branch again",
+                &mut command,
+                Expect::Success,
+            );
+            moves_f = time_of(&back).zip(time_of(&again)).map(|(a, b)| a + b);
+            let mut command = fossil(&f, &["test-integrity"]);
+            case.step("fossil", "test-integrity", &mut command, Expect::Success);
+            case.size("fossil", "repository", &f.repo);
+        }
+        std::fs::remove_dir_all(&f.home).unwrap();
+    }
+    within_2x_fossil(
+        &mut case,
+        "branch-new-within-2x-fossil",
+        "branch new",
+        (new_g, new_f),
+    );
+    within_2x_fossil(
+        &mut case,
+        "updates-between-branches-within-2x-fossil",
+        "the update to trunk and the update back to the branch",
+        (moves_g, moves_f),
+    );
+    case.finish();
+}
+
 #[test]
 /// The small tier: 2,000 files of 1 KB in `gos`.
 fn small_many_files() {
@@ -4693,6 +5326,32 @@ fn small_busy_writer() {
 /// The full tier: the source tree of Gossil.
 fn full_own_source() {
     own_source(Tier::Full);
+}
+
+#[test]
+/// The small tier: 25 rounds of a commit, a branch and a tag in `gos`.
+fn small_many_branches() {
+    many_branches(Tier::Small);
+}
+
+#[test]
+/// The small tier: a branch of 2,000 files in `gos`.
+fn small_branch_of_a_large_tree() {
+    branch_of_a_large_tree(Tier::Small);
+}
+
+#[test]
+#[ignore = "capacity run; run just capacity"]
+/// The full tier: 1,000 rounds of a commit, a branch and a tag.
+fn full_many_branches() {
+    many_branches(Tier::Full);
+}
+
+#[test]
+#[ignore = "capacity run; run just capacity"]
+/// The full tier: a branch of 20,000 files.
+fn full_branch_of_a_large_tree() {
+    branch_of_a_large_tree(Tier::Full);
 }
 
 #[test]
