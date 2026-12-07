@@ -152,7 +152,7 @@ An expected failure and an incomplete case do not change the exit status.
 meet, as `CASE/CONDITION` and the missing feature. When the feature is added, the condition passes, and
 the test fails with `unexpected-pass`. Then remove its line. Do not add a line to hide a new failure.
 
-Today the list holds eight lines. Three are for the case many-files:
+Today the list holds seven lines. Three are for the case many-files:
 
 - **A commit with no change after a touch of 20,000 files.** It takes 2.9 to 3.3
   times as long as in Fossil, 1.04 s against 0.32 s to 0.36 s. Up to 0.31.0 it
@@ -185,10 +185,8 @@ Two are for the case many-branches, with 1,000 branches and 1,000 tags:
   0.048 s. A plain update on the branch reads the same tips and takes 0.068 s, so the cost is in the move to
   another branch. Gest task `wyvqunwm` tracks the search for it.
 
-Two are for the case branch-large-tree, with 20,000 files:
+One is for the case branch-large-tree, with 20,000 files:
 
-- **`branch new`.** It takes 3 times as long as in Fossil, 0.43 s against 0.14 s. A dry run takes
-  0.23 s, and one parse of the manifest of the basis takes 0.11 s, as in `gos v cat`.
 - **The update from the branch to `trunk` and back.** It takes 4.6 times as long as in Fossil, 3.2 s
   against 0.70 s, for the same reason as the update of the case many-files.
 
@@ -456,24 +454,38 @@ the diff step fails its limit of 5.
 
 ## Results of the branch cases of version 0.44.0
 
-Version 0.44.0 adds the cases many-branches and branch-large-tree. Their full tier ran alone on Linux on
-7 December 2026, from a release build of the source before its commit, on top of `2ce45ec`. The run
-took about 7 minutes.
+Version 0.44.0 adds the cases many-branches and branch-large-tree. Their full tier ran three times on
+Linux on 7 December 2026, from release builds. The first run used the source before its commit, on top
+of `2ce45ec`. The second ran the whole suite on the commit, and the third ran the two cases alone on
+it. Where a cell of the table gives two values, the first is from the first run and the second is from
+the third run.
 
 | Case | Step | gos | Fossil |
 |---|---|---|---|
-| many-branches | `branch list -a` of 1,001 branches | 0.009 s | 0.005 s |
+| many-branches | `branch list -a` of 1,001 branches | 0.009 s, then 0.010 s | 0.005 s |
 | many-branches | `tag list` of 2,001 names | 0.042 s | 0.003 s |
-| many-branches | Update to a shared branch from the middle | 0.57 s | 0.048 s |
-| many-branches | Plain update back to the leaf of the branch | 0.068 s | 0.038 s |
+| many-branches | Update to a shared branch from the middle | 0.57 s, then 0.58 s | 0.048 s |
+| many-branches | Plain update back to the leaf of the branch | 0.068 s, then 0.065 s | 0.038 s |
 | many-branches | `branch new`, median of the first 10, then of the last 10 | 0.026 s, then 0.051 s | 0.012 s, then 0.021 s |
 | many-branches | `tag add`, median of the first 10, then of the last 10 | 0.026 s, then 0.050 s | 0.011 s, then 0.019 s |
-| many-branches | Median commit on the branch, then on the one line | 0.031 s, then 0.026 s | none |
-| many-branches | `verify` of 2,005 check-ins, then of the one line | 3.44 s, then 2.10 s | none |
-| branch-large-tree | `branch new` from 20,000 files | 0.43 s | 0.14 s |
-| branch-large-tree | Update to `trunk`, then back to the branch | 1.50 s, then 1.68 s | 0.35 s, then 0.35 s |
+| many-branches | Median commit on the branch, against the one line | 1.18 times, then 0.98 times | none |
+| many-branches | `verify` of 2,005 check-ins, against the one line | 1.64 times, then 1.77 times | none |
+| branch-large-tree | `branch new` from 20,000 files | 0.43 s, then 0.26 s | 0.14 s |
+| branch-large-tree | Update to `trunk` and back to the branch | 3.18 s, then 2.35 s | 0.70 s |
 
-The commit on the branch took 1.18 times the commit on the one line, close to the limit of 1.2. `verify`
-took 1.64 times the `verify` of the one line, under the limit of 2. `branch new` and `tag add` take about
-twice as long after 1,000 rounds as after 10, because each reads the tip of every branch. `branch new`
-stores one manifest in full, as the condition requires.
+The medians of `branch new` and `tag add` come from the first run. Both take about twice as long after
+1,000 rounds as after 10, because each reads the tip of every branch. `branch new` stores one manifest
+in full, as the condition requires.
+
+`branch new` from 20,000 files took 3 times as long as in Fossil in the first run. In the second and
+third runs it took 1.6 and 1.9 times as long. So its condition is not an expected failure, but it is
+close to the limit of 2.
+
+The second run shared the machine with other test suites. In it, three conditions of many-branches
+failed:
+
+- The plain update took 2.25 times as long as in Fossil.
+- The commit on the branch took 1.57 times the commit on the one line.
+- `verify` took 2.20 times the `verify` of the one line.
+
+The third run ran alone, and all three passed in it. Run the suite on a machine with no other load.

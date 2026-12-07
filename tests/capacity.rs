@@ -85,15 +85,9 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 /// 0.042 s against 0.003 s, and an update to a branch by its name 0.57 s against
 /// 0.048 s. `tag list` reads the tip of every branch before it starts. A plain update,
 /// which reads the same tips, took 0.068 s, so the cost of the update is in the move to
-/// another branch. In branch-large-tree, `branch new` from a check-in
-/// of 20,000 files took 0.43 s against 0.14 s. A dry run of it took 0.23 s, and one parse
-/// of the basis manifest, as `cat` does it, 0.11 s. The update from the branch to
+/// another branch. In branch-large-tree, the update from the branch to
 /// `trunk` and back took 3.2 s against 0.70 s, as the update of many-files does.
 const EXPECTED_FAILURES: &[(&str, &str)] = &[
-    (
-        "branch-large-tree/branch-new-within-2x-fossil",
-        "a branch new that parses the manifest of its basis once",
-    ),
     (
         "branch-large-tree/updates-between-branches-within-2x-fossil",
         "an update that does not parse the manifests of the current and the target version in full",

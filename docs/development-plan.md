@@ -155,8 +155,8 @@ Remains:
   refuses `-R` and the diff of a directory with `--from DIRECTORY`.
 - **Branches and tags.** No command hides a branch, and no tag propagates.
   With 1,000 branches, `tag list` and an update to a branch by its name take
-  more than 2 times as long as in Fossil. With 20,000 files, so does
-  `branch new`.
+  more than 2 times as long as in Fossil. With 20,000 files, so does an
+  update from one branch to another.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
