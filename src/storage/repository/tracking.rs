@@ -10,7 +10,7 @@
 //! ## Recommendations
 //! Keep additions as native `g_vfile` rows with zero content RIDs. Next, qualify
 //! reopen and atomic batch failure through the shared checkout admission path.
-use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, Principal, StorageError, Value};
+use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, Value};
 use crate::storage::WriteTransaction;
 use std::{
     collections::BTreeSet,
@@ -1081,62 +1081,6 @@ impl WriteTransaction<'_> {
         }
         Ok(result)
     }
-
-    /// Admit exactly this producer's initial-root native additions on every reopen.
-    /// Existing complete checkout admission retains root, owner and native key checks.
-    /// # Arguments
-    /// * `_principal` - Admitted owner context; unused here because the caller validates authority.
-    /// * `checkout` - Exact registered identity required in every native tracking row.
-    /// * `rid` - Actual initial root RID required as each row's vid.
-    /// * `pending` - Persisted pending version checked against inventory emptiness.
-    /// * `limits` - Admission bounds used to constrain the complete stored inventory.
-    /// # Returns
-    /// Success when all rows, counters, contiguous IDs and nonaliasing paths match this producer.
-    /// # Errors
-    /// Refuses SQL failures, unsupported native row shapes, invalid inventory, counters or row identities, aliases and exhausted bounds.
-    pub(super) async fn validate_added_files(
-        &mut self,
-        _principal: &Principal,
-        checkout: &str,
-        rid: i64,
-        pending: i64,
-        limits: AdmissionLimits,
-    ) -> Result<(), StorageError> {
-        let bounds = TrackingLimits {
-            paths: limits.parser.entries,
-            path_bytes: limits.parser.input_bytes,
-            components: limits.parser.entries,
-            retained_bytes: limits.content.max_total_decoded_bytes,
-            io_buffer_bytes: 4096,
-        };
-        let invalid=self.query_bound("SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted<>0 OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<>0 OR typeof(mrid)<>'integer' OR mrid<>0 OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL))",vec![Value::Text(checkout.into()),Value::Integer(rid)]).await?;
-        if invalid != vec![vec![Value::Integer(0)]] {
-            return Err(StorageError::state("unsupported native tracked state"));
-        }
-        let entries = self.read_pending_adds(checkout, bounds).await?;
-        if pending < 0
-            || (entries.is_empty() && pending != 0)
-            || (!entries.is_empty() && pending == 0)
-        {
-            return Err(StorageError::state("tracking pending version invalid"));
-        }
-        let ids=self.query_bound("SELECT count(*),coalesce(min(id),1),coalesce(max(id),0) FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into())]).await?;
-        if !matches!(ids.as_slice(),[row] if matches!(row.as_slice(),[Value::Integer(count),Value::Integer(min),Value::Integer(max)] if *min==1 && *max==*count))
-        {
-            return Err(StorageError::state(
-                "unsupported native tracking row identities",
-            ));
-        }
-        let mut names = BTreeSet::new();
-        for entry in entries {
-            let name = entry.path.to_ascii_lowercase();
-            if folded_alias(&names, &name) {
-                return Err(StorageError::state("aliased native tracked path"));
-            }
-            names.insert(name);
-        }
-        Ok(())
-    }
 }
 
 /// Say whether a named path of add is a `.gossil` directory or lies in one.
@@ -1379,72 +1323,6 @@ mod boundary_controls {
         }
         for value in ["off", "no", "false", "0", "", "x1", "- 1", "00", "onx"] {
             assert!(!truth(value.as_bytes()), "{value}");
-        }
-    }
-    /// The admission of pending additions refuses a row that aliases another by case
-    /// or as a directory of it.
-    /// # Panics
-    /// Panics if fixture setup fails or an aliased row passes.
-    #[tokio::test]
-    async fn added_files_admission_refuses_aliased_rows() {
-        use crate::storage::{InitializeOptions, Limits};
-        for alias in ["FIRST", "first/child"] {
-            let temp = tempfile::tempdir().unwrap();
-            let base = std::fs::canonicalize(temp.path()).unwrap();
-            let root = base.join("root");
-            std::fs::create_dir(&root).unwrap();
-            std::fs::write(root.join("first"), b"1").unwrap();
-            let bounds = AdmissionLimits {
-                content: Limits {
-                    max_stored_bytes: 1 << 20,
-                    max_output_bytes: 1 << 20,
-                    max_total_stored_bytes: 64 << 20,
-                    max_total_decoded_bytes: 64 << 20,
-                },
-                parser: crate::artifact::ParseLimits {
-                    input_bytes: 1 << 20,
-                    cards: 4096,
-                    owned_bytes: 8 << 20,
-                    entries: 4096,
-                },
-            };
-            let mut owner = LocalOwnerRepository::initialize(
-                &base.join("repo"),
-                InitializeOptions {
-                    repository_id: "0123456789abcdef0123456789abcdef01234567",
-                    owner_id: "owner",
-                    date: "2026-11-20T00:00:00",
-                    user: b"Owner",
-                    password: "secret",
-                    sha1: false,
-                    content_limits: bounds.content,
-                    parse_limits: bounds.parser,
-                },
-            )
-            .await
-            .unwrap();
-            let view = owner
-                .register_checkout("work", &root, bounds)
-                .await
-                .unwrap();
-            let view = owner
-                .add_files("work", &["first"], &view, bounds, limits())
-                .await
-                .unwrap();
-            let principal = &owner.principal;
-            let mut tx = owner.store.begin_write().await.unwrap();
-            tx.execute(&format!("INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'{alias}',origname,mhash,inode,ctime FROM g_vfile"))
-                .await
-                .unwrap();
-            let pending = i64::try_from(view.pending_version).unwrap();
-            assert_eq!(
-                tx.validate_added_files(principal, "work", 1, pending, bounds)
-                    .await
-                    .unwrap_err()
-                    .operation,
-                "aliased native tracked path"
-            );
-            tx.rollback().await.unwrap();
         }
     }
     /// Decode tracked rows exactly, and refuse a forged removal mark, a negative RID and

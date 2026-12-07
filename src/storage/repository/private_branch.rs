@@ -1090,7 +1090,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "branch checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let index = line.select(&mut tx, Some(request.basis), limits.parser.input_bytes, &mut work).await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
@@ -1197,7 +1197,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "branch checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let index = line.select(&mut tx, Some(request.basis), limits.parser.input_bytes, &mut work).await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
@@ -1304,7 +1304,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "branch checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let width = limits.parser.input_bytes;
             let mut outcome = BranchMarkOutcome::default();
             // Each leaf, whether the artifact closes it, and whether it is private.

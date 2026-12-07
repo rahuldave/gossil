@@ -371,7 +371,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "revert checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let pair = line.current_pair(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let (current, current_part) = (&pair.tree, pair.part.as_ref());
             tx.validate_recorded_tracking(checkout, (current, current_part), line.walk.generation, line.walk.pending, limits, &mut work).await?;
@@ -598,7 +598,7 @@ impl LocalOwnerRepository {
             };
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let current = line.current_pair(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
             let moves = tx.validate_recorded_tracking(checkout, (&current.tree, current.part.as_ref()), line.walk.generation, line.walk.pending, limits, &mut work).await?;
             let index = line.versions.iter().position(|version| version.rid == keys.version).ok_or(StorageError::state("the saved undo state names a version that is not on the line"))?;
@@ -1405,8 +1405,8 @@ impl WriteTransaction<'_> {
         }
         let (bad, args) = match values.as_slice() {
             [] => (
-                "SELECT EXISTS(SELECT 1 FROM g_file_undo) OR EXISTS(SELECT 1 FROM g_undo_vfile)",
-                vec![],
+                "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id=?1) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1)",
+                vec![Value::Text(checkout.into())],
             ),
             [Value::Text(available), Value::Text(version), Value::Text(_)]
                 if (available == "1" || available == "2")
@@ -1415,7 +1415,7 @@ impl WriteTransaction<'_> {
                         .is_ok_and(|rid| rid > 0 && rid.to_string() == *version) =>
             {
                 (
-                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id IS NOT ?1 OR typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob')) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL) OR (scope IS NOT NULL AND (rid<>0 OR typeof(scope)<>'text' OR scope NOT IN('shared','private')))) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
+                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id=?1 AND (typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob'))) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL) OR (scope IS NOT NULL AND (rid<>0 OR typeof(scope)<>'text' OR scope NOT IN('shared','private'))))) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
                     vec![Value::Text(checkout.into())],
                 )
             }

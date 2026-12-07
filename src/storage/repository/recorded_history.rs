@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog7 boundary.
+//! Admit this family only together with the immutable catalog 8 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -232,8 +232,6 @@ pub(super) struct Walk {
     pub(super) shared_cards: (Option<Vec<u8>>, Option<Vec<u8>>),
     /// The private branch derived from the server code.
     pub(super) branch: String,
-    /// The ID of the sole checkout.
-    pub(super) checkout_id: String,
     /// The hash of the version that the checkout is at, or `None` when it has no
     /// combined head and is at the shared root. It is the combined head, or the shared
     /// head when the checkout has no combined head. The walk starts at the tips, which can be later versions.
@@ -246,6 +244,12 @@ pub(super) struct Walk {
     pub(super) generation: i64,
     /// The pending version of the checkout.
     pub(super) pending: i64,
+    /// The most check-ins that the history can hold: the sum of the generations of
+    /// every checkout, and of the closed ones.
+    pub(super) bound: i64,
+    /// The version of each checkout that the walk checks against the line, as
+    /// `current` gives it: the selected checkout, or each checkout for the proof.
+    pub(super) currents: Vec<Option<String>>,
     /// The leaf of each private branch and of each shared branch other than `trunk`, in
     /// RID order.
     pub(super) branch_tips: Vec<BranchTip>,
@@ -915,7 +919,8 @@ fn current_on_line(
 /// because an update before the first check-in has nothing to do.
 /// # Arguments
 /// * `walk` - Whether the walk is complete, and the number of check-ins it read.
-/// * `counters` - The generation and pending counters.
+/// * `counters` - The bound of all checkouts, and the pending version and the
+///   generation of the selected checkout.
 /// * `whole` - Whether the walk read more than the tips and their parents.
 /// # Returns
 /// Success when the counters admit the walk.
@@ -923,12 +928,12 @@ fn current_on_line(
 /// Refuses counters that the walk contradicts.
 fn walk_fits_counters(
     walk: (bool, usize),
-    counters: (i64, i64),
+    counters: (i64, i64, i64),
     whole: bool,
 ) -> Result<(), StorageError> {
-    let ((complete, read), (generation, pending)) = (walk, counters);
+    let ((complete, read), (bound, pending, generation)) = (walk, counters);
     let refused =
-        (complete && generation > 0 && read == 0) || (whole && read > 0 && pending < generation);
+        (complete && bound > 0 && read == 0) || (whole && read > 0 && pending < generation);
     (!refused)
         .then_some(())
         .ok_or(StorageError::state(MISMATCH))
@@ -2038,12 +2043,14 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog7 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 8 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
     /// * `parse` - Caller-owned parser compartments.
     /// * `reach` - How much of the two lines to read.
+    /// * `selected` - The checkout of the command, or `None` for the full proof, which
+    ///   checks the version of every checkout.
     /// # Returns
     /// The walk gives these values:
     /// - the shared root, the branch and the checkout facts
@@ -2054,6 +2061,10 @@ impl WriteTransaction<'_> {
     /// Rejects a malformed manifest or parent, a cycle, more check-ins than the
     /// generation, a check-in that [`check_recorded_commit`] refuses, receipts out of
     /// order, exhausted bounds and SQL failures.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the walk takes the checkout of the command beside the ledgers of the proof"
+    )]
     pub(super) async fn walk_recorded_history(
         &mut self,
         principal: &Principal,
@@ -2062,6 +2073,7 @@ impl WriteTransaction<'_> {
         work: &mut Budget,
         parse: &mut ParseWork,
         reach: Reach,
+        selected: Option<&str>,
     ) -> Result<Walk, StorageError> {
         let width = limits.parser.input_bytes;
         let identity = bounded_rows(
@@ -2100,32 +2112,55 @@ impl WriteTransaction<'_> {
         };
         // The checkout is at its combined head, or at its shared head when it has no
         // combined head. `None` names the root.
-        let checkout = bounded_rows(
+        let count = self.checkout_inventory().await?;
+        let checkouts = bounded_rows(
             self,
-            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version FROM g_checkout",
+            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version,shared_head FROM g_checkout ORDER BY checkout_id",
             vec![Value::Text(shared_hash.into())],
-            1,
+            count,
             width,
             work,
         )
         .await?;
-        let CheckoutFacts {
-            checkout_id,
-            cursor: current,
-            generation,
-            pending,
-        } = checkout_facts(&checkout)?;
-        let (checkout_id, generation, pending) = (checkout_id.clone(), *generation, *pending);
-        let heads = bounded_rows(
+        let mut facts = Vec::with_capacity(checkouts.len());
+        let mut bound = bounded_scalar(
             self,
-            "SELECT shared_head FROM g_checkout",
+            "SELECT closed_generation FROM g_storage WHERE singleton=1",
             vec![],
-            1,
-            width,
             work,
         )
         .await?;
-        let shared_head = super::update::one_text(&heads, "recording sole checkout required")?;
+        for row in &checkouts {
+            // Admission checked the shape of each row, so these refusals guard a
+            // changed database.
+            let shape = || StorageError::state("recording checkout shape");
+            let (head, rest) = row.split_last().ok_or(shape())?;
+            let head = head.as_text().ok_or(shape())?;
+            let rest = vec![rest.to_vec()];
+            let one = checkout_facts(&rest)?;
+            bound = bound
+                .checked_add(*one.generation)
+                .ok_or(StorageError::state(MISMATCH))?;
+            facts.push((
+                one.checkout_id.clone(),
+                one.cursor,
+                *one.generation,
+                *one.pending,
+                head.clone(),
+            ));
+        }
+        let index = match selected {
+            Some(id) => facts.iter().position(|fact| fact.0 == id),
+            None => (!facts.is_empty()).then_some(0),
+        }
+        .ok_or(StorageError::state("recording checkout unavailable"))?;
+        let currents = match selected {
+            Some(_) => vec![facts[index].1.clone()],
+            None => facts.iter().map(|fact| fact.1.clone()).collect(),
+        };
+        // The full proof selects the first checkout by ID, and checks each checkout
+        // after the walk.
+        let (_, current, generation, pending, shared_head) = facts.swap_remove(index);
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
         let tips = self.line_tips(srid, &branch, limits, work).await?;
@@ -2133,11 +2168,12 @@ impl WriteTransaction<'_> {
             shared,
             shared_cards,
             branch,
-            checkout_id,
             current,
             shared_head,
             generation,
             pending,
+            bound,
+            currents,
             branch_tips: tips.branches.clone(),
             commits: Vec::new(),
             read: 0,
@@ -2154,7 +2190,7 @@ impl WriteTransaction<'_> {
         }
         walk_fits_counters(
             (walk.complete, walk.read),
-            (generation, pending),
+            (bound, pending, generation),
             reach != Reach::Parent,
         )?;
         Ok(walk)
@@ -2195,7 +2231,7 @@ impl WriteTransaction<'_> {
         let mut complete = !tips.any_branch;
         let counted = |hash: &str, seen: &mut BTreeSet<String>| {
             first_visit(seen, hash, &walk.shared.hash)?;
-            if seen.len() as u64 > walk.generation as u64 {
+            if seen.len() as u64 > walk.bound as u64 {
                 return Err(StorageError::state(MISMATCH));
             }
             Ok(())
@@ -2324,7 +2360,9 @@ impl WriteTransaction<'_> {
         walk.read = seen.len();
         walk.complete = complete;
         // The version that the checkout is at must be a check-in of the history.
-        current_on_line(complete, walk.current.as_ref(), &seen)
+        walk.currents
+            .iter()
+            .try_for_each(|current| current_on_line(complete, current.as_ref(), &seen))
     }
 
     /// Read a check-in of a branch, a W of a private branch or an S of a shared branch
@@ -2795,7 +2833,7 @@ impl WriteTransaction<'_> {
                     continue;
                 };
                 opened += 1;
-                if opened > walk.generation as u64 {
+                if opened > walk.bound as u64 {
                     return Err(StorageError::state(MISMATCH));
                 }
                 let kind = line.kind;
@@ -2952,7 +2990,9 @@ impl WriteTransaction<'_> {
             .all(|line| line.cursor.is_none() && line.head.is_none() && line.waiting.is_none());
         if complete {
             // The version that the checkout is at must be a check-in of the history.
-            current_on_line(true, walk.current.as_ref(), &seen)?;
+            for current in &walk.currents {
+                current_on_line(true, current.as_ref(), &seen)?;
+            }
             if proof {
                 // Each included S of an L, and each base S of a W, is an S of a shared
                 // branch, or the root. An included S need not follow the included S of
@@ -3155,7 +3195,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog7 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 8 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3188,18 +3228,21 @@ impl WriteTransaction<'_> {
         let Walk {
             shared,
             branch,
-            checkout_id,
-            current,
-            generation,
-            pending,
             commits,
             read,
             replay,
             ..
         } = self
-            .walk_recorded_history(principal, shared_hash, limits, work, parse, Reach::Proof)
+            .walk_recorded_history(
+                principal,
+                shared_hash,
+                limits,
+                work,
+                parse,
+                Reach::Proof,
+                None,
+            )
             .await?;
-        let (checkout_id, generation, pending) = (&checkout_id, &generation, &pending);
         let replay = replay.ok_or_else(|| StorageError::state("recording replay missing"))?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
         self.admit_project_binding(work).await?;
@@ -3356,6 +3399,64 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        // Each checkout is checked against the history: its version, its tree, its
+        // keys, its journal and its undo state.
+        let count = self.checkout_inventory().await?;
+        let checkouts = bounded_rows(
+            self,
+            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
+            vec![Value::Text(history.shared.hash.clone())],
+            count,
+            width,
+            work,
+        )
+        .await?;
+        for row in &checkouts {
+            self.validate_checkout_history(
+                principal,
+                (&history, &receipts),
+                row,
+                limits,
+                work,
+                parse,
+            )
+            .await?;
+        }
+        Ok(history)
+    }
+
+    /// Check one checkout against the history that the full proof walked: its
+    /// version, its tree, its keys, its journal and its undo state.
+    /// # Arguments
+    /// * `principal` - Owner authenticated by the enclosing admission.
+    /// * `history` - The history that the walk kept, and the receipts of its check-ins.
+    /// * `row` - The ID, the current version and the counters of the checkout.
+    /// * `limits` - Whole-operation content/parser ceilings.
+    /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
+    /// * `parse` - Caller-owned cumulative parser compartments.
+    /// # Returns
+    /// Success when every fact of the checkout fits the history.
+    /// # Errors
+    /// Rejects every fact of the checkout that differs, and exhausted bounds.
+    async fn validate_checkout_history(
+        &mut self,
+        principal: &Principal,
+        history: (&RecordedHistory, &BTreeSet<i64>),
+        row: &[Value],
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(), StorageError> {
+        let (history, receipts) = history;
+        let width = limits.parser.input_bytes;
+        let rows = vec![row.to_vec()];
+        let CheckoutFacts {
+            checkout_id,
+            cursor: current,
+            generation,
+            pending,
+        } = checkout_facts(&rows)?;
+        let (generation, pending) = (*generation, *pending);
         // The checkout can be at an older version than a tip, after an update. The
         // walk kept only the tips, so an older version is read again.
         let older;
@@ -3375,7 +3476,7 @@ impl WriteTransaction<'_> {
         let shared_head = bounded_rows(
             self,
             "SELECT shared_head FROM g_checkout WHERE checkout_id=?1",
-            vec![Value::Text(checkout_id.clone())],
+            vec![Value::Text(checkout_id.to_owned())],
             1,
             width,
             work,
@@ -3400,7 +3501,7 @@ impl WriteTransaction<'_> {
             bounded_rows(
                 self,
                 "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-                vec![Value::Text(checkout_id.clone())],
+                vec![Value::Text(checkout_id.to_owned())],
                 8,
                 width,
                 work,
@@ -3447,15 +3548,15 @@ impl WriteTransaction<'_> {
         self.validate_recorded_tracking(
             checkout_id,
             (&pair.tree, pair.part.as_ref()),
-            *generation,
-            *pending,
+            generation,
+            pending,
             limits,
             work,
         )
         .await?;
         self.check_journal_state(checkout_id, width, work).await?;
         self.check_undo_state(checkout_id, width, work).await?;
-        Ok(history)
+        Ok(())
     }
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
@@ -3508,14 +3609,14 @@ impl WriteTransaction<'_> {
                 "recording checkout heads differ from the selected version",
             ));
         }
-        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE typeof(checkout_id)<>'text' OR checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL))",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
+        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL)))",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
         if bad != 0 {
             return Err(StorageError::state("recording unsupported tracked state"));
         }
         let rows = bounded_rows(
             self,
-            "SELECT id,pathname,rid,isexe,deleted FROM g_vfile ORDER BY id",
-            vec![],
+            "SELECT id,pathname,rid,isexe,deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY id",
+            vec![Value::Text(checkout.into())],
             limits.parser.entries,
             limits.parser.input_bytes,
             work,
@@ -3580,8 +3681,9 @@ impl WriteTransaction<'_> {
         // A commit adds the number of its check-ins to both counters, so the steps
         // before it stay counted. The first check-in needs an add and a scope before it.
         // An addition and a scope of a file of the other scope stay pending through a
-        // commit, so they may be those first steps. A marked file was recorded, so its
-        // `rm` came after a check-in and needs one more step.
+        // commit, so they may be those first steps. A checkout whose first step is an
+        // update gets the same two steps from that update. A marked file was recorded,
+        // so its `rm` came after a check-in and needs one more step.
         let minimum = if generation == 0 {
             i64::from(!rows.is_empty()) + i64::from(!scopes.is_empty())
         } else {
@@ -3635,7 +3737,15 @@ impl WriteTransaction<'_> {
             },
             &scoped,
         )?;
-        if bounded_scalar(self, "SELECT count(*) FROM g_pending_path", vec![], work).await? != 0 {
+        if bounded_scalar(
+            self,
+            "SELECT count(*) FROM g_pending_path WHERE checkout_id=?1",
+            vec![Value::Text(checkout.into())],
+            work,
+        )
+        .await?
+            != 0
+        {
             return Err(StorageError::state(
                 "recording pending-path authority unsupported",
             ));
@@ -4173,11 +4283,13 @@ mod controls {
         current_on_line(true, None, &seen).unwrap();
         current_on_line(false, Some(&other), &seen).unwrap();
         refuses(current_on_line(true, Some(&other), &seen), line);
-        walk_fits_counters((true, 2), (2, 3), true).unwrap();
-        walk_fits_counters((true, 0), (0, 0), true).unwrap();
-        walk_fits_counters((false, 1), (3, 1), false).unwrap();
-        refuses(walk_fits_counters((true, 0), (1, 2), false), MISMATCH);
-        refuses(walk_fits_counters((false, 1), (3, 1), true), MISMATCH);
+        walk_fits_counters((true, 2), (2, 3, 2), true).unwrap();
+        walk_fits_counters((true, 0), (0, 0, 0), true).unwrap();
+        walk_fits_counters((false, 1), (3, 1, 3), false).unwrap();
+        refuses(walk_fits_counters((true, 0), (1, 2, 1), false), MISMATCH);
+        refuses(walk_fits_counters((false, 1), (3, 1, 3), true), MISMATCH);
+        // A second checkout with generation 0 beside a history of another checkout.
+        walk_fits_counters((true, 2), (2, 0, 0), true).unwrap();
         refuses(
             first_visit(&mut seen, "a", "root"),
             "recording history cycle",

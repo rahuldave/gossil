@@ -5,8 +5,10 @@
 //! prints `initialized project` with the short project ID and the root. Here the
 //! checkout locator that `gos v open` published selects the repository and the
 //! checkout. A checkout that already has a project keeps it, and the command
-//! changes nothing. Otherwise one transaction writes a private project ticket and
-//! the two binding rows, as CAT-08 and GEST-ROOT-01 ask.
+//! changes nothing. A checkout of a repository that holds one live project binds
+//! that project, as Gest does, so a second checkout shares the project of the
+//! first. Otherwise one transaction writes a private project ticket and the two
+//! binding rows, as CAT-08 and GEST-ROOT-01 ask.
 //!
 //! This build does not create a repository, a checkout registration or a locator.
 //! Run `gos v init` and `gos v open` first.
@@ -108,6 +110,17 @@ async fn init(mut found: IssueRepository) -> Result<String, IssueFailure> {
     let root = found.view.registered_root.display().to_string();
     if let Ok(project) = found.project_id() {
         return Ok(message(project, &root));
+    }
+    // Gest binds the one live project of a repository when one exists, so a second
+    // checkout shares the project of the first.
+    let live = found
+        .owner
+        .bind_live_project(&found.view.checkout_id, super::limits())
+        .await;
+    match live {
+        Ok(Some(project)) => return Ok(message(&project, &root)),
+        Ok(None) => {}
+        Err(error) => return Err(IssueFailure::from_error(&error)),
     }
     let login = super::login()?;
     let id = crate::gest_model::primitives::Id::new().to_string();

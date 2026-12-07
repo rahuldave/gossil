@@ -4,6 +4,7 @@
 //! Keep catalog1 on its original validator. Charge shared work before retaining
 //! catalog7 authority, then admit only the complete recorded-history projection.
 use super::recorded_history::{RecordedHistory, bounded_rows, parse_recording_budgeted};
+use super::update::ensure;
 use super::{AdmissionLimits, ParseWork, Principal, StorageError, Value, validate_empty_root};
 use crate::storage::{WriteTransaction, content::Budget};
 use std::{os::unix::fs::MetadataExt, path::Path};
@@ -136,6 +137,11 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)),0) FROM \"g_checkout_project\"",
     },
 ];
+
+/// Find a row, in a table that a checkout owns, whose checkout ID is not the text ID
+/// of a registration. Its cost grows with the rows of the checkouts, which each command
+/// already reads, and not with the history.
+const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_path_scope x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_pending_path x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
 
 impl WriteTransaction<'_> {
     /// Charge the complete result before a fixed authority query materializes rows.
@@ -289,13 +295,18 @@ impl WriteTransaction<'_> {
         let result = async {
             let root = self.public_root().await?;
             self.require_server_code().await?;
-            let counts=self.query_bound("SELECT (SELECT count(*) FROM g_checkout),(SELECT count(*) FROM g_checkout_owner),checkout_count FROM g_storage WHERE singleton=1",vec![]).await?;
-            if counts != vec![vec![Value::Integer(0); 3]] {
-                if counts != vec![vec![Value::Integer(1); 3]] {
-                    return Err(StorageError::state("unsupported native checkout inventory"));
-                }
-                self.validate_recording_registration(principal, &root, limits).await?;
-                self.check_checkout_keys(limits.parser.input_bytes, budget).await?;
+            let count = self.checkout_inventory().await?;
+            // Each row of a table that a checkout owns names a registered checkout.
+            if self.query_bound(ORPHAN_ROWS, vec![]).await? != vec![vec![Value::Integer(0)]] {
+                return Err(StorageError::state(
+                    "checkout rows name no registered checkout",
+                ));
+            }
+            if count > 0 {
+                self.validate_recording_registration(principal, &root, limits)
+                    .await?;
+                self.check_checkout_keys(count, limits.parser.input_bytes, budget)
+                    .await?;
             }
             self.admit_project_binding(budget).await
         }
@@ -390,12 +401,30 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Check the three native keys of the sole checkout against its head.
+    /// Count the registrations, and check that `g_checkout_owner` and the stored
+    /// `checkout_count` give the same count.
+    /// # Returns
+    /// The count of registrations.
+    /// # Errors
+    /// Refuses counts that differ, and SQL failures.
+    pub(super) async fn checkout_inventory(&mut self) -> Result<usize, StorageError> {
+        // The query gives a row only when the three counts agree.
+        let counts = self.query_bound("SELECT checkout_count FROM g_storage WHERE singleton=1 AND checkout_count=(SELECT count(*) FROM g_checkout) AND checkout_count=(SELECT count(*) FROM g_checkout_owner)", vec![]).await?;
+        counts
+            .first()
+            .and_then(|row| row.first())
+            .and_then(Value::as_integer)
+            .and_then(|count| usize::try_from(*count).ok())
+            .ok_or(StorageError::state("unsupported native checkout inventory"))
+    }
+
+    /// Check the three native keys of each checkout against its head.
     ///
     /// `checkout` must name the RID of the head and `checkout-hash` its hash. The
     /// fingerprint must hold the checksum of the receipt that it names. After a
     /// check-in, that receipt must be the receipt of the head.
     /// # Arguments
+    /// * `count` - The number of registered checkouts.
     /// * `width` - The ceiling of one value.
     /// * `budget` - Shared content/retained-work ledger.
     /// # Returns
@@ -405,32 +434,62 @@ impl WriteTransaction<'_> {
     /// and SQL failures.
     async fn check_checkout_keys(
         &mut self,
+        count: usize,
         width: usize,
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
-        let checkout = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head)", vec![], 1, width, budget).await?;
-        let one = checkout
-            .first()
-            .filter(|_| checkout.len() == 1)
-            .map(Vec::as_slice);
-        let Some(
-            [
-                Value::Text(id),
-                Value::Text(head),
-                Value::Integer(rid),
-                Value::Integer(receipt),
-            ],
-        ) = one
-        else {
-            return Err(StorageError::state("recording native checkout selection"));
-        };
+        let checkouts = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head) ORDER BY c.checkout_id", vec![], count, width, budget).await?;
+        // A head with no blob drops its row, so the count finds it.
+        let selection = || StorageError::state("recording native checkout selection");
+        ensure(
+            checkouts.len() == count,
+            "recording native checkout selection",
+        )?;
+        for checkout in &checkouts {
+            let text = |at: usize| checkout.get(at).and_then(Value::as_text).ok_or(selection());
+            let number = |at: usize| {
+                checkout
+                    .get(at)
+                    .and_then(Value::as_integer)
+                    .ok_or(selection())
+            };
+            let (id, head, rid, receipt) = (text(0)?, text(1)?, number(2)?, number(3)?);
+            self.check_one_checkout_keys(id, head, *rid, *receipt, width, budget)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Check the three native keys, the fingerprint, the journal and the undo state of
+    /// one checkout against its head.
+    /// # Arguments
+    /// * `id` - The checkout.
+    /// * `head` - The hash of its version.
+    /// * `rid` - The RID of its version.
+    /// * `receipt` - The receipt of its version.
+    /// * `width` - The ceiling of one value.
+    /// * `budget` - Shared content/retained-work ledger.
+    /// # Returns
+    /// Success when the keys match the head.
+    /// # Errors
+    /// Refuses missing, extra or changed keys, a bad fingerprint, a journal or undo
+    /// state that does not fit, and SQL failures.
+    async fn check_one_checkout_keys(
+        &mut self,
+        id: &str,
+        head: &str,
+        rid: i64,
+        receipt: i64,
+        width: usize,
+        budget: &mut Budget,
+    ) -> Result<(), StorageError> {
         // The racy stamp of a commit and the undo keys may stand beside the three
         // native keys.
         let vars = super::undo::without_undo_keys(super::edits::without_racy_stamp(
             bounded_rows(
                 self,
                 "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-                vec![Value::Text(id.clone())],
+                vec![Value::Text(id.to_owned())],
                 8,
                 width,
                 budget,
@@ -445,7 +504,7 @@ impl WriteTransaction<'_> {
             vec![Value::Text("checkout".into()), Value::Text(rid.to_string())],
             vec![
                 Value::Text("checkout-hash".into()),
-                Value::Text(head.clone()),
+                Value::Text(head.to_owned()),
             ],
             vec![
                 Value::Text("fingerprint".into()),
@@ -461,7 +520,7 @@ impl WriteTransaction<'_> {
         // A commit and an update take the newest receipt, as Fossil's db_set_checkout
         // does, so the receipt is never older than that of the version. The root has
         // the first receipt.
-        if witness < *receipt {
+        if witness < receipt {
             return Err(StorageError::state("recording current receipt relation"));
         }
         self.check_journal_state(id, width, budget).await?;
@@ -518,7 +577,7 @@ impl WriteTransaction<'_> {
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
         budget.charge_decoded(width.min(4096).saturating_add(256))?;
-        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal),(SELECT count(*) FROM g_journal_file),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS c.combined_head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id<>c.checkout_id) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
+        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS c.combined_head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE NOT EXISTS(SELECT 1 FROM g_journal j WHERE j.checkout_id=f.checkout_id)) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
         // The checkout ID is a key, so at most one row comes.
         let valid = state.iter().any(|row| match row.as_slice() {
             [
@@ -600,14 +659,13 @@ impl WriteTransaction<'_> {
             let expected:Vec<Vec<Value>>=["bgcolor","comment","user","date","hidden","private","cluster","branch","closed","parent","note","sym-trunk"].into_iter().enumerate().map(|(i,name)|vec![Value::Integer((i+1) as i64),Value::Text(name.into())]).collect();
             if tags!=expected {return Err(StorageError::state("unsupported native tag definitions"));}
             self.require_server_code().await?;
-            let counts=self.query_bound("SELECT (SELECT count(*) FROM g_checkout),(SELECT count(*) FROM g_checkout_owner),checkout_count FROM g_storage WHERE singleton=1",vec![]).await?;
-            let history = if counts==vec![vec![Value::Integer(0);3]] {
+            let count = self.checkout_inventory().await?;
+            let history = if count == 0 {
                 // Without a registration, reject private history and scoped or native rows.
                 self.require_index_integrity(budget).await?;
                 self.validate_empty_catalog7(root,principal,limits,budget,parse).await?;
                 None
             } else {
-                if counts!=vec![vec![Value::Integer(1);3]] {return Err(StorageError::state("unsupported native checkout inventory"));}
                 self.validate_recording_registration(principal,root,limits).await?;
                 self.require_index_integrity(budget).await?;
                 Some(self.validate_recorded_history(principal,root,limits,budget,parse).await?)
@@ -695,12 +753,23 @@ impl WriteTransaction<'_> {
         shared: &str,
         limits: AdmissionLimits,
     ) -> Result<(), StorageError> {
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid AND r.supporting_root=b.uuid WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
-        if valid != vec![vec![Value::Integer(1)]] {
+        // Admission reads no folder, so it checks the spelling of each root alone: an
+        // absolute path with no NUL, no empty, `.` or `..` component and no final `/`.
+        // The view of the selected checkout then checks its folder.
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid AND r.supporting_root=b.uuid WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        if valid.is_empty() || valid.iter().any(|row| row != &vec![Value::Integer(1)]) {
             return Err(StorageError::state("unsupported recording checkout state"));
         }
         let rows=self.query_bound("SELECT CAST(c.checkout_id AS BLOB),CAST(c.root AS BLOB),CAST(o.root_device AS BLOB),CAST(o.root_inode AS BLOB) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![]).await?;
-        validate_registration_rows(&rows)
+        // Both queries join the same rows, so the counts agree.
+        ensure(
+            rows.len() == valid.len(),
+            "checkout owner binding unavailable",
+        )?;
+        for row in &rows {
+            decode_registration_row(row)?;
+        }
+        Ok(())
     }
 
     /// Retain every unrelated catalog7 empty-table guard.
@@ -961,23 +1030,27 @@ fn recording_principal_from_rows(rows: &[Vec<Value>]) -> Result<Principal, Stora
     Ok(Principal { repository, owner })
 }
 
-/// Decode precharged registration facts and authenticate their live root.
+/// Decode one precharged registration: its identity, root, device and inode.
+///
+/// Admission decodes each registration and reads no folder, so a missing or moved
+/// folder of one checkout blocks no command of another checkout.
+/// [`authenticate_registered_root`] checks the folder of the checkout that a command
+/// selects.
 /// # Arguments
-/// * `rows` - Raw identity, path, device and inode after scalar state validation.
+/// * `row` - Raw identity, path, device and inode after scalar state validation.
 /// # Returns
-/// Success for an exact canonical directory with unchanged filesystem identity.
+/// The identity, root, device and inode as text.
 /// # Errors
-/// Refuses malformed rows/text, NUL, missing or noncanonical roots and changed authority.
-fn validate_registration_rows(rows: &[Vec<Value>]) -> Result<(), StorageError> {
-    let [row] = rows else {
-        return Err(StorageError::state("checkout owner binding unavailable"));
-    };
+/// Refuses malformed rows, text that is not UTF-8 and NUL.
+pub(super) fn decode_registration_row(
+    row: &[Value],
+) -> Result<(String, String, String, String), StorageError> {
     let [
         Value::Blob(id),
         Value::Blob(path),
         Value::Blob(device),
         Value::Blob(inode),
-    ] = row.as_slice()
+    ] = row
     else {
         return Err(StorageError::state("checkout owner binding invalid"));
     };
@@ -993,9 +1066,34 @@ fn validate_registration_rows(rows: &[Vec<Value>]) -> Result<(), StorageError> {
     if id.contains('\0') || path.contains('\0') {
         return Err(StorageError::state("registration contains NUL"));
     }
-    let path = Path::new(&path);
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|e| StorageError::caused("checkout root unavailable", e))?;
+    Ok((id, path, device, inode))
+}
+
+/// Check that the folder of a registration still exists, as a canonical directory with
+/// the device and inode that the registration holds.
+/// # Arguments
+/// * `path` - The registered root.
+/// * `device` - The registered device.
+/// * `inode` - The registered inode.
+/// # Returns
+/// Success for the same directory.
+/// # Errors
+/// Refuses a missing root with `checkout root unavailable`, and a moved, replaced or
+/// restored one with `registered checkout root identity differs`. Each message names
+/// the command that binds the checkout again or removes it.
+pub(super) fn authenticate_registered_root(
+    path: &str,
+    device: &str,
+    inode: &str,
+) -> Result<(), StorageError> {
+    let hint = super::checkout_close::MOVED_HINT;
+    let path = Path::new(path);
+    let canonical = std::fs::canonicalize(path).map_err(|e| {
+        StorageError::caused(
+            format!("checkout root {} unavailable; {hint}", path.display()),
+            e,
+        )
+    })?;
     if canonical.as_os_str() != path.as_os_str() {
         return Err(StorageError::state(
             "registered checkout root or authority differs",
@@ -1013,9 +1111,10 @@ fn validate_registration_rows(rows: &[Vec<Value>]) -> Result<(), StorageError> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|e| StorageError::caused("registered checkout root unavailable", e))?;
     if device != metadata.dev().to_string() || inode != metadata.ino().to_string() {
-        return Err(StorageError::state(
-            "registered checkout root identity differs",
-        ));
+        return Err(StorageError::state(format!(
+            "registered checkout root identity differs at {}; {hint}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -1192,11 +1291,7 @@ mod tests {
     #[test]
     fn registration_decoder_refuses_shape_and_non_directory_roots() {
         assert_eq!(
-            validate_registration_rows(&[]).unwrap_err().operation,
-            "checkout owner binding unavailable"
-        );
-        assert_eq!(
-            validate_registration_rows(&[vec![Value::Null; 4]])
+            decode_registration_row(&[Value::Null, Value::Null, Value::Null, Value::Null])
                 .unwrap_err()
                 .operation,
             "checkout owner binding invalid"
@@ -1212,25 +1307,44 @@ mod tests {
                 Value::Blob(inode.to_string().into_bytes()),
             ]
         };
-        assert!(validate_registration_rows(&[row(&root, metadata.dev(), metadata.ino())]).is_ok());
+        let check = |row: Vec<Value>| {
+            let (_, path, device, inode) = decode_registration_row(&row)?;
+            authenticate_registered_root(&path, &device, &inode)
+        };
+        assert!(check(row(&root, metadata.dev(), metadata.ino())).is_ok());
+        assert_eq!(
+            check(row(&root, metadata.dev(), metadata.ino() + 1))
+                .unwrap_err()
+                .operation,
+            format!(
+                "registered checkout root identity differs at {}; {}",
+                root.display(),
+                super::super::checkout_close::MOVED_HINT
+            )
+        );
+        assert_eq!(
+            check(row(&root.join("gone"), metadata.dev(), metadata.ino()))
+                .unwrap_err()
+                .operation,
+            format!(
+                "checkout root {} unavailable; {}",
+                root.join("gone").display(),
+                super::super::checkout_close::MOVED_HINT
+            )
+        );
         for (column, bytes, expected) in [
             (0, b"a\0b".as_slice(), "registration contains NUL"),
             (1, b"\xff".as_slice(), "registration UTF-8"),
         ] {
             let mut invalid = row(&root, metadata.dev(), metadata.ino());
             invalid[column] = Value::Blob(bytes.to_vec());
-            assert_eq!(
-                validate_registration_rows(&[invalid])
-                    .unwrap_err()
-                    .operation,
-                expected
-            );
+            assert_eq!(check(invalid).unwrap_err().operation, expected);
         }
         let file = root.join("regular-file");
         std::fs::write(&file, b"content").unwrap();
         let metadata = std::fs::symlink_metadata(&file).unwrap();
         assert_eq!(
-            validate_registration_rows(&[row(&file, metadata.dev(), metadata.ino())])
+            check(row(&file, metadata.dev(), metadata.ino()))
                 .unwrap_err()
                 .operation,
             "registered checkout root or authority differs"

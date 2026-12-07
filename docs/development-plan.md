@@ -41,11 +41,13 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.44.0:
+Done in 0.45.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
-  one checkout at the empty root and publishes its locator.
+  any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
+  named version, and publishes its locator. `vcs close` removes one, and `vcs
+  open` binds a moved checkout folder or repository file again.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
   a path for removal. `status` prints each tracked path, its state and its scope,
@@ -643,7 +645,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.44.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.45.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

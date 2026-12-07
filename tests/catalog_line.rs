@@ -1,6 +1,6 @@
 //! Check the catalog line through fresh processes.
 //!
-//! The tests check the creation at catalog 7, its fingerprint, the refusal of older
+//! The tests check the creation at catalog 8, its fingerprint, the refusal of older
 //! and unknown markers, and the native `ticket-table` setting.
 //!
 //! ## Recommendations
@@ -11,9 +11,9 @@ use std::{
     process::{Command, Output},
 };
 
-/// The registered raw schema fingerprint of catalog 7, as `src/storage/schema.rs` holds it.
-const CATALOG7_FINGERPRINT: &str =
-    "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889";
+/// The registered raw schema fingerprint of catalog 8, as `src/storage/schema.rs` holds it.
+const CATALOG8_FINGERPRINT: &str =
+    "46ce701fcaf2b5dde6365ba8451f8a438d4afc70a5b51a46df2a7ae059f35a5e";
 
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
@@ -149,9 +149,9 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-/// CAT-T01 and CAT-T02: every creating command makes catalog 7 with the registered
+/// CAT-T01 and CAT-T02: every creating command makes catalog 8 with the registered
 /// fingerprint, the three empty audit tables and the `ticket-table` setting.
-fn init_and_new_create_catalog7_with_the_registered_fingerprint() {
+fn init_and_new_create_catalog8_with_the_registered_fingerprint() {
     for binary in [env!("CARGO_BIN_EXE_gos"), env!("CARGO_BIN_EXE_gossil")] {
         for verb in ["init", "new"] {
             let (_temp, repo) = create(binary, verb);
@@ -160,9 +160,9 @@ fn init_and_new_create_catalog7_with_the_registered_fingerprint() {
                     &repo,
                     "SELECT storage_version,checkout_count FROM g_storage"
                 ),
-                vec![vec![libsql::Value::Integer(7), libsql::Value::Integer(0)]]
+                vec![vec![libsql::Value::Integer(8), libsql::Value::Integer(0)]]
             );
-            assert_eq!(fingerprint(&repo), CATALOG7_FINGERPRINT);
+            assert_eq!(fingerprint(&repo), CATALOG8_FINGERPRINT);
             for table in ["transactions", "transaction_events", "g_command_audit"] {
                 assert_eq!(
                     rows(&repo, &format!("SELECT count(*) FROM {table}")),
@@ -178,7 +178,7 @@ fn init_and_new_create_catalog7_with_the_registered_fingerprint() {
                 storage[0][0]
                     .as_text()
                     .unwrap()
-                    .contains("CHECK(storage_version=7)")
+                    .contains("CHECK(storage_version=8)")
             );
             let ticket = ticket_table(&repo);
             assert!(ticket.contains("\"gest_id\" TEXT"), "{ticket}");
@@ -378,15 +378,15 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
 }
 
 /// The three lines of CAT-07, with REPO in place of the repository path.
-const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 7.\n\
+const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 8.\n\
 Gossil has no upgrade path before its first real release.\n\
 Create a new repository with gos v init.\n";
 
 #[test]
-/// CAT-T03: catalogs 4, 5 and 6 are refused by every command family before any effect,
-/// with exit 78 and the message of CAT-07.
+/// CAT-T03: catalogs 4, 5, 6 and 7 are refused by every command family before any
+/// effect, with exit 78 and the message of CAT-07.
 fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
-    for catalog in [4, 5, 6] {
+    for catalog in [4, 5, 6, 7] {
         refuse_every_family(
             env!("CARGO_BIN_EXE_gos"),
             &format!(
@@ -407,19 +407,27 @@ fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
 }
 
 #[test]
-/// Catalog 7 of Gossil 0.42.0 and earlier, whose `g_undo_vfile` has no column `scope`, is
-/// refused by every command family before any effect, with exit 78 and the message of
-/// CAT-07 that names both releases.
+/// The schema of catalog 7, of Gossil 0.43.0 and of 0.42.0 and earlier, whose
+/// `g_undo_vfile` has no column `scope`, is refused by every command family before any
+/// effect, with exit 78 and the message of CAT-07. Catalog 7 has no column
+/// `closed_generation` in `g_storage`, and its `g_journal` lifts the pending version
+/// by exactly one.
 fn the_catalog_7_of_an_earlier_release_is_refused_with_exit_78() {
-    refuse_every_family(
-        env!("CARGO_BIN_EXE_gos"),
-        "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=replace(sql,', scope TEXT','') WHERE name='g_undo_vfile'",
-        78,
-        "gossil: repository REPO is at catalog 7 of Gossil 0.42.0 or earlier, and this build needs catalog 7 of Gossil 0.43.0 or later.\n\
-Gossil has no upgrade path before its first real release.\n\
-Create a new repository with gos v init.\n",
-        true,
-    );
+    let catalog7 = "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=replace(replace(sql,'storage_version=8','storage_version=7'),','||char(10)||' closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)=''integer'' AND closed_generation>=0)','') WHERE name='g_storage'; UPDATE sqlite_schema SET sql=replace(sql,'max(expected_pending_version+1,expected_generation+3)','expected_pending_version+1') WHERE name='g_journal'";
+    for marker in [
+        catalog7.to_owned(),
+        format!(
+            "{catalog7}; UPDATE sqlite_schema SET sql=replace(sql,', scope TEXT','') WHERE name='g_undo_vfile'"
+        ),
+    ] {
+        refuse_every_family(
+            env!("CARGO_BIN_EXE_gos"),
+            &marker,
+            78,
+            &OLDER.replace("CATALOG", "7"),
+            true,
+        );
+    }
 }
 
 #[test]
@@ -428,7 +436,7 @@ Create a new repository with gos v init.\n",
 fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     for marker in [
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=3",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=x'36'",
         "DELETE FROM g_storage",
     ] {
@@ -442,7 +450,7 @@ fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     }
 }
 
-/// Run `verify` and `open` on a file that is not at catalog 7 and not in WAL mode, and
+/// Run `verify` and `open` on a file that is not at the newest catalog and not in WAL mode, and
 /// require that each keeps every byte of it.
 ///
 /// Open switches a file to WAL, which writes bytes 18 and 19 of its header, so the

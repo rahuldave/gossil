@@ -47,6 +47,11 @@ pub enum MaterializeKind {
     /// `gos v checkout`: it needs a version, and at the same version it does nothing,
     /// as `fossil checkout` does.
     Checkout,
+    /// The first update of `gos v open`: without a version it selects the tip of
+    /// `trunk`, and it never carries the private files of the private line, so a new
+    /// checkout holds the shared files alone unless VERSION names a private check-in.
+    /// It clears the saved state of undo, as `fossil open` does.
+    Open,
 }
 
 /// One request to move the checkout.
@@ -654,7 +659,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "update checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse)
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse)
                 .await?;
             let width = limits.parser.input_bytes;
             // Fossil's update takes "current" as if no version were given.
@@ -663,6 +668,7 @@ impl LocalOwnerRepository {
                 (_, name) => name,
             };
             let (target_index, plain) = match name {
+                None if request.kind == MaterializeKind::Open => (line.trunk, false),
                 None => line.plain_target(&mut tx, &mut work).await?,
                 Some(name) => (line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?, false),
             };
@@ -671,9 +677,14 @@ impl LocalOwnerRepository {
                 .await?;
             // An update to an S keeps the private files, so it refuses a private file that
             // the S holds here, before any write.
-            let target = line
-                .target_pair(&mut tx, &self.principal, target_index, plain, limits, &mut work, &mut parse)
-                .await?;
+            // A new checkout keeps no private file of the private line.
+            let target = if request.kind == MaterializeKind::Open {
+                line.own_pair(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
+                    .await?
+            } else {
+                line.target_pair(&mut tx, &self.principal, target_index, plain, limits, &mut work, &mut parse)
+                    .await?
+            };
             // A change of the scope of a recorded file counts as an edit: the move writes
             // the scope of each file from its target, which would lose it.
             let moves = tx
@@ -790,7 +801,7 @@ impl LocalOwnerRepository {
                     )
                     .await?
                 }
-                MaterializeKind::Checkout => {
+                MaterializeKind::Checkout | MaterializeKind::Open => {
                     tx.reset_undo(checkout, &mut work).await?;
                     UndoNote::None
                 }
@@ -816,7 +827,7 @@ impl LocalOwnerRepository {
                 checkout,
                 (&target.tree, target.part.as_ref()),
                 generation + 1,
-                pending + 1,
+                next_pending(generation, pending),
                 limits,
                 &mut work,
             )
@@ -1119,6 +1130,7 @@ impl Line {
     /// # Arguments
     /// * `tx` - The plan transaction.
     /// * `principal` - The owner.
+    /// * `checkout` - The checkout whose version the lines hold.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
@@ -1129,16 +1141,25 @@ impl Line {
     pub(super) async fn read(
         tx: &mut WriteTransaction<'_>,
         principal: &crate::storage::policy::Principal,
+        checkout: &str,
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut super::ParseWork,
     ) -> Result<Self, StorageError> {
         let root = tx.public_root().await?;
         let walk = tx
-            .walk_recorded_history(principal, &root, limits, work, parse, Reach::Parent)
+            .walk_recorded_history(
+                principal,
+                &root,
+                limits,
+                work,
+                parse,
+                Reach::Parent,
+                Some(checkout),
+            )
             .await?;
         let width = limits.parser.input_bytes;
-        let mut budget = walk.generation;
+        let mut budget = walk.bound;
         let (private, included) = chain(
             tx,
             &walk.shared,
@@ -2495,6 +2516,21 @@ pub(super) async fn write_scopes(
     Ok(())
 }
 
+/// Give the pending version after an update.
+///
+/// An update adds 1 to both counters. A checkout that never had a check-in starts at
+/// version 0, and its first update lifts the pending version to two above the new
+/// generation, as `branch new` does. The lift gives every checkout with a generation
+/// the least pending version of a checkout whose first step was a commit.
+/// # Arguments
+/// * `generation` - The generation before the update.
+/// * `pending` - The pending version before the update.
+/// # Returns
+/// The pending version after the update.
+pub(super) fn next_pending(generation: i64, pending: i64) -> i64 {
+    pending.saturating_add(1).max(generation.saturating_add(3))
+}
+
 /// Write the journal of a move, add 1 to the generation and to the pending version,
 /// and set the checkout to `recovering`.
 ///
@@ -2541,7 +2577,7 @@ pub(super) async fn write_journal(
         .map_or(Value::Null, Value::Text);
     tx.recording_execute(
         "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(pending + 1), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), old_combined, shared.clone(), combined.clone()],
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), old_combined, shared.clone(), combined.clone()],
         work,
     )
     .await?;
@@ -2558,7 +2594,7 @@ pub(super) async fn write_journal(
     let count = tx
         .recording_execute(
             "UPDATE g_checkout SET shared_head=?7,combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
-            vec![combined, Value::Integer(generation + 1), Value::Integer(pending + 1), id(), Value::Integer(generation), Value::Integer(pending), shared],
+            vec![combined, Value::Integer(generation + 1), Value::Integer(next_pending(generation, pending)), id(), Value::Integer(generation), Value::Integer(pending), shared],
             work,
         )
         .await?;

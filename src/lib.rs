@@ -819,6 +819,8 @@ pub mod product;
 mod vcs_branch;
 /// Print recorded files of a version with `cat`.
 mod vcs_cat;
+/// Close a checkout with `close`.
+mod vcs_close;
 /// Show the changes of tracked files with `diff`.
 mod vcs_diff;
 /// Adapt authenticated current checkout information for product executables.

@@ -3,7 +3,7 @@
 Gossil aims to keep agent work, issues and file history together alongside Git.
 Fossil is a version-control system. This build exposes a Rust library for Fossil's delta bytes, artifact records
 and local storage. Its `gossil` CLI creates, applies and checks deltas between files.
-It also initializes empty repositories, opens one native checkout,
+It also initializes empty repositories, opens and closes native checkouts,
 adds files and directories, lists the tracked files, selects their scopes, records private and shared history
 and reads recorded ancestry one page at a time.
 
@@ -61,8 +61,10 @@ name and an initial remote-access password. It creates no checkout.
 See [initialization options](docs/cli.md#initialize-a-repository) for dates and SHA1.
 
 To register an existing directory and publish its lookup locator, use the source
-[`vcs open` command](docs/cli.md#open-a-native-checkout). It selects no files.
-Open can also recover a missing locator. Build the commands from this source
+[`vcs open` command](docs/cli.md#open-a-native-checkout). One repository can have
+several checkouts, as in Fossil. When the repository has a check-in, open checks out
+the tip of `trunk` or a named version. Open can also recover a missing locator, and
+[`vcs close`](docs/cli.md#close-a-checkout) removes a checkout and keeps its files. Build the commands from this source
 checkout, or install the release binaries with `just install-bin`.
 
 ## Use the library
@@ -114,13 +116,13 @@ artifact and compares each table with that replay. With `--issue ID`, it proves 
 from its own rows. It changes nothing.
 
 Native storage initializes an empty public root without a checkout through the
-library API. It can then register one existing directory and authenticate that
-registration by ID or exact root. Registration changes the database only; it
+library API. It can then register any number of existing directories that do not
+overlap, and authenticate each registration by ID or exact root. Registration changes the database only; it
 selects no files and publishes no checkout locator. See the
 [native storage guide](docs/native-storage.md#register-one-existing-directory).
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
-supports bounded private content operations. Catalog7 starts at an empty shared
+supports bounded private content operations. Catalog 8 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout

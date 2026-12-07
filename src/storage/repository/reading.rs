@@ -150,21 +150,14 @@ impl LocalOwnerRepository {
                 .await?;
             let selections = bounded_rows(
                 &mut tx,
-                "SELECT checkout_id FROM g_checkout",
-                vec![],
+                "SELECT checkout_id FROM g_checkout WHERE checkout_id=?1",
+                vec![Value::Text(checkout.into())],
                 1,
                 limits.parser.input_bytes,
                 &mut work,
             )
             .await?;
-            let one = selections
-                .first()
-                .filter(|_| selections.len() == 1)
-                .map(Vec::as_slice);
-            let Some([Value::Text(id)]) = one else {
-                return Err(StorageError::state("recorded checkout unavailable"));
-            };
-            if id != checkout {
+            if selections.len() != 1 {
                 return Err(StorageError::state("recorded checkout unavailable"));
             }
             let shared = tx.public_root().await?;
@@ -178,6 +171,7 @@ impl LocalOwnerRepository {
                     &mut work,
                     &mut parse,
                     Reach::Manifests(offset, offset.saturating_add(limit)),
+                    Some(checkout),
                 )
                 .await?;
             let root = walk
@@ -772,6 +766,7 @@ mod tests {
                         &mut full_work,
                         &mut parse,
                         Reach::Manifests(0, usize::MAX),
+                        None,
                     )
                     .await
                     .unwrap()
@@ -983,6 +978,7 @@ mod tests {
                     &mut work,
                     &mut parse,
                     reach,
+                    None,
                 )
                 .await;
             match expected {
@@ -1029,6 +1025,7 @@ mod tests {
                     &mut work,
                     &mut parse,
                     Reach::Manifests(skip, count),
+                    None,
                 )
                 .await
                 .unwrap();

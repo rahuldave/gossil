@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=7")
+            Some("CHECK constraint failed: storage_version=8")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {
@@ -397,7 +397,10 @@ async fn zero_registration_rejects_fabricated_tracking_rows() {
     drop(db);
     assert_eq!(
         proof::verify_refusal(&path, limits()).await,
-        (true, "repository foreign key integrity failure".to_owned())
+        (
+            false,
+            "checkout rows name no registered checkout".to_owned()
+        )
     );
 }
 

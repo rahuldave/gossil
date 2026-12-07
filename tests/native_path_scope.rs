@@ -479,17 +479,18 @@ async fn corrupt_scope_inventory_refuses_without_repair() {
                     .unwrap(),
                 exhausted
             );
+        } else if mutation.contains("checkout_id") {
+            // Open refuses a row of a checkout that is not registered, before any
+            // command reads it.
+            let (opened, message) = proof::verify_refusal(&path, limits()).await;
+            assert!(!opened, "{mutation}");
+            assert_eq!(message, "checkout rows name no registered checkout");
         } else {
             // Open admits the repository. The full proof refuses the row, and so does
             // the scope command, which reads the scope inventory that it changes.
             let (opened, message) = proof::verify_refusal(&path, limits()).await;
             assert!(opened, "{mutation}");
-            let expected_message = if mutation.contains("checkout_id") {
-                "repository foreign key integrity failure"
-            } else {
-                "scope inventory invalid"
-            };
-            assert_eq!(message, expected_message, "{mutation}");
+            assert_eq!(message, "scope inventory invalid", "{mutation}");
             let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
             let refused = owner
                 .select_path_scopes(

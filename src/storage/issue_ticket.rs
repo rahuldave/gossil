@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 7 repository.
+//! Store and replay private Gest task and project tickets in a catalog 8 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -33,9 +33,10 @@
 //! [`LocalOwnerRepository::init_private_project`], which `gos i init` calls, also
 //! binds the new project to the registered checkout, with one `g_project_binding`
 //! row and one `g_checkout_project` row in the same transaction.
-//! [`LocalOwnerRepository::bound_project`] reads that binding. The checks of each
-//! command accept both tables empty, or with exactly that one binding to a project
-//! that is not archived.
+//! [`LocalOwnerRepository::bind_live_project`] binds another checkout to that one
+//! live project, and [`LocalOwnerRepository::bound_project`] reads a binding. The
+//! checks of each command accept both tables empty, or one row in each for each bound
+//! checkout, all naming the same project that is not archived.
 //!
 //! ## Recommendations
 //! Keep the ticket shapes that this module writes and the rows that admission expects
@@ -123,20 +124,21 @@ pub struct ProjectInitRequest<'a> {
     pub checkout_id: &'a str,
 }
 
-/// Check the binding of a project to a checkout. The result is 1 when the two tables
-/// are empty. It is also 1 when each table holds one row, and both rows name the
-/// registered checkout and the Gest ID of one admitted project that is not archived.
-/// The `g_project_binding` row must then hold the exact root of the checkout.
-/// Every other state gives 0. Each ID and the root must be text. Open does not run
-/// the foreign key check, so this check refuses a checkout ID of another type too.
-const BINDING: &str = "SELECT CASE (SELECT count(*) FROM g_project_binding)+(SELECT count(*) FROM g_checkout_project) WHEN 0 THEN 1 WHEN 2 THEN (SELECT count(*) FROM g_project_binding b JOIN g_checkout_project p ON CAST(p.checkout_id AS BLOB)=CAST(b.checkout_id AS BLOB) AND CAST(p.project_id AS BLOB)=CAST(b.project_id AS BLOB) JOIN g_checkout c ON CAST(c.checkout_id AS BLOB)=CAST(b.checkout_id AS BLOB) AND CAST(c.root AS BLOB)=CAST(b.root AS BLOB) JOIN g_gest_projects g ON g.scope_key='combined' AND CAST(g.id AS BLOB)=CAST(b.project_id AS BLOB) AND g.archived_at IS NULL WHERE typeof(b.project_id)='text' AND typeof(b.root)='text' AND typeof(p.project_id)='text' AND typeof(b.checkout_id)='text' AND typeof(p.checkout_id)='text') ELSE 0 END";
+/// Check the binding of projects to checkouts. Each checkout has at most one binding,
+/// with one row in each table. Both rows name the registered checkout and the Gest
+/// ID of one admitted project that is not archived, and the `g_project_binding` row
+/// holds the exact root of the checkout. Every binding names the same project, the
+/// one project of the repository. The result is 1 for such a state, and for two empty
+/// tables, and 0 otherwise. Each ID and the root must be text. Open does not run the
+/// foreign key check, so this check refuses a checkout ID of another type too.
+const BINDING: &str = "SELECT (SELECT count(*) FROM g_project_binding)=(SELECT count(*) FROM g_checkout_project) AND (SELECT count(*) FROM g_project_binding)=(SELECT count(*) FROM g_project_binding b JOIN g_checkout_project p ON CAST(p.checkout_id AS BLOB)=CAST(b.checkout_id AS BLOB) AND CAST(p.project_id AS BLOB)=CAST(b.project_id AS BLOB) JOIN g_checkout c ON CAST(c.checkout_id AS BLOB)=CAST(b.checkout_id AS BLOB) AND CAST(c.root AS BLOB)=CAST(b.root AS BLOB) JOIN g_gest_projects g ON g.scope_key='combined' AND CAST(g.id AS BLOB)=CAST(b.project_id AS BLOB) AND g.archived_at IS NULL WHERE typeof(b.project_id)='text' AND typeof(b.root)='text' AND typeof(p.project_id)='text' AND typeof(b.checkout_id)='text' AND typeof(p.checkout_id)='text') AND (SELECT count(DISTINCT CAST(project_id AS BLOB)) FROM g_project_binding)<=1";
 
 /// The refusal of an `issue init` write whose project, checkout or repository does not fit.
 ///
-/// Gest binds the one live project of a repository when one exists. This build
-/// creates a project only in a repository that holds none, and does not bind an
-/// existing project.
-const INIT_REFUSED: &str = "issue init needs one project creation, a registered checkout with no bound project, and a repository with no project; binding an existing project is not available in this build";
+/// Gest binds the one live project of a repository when one exists, which
+/// [`LocalOwnerRepository::bind_live_project`] does. This build creates a project only
+/// in a repository that holds none.
+const INIT_REFUSED: &str = "issue init needs one project creation, a registered checkout with no bound project, and a repository with no project";
 
 /// Every finite ceiling of one issue ticket call.
 #[derive(Clone, Copy)]
@@ -1152,6 +1154,88 @@ impl LocalOwnerRepository {
     ) -> Result<IssueTicket, StorageError> {
         self.write_private_issue(request.artifact, Some(request.checkout_id), limits)
             .await
+    }
+
+    /// Bind a checkout with no project to the one live project of the repository, as
+    /// Gest binds the live project of a repository when one exists.
+    ///
+    /// It writes no ticket, only the two binding rows of the checkout.
+    /// # Arguments
+    /// * `checkout_id` - The ID of the checkout.
+    /// * `limits` - Finite content and parser ceilings for the whole call. The SQL
+    ///   ceilings are not used.
+    /// # Returns
+    /// The Gest ID of the bound project, or `None` when the repository holds no live
+    /// project, or more than one.
+    /// # Errors
+    /// Fails with the refusals of the checks of each command, exhausted ceilings and
+    /// SQL failures.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{IssueLimits, LocalOwnerRepository, StorageError};
+    /// async fn bind(owner: &mut LocalOwnerRepository, limits: IssueLimits)
+    ///     -> Result<Option<String>, StorageError> {
+    ///     owner.bind_live_project("second", limits).await
+    /// }
+    /// ```
+    pub async fn bind_live_project(
+        &mut self,
+        checkout_id: &str,
+        limits: IssueLimits,
+    ) -> Result<Option<String>, StorageError> {
+        let mut budget = Budget::new(limits.admission.content)?;
+        ParseWork::new(limits.admission.parser)?;
+        let mut tx = self.store.begin_write().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.check_recording_state(&self.principal, limits.admission, &mut budget)
+                .await?;
+            tx.require_recording_empty_tables().await?;
+            let bound = bounded_rows(
+                &mut tx,
+                "SELECT project_id FROM g_checkout_project WHERE checkout_id=?1",
+                vec![Value::Text(checkout_id.into())],
+                1,
+                128,
+                &mut budget,
+            )
+            .await?;
+            if let Some(project) = bound.first().and_then(|row| row[0].as_text()) {
+                return Ok(Some(project.clone()));
+            }
+            let live = bounded_rows(
+                &mut tx,
+                "SELECT id FROM g_gest_projects WHERE scope_key='combined' AND archived_at IS NULL AND typeof(id)='text' ORDER BY id LIMIT 2",
+                vec![],
+                2,
+                128,
+                &mut budget,
+            )
+            .await?;
+            // The query selects text IDs only.
+            let [row] = live.as_slice() else {
+                return Ok(None);
+            };
+            let project = row[0].as_text().cloned().unwrap_or_default();
+            let checkout = || Value::Text(checkout_id.into());
+            tx.execute_bound(
+                "INSERT INTO g_project_binding(checkout_id,project_id,root) SELECT checkout_id,?2,root FROM g_checkout WHERE checkout_id=?1",
+                vec![checkout(), Value::Text(project.clone())],
+            )
+            .await?;
+            tx.execute_bound(
+                "INSERT INTO g_checkout_project(checkout_id,project_id) SELECT checkout_id,?2 FROM g_checkout WHERE checkout_id=?1",
+                vec![checkout(), Value::Text(project.clone())],
+            )
+            .await?;
+            tx.admit_project_binding(&mut budget).await?;
+            Ok(Some(project))
+        }
+        .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result
     }
 
     /// Return the Gest ID of the project bound to a checkout, after the checks of each command.

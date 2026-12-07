@@ -13,7 +13,7 @@ internal modules of `src/storage/` give the base for such a reader:
 The modules have no public API. The metered content methods below use
 `metered_query.rs`. The [issue ticket writer](issue-ticket.md) calls the put method
 and `metered_query.rs`, and no production code calls the other modules yet.
-The record readers of catalog 7 are the first planned production callers of the other modules. Until
+The record readers of the newest catalog are the first planned production callers of the other modules. Until
 they exist, an `expect(dead_code)` attribute on each module states that no
 production code calls it. When production code calls every item of a module,
 the lint fails on the attribute, so that someone removes it.
@@ -168,7 +168,7 @@ charges the bytes of the fingerprint encoding of the schema. It builds that
 encoding before it compares the fingerprint.
 
 The [issue ticket writer](issue-ticket.md) is the one production caller of the
-metered put. The full proof of catalog 7 accepts a `private` row only for a
+metered put. The full proof of catalog 8 accepts a `private` row only for a
 check-in, a file of a check-in or an issue artifact. So a put that no issue owns
 leaves a repository that `gos v verify` refuses. The unit tests of
 the put use it only on fixture files.
@@ -195,9 +195,9 @@ The methods keep these rules of the unmetered methods of the content boundary in
 - In a read, a missing, phantom or shunned baseline makes the content unavailable.
 
 The constant `NEWEST_CATALOG` in `schema.rs` names the newest catalog, which is
-catalog 7 in this build. The metered methods admit only that catalog. They refuse a
+catalog 8 in this build. The metered methods admit only that catalog. They refuse a
 repository at catalog 1 with the message `repository catalog 1 is not the
-newest catalog 7`. The older unmetered methods still admit catalog 1.
+newest catalog 8`. The older unmetered methods still admit catalog 1.
 
 Each failure of these methods latches in the transaction, so an earlier write in
 the same transaction does not survive the rollback. The issue ticket writer
@@ -210,7 +210,7 @@ The tests live in `tests/support/storage_command_codec.rs`,
 `tests/support/storage_metered_query.rs` and
 `tests/support/storage_content_metered.rs`. They run as unit tests of the
 storage module. The metered query and metered content tests use a real libSQL
-file, and the content fixtures come from the product initializer at catalog 7.
+file, and the content fixtures come from the product initializer at catalog 8.
 The content tests follow the cases CONTENT-01 to CONTENT-08 of the content
 boundary contract of the specification. All the tests check each limit at the
 last value that it accepts and at the next value, which it refuses.

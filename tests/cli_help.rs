@@ -7,10 +7,11 @@ fn binaries() -> [&'static str; 2] {
 }
 
 /// Every vcs command and alias that the help lists and the entry dispatches.
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "init",
     "new",
     "open",
+    "close",
     "info",
     "add",
     "status",
@@ -188,7 +189,11 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "open",
-            "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT]\n",
+            "Usage: gossil vcs open --repository PATH --checkout ID [--root ROOT] [VERSION]\n",
+        ),
+        (
+            "close",
+            "Usage: gossil vcs close --repository PATH --checkout ID [-f|--force]\n",
         ),
         (
             "add",

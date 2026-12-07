@@ -12,8 +12,10 @@
 //! is recorded in `evidence/libsql-provider/provenance.json`. Native repository
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
-//! Catalog7 supports native initialization, one registration and exact private recorded history; bound catalog1 retains private writes.
-//! A marker of an older Gossil catalog (2, 4, 5 or 6) is refused before any effect, without migration.
+//!
+//! Catalog 8 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Bound catalog1 retains private writes.
+//! A marker of an older Gossil catalog (2, 4, 5, 6 or 7) is refused before any effect, without migration.
 //!
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
@@ -50,9 +52,9 @@ pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
-    CHECKOUT_ROOT, CatRequest, CheckoutView, CommitOptions, CreateOptions, DiffRequest, FileAction,
-    FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
-    LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
+    CHECKOUT_ROOT, CatRequest, CheckoutView, CloseRequest, CommitOptions, CreateOptions,
+    DiffRequest, FileAction, FileChange, InitializeOptions, IssueLimits, IssueMatch, IssueRecord,
+    IssueTicket, LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
     RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
     ScopeOutcome, SharedView, SkippedPath, TagEntry, TagOutcome, TagRequest, TrackedChange,
@@ -233,27 +235,14 @@ pub(crate) struct OlderCatalog {
 }
 impl OlderCatalog {
     /// Name the catalog found and the catalog that this build needs.
-    ///
-    /// Catalog 7 of Gossil 0.42.0 and earlier lacks the column `scope` of
-    /// `g_undo_vfile`, which 0.43.0 added in place, so its schema has the fingerprint
-    /// [`schema::OLD_CATALOG7_FINGERPRINT`]. Such a repository counts as an older
-    /// catalog with the same number.
     /// # Returns
-    /// The text `catalog N, and this build needs catalog M`, with both releases named
-    /// for the old catalog 7.
+    /// The text `catalog N, and this build needs catalog M`.
     fn catalogs(self) -> String {
-        if self.found == schema::NEWEST_CATALOG {
-            format!(
-                "catalog {0} of Gossil 0.42.0 or earlier, and this build needs catalog {0} of Gossil 0.43.0 or later",
-                self.found
-            )
-        } else {
-            format!(
-                "catalog {}, and this build needs catalog {}",
-                self.found,
-                schema::NEWEST_CATALOG
-            )
-        }
+        format!(
+            "catalog {}, and this build needs catalog {}",
+            self.found,
+            schema::NEWEST_CATALOG
+        )
     }
 }
 impl fmt::Display for OlderCatalog {

@@ -621,6 +621,19 @@ $ fossil timeline -R ~/demo/team.fossil
 +++ no more data (8) +++
 ```
 
+## Work in several checkouts
+
+One repository can have several checkouts, as in Fossil. Run `gos v open` with a new
+`--checkout ID` and `--root` in an empty folder. The new checkout gets the files of the tip of `trunk`,
+or of the version that you name after the options. It gets no private file, unless that version is a
+private check-in. Each checkout has its own files, version, pending
+changes, undo and update journal, so a command in one checkout changes nothing in another.
+
+When two checkouts commit on the same line, the second commit is refused as `would fork`, as in two
+Fossil checkouts. Run `gos v update` in the checkout that is behind, then commit again. `gos v close` removes a checkout
+and keeps its files. The [command reference](cli.md#close-a-checkout) gives the rules of close, and of a
+checkout folder or a repository file that has moved.
+
 ## Features that Gossil lacks
 
 Gossil has no renames or merges, and no propagating tags. It cannot sync, so it cannot send check-ins

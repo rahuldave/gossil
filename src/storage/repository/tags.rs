@@ -346,7 +346,7 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "tag checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let width = limits.parser.input_bytes;
             let index = line
                 .select(&mut tx, Some(request.version), width, &mut work)
@@ -622,7 +622,15 @@ impl LocalOwnerRepository {
                 .await?;
             tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
-            let line = Line::read(&mut tx, &self.principal, limits, &mut work, &mut parse).await?;
+            let line = Line::read(
+                &mut tx,
+                &self.principal,
+                checkout,
+                limits,
+                &mut work,
+                &mut parse,
+            )
+            .await?;
             read(&mut tx, &line, &self.principal, &mut parse, &mut work).await
         }
         .await;

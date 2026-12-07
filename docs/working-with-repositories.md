@@ -9,8 +9,8 @@ surrounding agent work its own history and sharing rules.
 Most of this page describes planned repository workflows. The source CLI supports
 [empty repository initialization and three file-delta diagnostics](cli.md).
 Initialization creates no checkout and selects no files. The source
-[`vcs open` command](cli.md#open-a-native-checkout) registers one checkout at the
-empty root, or reopens it with supported private history and locator recovery.
+[`vcs open` command](cli.md#open-a-native-checkout) registers any number of
+checkouts, as Fossil does, or reopens one with locator recovery.
 The source also supports [explicit tracking, scope selection and private
 recording](cli.md#select-scopes-and-record-private-files). Its Rust library
 implements [the corresponding storage contracts](native-storage.md).

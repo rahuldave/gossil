@@ -3,16 +3,16 @@
 [API: `LocalOwnerRepository`](api/storage.qmd#LocalOwnerRepository) gives the exact contract.
 
 The storage API creates an empty native repository without a checkout. After
-registration, its catalog7 library can track paths, select explicit scopes and
+registration, its catalog 8 library can track paths, select explicit scopes and
 record the complete private tracked tree through one owned libSQL transaction.
 It also records shared check-ins on `trunk` and on shared branches, beside the
 private line, as the section [shared recording](#shared-recording) says. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog7 starts without a checkout
-and supports one later registration. Generic catalog1 content writes remain
-separate from catalog7 recording.
+and supports bounded private content bytes. Catalog 8 starts without a checkout
+and supports any number of later registrations. Generic catalog1 content writes remain
+separate from catalog 8 recording.
 
 ## Initialize without a checkout
 
@@ -23,7 +23,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 [`vcs init` CLI adapter](cli.md#initialize-a-repository) supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog7 contract; it does not bind a checkout.
+environment. It uses this strict catalog 8 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
@@ -38,10 +38,10 @@ init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.
 
-This constructor installs catalog7 with `checkout_count=0`. Its only nonempty
+This constructor installs catalog 8 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner` and `g_public_receipt`.
 [Check a repository](#check-a-repository) says what open, each command and
-`gos v verify` check in a catalog7 repository.
+`gos v verify` check in a catalog 8 repository.
 
 The full proof of `gos v verify` authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
@@ -52,19 +52,20 @@ proof refuses extra native content or indexed history outside that family.
 It accepts private issue tickets written before, between or after check-ins. It
 checks each row of a ticket against the artifact of that ticket, as the
 [issue ticket guide](issue-ticket.md) says. The tables `g_project_binding` and
-`g_checkout_project` are empty, or each holds the one binding row that
-`issue init` writes. The row binds the registered checkout to a project.
+`g_checkout_project` are empty, or each holds one binding row for each checkout
+where `issue init` ran. Each row binds a registered checkout to the one project of
+the repository.
 
 No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the `storage_version` value of `g_storage`, names catalog2,
-catalog4, catalog5 or catalog6. The message names the catalog found and catalog7, and the CLI exits 78.
+catalog4, catalog5, catalog6 or catalog7. The message names the catalog found and catalog 8, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.
 
-Open refuses an unknown marker, such as 3 or 8, and a missing marker
+Open refuses an unknown marker, such as 3 or 9, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog7.
+Generic private content writes through this handle refuse catalog 8.
 
 The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
@@ -77,9 +78,10 @@ Templates, global preferences and project display fields are outside this API.
 
 After checkout-free initialization, call
 `LocalOwnerRepository::register_checkout(checkout_id, root, limits)` to register
-one existing directory against the initial empty root. This API supports only
-catalog7 with no existing registration. It refuses catalog1 and a second
-registration, including a retry with the same ID or an alias of the same root.
+one existing directory against the shared root. A repository at catalog 8 holds
+any number of checkouts. The API refuses catalog1, an ID that is already
+registered, and a root that is, holds or lies inside the root of another
+checkout, including an alias of the same root.
 
 Supply a nonempty, NUL-free checkout ID of at most 1024 UTF-8 bytes. Supply an
 existing directory with a nonempty, NUL-free UTF-8 path of at most 4096 bytes,
@@ -93,8 +95,8 @@ observed without following links. Callers must keep the namespace stable.
 These pathname observations do not protect against hostile concurrent replacement.
 
 Registration uses one exclusive database transaction. It runs the checks of
-each command, and checks that no checkout row exists, before
-writing one checkout row, one owner row and `checkout_count=1`. It writes exactly the three native keys
+each command, and checks that the ID and the root are new, before
+writing one checkout row, one owner row and adding 1 to `checkout_count`. It writes exactly the three native keys
 `checkout`, `checkout-hash` and `fingerprint`. These keys retain the actual initial root RID,
 its hash and the native fingerprint derived from the receive record. The API
 runs the checks of each command again on the result before checked commit.
@@ -135,11 +137,22 @@ with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.
 
-Reopen accepts exactly zero or one such catalog7 registration. It checks the
-checkout and owner rows against `checkout_count`, and the three native keys
-against the head of the checkout. The full proof of `gos v verify` checks the
+Reopen accepts any number of catalog 8 registrations. It checks the
+checkout and owner rows against `checkout_count`, and the three native keys of
+each checkout against its head. It reads no folder. The view of one checkout
+then checks the canonical root, device and inode of that checkout only, so a
+moved or deleted folder of one checkout blocks no other.
+
+`close_checkout` deletes the rows of one checkout from each table that it owns,
+subtracts 1 from `checkout_count`, and adds its generation to
+`closed_generation` of `g_storage`. It refuses the last checkout of a repository
+with a check-in other than its shared root. A task or a tag does not count.
+
+`rebind_checkout` binds a checkout to a new folder. It writes
+the new root, device and inode, and refuses when the old folder still
+authenticates. The [CLI guide](cli.md#close-a-checkout) gives the commands. The full proof of `gos v verify` checks the
 supported recording history. Generic private content writes still refuse
-catalog7.
+catalog 8.
 
 ## Track native pending additions
 
@@ -210,7 +223,7 @@ paths, marked or not, and `path_scopes` reads only explicit scope choices.
 `PendingAdd::executable` records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.
 
-Only this producer's exact catalog7 state is admitted. New `g_vfile` rows use
+Only this producer's exact catalog 8 state is admitted. New `g_vfile` rows use
 the current combined-head `vid`, or the initial root before recording. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
@@ -487,7 +500,7 @@ card, which Fossil accepts.
 shared head, combined head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.
 
-Catalog1 stores loose private content bytes without a file tree. Catalog7
+Catalog1 stores loose private content bytes without a file tree. Catalog 8
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
@@ -711,7 +724,7 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog7 recording stores each new version in full. Then it stores the old
+Catalog 8 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 [delta storage](#delta-storage) gives the rules.
 
@@ -989,7 +1002,7 @@ do not extend the supported public graph or implement their corresponding
 product operations.
 
 `AdmissionLimits` bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog7 open checks only the facts
+validates its root. Catalog 8 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -1007,14 +1020,16 @@ an unsupported general graph cannot grant shared access.
 
 ## Check a repository
 
-Gossil checks a catalog7 repository in three places, which are open, each
+Gossil checks a catalog 8 repository in three places, which are open, each
 command and `gos v verify`.
 
 1. **Open** checks only the facts whose cost does not grow with the history.
    SQLite and its foreign keys must be on. Open checks the catalog marker, the
    fingerprint, the `project-code` and `server-code` config rows, the schema and
-   the policy. It checks `checkout_count` and the one registration, with its
-   `pending_version` bounded by the generation and the tracked rows. It checks
+   the policy. It checks `checkout_count` and each registration, with its
+   `pending_version` bounded by the generation and the tracked rows. In each table
+   that a checkout owns, it refuses a row whose `checkout_id` names no
+   registered checkout, with `checkout rows name no registered checkout`. It checks
    the journal of an unfinished update against the checkout, as the
    section [update journal](#update-journal) says. It checks the project
    binding, whose IDs must all be text. Open replays no artifact, compares no
@@ -1254,7 +1269,7 @@ page, besides the page cache.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Each catalog7 command
+the `blob` row of the target holds the compressed delta. Each catalog 8 command
 reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
@@ -1445,7 +1460,7 @@ Open makes none of these checks, so its cost does not grow with the history.
 ## Read recorded checkout ancestry
 
 `LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)`
-returns one page of the ancestry of an explicit existing catalog7 checkout, as a
+returns one page of the ancestry of an explicit existing catalog 8 checkout, as a
 `Vec<RecordedCheckin>`. The page skips the newest `offset` entries and then holds
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
@@ -1578,7 +1593,12 @@ line, the `shared_head` names it and `combined_head` is NULL. At the shared root
 `combined_head` is NULL.
 
 Each move
-adds 1 to `generation` and to `pending_version`. A commit adds the count of
+adds 1 to `generation` and to `pending_version`. The first move of a checkout
+that never had a check-in lifts `pending_version` to two above the new
+generation, as `branch new` does. So every checkout with a generation has the
+least pending version of one whose first step was a commit. Each checkout has
+its own journal row, so only the next write command of a checkout finishes an
+update that stopped in that checkout. A commit adds the count of
 check-ins that it writes. The tip of each line is a leaf of the `leaf` table.
 
 The update writes in two transactions:
@@ -1821,8 +1841,8 @@ including the plain tags, though a plain tag never reaches the new check-in.
 
 ## Schema and remaining work
 
-Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog7
-substitutes `adapter-catalog7.sql` for the catalog1 adapter. That file adds the
+Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 8
+substitutes `adapter-catalog8.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
 which stay empty in this build. It also adds `g_checkin_scope`, which maps a
 check-in of a private branch and a path to the scope of that file in the
@@ -1830,7 +1850,7 @@ check-in. The section [private branches](#private-branches) gives its rows.
 `verify` and each write command refuse a row that names no check-in of a
 private branch.
 
-Catalog7 also substitutes `checkout-catalog7.sql` for `checkout.sql`. It adds the
+Catalog 8 also substitutes `checkout-catalog8.sql` for `checkout.sql`. It adds the
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
 of each file and its change time in nanoseconds, as the status of the file gives
 them, and a row holds both or neither. A repository at catalog 6 has neither column, and
@@ -1840,6 +1860,15 @@ Since 0.43.0 the file also adds the column
 `scope` to `g_undo_vfile`, in place, with no new catalog number. A catalog 7
 repository of 0.42.0 or earlier lacks it, so its schema has another fingerprint,
 and each command refuses it with exit 78 too.
+
+Catalog 8, of 0.45.0, is catalog 7 with several checkouts. Its files are
+`adapter-catalog8.sql` and `checkout-catalog8.sql`. `g_storage` gains
+`closed_generation`, the sum of the generations of the closed checkouts, so the
+walk of the history keeps a bound when a checkout is closed. The bound of a
+walk is the sum of the generations of all checkouts and `closed_generation`.
+The `g_journal` check lets the first update of a checkout lift its pending
+version, as the section [update journal](#update-journal) says. Each command
+refuses a repository at catalog 7 with exit 78, and there is no migration.
 
 Initialization also stores the SQL of the installed ticket tables in the native `ticket-table` setting. A stock
 `fossil rebuild` recreates the ticket tables from that setting, so they keep
@@ -1854,7 +1883,7 @@ it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.
 
 The [issue ticket writer](issue-ticket.md) stores one private task or project
-ticket in a catalog 7 repository. `open` admits a repository that holds such
+ticket in a catalog 8 repository. `open` admits a repository that holds such
 tickets beside private check-ins, and the project binding that `issue init` writes.
 
 `LocalOwnerRepository::verify` runs the full proof on demand, and
@@ -1886,7 +1915,7 @@ native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
-for the record readers of catalog 7, which are not built yet.
+for the record readers of catalog 8, which are not built yet.
 
 ## Recommendations
 
