@@ -181,6 +181,10 @@ pub(super) fn parse(name: &str) -> Result<Name<'_>, StorageError> {
 }
 
 /// Find the newest check-in of one scope that carries the tag `sym-NAME`.
+///
+/// The scope of a name is the scope of the artifact that set it. That artifact is the
+/// check-in that started a branch, the check-in with the card of `commit --tag`, or
+/// the control artifact of `tag add`. So a private tag on a public check-in is a private name.
 /// # Arguments
 /// * `tx` - The transaction.
 /// * `name` - The branch or tag name.
@@ -200,7 +204,7 @@ async fn newest_of_scope(
 ) -> Result<Option<String>, StorageError> {
     let rows = bounded_rows(
         tx,
-        "SELECT CAST(b.uuid AS BLOB) FROM tag t JOIN tagxref x ON x.tagid=t.tagid AND x.tagtype>0 JOIN event e ON e.objid=x.rid AND e.type='ci' JOIN blob b ON b.rid=x.rid WHERE t.tagname='sym-'||?1 AND EXISTS(SELECT 1 FROM private v WHERE v.rid=x.rid)=?2 ORDER BY e.mtime DESC,x.rid DESC LIMIT 1",
+        "SELECT CAST(b.uuid AS BLOB) FROM tag t JOIN tagxref x ON x.tagid=t.tagid AND x.tagtype>0 JOIN event e ON e.objid=x.rid AND e.type='ci' JOIN blob b ON b.rid=x.rid WHERE t.tagname='sym-'||?1 AND EXISTS(SELECT 1 FROM private v WHERE v.rid=coalesce(nullif(x.srcid,0),x.origid))=?2 ORDER BY e.mtime DESC,x.rid DESC LIMIT 1",
         vec![Value::Text(name.into()), Value::Integer(i64::from(private))],
         1,
         width,

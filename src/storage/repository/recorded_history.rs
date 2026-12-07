@@ -209,6 +209,9 @@ pub(super) struct WalkedCommit {
     pub(super) start: Option<BranchCards>,
     /// True when a check-in of a branch has the card `T +closed *` of `commit --close`.
     pub(super) close: bool,
+    /// The name of each card `T +sym-NAME *` of `commit --tag`, in the order of the
+    /// manifest.
+    pub(super) tags: Vec<String>,
     /// The U card of the manifest, when it has one.
     pub(super) user: Option<Vec<u8>>,
     /// The C card of the manifest, when it has one.
@@ -532,6 +535,23 @@ fn check_recorded_commit(
             shared: parent(shared),
         },
     };
+    // A tag of `commit --tag` follows the rules of a new tag, and is neither the branch
+    // of the check-in nor the branch that its card cancels.
+    let own = match parents.branch {
+        Some(named) => named.name,
+        None if parents.private => branch,
+        None => "trunk",
+    };
+    let cancel = match parents.branch {
+        Some(named) => named.cancel,
+        None if parents.private && parents.included.is_none() => Some(parents.line_cancel),
+        None => None,
+    };
+    for tag in &walked.tags {
+        super::private_branch::new_tag_name(tag)?;
+        let of_branch = tag == own || Some(tag.as_str()) == cancel;
+        ensure(!of_branch, "recording tag of the branch of its check-in")?;
+    }
     let files: Vec<_> = commit
         .files
         .iter()
@@ -557,6 +577,7 @@ fn check_recorded_commit(
             comment,
             date: &commit.date,
             branch,
+            tags: &walked.tags,
         },
         work,
         width,
@@ -820,6 +841,22 @@ fn branch_cards(artifact: &crate::artifact::ParsedArtifact) -> Option<BranchCard
             .and_then(text)
     });
     Some(BranchCards { name, cancel })
+}
+
+/// Give the name of each card `T +sym-NAME *` of `commit --tag` that a manifest holds.
+/// # Arguments
+/// * `artifact` - The parse of the manifest.
+/// # Returns
+/// The names, without `sym-`, in the order of the manifest. A name that is not UTF-8
+/// is kept lossy, so the canonical manifest that the walk builds differs.
+pub(super) fn plain_tags(artifact: &crate::artifact::ParsedArtifact) -> Vec<String> {
+    artifact
+        .tags()
+        .iter()
+        .filter(|tag| tag.target().is_none())
+        .filter_map(|tag| tag.name().bytes.strip_prefix(b"+sym-"))
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect()
 }
 
 /// Say whether a manifest has the card `T +closed *` of `commit --close`.
@@ -1919,6 +1956,7 @@ impl WriteTransaction<'_> {
             .ok_or(StorageError::state("recording Julian date missing"))?;
         let start = named.then(|| branch_cards(&artifact)).flatten();
         let close = named && closes(&artifact);
+        let tags = plain_tags(&artifact);
         // The cards leave the artifact with no copy, and the rest of it is freed.
         let (user, comment) = if cards {
             let (user, comment) = artifact.into_user_and_comment();
@@ -1944,6 +1982,7 @@ impl WriteTransaction<'_> {
                 branch: named,
                 start,
                 close,
+                tags,
                 user,
                 comment,
                 receipts,
@@ -3170,34 +3209,63 @@ impl WriteTransaction<'_> {
         let mut issue_rids: Vec<i64> = issues.facts.iter().map(|issue| issue.rid).collect();
         issue_rids.sort_unstable();
         let facts = replay.finish(&clusters.rids, &issue_rids)?;
-        // A check-in that `commit --close` closed has the row of its card, unless a
-        // later control artifact replaced it.
-        for (rid, date) in &facts.closed {
-            if controls.targeted.contains(rid) {
+        // Each card `T +closed *` or `T +sym-NAME *` of a check-in gives the row of its
+        // tag, unless a later control artifact replaced it. Each newest control
+        // artifact of a check-in and a tag gives the row of its card, as Fossil's
+        // `tag_insert` keeps the newest.
+        let mut expected: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
+        for own in &facts.own_tags {
+            let key = (own.rid, own.tagname.clone());
+            if let Some(control) = controls.newest.get(&key) {
+                ensure(
+                    control.julian > own.julian,
+                    "recording native projection differs",
+                )?;
                 continue;
             }
+            let rid = Value::Integer(own.rid);
+            expected.insert(
+                key,
+                vec![
+                    Value::Integer(1),
+                    rid.clone(),
+                    rid.clone(),
+                    Value::Null,
+                    super::native_stored_date(own.julian),
+                    rid,
+                ],
+            );
+        }
+        for ((rid, tagname), control) in &controls.newest {
+            let own = Value::Integer(*rid);
+            expected.insert(
+                (*rid, tagname.clone()),
+                vec![
+                    Value::Integer(control.tagtype),
+                    Value::Integer(control.control),
+                    own.clone(),
+                    control.value.clone().map_or(Value::Null, Value::Text),
+                    super::native_stored_date(control.julian),
+                    own,
+                ],
+            );
+        }
+        for ((rid, tagname), row) in &expected {
             let held = bounded_rows(
                 self,
-                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND tagid=9",
-                vec![Value::Integer(*rid)],
+                "SELECT x.tagtype,x.srcid,x.origid,x.value,x.mtime,x.rid FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=?1 AND t.tagname=?2",
+                vec![Value::Integer(*rid), Value::Text(tagname.clone())],
                 2,
                 width,
                 work,
             )
             .await?;
-            let own = Value::Integer(*rid);
-            let expected = vec![vec![
-                Value::Integer(9),
-                Value::Integer(1),
-                own.clone(),
-                own.clone(),
-                Value::Null,
-                date.clone(),
-                own,
-            ]];
-            ensure(held == expected, "recording native projection differs")?;
-            controls.targets += 1;
+            ensure(
+                held.len() == 1 && held[0] == *row,
+                "recording native projection differs",
+            )?;
         }
+        controls.targets = expected.len();
         // Each row of `g_checkin_scope` belongs to a W, which the walk checked (rule 8).
         let scope_rows = bounded_scalar(
             self,
@@ -3221,11 +3289,32 @@ impl WriteTransaction<'_> {
             .collect();
         // The first private check-in makes the tag of the private branch. A check-in
         // of the shared line makes no tag.
+        // The tags that the check-ins and the control artifacts name for the first time,
+        // each at its receipt: the name of a new branch, then a tag of an S or a W,
+        // then a tag of an L. The tag `closed` is one of the 12 built-in tags.
+        let names: Vec<(i64, u8, String)> = facts
+            .branch_names
+            .iter()
+            .map(|(receipt, name)| (*receipt, 0, name.clone()))
+            .chain(
+                facts
+                    .own_tags
+                    .iter()
+                    .map(|own| (own.receipt, own.rank, own.tagname.clone())),
+            )
+            .chain(
+                controls
+                    .first_use
+                    .iter()
+                    .map(|(receipt, name)| (*receipt, 0, name.clone())),
+            )
+            .filter(|(_, _, name)| name.starts_with("sym-"))
+            .collect();
         let (branch_tag, tags) = assign_tags(
             facts.first_private,
             &format!("sym-{branch}"),
             &issues.facts,
-            &facts.branch_names,
+            &names,
         );
         // The root is a leaf until the first check-in of `trunk` follows it.
         let trunk = commits
@@ -3759,6 +3848,9 @@ impl WriteTransaction<'_> {
         let julian = artifact
             .date()
             .ok_or_else(|| StorageError::state("recording projection date"))?;
+        // The cards `T +sym-NAME *` of `commit --tag`, which give their rows after the
+        // rows of the branch.
+        let tags = plain_tags(&artifact);
         // Keep only the U and C cards, without a copy, and free the manifest, so the
         // event row holds the one copy of a long comment.
         let (actor, comment) = artifact.into_user_and_comment();
@@ -3883,9 +3975,9 @@ impl WriteTransaction<'_> {
         )
         .await?;
         if let Some(named) = parents.branch {
-            return self
-                .project_branch_tags(named, previous.rid, rid, julian, work)
-                .await;
+            self.project_branch_tags(named, previous.rid, rid, julian, work)
+                .await?;
+            return self.project_plain_tags(rid, julian, &tags, work).await;
         }
         if !parents.private {
             // Fossil's crosslink gives a trunk child with no T card the two tags of the
@@ -3907,7 +3999,7 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await?;
-            return Ok(());
+            return self.project_plain_tags(rid, julian, &tags, work).await;
         }
         self.recording_execute(
             "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
@@ -3959,6 +4051,43 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        self.project_plain_tags(rid, julian, &tags, work).await
+    }
+
+    /// Write the `tag` and `tagxref` rows of the cards `T +sym-NAME *` of a new
+    /// check-in, as Fossil's crosslink writes them. Each row has the check-in as source
+    /// and origin, type 1, no value, and the date of the check-in.
+    /// # Arguments
+    /// * `rid` - The RID of the check-in.
+    /// * `julian` - Its date.
+    /// * `tags` - The names of the cards, sorted.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success after the rows.
+    /// # Errors
+    /// Refuses SQL failures.
+    async fn project_plain_tags(
+        &mut self,
+        rid: i64,
+        julian: f64,
+        tags: &[String],
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        for tag in tags {
+            let tagname = format!("sym-{tag}");
+            self.recording_execute(
+                "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
+                vec![Value::Text(tagname.clone())],
+                work,
+            )
+            .await?;
+            self.recording_execute(
+                "INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,1,?1,?1,NULL,?2,?1 FROM tag WHERE tagname=?3",
+                vec![Value::Integer(rid), Value::Real(julian), Value::Text(tagname)],
+                work,
+            )
+            .await?;
+        }
         Ok(())
     }
 }
@@ -4132,6 +4261,7 @@ mod controls {
             branch: false,
             start: None,
             close: false,
+            tags: Vec::new(),
         };
         let error = check_recorded_commit(
             (&walked, 0),
@@ -4189,6 +4319,7 @@ mod controls {
                 branch: false,
                 start: None,
                 close: false,
+                tags: Vec::new(),
             };
             check_recorded_commit(
                 (&walked, 0),
@@ -4572,6 +4703,7 @@ mod controls {
                 comment: b"private",
                 date: b"2026-11-20T00:00:01",
                 branch: &branch,
+                tags: &[],
             },
             &mut Budget::new(b.content).unwrap(),
             b.parser.input_bytes,

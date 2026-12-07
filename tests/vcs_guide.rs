@@ -52,6 +52,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v undo ",
         "gos v redo ",
         "gos v verify ",
+        "gos v tag add ",
+        "gos v tag list ",
         "fossil clone ",
         "fossil remote off ",
         "fossil push ",

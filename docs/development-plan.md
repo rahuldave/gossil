@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.42.0:
+Done in 0.43.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -95,6 +95,10 @@ Done in 0.42.0:
   `branch close` and `reopen` of a shared branch write a public control
   artifact, as Fossil does. `just branch-oracle` checks that Gossil writes the
   same bytes as the pinned Fossil.
+- **Tags.** `tag add`, `tag cancel`, `tag list` and `tag find` add, cancel and
+  read tags, and `commit --tag` tags the new check-in. A tag is private unless
+  `--scope shared` makes it public, and no clone gets a private tag. `just
+  branch-oracle` checks the shared tags against the pinned Fossil.
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
   the last revert or update back, with one saved state, as in Fossil. They
   write through the journal of update.
@@ -145,9 +149,9 @@ Remains:
 - **Diff options.** `diff` refuses Fossil's side-by-side, HTML, Tk, JSON,
   whitespace, line-number and external-command options with status 69. It also
   refuses `-R` and the diff of a directory with `--from DIRECTORY`.
-- **Branches and tags.** Gossil makes private and shared branches, and reads
-  branch and tag names. No command makes a tag yet, and none hides a branch.
-  Slices 4 to 6 of the branch and tag amendment add them.
+- **Branches and tags.** No command hides a branch, and no tag propagates.
+  Slice 6 of the branch and tag amendment adds the capacity cases and the
+  release.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
@@ -633,7 +637,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.42.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.43.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

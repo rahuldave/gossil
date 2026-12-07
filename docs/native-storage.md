@@ -857,10 +857,12 @@ other file the private scope.
 
 When the shared head is not the S that the combined head L includes, the pair is
 carried. Its tree holds each file of the shared head and each private file of L.
-A private file of L is a file of L that the S of L does not hold. `checkout_tree` in
-`update.rs` reads the tree of the checkout. It calls `carry`, which refuses a pair
-whose shared head holds a private file of L. So an update refuses such a target by
-name before any write.
+A private file of L is a file of L that the S of L does not hold.
+
+`checkout_tree` in `update.rs` reads the tree of the checkout. It calls `carry`, which refuses a pair
+whose shared head holds the path of a private file of L, as a file or as a
+directory. `target_pair` makes the same check with `collisions`, so an update
+refuses such a target by name before any write.
 
 The `g_vfile` rows, the stored scopes and `vid` name L, as at any private
 check-in. `checkout-hash` of `g_vvar` names L too. `verify` proves the
@@ -1636,7 +1638,9 @@ the tip, because the check-in would fork the line.
 - `g_file_undo` holds one row for each saved path, with `existsflag`, `isExe`
   and the bytes in `content`. `redoflag` is 1 after an undo.
 - `g_undo_vfile` holds the rows of `g_vfile` before the command. Each racy
-  row is saved with the time 0, so a later stamp does not trust it.
+  row is saved with the time 0, so a later stamp does not trust it. The column
+  `scope` holds the chosen scope of a pending addition, and is NULL on every
+  other row, so an undo gives the addition its scope again.
 - The `g_vvar` key `undo_available` is 1 when undo is available and 2 when
   redo is. `undo_checkout` names the version to go back to, and
   `undo_cmdline` holds the command line.
@@ -1737,9 +1741,10 @@ of the private tip.
 
 `verify` admits each control artifact before the walk. It checks the canonical
 bytes, the `event` row, and the newest `closed` row of each tip. It refuses a
-control artifact that sets another tag, such as one of `fossil tag add`, and names
+control artifact that sets a tag other than `closed` and `sym-NAME`, and names
 the tag. It refuses a public control artifact that names a private check-in,
-because a clone would hold that hash.
+because a clone would hold that hash. It also refuses a public control artifact
+with no receipt, such as one of stock `fossil tag add`.
 
 ## Shared branches
 
@@ -1775,6 +1780,43 @@ check-in of a shared branch other than `trunk`. It proves the `closed` row of
 each check-in that a `+closed` card closes, unless a control artifact set a
 newer row.
 
+## Tags
+
+A tag is the tag `sym-NAME` on one check-in. `tag add` and `tag cancel` write one
+control artifact with one card, `T +sym-NAME HASH ?VALUE?` or `T -sym-NAME HASH`,
+between a D card, a U card and a Z card, as `fossil tag add` writes it. The value
+is encoded as Fossil encodes a card value, so a space is `\s`. Its `event` row
+has the type `g` and the comment of Fossil, such as `Edit [HASH16|HASH10]: Add
+tag "v1" with note "first one".` The check-in gets one row of `tagxref`. The row
+has the control artifact as its source, the type 1 for an add and 0 for a cancel,
+the value, and the date of the control artifact. The D card of each control
+artifact, of a tag or of `branch close` or `branch reopen`, must use the native
+date grammar, as the date of a commit does, so that each rebuild reads one date.
+
+A private tag has a private control artifact, which is in `unsent` and not in
+`unclustered`, and has no receipt. A public tag has a public control artifact,
+in `unclustered` and `unsent`, with a receipt of itself in `g_public_receipt`. A
+tag of a private check-in is always private.
+
+`commit --tag NAME` adds the card `T +sym-NAME *` to the new check-in, after
+the cards of the branch and `+closed`, and before the cancel of a branch. The
+check-in gets a row of `tagxref` of type 1 with itself as its source. In a
+shared commit only S has the card.
+
+Within one commit, a new `tag` row of a tag
+of S or W takes its ID after the name of a new branch, and before the name of
+the private line that the same commit starts. A tag of L takes its ID after that
+name. `verify` checks these IDs. A rebuild numbers the tags in its own order.
+
+`verify` checks that each row of `tagxref` of a tag is the row that the newest
+card gives. That card is the card of the check-in itself, or the newest control
+artifact for that check-in and name. Two control artifacts with the same date for one tag
+are refused, because a rebuild could take either. The scope of a version name
+of a tag is the scope of the artifact that set its row.
+
+`branch new` and `commit --branch` cancel only the branch of the basis, so a new
+branch keeps the plain tags of its basis. Fossil cancels each `sym-` tag there.
+
 ## Schema and remaining work
 
 Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog7
@@ -1790,8 +1832,14 @@ Catalog7 also substitutes `checkout-catalog7.sql` for `checkout.sql`. It adds th
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
 of each file and its change time in nanoseconds, as the status of the file gives
 them, and a row holds both or neither. A repository at catalog 6 has neither column, and
-each command refuses it with exit 78. Initialization also stores the SQL of the
-installed ticket tables in the native `ticket-table` setting. A stock
+each command refuses it with exit 78.
+
+Since 0.43.0 the file also adds the column
+`scope` to `g_undo_vfile`, in place, with no new catalog number. A catalog 7
+repository of 0.42.0 or earlier lacks it, so its schema has another fingerprint,
+and each command refuses it with exit 78 too.
+
+Initialization also stores the SQL of the installed ticket tables in the native `ticket-table` setting. A stock
 `fossil rebuild` recreates the ticket tables from that setting, so they keep
 their Gest columns.
 

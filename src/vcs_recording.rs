@@ -33,7 +33,6 @@ pub(crate) const COMMENT_BYTES: usize =
 type Error = Box<dyn std::error::Error>;
 /// The flags of `fossil commit` that this build refuses with status 69.
 const COMMIT_REFUSED: &[&str] = &[
-    "--tag",
     "--integrate",
     "--bgcolor",
     "--branchcolor",
@@ -113,6 +112,9 @@ struct Options {
     branch: Option<String>,
     /// `--close`: close the branch of the new check-in.
     close: bool,
+    /// Each `--tag NAME`, in the order given, which names a tag that the new check-in
+    /// carries.
+    tags: Vec<String>,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -146,6 +148,7 @@ fn options(
     let mut all = false;
     let (mut hash, mut dry_run, mut nosync) = (false, false, false);
     let mut close = false;
+    let mut tags: Vec<String> = Vec::new();
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -175,6 +178,14 @@ fn options(
             && let Some(name) = arg.to_str().and_then(|text| text.strip_prefix("--branch="))
         {
             branch = Some(name.to_owned());
+            continue;
+        }
+        // Fossil also takes --tag=NAME, and the flag may come again.
+        if commit && let Some(name) = arg.to_str().and_then(|text| text.strip_prefix("--tag=")) {
+            if tags.len() >= 255 {
+                return Err(TOO_MANY_TAGS.into());
+            }
+            tags.push(name.to_owned());
             continue;
         }
         if arg == "--all-tracked" && commit && !all {
@@ -217,6 +228,7 @@ fn options(
                     | "--message-file"
                     | "--date-override"
                     | "--branch"
+                    | "--tag"
             )
         ) {
             return Err("unknown or duplicate recording option".into());
@@ -277,6 +289,12 @@ fn options(
         } else if arg == "--branch" && commit && branch.is_none() {
             // The storage checks the rules of a new name.
             branch = Some(text.to_owned());
+        } else if arg == "--tag" && commit {
+            // The storage checks the rules of a new name, and refuses a name twice.
+            if tags.len() >= 255 {
+                return Err(TOO_MANY_TAGS.into());
+            }
+            tags.push(text.to_owned());
         } else if arg == "--date-override" && commit && date.is_none() {
             if text.is_empty() || text.len() > 64 {
                 return Err("recording date limit".into());
@@ -309,8 +327,12 @@ fn options(
         dry_run,
         branch,
         close,
+        tags,
     })
 }
+/// The refusal of more `--tag` options than one commit takes.
+const TOO_MANY_TAGS: &str = "commit takes at most 255 --tag options";
+
 /// The refusal of a commit that lacks one of its required options.
 const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE";
 
@@ -381,14 +403,16 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 }
 /// Write what a dry run of a commit would record.
 ///
-/// A shared commit cannot be taken back, so its dry run names each path whose bytes it
-/// would publish, one `PUBLISH path` line each, a file that moves to the shared scope
-/// included. It names each file that moves to the private scope, one `WITHDRAW path`
-/// line each. Then it gives the comment that it would publish as a JSON string, on a
+/// A shared commit cannot be taken back. So its dry run names each path whose bytes it
+/// would publish, a file that moves to the shared scope included, with one
+/// `PUBLISH path` line each. It also names each file that moves to the private scope,
+/// with one `WITHDRAW path` line each. Then it gives the comment that it would publish as a JSON string, on a
 /// line that starts `Public comment: `.
 /// # Arguments
-/// * `scope` - The scope of the commit, and the name of the new branch of
-///   `--branch`, which a shared commit names first in a `PUBLISH branch NAME` line.
+/// * `scope` - The scope of the commit, the name of the new branch of `--branch`, and
+///   each tag of `--tag`. A shared commit names the branch first, in a
+///   `PUBLISH branch NAME` line, and then each tag, sorted, in a `PUBLISH tag NAME`
+///   line each.
 /// * `kind` - The name of the scope.
 /// * `name` - The hash of the check-in that the commit would record.
 /// * `paired` - The hash of the private check-in that a shared commit would record
@@ -401,7 +425,7 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// # Errors
 /// Refuses a comment that JSON cannot encode, which does not occur for UTF-8 text.
 fn dry_run_report(
-    scope: (PathScope, Option<&str>),
+    scope: (PathScope, Option<&str>, &[String]),
     kind: &str,
     name: &str,
     paired: Option<&str>,
@@ -409,11 +433,16 @@ fn dry_run_report(
     comment: &str,
 ) -> Result<String, Error> {
     let (changed, withdrawn) = changed;
-    let (scope, branch) = scope;
+    let (scope, branch, tags) = scope;
     let mut report = String::new();
     if scope == PathScope::Shared {
         if let Some(branch) = branch {
             report.push_str(&format!("PUBLISH branch {branch}\n"));
+        }
+        let mut tags: Vec<&String> = tags.iter().collect();
+        tags.sort_unstable();
+        for tag in tags {
+            report.push_str(&format!("PUBLISH tag {tag}\n"));
         }
         for path in changed {
             report.push_str(&format!("PUBLISH {path}\n"));
@@ -519,10 +548,12 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         .ok_or("missing recording date")?
                         .as_bytes(),
                 };
-                let outcome = if options.branch.is_some() || options.close {
+                let tags: Vec<&str> = options.tags.iter().map(String::as_str).collect();
+                let outcome = if options.branch.is_some() || options.close || !tags.is_empty() {
                     let commit = crate::storage::CommitOptions {
                         branch: options.branch.as_deref(),
                         close: options.close,
+                        tags: &tags,
                         dry_run: options.dry_run,
                     };
                     owner
@@ -569,7 +600,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                             let comment = options.comment.as_deref().map_or("", String::as_str);
                             (
                                 dry_run_report(
-                                    (options.scope, options.branch.as_deref()),
+                                    (options.scope, options.branch.as_deref(), &options.tags),
                                     kind,
                                     &native_name,
                                     paired.as_deref(),
@@ -641,6 +672,41 @@ mod tests {
     /// The result of the parser.
     fn options(args: &[OsString], commit: bool) -> Result<Options, Error> {
         super::options(args, commit, limits(), COMMENT_BYTES, &mut std::io::empty())
+    }
+
+    /// `--tag` takes at most 255 tags, in each form of the flag, and gives them in order.
+    #[test]
+    fn commit_takes_at_most_255_tags() {
+        let base = [
+            "--repository",
+            "r",
+            "--checkout",
+            "w",
+            "--all-tracked",
+            "--user",
+            "a",
+            "--comment",
+            "m",
+            "--date-override",
+            "2026-11-20T00:00:01",
+        ];
+        for form in ["--tag", "--tag="] {
+            let mut values: Vec<OsString> = base.iter().map(OsString::from).collect();
+            for index in 0..256 {
+                if form == "--tag" {
+                    values.push("--tag".into());
+                    values.push(format!("t{index}").into());
+                } else {
+                    values.push(format!("--tag=t{index}").into());
+                }
+                let parsed = options(&values, true);
+                if index < 255 {
+                    assert_eq!(parsed.unwrap().tags.len(), index + 1, "{form}");
+                } else {
+                    assert_eq!(parsed.err().unwrap().to_string(), TOO_MANY_TAGS, "{form}");
+                }
+            }
+        }
     }
 
     /// Keep each metadata ceiling inclusive and reject empty, oversized or NUL input.
@@ -1224,7 +1290,7 @@ mod tests {
         {
             use std::os::unix::ffi::OsStringExt;
             for (raw, named) in [
-                (b"--tag=\xff".to_vec(), "--tag"),
+                (b"--integrate=\xff".to_vec(), "--integrate"),
                 (b"--private=\xfe\xff".to_vec(), "--private"),
                 (b"a\xff".to_vec(), "FILE"),
                 (b"\xff=--tag".to_vec(), "FILE"),
@@ -1284,7 +1350,7 @@ mod tests {
         let none: Vec<String> = Vec::new();
         assert_eq!(
             dry_run_report(
-                (PathScope::Shared, None),
+                (PathScope::Shared, None, &[]),
                 "shared",
                 "abc",
                 None,
@@ -1294,10 +1360,24 @@ mod tests {
             .unwrap(),
             "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
-        // A shared commit that starts a branch names the branch first.
+        // A shared commit that starts a branch names the branch first, then each tag
+        // in byte order.
+        let tags = vec!["v2".to_owned(), "v1".to_owned()];
         assert_eq!(
             dry_run_report(
-                (PathScope::Shared, Some("feat")),
+                (PathScope::Shared, Some("feat"), &tags),
+                "shared",
+                "abc",
+                None,
+                (&none, &none),
+                "x"
+            )
+            .unwrap(),
+            "PUBLISH branch feat\nPUBLISH tag v1\nPUBLISH tag v2\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
+        );
+        assert_eq!(
+            dry_run_report(
+                (PathScope::Shared, Some("feat"), &[]),
                 "shared",
                 "abc",
                 None,
@@ -1309,7 +1389,7 @@ mod tests {
         );
         assert_eq!(
             dry_run_report(
-                (PathScope::Private, Some("feat")),
+                (PathScope::Private, Some("feat"), &tags),
                 "private",
                 "abc",
                 None,
@@ -1322,7 +1402,7 @@ mod tests {
         let gone = vec!["old".to_owned()];
         assert_eq!(
             dry_run_report(
-                (PathScope::Shared, None),
+                (PathScope::Shared, None, &[]),
                 "shared",
                 "abc",
                 Some("def"),

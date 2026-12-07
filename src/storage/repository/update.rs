@@ -1516,6 +1516,24 @@ impl Line {
         let private = self
             .version(tx, principal, keep, limits, work, parse)
             .await?;
+        // Refuse a private file that the S holds as a file or as a directory, before any
+        // write. A private commit records the removal of such a file only at the tip of
+        // the private line, so the way out starts there.
+        if let Some(included) = self
+            .shared_part(tx, principal, &private, limits, work, parse)
+            .await?
+            && included.hash != version.hash
+        {
+            let held = collisions(&private, &included, &version);
+            if !held.is_empty() {
+                let at_tip = keep == 0 && self.current == 0;
+                return Err(StorageError::state(held_shared(
+                    &version.hash,
+                    &held,
+                    at_tip,
+                )));
+            }
+        }
         tx.checkout_tree(
             principal,
             &self.walk.shared,
@@ -1532,8 +1550,9 @@ impl Line {
     /// checkout.
     ///
     /// On a private branch it is the leaf of that branch. On a shared branch it is the
-    /// tip of the private line when its included S is on that branch, and otherwise the
-    /// leaf of the branch, beside the tip of the private line.
+    /// tip of the private line when its included S is the leaf of that branch.
+    /// Otherwise it is the leaf of the branch, beside the tip of the private line. So the
+    /// update never moves the shared files back to an older S.
     /// # Arguments
     /// * `tx` - The plan transaction.
     /// * `work` - The operation ledger.
@@ -1589,12 +1608,16 @@ impl Line {
             .iter()
             .position(|version| version.hash == included)
             .ok_or(StorageError::state("update private line parent"))?;
-        let same = if on_trunk(shared) {
-            on_trunk(included)
+        // Plain `update` never moves the shared files back. So it goes to the tip of the
+        // private line only when that tip includes the leaf of the branch. When the tip
+        // includes an older S of the branch, or an S of another branch, the update stays
+        // at the leaf and keeps the private files of the tip, as a carried pair (answer
+        // 3 of the decisions on the private files after an update).
+        Ok(if included == leaf {
+            (0, false)
         } else {
-            self.versions[included].branch_tip == Some(leaf)
-        };
-        Ok(if same { (0, false) } else { (leaf, true) })
+            (leaf, true)
+        })
     }
 }
 
@@ -1672,10 +1695,10 @@ impl CheckoutTree {
     }
 }
 
-/// Give the tree of a carried pair (S, L): each file of S, and each private file of L.
+/// Give the tree of a carried pair (S, L), which holds each file of S and each private file of L.
 ///
 /// A private file of L is a file of L that its included S does not hold. A path has one
-/// scope, so S may hold no private file of L.
+/// scope, so S may hold no private file of L, nor a file under it or above it.
 /// # Arguments
 /// * `private` - The check-in L.
 /// * `included` - The included S of L.
@@ -1683,30 +1706,22 @@ impl CheckoutTree {
 /// # Returns
 /// A version with the identity of L and the files of the pair, in path order.
 /// # Errors
-/// Refuses a private file of L that S holds, and names each one.
+/// Refuses a private file of L whose path S holds, as a file or as a directory, and
+/// names each one.
 pub(super) fn carry(
     private: &RecordedCommit,
     included: &RecordedCommit,
     shared: &RecordedCommit,
 ) -> Result<RecordedCommit, StorageError> {
-    let holds = |tree: &RecordedCommit, path: &str| {
-        tree.files
-            .binary_search_by(|file| file.path.as_str().cmp(path))
-            .is_ok()
-    };
+    let held = collisions(private, included, shared);
+    if !held.is_empty() {
+        return Err(StorageError::state(held_shared(&shared.hash, &held, true)));
+    }
     let own: Vec<&RecordedFile> = private
         .files
         .iter()
         .filter(|file| !holds(included, &file.path))
         .collect();
-    let held: Vec<&str> = own
-        .iter()
-        .filter(|file| holds(shared, &file.path))
-        .map(|file| file.path.as_str())
-        .collect();
-    if !held.is_empty() {
-        return Err(StorageError::state(held_shared(&shared.hash, &held)));
-    }
     let mut files: Vec<RecordedFile> = shared.files.clone();
     files.extend(own.into_iter().cloned());
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1716,17 +1731,90 @@ pub(super) fn carry(
     })
 }
 
+/// Say whether a tree holds a file at a path.
+/// # Arguments
+/// * `tree` - The tree, in path order.
+/// * `path` - The path.
+/// # Returns
+/// True when the tree holds a file there.
+fn holds(tree: &RecordedCommit, path: &str) -> bool {
+    tree.files
+        .binary_search_by(|file| file.path.as_str().cmp(path))
+        .is_ok()
+}
+
+/// Find each private file of L that an S holds, at its path, below it as a directory,
+/// or above it as a file in the place of a directory.
+/// # Arguments
+/// * `private` - The check-in L.
+/// * `included` - The included S of L.
+/// * `shared` - The S of the pair.
+/// # Returns
+/// Each collision, as a line that names the private path and, for a directory or a
+/// file above it, the shared path.
+pub(super) fn collisions(
+    private: &RecordedCommit,
+    included: &RecordedCommit,
+    shared: &RecordedCommit,
+) -> Vec<String> {
+    let mut held = Vec::new();
+    for file in private
+        .files
+        .iter()
+        .filter(|file| !holds(included, &file.path))
+    {
+        let path = file.path.as_str();
+        if holds(shared, path) {
+            held.push(path.to_owned());
+            continue;
+        }
+        // A shared file below the private path, which the private file would hide.
+        let below = format!("{path}/");
+        let start = shared
+            .files
+            .partition_point(|other| other.path.as_str() < below.as_str());
+        if let Some(other) = shared
+            .files
+            .get(start)
+            .filter(|other| other.path.starts_with(&below))
+        {
+            held.push(format!(
+                "{path} (a private file where the shared file {} needs a directory)",
+                other.path
+            ));
+            continue;
+        }
+        // A shared file at a directory of the private path.
+        if let Some(above) = path
+            .match_indices('/')
+            .map(|(at, _)| &path[..at])
+            .find(|above| holds(shared, above))
+        {
+            held.push(format!(
+                "{path} (a private file in the directory {above}, which is a shared file there)"
+            ));
+        }
+    }
+    held
+}
+
 /// Refuse a pair whose S holds a private file of the checkout.
 /// # Arguments
 /// * `shared` - The hash of the S.
-/// * `paths` - Each private path that the S holds.
+/// * `paths` - Each private path that the S holds, as [`collisions`] names it.
+/// * `at_tip` - True when the checkout is at the tip of the private line, whose private
+///   files the pair keeps, so that a private commit there records a removal.
 /// # Returns
 /// The refusal, which names each path and the way out.
-fn held_shared(shared: &str, paths: &[&str]) -> String {
+pub(super) fn held_shared(shared: &str, paths: &[String], at_tip: bool) -> String {
     let lines: Vec<String> = paths.iter().map(|path| format!("  {path}")).collect();
+    let way = if at_tip {
+        "Remove each one from the private line with gos v rm and gos v commit, move the file aside, then run the command again. Or update to a private check-in."
+    } else {
+        "The private files come from the tip of the private line. Run gos v update tip, remove each one there with gos v rm and gos v commit, move the file aside, then run the command again. Or update to a private check-in."
+    };
     format!(
-        "the shared version {shared} holds each of these paths as a shared file, and the checkout keeps it as a private file:\n{}\nA path has one scope, so the private files cannot stay beside that version. \
-         Remove each one from the private line with gos v rm and gos v commit, or update to a private check-in, then run the command again. Nothing was changed.",
+        "the shared version {shared} holds each of these paths as a shared file or directory, and the checkout keeps it as a private file:\n{}\nA path has one scope, so the private files cannot stay beside that version. {way} Nothing was changed.",
         lines.join("\n")
     )
 }
@@ -2805,6 +2893,41 @@ mod tests {
             version(2, "f0003333".repeat(8), 2),
             version(1, "0000".repeat(16), 3),
         ]
+    }
+
+    /// A carried pair refuses a private file of L whose path its S holds, as a file or
+    /// as a directory, and otherwise holds the files of S and the private files of L.
+    #[test]
+    fn a_carry_refuses_a_path_that_the_shared_version_holds() {
+        let file = |path: &str, rid| RecordedFile {
+            path: path.into(),
+            hash: String::new(),
+            rid,
+            mode: 0,
+        };
+        let commit = |rid: i64, files| RecordedCommit {
+            rid,
+            hash: format!("{rid:064}"),
+            date: vec![],
+            julian: 0.0,
+            receipt: rid,
+            files,
+            parents: vec![],
+        };
+        let included = commit(2, vec![file("s", 10)]);
+        let private = commit(3, vec![file("p", 11), file("s", 10)]);
+        let carried = carry(&private, &included, &commit(4, vec![file("s", 12)])).unwrap();
+        let paths: Vec<&str> = carried.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["p", "s"]);
+        assert_eq!(carried.rid, 3);
+        for shared in [
+            commit(4, vec![file("p", 12)]),
+            commit(4, vec![file("p/x", 12)]),
+        ] {
+            let error = carry(&private, &included, &shared).err().unwrap().operation;
+            assert!(error.contains("as a shared file or directory"), "{error}");
+            assert!(error.contains("\n  p"), "{error}");
+        }
     }
 
     /// A refusal with both an edit and a change of scope lists the edit lines, then the

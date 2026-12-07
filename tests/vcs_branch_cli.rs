@@ -946,10 +946,7 @@ fn stock_fossil_reads_the_same_names() {
     // verify names the tag of a control artifact that stock Fossil wrote.
     let verify = c.run(&["v", "verify", "--repository", &repo]);
     let error = refused(verify, 74);
-    assert!(
-        error.contains("sets the tag \"v1\", which this build does not read"),
-        "{error}"
-    );
+    assert!(error.contains("has no receipt of publication"), "{error}");
     ok(c.verb("update", &[&root]));
     // The names that both read alike.
     let mut compared = 0;
@@ -2267,11 +2264,26 @@ fn verify_refuses_more_changes_of_a_private_branch() {
     // Control artifacts that Gossil does not write.
     for (body, date, user, comment, words) in [
         (
-            format!("D 2026-11-20T00:00:09\nT +sym-v1 {w2}\nU tester\n"),
+            format!("D 2026-11-20T00:00:09\nT *sym-v1 {w2}\nU tester\n"),
             "julianday('2026-11-20T00:00:09')",
             "tester",
             "x".to_owned(),
-            "sets the tag \"v1\"",
+            "sets the propagating tag \"v1\"",
+        ),
+        (
+            format!("D 2026-11-20T00:00:09\nT +bgcolor {w2} red\nU tester\n"),
+            "julianday('2026-11-20T00:00:09')",
+            "tester",
+            "x".to_owned(),
+            "sets the tag \"bgcolor\", which this build does not read",
+        ),
+        // A tag with its comment, but with no row of tagxref.
+        (
+            format!("D 2026-11-20T00:00:09\nT +sym-v1 {w2}\nU tester\n"),
+            "julianday('2026-11-20T00:00:09')",
+            "tester",
+            format!("Edit [{}|{}]: Add tag \"v1\".", &w2[..16], &w2[..10]),
+            "native projection differs",
         ),
         (
             format!("D 2026-11-20T00:00:05\nT -closed {w2}\nU other\n"),
@@ -2463,21 +2475,17 @@ fn a_branch_from_a_shared_check_in_and_its_refusals() {
         1,
     );
     assert!(error.contains("of the private line"), "{error}");
-    // A basis with a tag of stock Fossil.
-    c.tag("v1", &l2);
-    let error = refused(
-        c.branch(&[
-            "new",
-            "fromtag",
-            &l2,
-            "--user",
-            "tester",
-            "--date-override",
-            "2026-11-20T00:00:08",
-        ]),
-        69,
+    // A tagged basis keeps its tag: the new W cancels only the branch of the basis, as
+    // `fossil commit --branch` does.
+    ok(tag_at(&c, &["add", "v1", &l2], 11));
+    let w = named(
+        &ok(branch_at(&c, &["new", "fromtag", &l2], 12)),
+        "New branch:",
     );
-    assert!(error.contains("carries the tag \"sym-v1\""), "{error}");
+    let text = artifact(&c, &w);
+    assert!(!text.contains("sym-v1"), "{text}");
+    assert_eq!(cards(&text, 'T').len(), 3, "{text}");
+    verified(&c);
 }
 
 #[test]
@@ -2734,6 +2742,14 @@ fn shared_with(c: &Checkout, flags: &[&str], second: u32) -> Output {
     all.extend_from_slice(flags);
     all.extend(commit_flags(second));
     c.verb("commit", &all)
+}
+
+/// Run `tag` with a subcommand that writes, as `tester`, at the second `second`.
+fn tag_at(c: &Checkout, flags: &[&str], second: u32) -> Output {
+    let date = format!("2026-11-20T00:00:{second:02}.000");
+    let mut all: Vec<&str> = flags.to_vec();
+    all.extend_from_slice(&["--user", "tester", "--date-override", &date]);
+    c.verb("tag", &all)
 }
 
 /// Run `branch` with a subcommand that writes, as `tester`, at the second `second`.
@@ -3278,13 +3294,23 @@ fn a_shared_fork_takes_a_name_and_may_close() {
         error.contains("an open branch named \"other\" already exists"),
         "{error}"
     );
-    // A basis with a tag of stock Fossil is refused.
-    c.tag("release", &trunk);
-    let error = refused(
-        branch_at(&c, &["new", "x", "trunk", "--scope", "shared"], 5),
-        69,
+    // A tagged basis keeps its tag, and the new S cancels only the branch.
+    ok(tag_at(
+        &c,
+        &["add", "release", "trunk", "--scope", "shared"],
+        5,
+    ));
+    let s = named(
+        &ok(branch_at(
+            &c,
+            &["new", "x", "trunk", "--scope", "shared"],
+            6,
+        )),
+        "New branch:",
     );
-    assert!(error.contains("carries the tag \"sym-release\""), "{error}");
+    let text = artifact(&c, &s);
+    assert!(!text.contains("sym-release"), "{text}");
+    verified(&c);
 }
 
 #[test]
@@ -4357,4 +4383,1023 @@ fn stock_fossil_matches_the_private_line_on_shared_branches() {
     ok(commit_with(&c, &[], 8));
     ok(c.verb("update", &["trunk"]));
     verified(&c);
+}
+
+#[test]
+/// An update to an S refuses a private file whose path the S holds as a directory, or
+/// a private file inside a directory that the S holds as a file. It names each path
+/// before any write. The way out that it gives works: at the tip of the private line,
+/// `rm` and a commit there; at a W, `update tip` first.
+fn an_update_names_a_private_file_that_meets_a_shared_directory() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(branch_at(
+        &c,
+        &["new", "rel", "trunk", "--scope", "shared"],
+        3,
+    ));
+    ok(c.verb("update", &["rel"]));
+    std::fs::create_dir(c.root.join("q")).unwrap();
+    std::fs::write(c.root.join("q/f"), b"shared below\n").unwrap();
+    std::fs::write(c.root.join("t"), b"shared file\n").unwrap();
+    for path in ["q/f", "t"] {
+        ok(c.verb("add", &["--path", path]));
+        ok(c.verb("scope", &["--scope", "shared", "--path", path]));
+    }
+    ok(shared_with(&c, &[], 4));
+    ok(c.verb("update", &["trunk"]));
+    assert!(!c.root.join("q").exists());
+    // A private file q where rel holds q/f, and a private file t/g where rel holds t.
+    std::fs::write(c.root.join("q"), b"private file\n").unwrap();
+    std::fs::create_dir(c.root.join("t")).unwrap();
+    std::fs::write(c.root.join("t/g"), b"private below\n").unwrap();
+    for path in ["q", "t/g"] {
+        ok(c.verb("add", &["--path", path]));
+        ok(c.verb("scope", &["--scope", "private", "--path", path]));
+    }
+    ok(commit_with(&c, &[], 5));
+    let before = snapshot(&c);
+    let error = refused(c.verb("update", &["rel"]), 1);
+    assert!(
+        error.contains("  q (a private file where the shared file q/f needs a directory)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("  t/g (a private file in the directory t, which is a shared file there)"),
+        "{error}"
+    );
+    assert!(error.contains("Remove each one from the private line with gos v rm and gos v commit, move the file aside"), "{error}");
+    assert!(!error.contains("internal"), "{error}");
+    assert_eq!(snapshot(&c), before);
+    // At a W, the private files come from the tip, so the way out starts there.
+    std::fs::write(c.root.join("w"), b"on wip\n").unwrap();
+    ok(c.verb("add", &["--path", "w"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "w"]));
+    ok(commit_with(&c, &["--branch", "wip"], 6));
+    let before = snapshot(&c);
+    let error = refused(c.verb("update", &["rel"]), 1);
+    assert!(
+        error.contains("Run gos v update tip, remove each one there with gos v rm and gos v commit, move the file aside"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    // The advice works.
+    ok(c.verb("update", &["tip"]));
+    for path in ["q", "t/g"] {
+        ok(c.verb("rm", &["--path", path]));
+    }
+    ok(commit_with(&c, &[], 7));
+    let aside = c.home.join("aside");
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::rename(c.root.join("q"), aside.join("q")).unwrap();
+    std::fs::rename(c.root.join("t"), aside.join("t")).unwrap();
+    ok(c.verb("update", &["rel"]));
+    assert_eq!(
+        std::fs::read(c.root.join("q/f")).unwrap(),
+        b"shared below\n"
+    );
+    assert_eq!(std::fs::read(c.root.join("t")).unwrap(), b"shared file\n");
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private one\n");
+    verified(&c);
+    // From the W, the same update now passes too.
+    ok(c.verb("update", &["wip"]));
+    ok(c.verb("update", &["rel"]));
+    assert_eq!(ok(c.branch(&["current"])), "rel\n");
+    verified(&c);
+}
+
+#[test]
+/// Plain `update` never moves the shared files back. When the tip of the private line
+/// includes an older S of `trunk`, it stays at the leaf of `trunk` and keeps the
+/// private files of the tip. So the way out of the refused shared commit there works.
+fn plain_update_keeps_the_leaf_newer_than_the_private_tip() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let s1 = c.shared_tip();
+    let heads = || (c.shared_tip(), c.private_tip());
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let s2 = named(&ok(shared_with(&c, &[], 3)), "Recorded shared check-in:");
+    // A private commit at the carried pair of s1 makes a tip that includes s1.
+    ok(c.verb("update", &[&s1]));
+    std::fs::write(c.root.join("a"), b"private on s1\n").unwrap();
+    let l4 = named(&ok(commit_with(&c, &[], 4)), "Recorded private check-in:");
+    assert_eq!(heads(), (s1.clone(), l4.clone()));
+    // At the leaf of trunk beside l4, plain update stays there.
+    ok(c.verb("update", &["trunk"]));
+    assert_eq!(heads(), (s2.clone(), l4.clone()));
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (s2.clone(), l4.clone()));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"shared two\n");
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private on s1\n");
+    // At l4 itself, a shared commit would fork and names plain update, which moves to
+    // the leaf with the private files of l4. The shared commit then passes.
+    ok(c.verb("update", &[&l4]));
+    assert_eq!(heads(), (s1.clone(), l4.clone()));
+    std::fs::write(c.root.join("s"), b"shared three\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(shared_with(&c, &[], 5), 1);
+    assert!(
+        error.contains("Or run gos v update to move to the tip"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before);
+    ok(c.verb("revert", &["--path", "s"]));
+    ok(c.verb("update", &[]));
+    assert_eq!(heads(), (s2.clone(), l4.clone()));
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private on s1\n");
+    std::fs::write(c.root.join("s"), b"shared three\n").unwrap();
+    let out = ok(shared_with(&c, &[], 5));
+    let s3 = named(&out, "Recorded shared check-in:");
+    let l5 = named(&out, "Recorded private check-in:");
+    assert_eq!(cards(&artifact(&c, &l5), 'P'), vec![format!("{l4} {s3}")]);
+    verified(&c);
+}
+
+#[test]
+/// On a shared branch other than `trunk`, plain `update` also stays at the leaf when
+/// the tip of the private line includes an older S of that branch.
+fn plain_update_keeps_the_leaf_of_another_shared_branch() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let heads = || (c.shared_tip(), c.private_tip());
+    std::fs::write(c.root.join("s"), b"rel one\n").unwrap();
+    let r1 = named(
+        &ok(shared_with(&c, &["--branch", "rel"], 3)),
+        "Recorded shared check-in:",
+    );
+    std::fs::write(c.root.join("s"), b"rel two\n").unwrap();
+    let r2 = named(&ok(shared_with(&c, &[], 4)), "Recorded shared check-in:");
+    ok(c.verb("update", &[&r1]));
+    std::fs::write(c.root.join("a"), b"private on r1\n").unwrap();
+    let l5 = named(&ok(commit_with(&c, &[], 5)), "Recorded private check-in:");
+    assert_eq!(heads(), (r1.clone(), l5.clone()));
+    ok(c.verb("update", &["rel"]));
+    assert_eq!(heads(), (r2.clone(), l5.clone()));
+    assert_eq!(ok(c.branch(&["current"])), "rel\n");
+    let out = ok(c.verb("update", &[]));
+    assert!(out.ends_with("Already up-to-date.\n"), "{out}");
+    assert_eq!(heads(), (r2.clone(), l5.clone()));
+    assert_eq!(std::fs::read(c.root.join("s")).unwrap(), b"rel two\n");
+    assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"private on r1\n");
+    verified(&c);
+}
+
+#[test]
+/// Undo and redo of an update keep the chosen scope of a pending addition, and so
+/// does the undo of a revert that dropped one.
+fn undo_keeps_the_scope_of_a_pending_addition() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let l2 = c.private_tip();
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    ok(shared_with(&c, &[], 3));
+    ok(c.verb("update", &[&l2]));
+    ok(c.verb("update", &[]));
+    let status = || ok(c.verb("status", &[]));
+    std::fs::write(c.root.join("n"), b"new\n").unwrap();
+    ok(c.verb("add", &["--path", "n"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "n"]));
+    assert!(status().contains("A\tprivate\t\"n\""), "{}", status());
+    ok(c.verb("undo", &[]));
+    assert!(!status().contains("\"n\""), "{}", status());
+    ok(c.verb("redo", &[]));
+    assert!(status().contains("A\tprivate\t\"n\""), "{}", status());
+    // A shared choice comes back too.
+    ok(c.verb("scope", &["--scope", "shared", "--path", "n"]));
+    ok(c.verb("undo", &[]));
+    ok(c.verb("redo", &[]));
+    assert!(status().contains("A\tshared\t\"n\""), "{}", status());
+    // The undo of a revert brings the dropped addition back with its scope.
+    ok(c.verb("revert", &["--path", "n"]));
+    assert!(!status().contains("\"n\""), "{}", status());
+    ok(c.verb("undo", &[]));
+    assert!(status().contains("A\tshared\t\"n\""), "{}", status());
+    ok(shared_with(&c, &[], 4));
+    verified(&c);
+}
+
+/// Say whether `gos v update -n NAME` reaches a check-in: that check-in, or the private
+/// check-in of its pair.
+fn selects(c: &Checkout, name: &str, hash: &str) -> bool {
+    gos_hash(c, name).is_ok_and(|ours| hash.starts_with(&ours) || reaches(c, &ours, hash))
+}
+
+/// Read the newest control artifact of the repository, its hash and whether it is
+/// private.
+fn newest_control(c: &Checkout) -> (String, bool) {
+    let hash =
+        c.value("SELECT uuid FROM blob WHERE rid=(SELECT max(objid) FROM event WHERE type='g')");
+    let private = c.value(&format!(
+        "SELECT count(*) FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}')"
+    )) == "1";
+    (hash, private)
+}
+
+#[test]
+/// `tag add` writes one control artifact with the card of `fossil tag add`: private by
+/// default and on a private check-in, public with `--scope shared` on a public one, with
+/// its event comment. `tag cancel` takes the scope of the tag that it cancels. `tag
+/// list` and `tag find` read the tags, and the timeline shows them.
+fn tags_take_a_scope_and_read_back() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let shared = c.shared_tip();
+    let private = c.private_tip();
+    // A shared tag with a value on the S, printed by no line, as Fossil prints none.
+    let out = ok(tag_at(
+        &c,
+        &["add", "--scope", "shared", "v1", "trunk", "first one"],
+        3,
+    ));
+    assert_eq!(out, "");
+    let (v1, hidden) = newest_control(&c);
+    assert!(!hidden);
+    assert_eq!(
+        artifact(&c, &v1).lines().nth(1).unwrap(),
+        format!("T +sym-v1 {shared} first\\sone")
+    );
+    assert_eq!(
+        c.value("SELECT comment FROM event WHERE type='g' ORDER BY objid DESC LIMIT 1"),
+        format!(
+            "Edit [{}|{}]: Add tag \"v1\" with note \"first one\".",
+            &shared[..16],
+            &shared[..10]
+        )
+    );
+    assert_eq!(
+        c.value(&format!(
+            "SELECT count(*) FROM g_public_receipt WHERE native_hash='{v1}'"
+        )),
+        "1"
+    );
+    // A private tag on the same S, and a tag on a private check-in, which is private.
+    ok(tag_at(&c, &["add", "note", "trunk"], 4));
+    assert!(newest_control(&c).1);
+    ok(tag_at(&c, &["add", "wip", "tip"], 5));
+    assert!(newest_control(&c).1);
+    // The lists of Fossil.
+    assert_eq!(
+        ok(c.verb("tag", &["list"])),
+        format!("{}\nnote\ntrunk\nv1\nwip\n", c.line())
+    );
+    assert_eq!(
+        ok(c.verb("tag", &["ls", "trunk"])),
+        "branch=trunk\nnote\ntrunk\nv1=first one\n"
+    );
+    assert_eq!(
+        ok(c.verb("tag", &["list", &private])),
+        format!("branch={0}\n{0}\nwip\n", c.line())
+    );
+    // `find` prints the timeline rows of the check-ins, and a prefix keeps one scope.
+    let found = ok(c.verb("tag", &["find", "-t", "ci", "note"]));
+    assert_eq!(found.lines().count(), 1, "{found}");
+    assert!(found.contains(&format!("\"hash\":\"{shared}\"")), "{found}");
+    assert!(
+        found.contains("\"tags\":[\"note\",\"trunk\",\"v1\"]"),
+        "{found}"
+    );
+    assert_eq!(ok(c.verb("tag", &["find", "shared:note"])), "");
+    assert_eq!(ok(c.verb("tag", &["find", "private:note"])), found);
+    assert_eq!(
+        ok(c.verb("tag", &["find", "-n", "1", "trunk"]))
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(ok(c.verb("tag", &["find", "trunk"])).lines().count(), 2);
+    let timeline = ok(c.verb("timeline", &[]));
+    assert!(
+        timeline.contains("\"tags\":[\"note\",\"trunk\",\"v1\"]"),
+        "{timeline}"
+    );
+    // The names select versions: v1 is shared, note private, and a plain name of both
+    // scopes needs a prefix.
+    assert!(selects(&c, "v1", &shared), "v1");
+    assert!(selects(&c, "shared:v1", &shared), "shared:v1");
+    assert!(gos_hash(&c, "private:v1").is_err());
+    assert!(selects(&c, "private:note", &shared), "private:note");
+    assert!(gos_hash(&c, "shared:note").is_err());
+    ok(tag_at(
+        &c,
+        &["add", "--scope", "shared", "both", "trunk"],
+        6,
+    ));
+    ok(tag_at(&c, &["add", "both", "tip"], 7));
+    let (code, error) = gos_hash(&c, "both").unwrap_err();
+    assert_eq!(code, Some(1));
+    assert!(
+        error.contains("give private:both or shared:both"),
+        "{error}"
+    );
+    assert!(selects(&c, "private:both", &private), "private:both");
+    // A cancel of the shared tag is public, and of the private tag private.
+    ok(tag_at(&c, &["cancel", "v1", "trunk"], 8));
+    let (cancel, hidden) = newest_control(&c);
+    assert!(!hidden);
+    assert_eq!(
+        artifact(&c, &cancel).lines().nth(1).unwrap(),
+        format!("T -sym-v1 {shared}")
+    );
+    assert_eq!(
+        c.value("SELECT comment FROM event WHERE type='g' ORDER BY objid DESC LIMIT 1"),
+        format!(
+            "Edit [{}|{}]: Cancel tag \"v1\".",
+            &shared[..16],
+            &shared[..10]
+        )
+    );
+    ok(tag_at(&c, &["cancel", "private:note", "trunk"], 9));
+    assert!(newest_control(&c).1);
+    assert_eq!(
+        ok(c.verb("tag", &["ls", "trunk"])),
+        "branch=trunk\nboth\ntrunk\n"
+    );
+    // The cancelled tag comes back in either scope.
+    ok(tag_at(&c, &["add", "v1", "trunk", "again"], 10));
+    assert!(newest_control(&c).1);
+    assert!(selects(&c, "private:v1", &shared), "private:v1");
+    verified(&c);
+}
+
+#[test]
+/// Each refusal of `tag` names its cause and changes nothing.
+fn tag_refusals_name_the_cause_and_change_nothing() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let private = c.private_tip();
+    let root =
+        c.value("SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci')");
+    ok(tag_at(&c, &["add", "--scope", "shared", "v1", "trunk"], 3));
+    ok(branch_at(
+        &c,
+        &["new", "rel", "trunk", "--scope", "shared"],
+        4,
+    ));
+    let before = snapshot(&c);
+    let long = "x".repeat(4097);
+    for (flags, code, cause) in [
+        (
+            vec!["add", "--scope", "shared", "p", "tip"],
+            1,
+            "a private check-in cannot carry a public name",
+        ),
+        (
+            vec!["add", "v1", "trunk"],
+            1,
+            "carries the shared tag \"v1\"",
+        ),
+        (vec!["add", "rel", "rel"], 1, "as its branch"),
+        (vec!["add", "trunk", "trunk"], 1, "is trunk"),
+        (vec!["add", "a:b", "trunk"], 1, "holds a colon"),
+        (vec!["add", "cafe", "trunk"], 1, "hexadecimal"),
+        (vec!["add", "x", &root], 1, "the empty root"),
+        (vec!["add", "x", "trunk", &long], 1, "1 to 4096 bytes"),
+        (vec!["add", "x", "nothing"], 1, "has the branch or tag name"),
+        (
+            vec!["cancel", "nothing", "trunk"],
+            1,
+            "carries no tag \"nothing\"",
+        ),
+        (vec!["cancel", "private:v1", "trunk"], 1, "give shared:v1"),
+        (
+            vec!["cancel", "rel", "rel"],
+            69,
+            "a cancel of a branch propagates",
+        ),
+        (
+            vec!["cancel", "trunk", "trunk"],
+            69,
+            "a cancel of a branch propagates",
+        ),
+        (
+            vec!["add", "--propagate", "x", "trunk"],
+            69,
+            "does not support --propagate",
+        ),
+        (
+            vec!["add", "--raw", "x", "trunk"],
+            69,
+            "does not support --raw",
+        ),
+        (
+            vec!["add", "--root", "x", "trunk"],
+            69,
+            "does not support --root",
+        ),
+        (
+            vec!["add", "--user-override", "u", "x", "trunk"],
+            69,
+            "does not support --user-override",
+        ),
+        (
+            vec!["cancel", "--raw", "v1", "trunk"],
+            69,
+            "does not support --raw",
+        ),
+        (
+            vec!["cancel", "--root", "v1", "trunk"],
+            69,
+            "does not support --root",
+        ),
+    ] {
+        let error = refused(tag_at(&c, &flags, 5), code);
+        assert!(error.contains(cause), "{flags:?}: {error}");
+        assert_eq!(snapshot(&c), before, "{flags:?}");
+    }
+    // A date that is not a native date, such as `now`, which SQLite would read, for a
+    // tag and for a close.
+    for flags in [
+        vec!["tag", "add", "x", "trunk"],
+        vec!["tag", "cancel", "v1", "trunk"],
+        vec!["branch", "close", "rel"],
+    ] {
+        let mut all = flags[1..].to_vec();
+        all.extend_from_slice(&["--user", "tester", "--date-override", "now"]);
+        let error = refused(c.verb(flags[0], &all), 1);
+        assert!(
+            error.contains("control artifact native date"),
+            "{flags:?}: {error}"
+        );
+        assert_eq!(snapshot(&c), before, "{flags:?}");
+    }
+    // A date that does not follow every check-in and control artifact.
+    let error = refused(tag_at(&c, &["add", "x", "trunk"], 4), 1);
+    assert!(
+        error.contains("must follow every check-in and control artifact"),
+        "{error}"
+    );
+    // `--help` among other arguments prints the usage and changes nothing.
+    let help = ok(c.verb("tag", &["list", "--help"]));
+    assert!(help.starts_with("Usage: gossil vcs tag add "), "{help}");
+    // The reads refuse the flags of Fossil that this build lacks with 69.
+    for flags in [
+        vec!["list", "--raw"],
+        vec!["list", "--prefix", "v"],
+        vec!["list", "--tagtype", "cancel"],
+        vec!["list", "-t", "cancel"],
+        vec!["list", "--values"],
+        vec!["list", "--sep", ","],
+        vec!["list", "-v"],
+        vec!["list", "--inverse"],
+        vec!["ls", "--root", "tip"],
+        vec!["find", "--raw", "v1"],
+        vec!["find", "-t", "w", "v1"],
+        vec!["find", "--type", "e", "v1"],
+    ] {
+        refused(c.verb("tag", &flags), 69);
+    }
+    // A dry run names what it would publish and writes nothing.
+    let out = ok(tag_at(
+        &c,
+        &["add", "-n", "--scope", "shared", "v2", "trunk"],
+        5,
+    ));
+    assert!(
+        out.starts_with("PUBLISH tag v2\nD 2026-11-20T00:00:05.000\nT +sym-v2 "),
+        "{out}"
+    );
+    let out = ok(tag_at(&c, &["add", "--dry-run", "p2", "tip"], 5));
+    assert!(
+        out.starts_with("D 2026-11-20T00:00:05.000\nT +sym-p2 "),
+        "{out}"
+    );
+    assert!(out.contains(&private), "{out}");
+    let out = ok(tag_at(&c, &["cancel", "-n", "v1", "trunk"], 5));
+    assert!(out.starts_with("PUBLISH tag v1\nD "), "{out}");
+    assert_eq!(snapshot(&c), before);
+    verified(&c);
+}
+
+#[test]
+/// `commit --tag` puts `T +sym-NAME *` in the new check-in: in S alone for a shared
+/// commit, in L for a private one and in W on a private branch. A dry run of a shared
+/// commit names each tag that it would publish.
+fn commit_tags_the_new_check_in() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let before = snapshot(&c);
+    let dry = ok(shared_with(&c, &["--tag", "v2", "--tag=v1", "-n"], 3));
+    assert!(
+        dry.starts_with("PUBLISH tag v1\nPUBLISH tag v2\nPUBLISH s\n"),
+        "{dry}"
+    );
+    assert_eq!(snapshot(&c), before);
+    let out = ok(shared_with(&c, &["--tag", "v2", "--tag=v1"], 3));
+    let s = named(&out, "Recorded shared check-in:");
+    let l = named(&out, "Recorded private check-in:");
+    assert_eq!(
+        cards(&artifact(&c, &s), 'T'),
+        vec!["+sym-v1 *".to_owned(), "+sym-v2 *".to_owned()]
+    );
+    assert!(!artifact(&c, &l).contains("sym-v1"));
+    assert!(selects(&c, "shared:v1", &s), "shared:v1");
+    // A private commit tags L.
+    std::fs::write(c.root.join("a"), b"private two\n").unwrap();
+    let l2 = named(
+        &ok(commit_with(&c, &["--tag", "mine"], 4)),
+        "Recorded private check-in:",
+    );
+    assert!(cards(&artifact(&c, &l2), 'T').contains(&"+sym-mine *".to_owned()));
+    assert!(selects(&c, "private:mine", &l2), "private:mine");
+    // A commit that starts a private branch tags W after its branch cards.
+    std::fs::write(c.root.join("a"), b"private three\n").unwrap();
+    let w = named(
+        &ok(commit_with(
+            &c,
+            &["--branch", "feat", "--tag", "wip", "--close"],
+            5,
+        )),
+        "Recorded private check-in:",
+    );
+    let t = cards(&artifact(&c, &w), 'T');
+    assert_eq!(
+        t[..3],
+        ["*branch * feat", "*sym-feat *", "+closed *"],
+        "{t:?}"
+    );
+    assert_eq!(t[3], "+sym-wip *");
+    assert!(t[4].starts_with("-sym-gossil-private/"), "{t:?}");
+    verified(&c);
+    // The refusals of the names, before any write.
+    ok(c.verb("update", &["tip"]));
+    std::fs::write(c.root.join("s"), b"shared three\n").unwrap();
+    let before = snapshot(&c);
+    for (flags, cause) in [
+        (vec!["--tag", "x", "--tag", "x"], "given twice"),
+        (vec!["--tag", "trunk"], "is trunk"),
+        (vec!["--tag", "a b"], "space"),
+        (
+            vec!["--branch", "rel", "--tag", "rel"],
+            "the branch of the new check-in",
+        ),
+    ] {
+        let error = refused(shared_with(&c, &flags, 6), 1);
+        assert!(error.contains(cause), "{flags:?}: {error}");
+        assert_eq!(snapshot(&c), before, "{flags:?}");
+    }
+    let error = refused(
+        commit_with(&c, &["--branch", "w2", "--tag", &c.line()], 6),
+        1,
+    );
+    assert!(error.contains("gossil-private/"), "{error}");
+    assert_eq!(snapshot(&c), before);
+}
+
+#[test]
+/// `verify` proves the tags: a public control artifact names no private check-in, a
+/// tag follows the name rules and names a check-in other than the root, and each row
+/// of `tagxref` of a tag is the row of its newest card.
+fn verify_refuses_changed_tags() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let shared = c.shared_tip();
+    let private = c.private_tip();
+    let root =
+        c.value("SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci')");
+    ok(tag_at(
+        &c,
+        &["add", "--scope", "shared", "v1", "trunk", "note"],
+        3,
+    ));
+    ok(tag_at(&c, &["add", "p1", "tip"], 4));
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    let s2 = named(
+        &ok(shared_with(&c, &["--tag", "rel-1"], 5)),
+        "Recorded shared check-in:",
+    );
+    verified(&c);
+    let copy = c.home.join("tags.gossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    let verify = |c: &Checkout| {
+        refused(
+            c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+            74,
+        )
+    };
+    let edit = |hash: &str| format!("Edit [{}|{}]:", &hash[..16], &hash[..10]);
+    // Changed rows of tagxref.
+    for change in [
+        "UPDATE tagxref SET value='other' WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-v1')".to_owned(),
+        "DELETE FROM tagxref WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-p1')".to_owned(),
+        "DELETE FROM tagxref WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-rel-1')".to_owned(),
+        "UPDATE tagxref SET tagtype=0 WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-rel-1')".to_owned(),
+        format!("INSERT INTO tagxref SELECT (SELECT tagid FROM tag WHERE tagname='sym-p1'),1,rid,rid,NULL,2461000.5,rid FROM blob WHERE uuid='{s2}'"),
+        "UPDATE tag SET tagname='sym-v9' WHERE tagname='sym-v1'".to_owned(),
+    ] {
+        std::fs::copy(&copy, &c.repo).unwrap();
+        sql(&c.repo, &change);
+        let error = verify(&c);
+        assert!(error.contains("differs"), "{change}: {error}");
+    }
+    // Control artifacts that Gossil does not write.
+    for (body, public, comment, words) in [
+        (
+            format!("D 2026-11-20T00:00:09\nT +sym-v2 {private}\nU tester\n"),
+            true,
+            format!("{} Add tag \"v2\".", edit(&private)),
+            "names the private check-in",
+        ),
+        (
+            format!("D 2026-11-20T00:00:09\nT +sym-v2 {shared}\nU tester\n"),
+            true,
+            format!("{} Add tag \"v2\".", edit(&shared)),
+            "has no receipt of publication",
+        ),
+        (
+            format!("D 2026-11-20T00:00:09\nT +sym-a:b {shared}\nU tester\n"),
+            false,
+            format!("{} Add tag \"a:b\".", edit(&shared)),
+            "holds a colon",
+        ),
+        (
+            format!("D 2026-11-20T00:00:09\nT +sym-v2 {root}\nU tester\n"),
+            false,
+            format!("{} Add tag \"v2\".", edit(&root)),
+            "differs",
+        ),
+        (
+            format!("D 2026-11-20T00:00:09\nT -sym-v1 {shared} x\nU tester\n"),
+            false,
+            format!("{} Cancel tag \"v1\" with note \"x\".", edit(&shared)),
+            "differs",
+        ),
+        (
+            format!(
+                "D 2026-11-20T00:00:09\nT +sym-v2 {shared} {}\nU tester\n",
+                "x".repeat(4097)
+            ),
+            false,
+            format!(
+                "{} Add tag \"v2\" with note \"{}\".",
+                edit(&shared),
+                "x".repeat(4097)
+            ),
+            "1 to 4096 bytes",
+        ),
+    ] {
+        std::fs::copy(&copy, &c.repo).unwrap();
+        let hash = put_control(
+            &c,
+            &body,
+            "julianday('2026-11-20T00:00:09')",
+            "tester",
+            &comment,
+        );
+        if public {
+            sql(
+                &c.repo,
+                &format!(
+                    "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}')"
+                ),
+            );
+        }
+        let error = verify(&c);
+        assert!(error.contains(words), "{body}: {error}");
+    }
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just branch-oracle"]
+/// The tags of `gos` and of the pinned Fossil, compared on one history.
+///
+/// Each side runs the same history from one copy: `tag add` of a shared tag with a
+/// value, its cancel, and `commit --tag` twice. Each control artifact and manifest is
+/// byte-equal. Then `gos` adds private tags, one with a value, and a private commit
+/// with a tag. `fossil tag list` reads the same tags as `gos v tag list`, a rebuild
+/// gives the same native rows, and both forms of a stock clone and a push hold no
+/// private hash, tag name, value or comment.
+fn stock_fossil_matches_tags() {
+    let binary = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let home = c.home.clone();
+    let repo_text = c.repo.to_str().unwrap().to_owned();
+    let frepo = home.join("fossil.repo");
+    std::fs::copy(&c.repo, &frepo).unwrap();
+    let frepo_text = frepo.to_str().unwrap().to_owned();
+    let work = home.join("fossil-work");
+    std::fs::create_dir(&work).unwrap();
+    let trunk = c.shared_tip();
+    let f = |args: &[&str]| fossil_ok(&binary, &home, &work, args);
+    f(&["open", &frepo_text, &trunk, "--force"]);
+    f(&["settings", "repo-cksum", "0"]);
+    f(&["settings", "autosync", "0"]);
+    let fdate = |second: u32| format!("2026-11-20 00:00:{second:02}");
+    let same = |hash: &str| {
+        assert_eq!(
+            fossil_ok(&binary, &home, &home, &["artifact", hash, "-R", &repo_text]),
+            fossil_ok(
+                &binary,
+                &home,
+                &home,
+                &["artifact", hash, "-R", &frepo_text]
+            ),
+            "{hash}"
+        );
+    };
+    let newest = |repo: &Path| {
+        rows(
+            repo,
+            "SELECT uuid FROM blob WHERE rid=(SELECT max(objid) FROM event WHERE type='g')",
+        )
+        .remove(0)
+    };
+    let mut public = Vec::new();
+    // A shared tag with a value, and its cancel, as `fossil tag add` and `tag cancel`.
+    for (second, gos, stock) in [
+        (
+            3,
+            vec!["add", "--scope", "shared", "v1", "trunk", "first one"],
+            vec!["tag", "add", "v1", trunk.as_str(), "first one"],
+        ),
+        (
+            4,
+            vec!["cancel", "v1", "trunk"],
+            vec!["tag", "cancel", "v1", trunk.as_str()],
+        ),
+        (
+            5,
+            vec!["add", "--scope", "shared", "v1", "trunk", "second"],
+            vec!["tag", "add", "v1", trunk.as_str(), "second"],
+        ),
+    ] {
+        assert_eq!(ok(tag_at(&c, &gos, second)), "");
+        let date = fdate(second);
+        let mut all = stock.clone();
+        all.extend_from_slice(&["--date-override", &date, "--user-override", "tester"]);
+        assert_eq!(f(&all), "");
+        let hash = newest(&c.repo);
+        assert_eq!(hash, newest(&frepo));
+        same(&hash);
+        public.push(hash);
+    }
+    // `commit --tag`, twice in one commit.
+    for root in [&c.root, &work] {
+        std::fs::write(root.join("s"), b"tagged\n").unwrap();
+    }
+    let s2 = named(
+        &ok(shared_with(&c, &["--tag", "rel-1", "--tag=beta"], 6)),
+        "Recorded shared check-in:",
+    );
+    let date = fdate(6);
+    f(&[
+        "commit",
+        "-m",
+        "change",
+        "--user-override",
+        "tester",
+        "--no-warnings",
+        "--hash",
+        "--date-override",
+        &date,
+        "--tag",
+        "rel-1",
+        "--tag",
+        "beta",
+    ]);
+    let current = f(&["info", "current"]);
+    let current = current
+        .lines()
+        .find_map(|l| l.strip_prefix("hash:"))
+        .unwrap();
+    assert!(s2.starts_with(&current.trim_start()[..40]), "{current}");
+    same(&s2);
+    public.push(s2.clone());
+    // Private tags beside them: on S, on the private line, and in a private commit.
+    ok(tag_at(
+        &c,
+        &["add", "secret-on-s", "trunk", "SECRET value"],
+        7,
+    ));
+    ok(tag_at(&c, &["add", "secret-on-l", "tip"], 8));
+    std::fs::write(c.root.join("a"), b"SECRET a\n").unwrap();
+    let mut flags = vec!["--tag", "secret-commit", "--comment", "SECRET line"];
+    flags.extend(
+        commit_flags(9)
+            .into_iter()
+            .filter(|flag| *flag != "change" && *flag != "--comment"),
+    );
+    ok(c.verb("commit", &flags));
+    ok(tag_at(&c, &["cancel", "private:secret-on-s", "trunk"], 10));
+    ok(tag_at(
+        &c,
+        &["add", "secret-again", "trunk", "SECRET again"],
+        11,
+    ));
+    verified(&c);
+    // `fossil tag list` reads the tags that `gos v tag list` reads, and of each check-in.
+    let list = fossil_ok(&binary, &home, &home, &["tag", "list", "-R", &repo_text]);
+    assert_eq!(list, ok(c.verb("tag", &["list"])));
+    for hash in rows(
+        &c.repo,
+        "SELECT uuid FROM blob WHERE rid IN (SELECT objid FROM event WHERE type='ci')",
+    ) {
+        let stock = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &["tag", "list", &hash, "-R", &repo_text],
+        );
+        assert_eq!(stock, ok(c.verb("tag", &["list", &hash])), "{hash}");
+    }
+    // A rebuild gives the same rows, apart from its time fudge of the shared check-in
+    // that shares its date with its private check-in.
+    let rebuilt = home.join("rebuilt.fossil");
+    std::fs::copy(&c.repo, &rebuilt).unwrap();
+    let rebuilt_text = rebuilt.to_str().unwrap().to_owned();
+    fossil_ok(&binary, &home, &home, &["rebuild", &rebuilt_text]);
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            &rebuilt_text,
+            "UPDATE event SET mtime=omtime WHERE omtime IS NOT NULL",
+        ],
+    );
+    assert_eq!(native(&c.repo), native(&rebuilt));
+    // Both forms of a stock clone hold every public artifact, the shared tags, and no
+    // private hash, tag name, value or comment.
+    let private_names = rows(
+        &c.repo,
+        "SELECT b.uuid FROM blob b JOIN private p ON p.rid=b.rid ORDER BY b.uuid",
+    );
+    let leaks = |clone: &Path, public: &[String], s2_tags: &str| {
+        let clone_text = clone.to_str().unwrap().to_owned();
+        let names = rows(clone, "SELECT uuid FROM blob");
+        for name in &private_names {
+            assert!(!names.contains(name), "{name}");
+        }
+        for name in public {
+            assert!(names.contains(name), "{name}");
+        }
+        for query in [
+            "SELECT count(*) FROM private",
+            "SELECT count(*) FROM phantom",
+            "SELECT count(*) FROM tag WHERE tagname LIKE '%secret%' OR tagname LIKE '%gossil-private%'",
+            "SELECT count(*) FROM tagxref WHERE value LIKE '%secret%'",
+            "SELECT count(*) FROM event WHERE comment LIKE '%secret%'",
+        ] {
+            assert_eq!(rows(clone, query), ["0"], "{query}");
+        }
+        assert_eq!(
+            fossil_ok(
+                &binary,
+                &home,
+                &home,
+                &["tag", "list", &s2, "-R", &clone_text]
+            ),
+            s2_tags
+        );
+        assert_eq!(
+            fossil_ok(
+                &binary,
+                &home,
+                &home,
+                &["tag", "list", &trunk, "-R", &clone_text]
+            ),
+            "branch=trunk\ntrunk\nv1=second\n"
+        );
+        let bytes = std::fs::read(clone).unwrap();
+        for name in private_names
+            .iter()
+            .map(String::as_bytes)
+            .chain([&b"secret"[..], b"SECRET"])
+        {
+            assert!(
+                !bytes.windows(name.len()).any(|window| window == name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        let integrity = fossil_ok(
+            &binary,
+            &home,
+            &home,
+            &["test-integrity", "-R", &clone_text],
+        );
+        assert!(integrity.contains(" 0 errors"), "{integrity}");
+    };
+    let plain = home.join("plain.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["clone", &repo_text, plain.to_str().unwrap()],
+    );
+    leaks(&plain, &public, "branch=trunk\nbeta\nrel-1\ntrunk\n");
+    let url = home.join("url.fossil");
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &[
+            "clone",
+            &format!("file://{repo_text}"),
+            url.to_str().unwrap(),
+        ],
+    );
+    leaks(&url, &public, "branch=trunk\nbeta\nrel-1\ntrunk\n");
+    // A push sends a later tag of each scope's shared part only.
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["remote", "off", "-R", plain.to_str().unwrap()],
+    );
+    ok(tag_at(&c, &["add", "--scope", "shared", "v2", "trunk"], 12));
+    let v2 = newest(&c.repo);
+    ok(tag_at(&c, &["add", "secret-late", "trunk"], 13));
+    fossil_ok(
+        &binary,
+        &home,
+        &home,
+        &["push", plain.to_str().unwrap(), "-R", &repo_text, "--once"],
+    );
+    public.push(v2);
+    leaks(&plain, &public, "branch=trunk\nbeta\nrel-1\ntrunk\nv2\n");
+    assert_eq!(
+        rows(&plain, "SELECT count(*) FROM tag WHERE tagname='sym-v2'"),
+        ["1"]
+    );
+    verified(&c);
+}
+
+#[test]
+/// The first private check-in may carry `--tag`. Its tag gets its ID after the name of
+/// the private line, as a rebuild numbers them, and `verify` passes. A tag of `commit
+/// --tag` takes a cancel and a new add of its own scope, and `verify` passes after each.
+fn tags_of_commit_take_a_first_private_check_in_and_a_cancel() {
+    let c = Checkout::bare(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("s"), b"shared one\n").unwrap();
+    ok(c.verb("add", &["--path", "s"]));
+    ok(c.verb("scope", &["--scope", "shared", "--path", "s"]));
+    c.commit("shared", 1);
+    std::fs::write(c.root.join("a"), b"private one\n").unwrap();
+    ok(c.verb("add", &["--path", "a"]));
+    ok(c.verb("scope", &["--scope", "private", "--path", "a"]));
+    ok(commit_with(&c, &["--tag", "p1"], 2));
+    verified(&c);
+    let line = c.line();
+    let order = rows(
+        &c.repo,
+        &format!("SELECT tagname FROM tag WHERE tagname IN ('sym-{line}','sym-p1') ORDER BY tagid"),
+    );
+    assert_eq!(order, [format!("sym-{line}"), "sym-p1".to_owned()]);
+    assert!(ok(c.verb("tag", &["ls", "tip"])).contains("\np1\n"));
+    // A shared commit with a tag, then a cancel and a new add of each tag of a commit.
+    std::fs::write(c.root.join("s"), b"shared two\n").unwrap();
+    ok(shared_with(&c, &["--tag", "rel1"], 3));
+    std::fs::write(c.root.join("a"), b"private two\n").unwrap();
+    ok(commit_with(&c, &["--tag", "mine"], 4));
+    ok(tag_at(&c, &["cancel", "rel1", "trunk"], 5));
+    assert!(!newest_control(&c).1);
+    ok(tag_at(&c, &["cancel", "mine", "tip"], 6));
+    assert!(newest_control(&c).1);
+    verified(&c);
+    ok(tag_at(
+        &c,
+        &["add", "--scope", "shared", "rel1", "trunk", "val"],
+        7,
+    ));
+    assert!(!newest_control(&c).1);
+    assert!(ok(c.verb("tag", &["ls", "trunk"])).contains("rel1=val\n"));
+    verified(&c);
+}
+
+#[test]
+/// `commit --tag` refuses the name of the branch of the new check-in on a shared branch,
+/// and changes nothing.
+fn a_commit_tag_cannot_name_its_own_shared_branch() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(branch_at(
+        &c,
+        &["new", "rel", "trunk", "--scope", "shared"],
+        3,
+    ));
+    ok(c.verb("update", &["rel"]));
+    std::fs::write(c.root.join("s"), b"on rel\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(shared_with(&c, &["--tag", "rel"], 4), 1);
+    assert!(error.contains("the branch of the new check-in"), "{error}");
+    assert_eq!(snapshot(&c), before);
+}
+
+#[test]
+/// `commit --tag` refuses the branch that the new check-in leaves, and the branch of a
+/// private check-in on its own branch, and changes nothing.
+fn a_commit_tag_cannot_name_the_branch_that_it_leaves() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("a"), b"on feat\n").unwrap();
+    ok(commit_with(&c, &["--branch", "feat"], 3));
+    std::fs::write(c.root.join("a"), b"on feat2\n").unwrap();
+    let before = snapshot(&c);
+    for flags in [
+        vec!["--branch", "feat2", "--tag", "feat"],
+        vec!["--tag", "feat"],
+    ] {
+        let error = refused(commit_with(&c, &flags, 4), 1);
+        assert!(
+            error.contains("a branch that it leaves"),
+            "{flags:?}: {error}"
+        );
+        assert_eq!(snapshot(&c), before, "{flags:?}");
+    }
 }

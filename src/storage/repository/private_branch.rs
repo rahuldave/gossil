@@ -27,7 +27,7 @@ use super::recorded_history::{
 use super::recording::{BranchCommit, NewCheckIn, PHASES, SharedCommit, latest_checkin};
 use super::recording_deltas::DeltaPlan;
 use super::recording_manifest::{BranchStart, PrivateManifestSpec, PrivateParents, token};
-use super::update::{Line, columns, ensure, text_value};
+use super::update::{Line, ensure, text_value};
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, ParseWork, StorageError};
 use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
@@ -42,8 +42,8 @@ const KEYWORDS: [&str; 7] = [
 /// private line.
 const PREFIXES: [&str; 4] = ["gossil-private/", "wiki-", "tkt-", "event-"];
 
-/// Check the name of a new private branch against the rules of decision 9 of the
-/// branch and tag amendment.
+/// Check the name of a new branch against the rules of decision 9 of the branch and tag
+/// amendment.
 /// # Arguments
 /// * `name` - The name.
 /// # Returns
@@ -53,10 +53,50 @@ const PREFIXES: [&str; 4] = ["gossil-private/", "wiki-", "tkt-", "event-"];
 /// colon, 4 or more hexadecimal digits, a keyword, a reserved prefix and `trunk`, and
 /// names the rule.
 pub(super) fn new_branch_name(name: &str) -> Result<(), StorageError> {
+    new_name(name, "branch")
+}
+
+/// Check the name of a new tag against the rules of a new branch name.
+/// # Arguments
+/// * `name` - The name, without `sym-`.
+/// # Returns
+/// Success for a name that Gossil may create.
+/// # Errors
+/// Refuses each name that [`new_branch_name`] refuses, with the word `tag`.
+pub(super) fn new_tag_name(name: &str) -> Result<(), StorageError> {
+    new_name(name, "tag")
+}
+
+/// Check that the value of a new tag has 1 to 4096 bytes and no NUL.
+/// # Arguments
+/// * `value` - The value.
+/// # Returns
+/// Success for a value that Gossil may write.
+/// # Errors
+/// Refuses an empty value, one over 4096 bytes, and a NUL.
+pub(super) fn new_tag_value(value: &str) -> Result<(), StorageError> {
+    if value.is_empty() || value.len() > 4096 || value.contains('\0') {
+        return Err(StorageError::state(format!(
+            "a tag value has 1 to 4096 bytes and no NUL; this one has {} bytes",
+            value.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Check a new branch or tag name against the rules of decision 9.
+/// # Arguments
+/// * `name` - The name.
+/// * `kind` - `branch` or `tag`, which the refusal names.
+/// # Returns
+/// Success for a name that Gossil may create.
+/// # Errors
+/// Refuses each name that breaks a rule, and names the rule.
+fn new_name(name: &str, kind: &str) -> Result<(), StorageError> {
     super::version_name::check_length(name)?;
     let refuse = |rule: &str| {
         Err(StorageError::state(format!(
-            "the branch name {name:?} {rule}; Gossil refuses such a name, so that it never reads as another kind of version name"
+            "the {kind} name {name:?} {rule}; Gossil refuses such a name, so that it never reads as another kind of version name"
         )))
     };
     if name.chars().any(|c| c == ' ' || c.is_control()) {
@@ -77,7 +117,9 @@ pub(super) fn new_branch_name(name: &str) -> Result<(), StorageError> {
         ));
     }
     if name == "trunk" {
-        return refuse("is trunk, the branch of every repository, which a new branch cannot take");
+        return refuse(&format!(
+            "is trunk, the branch of every repository, which a new {kind} cannot take"
+        ));
     }
     Ok(())
 }
@@ -102,33 +144,66 @@ fn htmlize(text: &str) -> String {
     out
 }
 
-/// Build the bytes of a control artifact that closes or reopens leaves, as Fossil's
-/// `branch_cmd_tag_finalize` writes them.
+/// One T card of a control artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ControlCard {
+    /// The name of the card with its sign, which is `+closed`, `-closed`,
+    /// `+sym-NAME` or `-sym-NAME`.
+    pub(super) tag: String,
+    /// The full hash of the check-in that the card names.
+    pub(super) target: String,
+    /// The value of a card `+sym-NAME`, if it has one.
+    pub(super) value: Option<String>,
+}
+
+impl ControlCard {
+    /// The card of `branch close` or `branch reopen`.
+    /// # Arguments
+    /// * `target` - The hash of the leaf.
+    /// * `close` - True to close it.
+    /// # Returns
+    /// The card `+closed` or `-closed`.
+    pub(super) fn closed(target: &str, close: bool) -> Self {
+        Self {
+            tag: if close { "+closed" } else { "-closed" }.to_owned(),
+            target: target.to_owned(),
+            value: None,
+        }
+    }
+}
+
+/// Build the bytes of a control artifact, as Fossil's `branch_cmd_tag_finalize` and
+/// `tag_add_artifact` write them.
 /// # Arguments
-/// * `targets` - The hash of each leaf and whether the artifact closes it.
+/// * `cards` - The cards.
 /// * `date` - The native date token.
 /// * `user` - The user.
 /// # Returns
-/// The artifact: `D`, one `T` card for each leaf in the order of the tag and then the
-/// hash, `U` and `Z`.
+/// The artifact: `D`, one `T` card for each card in the order of its name and then
+/// the hash, `U` and `Z`. A card with a value ends with the encoded value.
 /// # Errors
-/// Refuses a user that the token encoding refuses.
+/// Refuses a name, a value or a user that the token encoding refuses.
 pub(super) fn control_artifact(
-    targets: &[(String, bool)],
+    cards: &[ControlCard],
     date: &[u8],
     user: &[u8],
 ) -> Result<Vec<u8>, StorageError> {
-    let mut cards: Vec<(&str, &str)> = targets
-        .iter()
-        .map(|(hash, close)| (if *close { "+closed" } else { "-closed" }, hash.as_str()))
-        .collect();
-    cards.sort_unstable();
+    let mut cards: Vec<&ControlCard> = cards.iter().collect();
+    cards.sort_unstable_by(|a, b| (&a.tag, &a.target).cmp(&(&b.tag, &b.target)));
     let mut out = Vec::new();
     out.extend_from_slice(b"D ");
     out.extend_from_slice(date);
     out.push(b'\n');
-    for (tag, hash) in cards {
-        out.extend_from_slice(format!("T {tag} {hash}\n").as_bytes());
+    for card in cards {
+        out.extend_from_slice(b"T ");
+        token(&mut out, card.tag.as_bytes())?;
+        out.push(b' ');
+        out.extend_from_slice(card.target.as_bytes());
+        if let Some(value) = &card.value {
+            out.push(b' ');
+            token(&mut out, value.as_bytes())?;
+        }
+        out.push(b'\n');
     }
     out.extend_from_slice(b"U ");
     token(&mut out, user)?;
@@ -143,28 +218,40 @@ pub(super) fn control_artifact(
 /// Give the comment of the `event` row of a control artifact, as Fossil's
 /// `manifest_crosslink` writes it.
 /// # Arguments
-/// * `targets` - The hash of each leaf and whether the artifact closes it.
+/// * `cards` - The cards.
 /// # Returns
-/// The comment, such as `Edit [0123456789abcdef|0123456789]: Mark "Closed".`.
-pub(super) fn control_comment(targets: &[(String, bool)]) -> String {
-    let mut cards: Vec<(&str, &str)> = targets
-        .iter()
-        .map(|(hash, close)| (hash.as_str(), if *close { "+closed" } else { "-closed" }))
-        .collect();
-    cards.sort_unstable();
+/// The comment, such as `Edit [0123456789abcdef|0123456789]: Mark "Closed".` or
+/// `Edit [0123456789abcdef|0123456789]: Add tag "v1" with note "first".`.
+pub(super) fn control_comment(cards: &[ControlCard]) -> String {
+    let mut cards: Vec<&ControlCard> = cards.iter().collect();
+    cards.sort_unstable_by(|a, b| (&a.target, &a.tag).cmp(&(&b.target, &b.tag)));
     let mut comment = String::new();
-    let mut last = None;
-    for (hash, tag) in cards {
+    let mut last: Option<&str> = None;
+    for card in cards {
+        let hash = card.target.as_str();
         if last != Some(hash) {
             let short = |n: usize| &hash[..n.min(hash.len())];
             comment.push_str(&format!(" Edit [{}|{}]:", short(16), short(10)));
         }
         last = Some(hash);
-        comment.push_str(if tag == "+closed" {
-            " Mark \"Closed\"."
-        } else {
-            " Remove the \"Closed\" mark."
-        });
+        let note = |verb: &str, name: &str| match &card.value {
+            Some(value) => format!(
+                " {verb} \"{}\" with note \"{}\".",
+                htmlize(name),
+                htmlize(value)
+            ),
+            None => format!(" {verb} \"{}\".", htmlize(name)),
+        };
+        let text = match card.tag.as_str() {
+            "+closed" => " Mark \"Closed\".".to_owned(),
+            "-closed" => " Remove the \"Closed\" mark.".to_owned(),
+            // Each other card is `+sym-NAME` or `-sym-NAME`.
+            tag => match tag.strip_prefix("+sym-") {
+                Some(name) => note("Add tag", name),
+                None => note("Cancel tag", tag.trim_start_matches("-sym-")),
+            },
+        };
+        comment.push_str(&text);
     }
     comment.split_off(1.min(comment.len()))
 }
@@ -278,9 +365,11 @@ pub struct BranchMarkOutcome {
 impl WriteTransaction<'_> {
     /// Give what the first W of a new private branch builds on.
     ///
-    /// The W follows the basis, which may be any check-in: an S, an L or a W. Its base S
+    /// The W follows the basis, which may be any check-in, such as an S, an L or a W. Its base S
     /// is the basis when it is public, and otherwise the base S of the basis. Its T card
-    /// cancels the branch of the basis.
+    /// cancels the branch of the basis. A tag of the basis stays on the basis. The W
+    /// cancels only the branch, as `fossil commit --branch` does, while `fossil branch
+    /// new` also cancels each tag.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `walk` - The walk of the tips.
@@ -293,9 +382,8 @@ impl WriteTransaction<'_> {
     /// The first parent, the base S and the cancel of the new W.
     /// # Errors
     /// Refuses a name that [`new_branch_name`] refuses, the name of an open private
-    /// branch, the branch of the basis, a basis with another `sym-` tag, a base S on
-    /// the shared branch of the name, through [`Self::refuse_base_branch`], and the
-    /// refusals of the reads.
+    /// branch, the branch of the basis, a base S on the shared branch of the name,
+    /// through [`Self::refuse_base_branch`], and the refusals of the reads.
     #[allow(
         clippy::too_many_arguments,
         reason = "one start of a branch takes its basis, its name and the ledgers"
@@ -356,7 +444,6 @@ impl WriteTransaction<'_> {
                 "the check-in {basis} is on the branch {name:?} already; give the new branch another name"
             )));
         }
-        self.refuse_other_tags(basis, &old, width, work).await?;
         let base = if public {
             first.clone()
         } else {
@@ -476,8 +563,9 @@ impl WriteTransaction<'_> {
     /// Give what the first S of a new shared branch builds on, for
     /// `commit --scope shared --branch` and `branch new --scope shared`.
     ///
-    /// The S follows the basis, which must be public: the root or an S of any shared
-    /// branch, a leaf or not. Its T card cancels the branch of the basis.
+    /// The S follows the basis, which must be public. The basis is the root or an S of any
+    /// shared branch, a leaf or not. Its T card cancels the branch of the basis, and not a tag
+    /// of the basis, as for a W.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `walk` - The walk of the tips.
@@ -490,8 +578,8 @@ impl WriteTransaction<'_> {
     /// The parent and the cancel of the new S.
     /// # Errors
     /// Refuses a name that [`new_branch_name`] refuses, the name of an open shared
-    /// branch, a private basis, the branch of the basis, a basis with another `sym-`
-    /// tag, and the refusals of the reads.
+    /// branch, a private basis, the branch of the basis, and the refusals of the
+    /// reads.
     #[allow(
         clippy::too_many_arguments,
         reason = "one start of a branch takes its basis, its name and the ledgers"
@@ -536,50 +624,11 @@ impl WriteTransaction<'_> {
                 "the check-in {basis} is on the branch {name:?} already; give the new branch another name"
             )));
         }
-        self.refuse_other_tags(basis, &old, width, work).await?;
         Ok(SharedCommit {
             name: name.to_owned(),
             parent,
             cancel: Some(old),
         })
-    }
-
-    /// Refuse a basis with a `sym-` tag other than that of its branch, which a new
-    /// branch would cancel. Fossil cancels each such tag. This build reads no tag other
-    /// than the branch, so it refuses the basis before any write.
-    /// # Arguments
-    /// * `basis` - The hash of the basis.
-    /// * `old` - The branch of the basis.
-    /// * `width` - The ceiling of one value.
-    /// * `work` - The operation ledger.
-    /// # Returns
-    /// Success when the basis has no other `sym-` tag.
-    /// # Errors
-    /// Refuses another tag as unsupported, and SQL failures.
-    async fn refuse_other_tags(
-        &mut self,
-        basis: &str,
-        old: &str,
-        width: usize,
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
-        let tagged = bounded_rows(
-            self,
-            "SELECT CAST(t.tagname AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE b.uuid=?1 AND x.tagtype>0 AND t.tagname GLOB 'sym-*' AND t.tagname<>'sym-'||?2 ORDER BY t.tagname LIMIT 1",
-            vec![Value::Text(basis.into()), Value::Text(old.into())],
-            1,
-            width,
-            work,
-        )
-        .await?;
-        if let Some(row) = tagged.first() {
-            let [tag] = columns(row, "private branch tag shape")?;
-            let tag = text_value(tag, "private branch tag shape")?;
-            return Err(StorageError::unsupported(format!(
-                "gossil: the check-in {basis} carries the tag {tag:?}, which a new branch would cancel; this build reads no such tag"
-            )));
-        }
-        Ok(())
     }
 
     /// Find the leaf of the line of a branch that a check-in is on.
@@ -636,19 +685,157 @@ impl WriteTransaction<'_> {
         found.ok_or(StorageError::state("recording branch shape"))
     }
 
+    /// Give the date of the newest check-in or control artifact.
+    ///
+    /// A new control artifact must follow that date, so that the newest one of each
+    /// check-in is the one with the latest receipt.
+    /// # Arguments
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The Julian date, or 0 when there is none.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn latest_event_date(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<f64, StorageError> {
+        let latest = bounded_rows(
+            self,
+            "SELECT max(mtime) FROM event WHERE type IN('ci','g')",
+            vec![],
+            1,
+            64,
+            work,
+        )
+        .await?;
+        Ok(super::recording::first_date(&latest))
+    }
+
+    /// Store one control artifact with its `event` row and the `tagxref` row of each
+    /// card, as Fossil's `manifest_crosslink` writes them.
+    ///
+    /// A public control artifact enters `unclustered` and gets a receipt of
+    /// publication, as a shared check-in does. A private one gets a row of `private`.
+    /// Each card replaces the row of its tag on its check-in, with the artifact as its
+    /// source.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `cards` - The cards.
+    /// * `private` - True for a private control artifact.
+    /// * `signed` - The native date token and the user.
+    /// * `latest` - The date of the newest check-in or control artifact before the
+    ///   command, which the artifact must follow.
+    /// * `limits` - The ceilings of one artifact.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The hash, the RID and the bytes of the artifact.
+    /// # Errors
+    /// Refuses a date that is not a native date or does not follow `latest`, a user that
+    /// is not UTF-8, and the refusals of the store and SQL.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one control artifact takes its cards, its scope, its signature and the ledgers"
+    )]
+    pub(super) async fn save_control(
+        &mut self,
+        principal: &Principal,
+        cards: &[ControlCard],
+        private: bool,
+        signed: (&[u8], &[u8]),
+        latest: f64,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(String, i64, Vec<u8>), StorageError> {
+        let (date, actor) = signed;
+        // The D card takes the form of a check-in date, as commit checks it, so that
+        // each rebuild reads one fixed date.
+        crate::native_date::NativeDate::parse(date)
+            .map_err(|e| StorageError::caused("control artifact native date", e))?;
+        let artifact = control_artifact(cards, date, actor)?;
+        let parsed = parse_owned_recording_budgeted(self, artifact.clone(), parse, work).await?;
+        let julian = parsed
+            .date()
+            .ok_or(StorageError::state("control artifact date"))?;
+        drop(parsed);
+        if julian <= latest {
+            return Err(StorageError::state(
+                "the date of the control artifact must follow every check-in and control artifact; give a later --date-override",
+            ));
+        }
+        // The event row holds the user as text, so it must be the bytes of the U card.
+        let user = String::from_utf8_lossy(actor).into_owned();
+        ensure(user.as_bytes() == actor, "control artifact user UTF-8")?;
+        let name = native_name(&artifact, work)?;
+        let began = super::recording::recording_clock(self, work).await?;
+        let receipt = self.recording_receipt(began, work).await?;
+        let mut published = Vec::new();
+        let rid = self
+            .recording_put(
+                principal,
+                &name,
+                &artifact,
+                receipt,
+                (!private).then_some(&mut published),
+                limits,
+                work,
+            )
+            .await?;
+        for hash in &published {
+            self.recording_execute(
+                "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?1)",
+                vec![Value::Text(hash.clone())],
+                work,
+            )
+            .await?;
+        }
+        self.recording_execute(
+            "INSERT INTO event(type,mtime,objid,user,comment) VALUES('g',?1,?2,?3,?4)",
+            vec![
+                super::native_stored_date(julian),
+                Value::Integer(rid),
+                Value::Text(user),
+                Value::Text(control_comment(cards)),
+            ],
+            work,
+        )
+        .await?;
+        for card in cards {
+            let tagname = card.tag[1..].to_owned();
+            self.recording_execute(
+                "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
+                vec![Value::Text(tagname.clone())],
+                work,
+            )
+            .await?;
+            let value = card.value.clone().map_or(Value::Null, Value::Text);
+            self.recording_execute(
+                "REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT t.tagid,?1,?2,b.rid,?3,?4,b.rid FROM blob b JOIN tag t ON t.tagname=?6 WHERE b.uuid=?5",
+                vec![Value::Integer(i64::from(card.tag.starts_with('+'))), Value::Integer(rid), value, super::native_stored_date(julian), Value::Text(card.target.clone()), Value::Text(tagname)],
+                work,
+            )
+            .await?;
+        }
+        Ok((name, rid, artifact))
+    }
+
     /// Admit every control artifact that the repository holds, with the rows it gives.
     ///
-    /// Each one is the control artifact of a `branch close` or `branch reopen` of this
-    /// build: canonical bytes, cards `+closed` or `-closed`, and its `event` row of type
-    /// `g`. A private one names only W. A public one names only S of shared branches
-    /// other than `trunk`, and the proof of the tables checks its publication. A public
-    /// control artifact that names a private check-in would give its hash to a clone, so
-    /// the method refuses it (rule 6 of the branch and tag amendment). The method also
-    /// refuses a control artifact with any other card, such as the tag that
-    /// `fossil tag add` writes, and names its tag.
+    /// Each one is the control artifact of a `branch close`, `branch reopen`, `tag add`
+    /// or `tag cancel` of this build. It has canonical bytes, the cards `+closed`,
+    /// `-closed`, `+sym-NAME` or `-sym-NAME`, and its `event` row of type `g`. A card of
+    /// `closed` of a private artifact names only W, and of a public one only S of
+    /// shared branches other than `trunk`. A card of a tag names a check-in other than
+    /// the shared root, and its name follows the rules of a new tag. A public control
+    /// artifact that names a private check-in would give its hash to a clone, so the
+    /// method refuses it (rule 6 of the branch and tag amendment). The method also
+    /// refuses a propagating tag, which this build does not write, and a control
+    /// artifact with any other card, and names its tag.
     ///
-    /// Each target has the `tagxref` row of tag `closed` of its newest control artifact,
-    /// as Fossil's `tag_insert` keeps it.
+    /// The method gives the newest control artifact of each check-in and tag, as
+    /// Fossil's `tag_insert` keeps it. The caller compares the rows of `tagxref`
+    /// with the rows that those artifacts and the cards of the check-ins give.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `private_line` - The name of the private line.
@@ -656,7 +843,8 @@ impl WriteTransaction<'_> {
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// The RID and the receipt of each control artifact, and the count of its targets.
+    /// The RID and the receipt of each control artifact, and the newest card of each
+    /// check-in and tag.
     /// # Errors
     /// Refuses each artifact and row that differs, and SQL failures.
     pub(super) async fn admit_controls(
@@ -679,8 +867,6 @@ impl WriteTransaction<'_> {
         )
         .await?;
         let mut facts = ControlFacts::default();
-        // The newest control artifact of each target, with its RID, its tag and date.
-        let mut newest: BTreeMap<i64, (i64, bool, f64)> = BTreeMap::new();
         for row in &rows {
             const SHAPE: &str = "recording control artifact shape";
             let (rid, hash, private, mtime, user, comment, rest) =
@@ -694,20 +880,27 @@ impl WriteTransaction<'_> {
             if artifact.artifact_type() != crate::artifact::ArtifactType::Control {
                 return Err(StorageError::state(DIFFERS));
             }
-            let mut targets = Vec::new();
+            let mut cards = Vec::new();
             for tag in artifact.tags() {
                 let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
-                let close = match name.as_str() {
-                    "+closed" => true,
-                    "-closed" => false,
-                    _ => {
-                        return Err(StorageError::state(format!(
-                            "the control artifact {hash} sets the tag {:?}, which this build does not read; stock fossil tag add writes such an artifact, and Gossil reads tags in a later release",
-                            name.trim_start_matches(['+', '-', '*'])
-                                .trim_start_matches("sym-")
-                        )));
-                    }
-                };
+                let bare = name
+                    .trim_start_matches(['+', '-', '*'])
+                    .trim_start_matches("sym-")
+                    .to_owned();
+                let symbolic = name.starts_with("+sym-") || name.starts_with("-sym-");
+                if name.starts_with("*sym-") {
+                    return Err(StorageError::state(format!(
+                        "the control artifact {hash} sets the propagating tag {bare:?}, which this build does not write; stock fossil tag add --propagate writes such an artifact. Restore the repository from a backup"
+                    )));
+                }
+                if !symbolic && name != "+closed" && name != "-closed" {
+                    return Err(StorageError::state(format!(
+                        "the control artifact {hash} sets the tag {bare:?}, which this build does not read"
+                    )));
+                }
+                if symbolic {
+                    new_tag_name(&bare)?;
+                }
                 let target = tag
                     .target()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
@@ -717,18 +910,54 @@ impl WriteTransaction<'_> {
                         "the public control artifact {hash} names the private check-in {target}, so a clone would hold that hash; stock fossil branch close writes such an artifact. Restore the repository from a backup"
                     )));
                 }
-                // A private control artifact names only W, and a public one only S of
-                // shared branches other than `trunk`.
-                let named = if *private == 1 {
+                // A card of `closed` of a private control artifact names only W, and of
+                // a public one only S of shared branches other than `trunk`. A tag names
+                // any check-in but the root.
+                let named = if symbolic {
+                    bounded_scalar(
+                        self,
+                        "SELECT count(*) FROM event e JOIN blob b ON b.rid=e.objid WHERE b.uuid=?1 AND e.type='ci' AND b.rid<>1",
+                        vec![Value::Text(target.clone())],
+                        work,
+                    )
+                    .await?
+                        == 1
+                } else if *private == 1 {
                     self.names_w(&target, private_line, work).await?
                 } else {
                     self.names_shared_branch(&target, work).await?
                 };
                 ensure(named, DIFFERS)?;
-                targets.push((target, close));
+                // A value that is not UTF-8 changes here, so the canonical bytes below
+                // differ from the stored artifact.
+                let value = tag
+                    .value()
+                    .map(|value| String::from_utf8_lossy(&value.bytes).into_owned());
+                if let Some(value) = &value {
+                    ensure(name.starts_with('+') && symbolic, DIFFERS)?;
+                    new_tag_value(value)?;
+                }
+                cards.push(ControlCard {
+                    tag: name,
+                    target,
+                    value,
+                });
             }
-            ensure(!targets.is_empty(), DIFFERS)?;
+            ensure(!cards.is_empty(), DIFFERS)?;
             if *private != 1 {
+                // Rule 5 of the amendment: a public control artifact has a receipt.
+                let published = bounded_scalar(
+                    self,
+                    "SELECT count(*) FROM g_public_receipt WHERE native_hash=?1",
+                    vec![Value::Text(hash.clone())],
+                    work,
+                )
+                .await?;
+                if published == 0 {
+                    return Err(StorageError::state(format!(
+                        "the public control artifact {hash} has no receipt of publication, so Gossil did not write it; stock fossil tag add and fossil branch close write such an artifact. Restore the repository from a backup, and add tags with gos v tag add"
+                    )));
+                }
                 facts.public.push(*rid);
             }
             let date = artifact
@@ -740,12 +969,12 @@ impl WriteTransaction<'_> {
                 .user()
                 .map(|user| user.bytes.clone())
                 .ok_or(StorageError::state(DIFFERS))?;
-            let canonical = control_artifact(&targets, &date, &actor)?;
+            let canonical = control_artifact(&cards, &date, &actor)?;
             ensure(
                 canonical.len() == length && native_name(&canonical, work)? == hash,
                 DIFFERS,
             )?;
-            let expected_comment = control_comment(&targets);
+            let expected_comment = control_comment(&cards);
             let event = matches!(
                 (mtime, user, comment, rest),
                 (date_value, Value::Blob(user), Value::Blob(comment), [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null])
@@ -754,54 +983,54 @@ impl WriteTransaction<'_> {
                         && comment.as_slice() == expected_comment.as_bytes()
             );
             ensure(event, DIFFERS)?;
-            for (target, close) in &targets {
+            for card in cards {
                 let target_rid = bounded_scalar(
                     self,
                     "SELECT rid FROM blob WHERE uuid=?1",
-                    vec![Value::Text(target.clone())],
+                    vec![Value::Text(card.target.clone())],
                     work,
                 )
                 .await?;
-                match newest.get(&target_rid) {
-                    Some((_, _, date)) if *date == julian => {
+                let tagname = card.tag[1..].to_owned();
+                if facts.first_use.iter().all(|(_, known)| *known != tagname) {
+                    facts.first_use.push((receipt, tagname.clone()));
+                }
+                let newer = ControlTag {
+                    control: *rid,
+                    tagtype: i64::from(card.tag.starts_with('+')),
+                    value: card.value,
+                    julian,
+                };
+                match facts.newest.get(&(target_rid, tagname.clone())) {
+                    Some(known) if known.julian == julian => {
                         return Err(StorageError::state(DIFFERS));
                     }
-                    Some((_, _, date)) if *date > julian => (),
+                    Some(known) if known.julian > julian => (),
                     _ => {
-                        newest.insert(target_rid, (*rid, *close, julian));
+                        facts.newest.insert((target_rid, tagname), newer);
                     }
                 }
             }
             facts.rids.push(*rid);
             facts.receipts.push(receipt);
         }
-        for (target, (control, close, julian)) in &newest {
-            let held = bounded_rows(
-                self,
-                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND tagid=9",
-                vec![Value::Integer(*target)],
-                2,
-                width,
-                work,
-            )
-            .await?;
-            let expected = vec![vec![
-                Value::Integer(9),
-                Value::Integer(i64::from(*close)),
-                Value::Integer(*control),
-                Value::Integer(*target),
-                Value::Null,
-                super::native_stored_date(*julian),
-                Value::Integer(*target),
-            ]];
-            ensure(held == expected, DIFFERS)?;
-        }
-        facts.targets = newest.len();
-        facts.targeted = newest.keys().copied().collect();
         facts.rids.sort_unstable();
         facts.public.sort_unstable();
         Ok(facts)
     }
+}
+
+/// The newest control artifact of one check-in and one tag.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ControlTag {
+    /// The RID of the control artifact, the source of the row.
+    pub(super) control: i64,
+    /// 1 for an add, 0 for a cancel.
+    pub(super) tagtype: i64,
+    /// The value of an add, if it has one.
+    pub(super) value: Option<String>,
+    /// The date of the control artifact.
+    pub(super) julian: f64,
 }
 
 /// The control artifacts that [`WriteTransaction::admit_controls`] admitted.
@@ -811,12 +1040,17 @@ pub(super) struct ControlFacts {
     pub(super) rids: Vec<i64>,
     /// The receipt of each one.
     pub(super) receipts: Vec<i64>,
-    /// The count of check-ins that have a row of the tag `closed`.
+    /// The count of the rows of `tagxref` that the cards of the check-ins and the
+    /// control artifacts give, which the caller sets after it compares them.
     pub(super) targets: usize,
     /// The RID of each public control artifact, sorted.
     pub(super) public: Vec<i64>,
-    /// The RID of each check-in that a control artifact names.
-    pub(super) targeted: std::collections::BTreeSet<i64>,
+    /// The newest control artifact of each check-in RID and tag name, such as
+    /// `closed` or `sym-v1`.
+    pub(super) newest: BTreeMap<(i64, String), ControlTag>,
+    /// The receipt of the first control artifact that names each tag, in receipt
+    /// order, which gives the order of the new rows of `tag`.
+    pub(super) first_use: Vec<(i64, String)>,
 }
 
 impl LocalOwnerRepository {
@@ -881,6 +1115,7 @@ impl LocalOwnerRepository {
                     comment: comment.as_bytes(),
                     date: request.date,
                     branch: request.name,
+                    tags: &[],
                 },
                 files: &start.first.files,
                 parents: Parents {
@@ -985,6 +1220,7 @@ impl LocalOwnerRepository {
                     comment: comment.as_bytes(),
                     date: request.date,
                     branch: request.name,
+                    tags: &[],
                 },
                 files: &start.parent.files,
                 parents: Parents {
@@ -1046,8 +1282,8 @@ impl LocalOwnerRepository {
     /// The marked leaves, the warnings, and each control artifact that was saved.
     /// # Errors
     /// Refuses a name that resolves to no check-in, `trunk` and the private line, a date
-    /// that does not follow every check-in and control artifact, and the refusals of the
-    /// proof of the checkout.
+    /// that is not a native date or does not follow every check-in and control artifact,
+    /// and the refusals of the proof of the checkout.
     pub async fn mark_branches(
         &mut self,
         checkout: &str,
@@ -1131,65 +1367,16 @@ impl LocalOwnerRepository {
             // One control artifact for each scope, in one transaction: a public one for
             // the leaves of shared branches, and a private one for those of private
             // branches, so that no public artifact names a private check-in.
-            let mut groups: Vec<(bool, Vec<(String, bool)>)> = Vec::new();
+            let mut groups: Vec<(bool, Vec<ControlCard>)> = Vec::new();
             for private in [false, true] {
-                let group: Vec<(String, bool)> = targets.iter().filter(|target| target.2 == private).map(|(hash, close, _)| (hash.clone(), *close)).collect();
+                let group: Vec<ControlCard> = targets.iter().filter(|target| target.2 == private).map(|(hash, close, _)| ControlCard::closed(hash, *close)).collect();
                 if !group.is_empty() {
                     groups.push((private, group));
                 }
             }
-            // A control artifact follows every check-in and every control artifact, so
-            // the newest one of each leaf is the one with the latest receipt.
-            let latest = bounded_rows(
-                &mut tx,
-                "SELECT max(mtime) FROM event WHERE type IN('ci','g')",
-                vec![],
-                1,
-                64,
-                &mut work,
-            )
-            .await?;
-            let latest = super::recording::first_date(&latest);
-            let user = String::from_utf8(request.actor.to_vec()).map_err(|e| StorageError::caused("control artifact user UTF-8", e))?;
+            let latest = tx.latest_event_date(&mut work).await?;
             for (private, group) in groups {
-                let artifact = control_artifact(&group, request.date, request.actor)?;
-                let parsed = parse_owned_recording_budgeted(&mut tx, artifact.clone(), &mut parse, &mut work).await?;
-                let julian = parsed.date().ok_or(StorageError::state("control artifact date"))?;
-                drop(parsed);
-                if julian <= latest {
-                    return Err(StorageError::state(
-                        "the date of the control artifact must follow every check-in and control artifact; give a later --date-override",
-                    ));
-                }
-                let name = native_name(&artifact, &mut work)?;
-                let began = super::recording::recording_clock(&mut tx, &mut work).await?;
-                let receipt = tx.recording_receipt(began, &mut work).await?;
-                // A public control artifact enters `unclustered` and gets a receipt of
-                // publication, as a shared check-in does.
-                let mut published = Vec::new();
-                let rid = tx.recording_put(&self.principal, &name, &artifact, receipt, (!private).then_some(&mut published), limits, &mut work).await?;
-                for hash in &published {
-                    tx.recording_execute(
-                        "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?1)",
-                        vec![Value::Text(hash.clone())],
-                        &mut work,
-                    )
-                    .await?;
-                }
-                tx.recording_execute(
-                    "INSERT INTO event(type,mtime,objid,user,comment) VALUES('g',?1,?2,?3,?4)",
-                    vec![super::native_stored_date(julian), Value::Integer(rid), Value::Text(user.clone()), Value::Text(control_comment(&group))],
-                    &mut work,
-                )
-                .await?;
-                for (target, close) in &group {
-                    tx.recording_execute(
-                        "REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT 9,?1,?2,b.rid,NULL,?3,b.rid FROM blob b WHERE b.uuid=?4",
-                        vec![Value::Integer(i64::from(*close)), Value::Integer(rid), super::native_stored_date(julian), Value::Text(target.clone())],
-                        &mut work,
-                    )
-                    .await?;
-                }
+                let (name, rid, artifact) = tx.save_control(&self.principal, &group, private, (request.date, request.actor), latest, limits, &mut work, &mut parse).await?;
                 outcome.saved.push((name, rid));
                 outcome.artifacts.push(artifact);
             }
@@ -1257,7 +1444,7 @@ mod tests {
     fn a_control_artifact_has_the_cards_of_fossil() {
         let a = "a".repeat(64);
         let b = "b".repeat(64);
-        let targets = [(b.clone(), true), (a.clone(), true)];
+        let targets = [ControlCard::closed(&b, true), ControlCard::closed(&a, true)];
         let bytes = control_artifact(&targets, b"2026-12-06T00:00:00", b"alice bob").unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
         let body = format!("D 2026-12-06T00:00:00\nT +closed {a}\nT +closed {b}\nU alice\\sbob\n");
@@ -1275,7 +1462,7 @@ mod tests {
             )
         );
         assert_eq!(
-            control_comment(&[(a.clone(), false)]),
+            control_comment(&[ControlCard::closed(&a, false)]),
             format!(
                 "Edit [{}|{}]: Remove the \"Closed\" mark.",
                 &a[..16],
@@ -1285,13 +1472,83 @@ mod tests {
         assert_eq!(htmlize("a&<>\"'b"), "a&amp;&lt;&gt;&quot;&#39;b");
     }
 
+    /// A tag card ends with its encoded value, and its comment names the tag and the
+    /// value as Fossil's `manifest_crosslink` writes them.
+    #[test]
+    fn a_tag_artifact_has_the_cards_of_fossil() {
+        let a = "a".repeat(64);
+        let add = ControlCard {
+            tag: "+sym-v1".to_owned(),
+            target: a.clone(),
+            value: Some("first <one>".to_owned()),
+        };
+        let bytes =
+            control_artifact(std::slice::from_ref(&add), b"2026-12-06T00:00:00", b"alice").unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.starts_with(&format!(
+                "D 2026-12-06T00:00:00\nT +sym-v1 {a} first\\s<one>\nU alice\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(
+            control_comment(&[add]),
+            format!(
+                "Edit [{}|{}]: Add tag \"v1\" with note \"first &lt;one&gt;\".",
+                &a[..16],
+                &a[..10]
+            )
+        );
+        let cancel = ControlCard {
+            tag: "-sym-v1".to_owned(),
+            target: a.clone(),
+            value: None,
+        };
+        assert_eq!(
+            control_comment(&[cancel]),
+            format!("Edit [{}|{}]: Cancel tag \"v1\".", &a[..16], &a[..10])
+        );
+        let plain = ControlCard {
+            tag: "+sym-a&b".to_owned(),
+            target: a.clone(),
+            value: None,
+        };
+        assert_eq!(
+            control_comment(&[plain]),
+            format!("Edit [{}|{}]: Add tag \"a&amp;b\".", &a[..16], &a[..10])
+        );
+    }
+
+    /// Tag names follow the rules of branch names with the word tag, and a value has 1
+    /// to 4096 bytes and no NUL.
+    #[test]
+    fn tag_names_and_values_have_limits() {
+        new_tag_name("v1.0").unwrap();
+        for (name, rule) in [
+            ("trunk", "a new tag cannot take"),
+            ("a:b", "the tag name"),
+            ("abcd", "hexadecimal"),
+        ] {
+            let error = new_tag_name(name).unwrap_err().operation;
+            assert!(error.contains(rule), "{name:?}: {error}");
+        }
+        new_tag_value("x").unwrap();
+        new_tag_value(&"x".repeat(4096)).unwrap();
+        for value in [String::new(), "x".repeat(4097), "a\0b".to_owned()] {
+            assert!(new_tag_value(&value).is_err(), "{value:?}");
+        }
+    }
+
     /// A control artifact with both cards of one check-in names it once in its comment,
     /// as Fossil's `manifest_crosslink` does.
     #[test]
     fn two_cards_of_one_check_in_share_one_edit() {
         let a = "a".repeat(64);
         assert_eq!(
-            control_comment(&[(a.clone(), true), (a.clone(), false)]),
+            control_comment(&[
+                ControlCard::closed(&a, true),
+                ControlCard::closed(&a, false)
+            ]),
             format!(
                 "Edit [{}|{}]: Mark \"Closed\". Remove the \"Closed\" mark.",
                 &a[..16],

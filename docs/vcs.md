@@ -311,7 +311,8 @@ edit of a shared file stays pending through a private commit.
 
 `gos v update trunk` goes to the newest shared check-in, and keeps the private files. `gos v update`
 with no version stays on the branch of the checkout. It goes to the newest private check-in when that
-check-in includes a shared check-in of the branch. The section
+check-in includes the newest shared check-in of the branch. Otherwise it goes to that shared check-in,
+and keeps the private files. The section
 [record shared check-ins beside private files](cli.md#record-shared-check-ins-beside-private-files) of
 the command reference gives the rules.
 
@@ -365,7 +366,8 @@ Each command that takes a version also takes a branch or tag name, such as `trun
 private line. When a private check-in and a shared check-in have the same name, give `private:NAME` or
 `shared:NAME`. Gossil makes private branches, as the section
 [keep work on a private branch](#keep-work-on-a-private-branch) shows, and shared branches, as the
-section [share a branch](#share-a-branch) shows. It cannot make a tag yet.
+section [share a branch](#share-a-branch) shows. It also makes tags, as the section
+[tag a version](#tag-a-version) shows.
 
 ## Keep work on a private branch
 
@@ -559,9 +561,49 @@ $ fossil timeline -R ~/demo/team.fossil
 
 The [command reference](cli.md#make-a-shared-branch) gives every flag and refusal.
 
+## Tag a version
+
+A tag gives a check-in a name, such as `summer-1`, and may hold a note. `gos v tag add` writes a
+private tag, and `--scope shared` writes a public one, as `fossil tag add` does. A private tag never
+leaves the repository. `gos v tag list` with a version lists the tags of that check-in, with the
+note after `=`:
+
+```text
+$ gos v tag add --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk "first plan"
+$ gos v tag add --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:10:00.000 my-pick trunk
+$ gos v tag list --repository ~/demo/demo.gossil --checkout work trunk
+branch=trunk
+my-pick
+summer-1=first plan
+trunk
+```
+
+The name `summer-1` now selects that check-in in every command, such as `gos v update summer-1`.
+`commit --tag NAME` tags the new check-in as it records it. The push sends one artifact, the public
+record of `summer-1`. The timeline of the clone shows no `my-pick`:
+
+```text
+$ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
+Round-trips: 1   Artifacts sent: 1  received: 0
+Push done, wire bytes sent: 856  received: 301  remote:
+$ fossil timeline -R ~/demo/team.fossil
+=== 2026-12-01 ===
+09:09:00 [4712b52a26] Edit [750fdabae79af85a|750fdabae7]: Add tag "summer-1" with note "first plan". (user: me)
+09:08:00 [7bdd5d6b38] Edit [61f6c501fb2cb95f|61f6c501fb]: Mark "Closed". (user: me)
+09:07:00 [61f6c501fb] Add a row (user: me tags: lake)
+09:06:00 [eb10a54c5c] Create new branch named "lake" (user: me tags: lake)
+09:05:00 [750fdabae7] Add a swim (user: me tags: summer-1, trunk)
+09:04:00 [444464dfca] Publish the summer plan (user: me tags: trunk)
+09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
++++ no more data (8) +++
+```
+
+The [command reference](cli.md#tag-a-check-in) gives every flag and refusal.
+
 ## Features that Gossil lacks
 
-Gossil makes private and shared branches, but it cannot make a tag yet. It has no renames
+Gossil makes private and shared branches and tags. It has no renames
 or merges. It cannot sync, so it cannot send check-ins to another repository. A stock `fossil push` or `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows.
 

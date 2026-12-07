@@ -831,6 +831,8 @@ mod vcs_open;
 mod vcs_recording;
 /// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.
 mod vcs_revert;
+/// Add, cancel, list and find the tags of check-ins, for `gos v tag`.
+mod vcs_tag;
 /// Print complete recorded checkout ancestry as bounded native-metadata NDJSON.
 mod vcs_timeline;
 /// Adapt explicit tracking enrollment and complete tracked status for product executables.

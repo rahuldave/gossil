@@ -327,7 +327,7 @@ Close and reopen write private control
 artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
 the names, and a history of private branches against the pinned Fossil, a
 rebuild, an open at each W, both clone forms and a push. The design is the
-branch and tag amendment of the specification, and this build has its slice 4.
+branch and tag amendment of the specification, and this build has its slice 5.
 
 Shared branches: `branch new --scope shared`, in `new_shared_branch` of
 `private_branch.rs`, and `commit --scope shared --branch NAME` write a public
@@ -345,7 +345,21 @@ private one for the private leaves. `shared_branch_facts` in
 also checks a history of shared branches, and the private line on `release-1`,
 against the pinned Fossil.
 
-Broader crosslinks, tags, merge,
+Tags: `src/vcs_tag.rs` parses `tag add`, `cancel`, `list` and `find`, and
+`src/storage/repository/tags.rs` plans and reads them. `save_control` in
+`private_branch.rs` writes each control artifact, private unless `--scope shared`
+on a public check-in, and `admit_controls` proves them, with a receipt for each
+public one. `commit --tag NAME` puts `T +sym-NAME *` in S only, or in the private
+check-in of a private commit. `validate_recorded_history` compares each
+`tagxref` row of a tag with its newest card. A new branch cancels only the branch
+of its basis. `just branch-oracle` also checks a history of tags against the
+pinned Fossil, a rebuild, both clone forms and a push.
+
+Catalog 7 of 0.43.0 adds the column `scope` to `g_undo_vfile` in place. Each
+command refuses a catalog 7 repository of 0.42.0 or earlier, by its schema
+fingerprint, with exit 78 and a message to create a new repository.
+
+Broader crosslinks, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -572,7 +586,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.42.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.43.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

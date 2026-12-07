@@ -64,6 +64,11 @@ pub(super) const NEWEST_CATALOG: i64 = 7;
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
 const CATALOG7_FINGERPRINT: &str =
+    "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889";
+
+/// The fingerprint of catalog 7 of Gossil 0.42.0 and earlier, before `g_undo_vfile` had
+/// the column `scope`. Each command refuses it as an older catalog, with exit 78.
+pub(super) const OLD_CATALOG7_FINGERPRINT: &str =
     "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66";
 
 /// Every schema object outside SQLite's own, with its stored definition, in a fixed order.
@@ -148,6 +153,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
         CATALOG7_FINGERPRINT => Ok(NEWEST_CATALOG),
+        OLD_CATALOG7_FINGERPRINT => Err(StorageError::older_catalog(NEWEST_CATALOG)),
         hash => Err(StorageError::state(format!(
             "unsupported repository catalog: {hash}"
         ))),

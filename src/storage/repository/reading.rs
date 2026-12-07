@@ -273,7 +273,7 @@ type Cards = (Option<Vec<u8>>, Option<Vec<u8>>);
 /// One public row with all four variable-size fields moved rather than copied.
 /// # Errors
 /// Refuses missing/duplicate/non-text metadata, SQL, width or cumulative allocation bounds.
-async fn project_commit(
+pub(super) async fn project_commit(
     tx: &mut WriteTransaction<'_>,
     commit: RecordedCommit,
     private: bool,

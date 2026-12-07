@@ -112,6 +112,9 @@ pub(super) struct PrivateManifestSpec<'a> {
     pub(super) date: &'a [u8],
     /// Authenticated private branch derived from persisted native server-code.
     pub(super) branch: &'a str,
+    /// The name of each tag of `commit --tag`, each written as the card
+    /// `T +sym-NAME *`, sorted by bytes with no name twice.
+    pub(super) tags: &'a [String],
 }
 
 /// Check canonical native output names without authenticating their content.
@@ -342,6 +345,17 @@ fn measure<'a, 'f>(
     if cancel.is_some() {
         add(&mut total, b"T -sym- *\n".len())?;
     }
+    // Each tag of `commit --tag` is one card `T +sym-NAME *`, in byte order, which
+    // is also the order of Fossil's sorted T cards.
+    let mut prior_tag: Option<&str> = None;
+    for tag in spec.tags {
+        if tag.is_empty() || prior_tag.is_some_and(|prior| prior >= tag.as_str()) {
+            return Err(StorageError::state(format!("invalid {what} tag order")));
+        }
+        prior_tag = Some(tag);
+        add(&mut total, b"T +sym- *\n".len())?;
+        add(&mut total, token_size(tag.as_bytes(), max, what)?)?;
+    }
     add(&mut total, 33)?; // 32 checksum digits and final newline.
     add(&mut total, spec.date.len())?;
     add(&mut total, primary.0.hash.len())?;
@@ -500,8 +514,9 @@ pub(super) fn build_private_manifest(
         out.push(b' ');
         out.extend_from_slice(parent.hash.as_bytes());
     }
-    // The T cards come in the order of `fossil commit --branch --close`, which is also
-    // their sorted order: `*branch`, `*sym-NAME`, `+closed`, then the cancel.
+    // The T cards come in the order of `fossil commit --branch --close --tag`, which
+    // is also their sorted order: `*branch`, `*sym-NAME`, `+closed`, each `+sym-TAG`,
+    // then the cancel.
     let (named, close, cancel) = match spec.parents {
         PrivateParents::Shared { start, close, .. }
         | PrivateParents::Branch { start, close, .. } => {
@@ -520,6 +535,11 @@ pub(super) fn build_private_manifest(
     }
     if close {
         out.extend_from_slice(b"\nT +closed *");
+    }
+    for tag in spec.tags {
+        out.extend_from_slice(b"\nT +sym-");
+        token(&mut out, tag.as_bytes())?;
+        out.extend_from_slice(b" *");
     }
     if let Some(cancel) = cancel {
         out.extend_from_slice(b"\nT -sym-");
@@ -597,6 +617,7 @@ mod tests {
             comment: b"hello world",
             date: NEW,
             branch: BRANCH,
+            tags: &[],
         }
     }
 
@@ -676,6 +697,39 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    /// The tags of `commit --tag` follow the other cards in byte order, and the build
+    /// refuses an empty tag and tags that are not strictly in order.
+    /// # Panics
+    /// Panics if a tag card is missing or a wrong order passes.
+    fn tags_follow_in_byte_order() {
+        let files = files();
+        let tags = ["alpha".to_owned(), "beta".to_owned()];
+        let mut spec = spec(&files);
+        spec.tags = &tags;
+        let built = build_private_manifest(&spec, &mut budget(10000), 10000).unwrap();
+        let text = String::from_utf8(built).unwrap();
+        assert!(
+            text.contains("T +sym-alpha *\nT +sym-beta *\nT -sym-trunk *\n"),
+            "{text}"
+        );
+        let wrongs = [
+            ["beta".to_owned(), "alpha".to_owned()],
+            ["beta".to_owned(), "beta".to_owned()],
+            [String::new(), "beta".to_owned()],
+        ];
+        for wrong in &wrongs {
+            let mut spec = super::tests::spec(&files);
+            spec.tags = wrong;
+            assert_eq!(
+                build_private_manifest(&spec, &mut budget(10000), 10000)
+                    .unwrap_err()
+                    .operation,
+                "invalid private manifest tag order"
+            );
+        }
     }
 
     #[test]
