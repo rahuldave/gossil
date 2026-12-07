@@ -2265,9 +2265,13 @@ writes no artifact and exits 0.</p>
 holds a phantom of the private check-in that it names. Gossil writes it private.
 A commit at the closed tip of a branch exits 1, and names <code>branch reopen</code>.</p>
 <p>A new branch cancels only the branch of its basis, with the card <code>-sym-OLD *</code>.
-Fossil cancels each <code>sym-</code> tag of the basis, so its new branch also drops the
-plain tags of the basis. Gossil keeps them, so that the first check-in of a
-shared branch never names a private tag.</p>
+<code>fossil branch new</code> writes a cancel card for each <code>sym-</code> tag of the basis, and
+<code>fossil commit --branch</code> writes one for each propagating <code>sym-</code> tag only. A plain
+tag names one check-in and never reaches the new one, so neither card changes the
+tags of a check-in. The cards of <code>commit --branch</code> are those of Fossil, because
+the only propagating tag that Gossil writes is a branch. The cards of <code>branch new</code> from a
+tagged basis differ from Fossil, so that the first check-in of a shared branch
+never names a private tag.</p>
 <p><code>new</code>, <code>close</code> and <code>reopen</code> need <code>--user USER</code> and <code>--date-override DATE</code>. The
 date of the check-in of <code>new</code> must follow each check-in of the repository, as for
 a commit. The date of a control artifact must use the <a href="task-ticket.html#date-domain">native date
@@ -2508,6 +2512,13 @@ gos v tag list --repository R --checkout W trunk</code></pre></div><button title
 </tbody>
 </table>
 </div>
+<p>The options of <code>tag</code> may come before the subcommand, as those of <code>branch</code> may.
+Before the subcommand, <code>-n</code> and <code>-t</code> take the next argument as their value,
+unless it names a subcommand. So <code>tag -n 1 find v1</code> reads <code>-n 1</code> as the limit of
+<code>find</code>, and <code>tag -n add v1 trunk</code> reads <code>-n</code> as the dry run of <code>add</code>. Each
+argument after <code>--</code> is a NAME, VERSION or VALUE, so a name or a value may start
+with <code>-</code>, as in <code>tag add --user me --date-override DATE -- -rc trunk</code>. <code>--help</code>
+or <code>-h</code> before <code>--</code> prints the usage.</p>
 <section id="add-and-cancel-a-tag" class="level3">
 <h3 class="anchored" data-anchor-id="add-and-cancel-a-tag">Add and cancel a tag</h3>
 <p><code>add</code> and <code>cancel</code> need <code>--user USER</code> and <code>--date-override DATE</code>. The date must
@@ -2538,14 +2549,15 @@ each tag.</p>
 <h3 class="anchored" data-anchor-id="read-tags">Read tags</h3>
 <p><code>list</code> with no VERSION prints each tag name that a check-in holds, one on each
 line, as <code>fossil tag list</code> does. It includes the branch names and the name of
-the private line, because each of them is a tag. With VERSION it prints each tag
-of that check-in, with the prefix <code>sym-</code> taken off, and as <code>NAME=VALUE</code> when the
-tag has a value. Both sort as Fossil sorts. Case is ignored, and a run of digits
+the private line, because each of them is a tag. A name is left out when a
+cancel took it off each check-in that had it, as in Fossil.</p>
+<p>With VERSION it prints each tag of that check-in, with the prefix <code>sym-</code> taken
+off, and as <code>NAME=VALUE</code> when the tag has a value. Both sort as Fossil sorts. Case is ignored, and a run of digits
 compares as a number. A byte above 0x7F sorts before each ASCII byte, as in
 Fossil.</p>
 <p><code>find NAME</code> prints one line of NDJSON for each check-in with the tag NAME, newest
 first, as <code>gos v timeline</code> does. Fossil prints its own timeline format. <code>-n N</code> or
-<code>--limit N</code> keeps the first N lines, and the default is 2000. <code>-t ci</code> or <code>--type ci</code> changes nothing, because each tag names a check-in. A name with the prefix
+<code>--limit N</code> keeps the first N lines, which are the newest, and the default is 2000. <code>-t ci</code> or <code>--type ci</code> changes nothing, because each tag names a check-in. A name with the prefix
 <code>private:</code> or <code>shared:</code> keeps the tags of that scope.</p>
 <p>The <code>tags</code> field of each line of <code>timeline</code> lists the tag names of the check-in.</p>
 </section>
@@ -2611,6 +2623,10 @@ first, as <code>gos v timeline</code> does. Fossil prints its own timeline forma
 <tr>
 <td><code>find --raw</code>, or <code>-t</code>/<code>--type</code> with any type but <code>ci</code></td>
 <td>69</td>
+</tr>
+<tr>
+<td>An unknown subcommand or option, a repeated option, or a wrong count of arguments</td>
+<td>1</td>
 </tr>
 </tbody>
 </table>

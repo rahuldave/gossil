@@ -1567,8 +1567,10 @@ card gives. That card is the card of the check-in itself, or the newest control
 artifact for that check-in and name. Two control artifacts with the same date for one tag
 are refused, because a rebuild could take either. The scope of a version name
 of a tag is the scope of the artifact that set its row.</p>
-<p><code>branch new</code> and <code>commit --branch</code> cancel only the branch of the basis, so a new
-branch keeps the plain tags of its basis. Fossil cancels each <code>sym-</code> tag there.</p>
+<p><code>branch new</code> and <code>commit --branch</code> cancel only the branch of the basis.
+<code>fossil commit --branch</code> also cancels only propagating tags, so its cards are the
+same. <code>fossil branch new</code> writes a cancel card for each <code>sym-</code> tag of the basis,
+including the plain tags, though a plain tag never reaches the new check-in.</p>
 </section>
 <section id="schema-and-remaining-work" class="level2">
 <h2 class="anchored" data-anchor-id="schema-and-remaining-work">Schema and remaining work</h2>
