@@ -13,7 +13,7 @@ use std::{
 
 /// The registered raw schema fingerprint of catalog 7, as `src/storage/schema.rs` holds it.
 const CATALOG7_FINGERPRINT: &str =
-    "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66";
+    "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889";
 
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
@@ -402,6 +402,22 @@ fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4",
         78,
         &OLDER.replace("CATALOG", "4"),
+        true,
+    );
+}
+
+#[test]
+/// Catalog 7 of Gossil 0.42.0 and earlier, whose `g_undo_vfile` has no column `scope`, is
+/// refused by every command family before any effect, with exit 78 and the message of
+/// CAT-07 that names both releases.
+fn the_catalog_7_of_an_earlier_release_is_refused_with_exit_78() {
+    refuse_every_family(
+        env!("CARGO_BIN_EXE_gos"),
+        "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=replace(sql,', scope TEXT','') WHERE name='g_undo_vfile'",
+        78,
+        "gossil: repository REPO is at catalog 7 of Gossil 0.42.0 or earlier, and this build needs catalog 7 of Gossil 0.43.0 or later.\n\
+Gossil has no upgrade path before its first real release.\n\
+Create a new repository with gos v init.\n",
         true,
     );
 }

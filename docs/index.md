@@ -92,7 +92,9 @@ to the other scope at the next shared commit.
 also takes a branch or tag name. `branch new` and `commit --branch` start a
 [private branch](cli.md#make-a-private-branch), or with `--scope shared` a
 [shared branch](cli.md#make-a-shared-branch). `branch close` and `branch reopen` close and reopen a
-branch. Sync, tags, merge, the other Gest commands, a server and a user interface remain planned.
+branch. [`tag`](cli.md#tag-a-check-in) adds a private or shared tag to a check-in, cancels it, lists
+the tags and finds the check-ins of a tag, and `commit --tag` tags the new check-in. Sync, merge, the
+other Gest commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
 See [development](development-plan.md) for current limits and contribution steps.

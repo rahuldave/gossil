@@ -604,13 +604,13 @@ fn refusals_name_the_cause_and_change_nothing() {
     let before = snapshot(&c.repo);
     for (flags, named) in [
         (vec!["--private"], "--private"),
-        (vec!["--tag", "t"], "--tag"),
+        (vec!["--integrate"], "--integrate"),
         (vec!["--allow-fork"], "--allow-fork"),
         (vec!["--user-override", "u"], "--user-override"),
         (vec!["-w", "page"], "-w"),
         (vec!["a"], "FILE"),
         // Fossil also takes `--name=value`, and that form exits 69 too.
-        (vec!["--tag=t"], "--tag"),
+        (vec!["--bgcolor=red"], "--bgcolor"),
         (vec!["--private=x"], "--private"),
         (vec!["--user-override=u"], "--user-override"),
     ] {
@@ -635,7 +635,7 @@ fn refusals_name_the_cause_and_change_nothing() {
     // A refused flag with a value that is not UTF-8, and a FILE that is not UTF-8, exit
     // 69 too.
     for (raw, named) in [
-        (b"--tag=\xff".as_slice(), "--tag"),
+        (b"--bgcolor=\xff".as_slice(), "--bgcolor"),
         (b"notes\xff.txt".as_slice(), "FILE"),
     ] {
         use std::os::unix::ffi::OsStrExt;
@@ -2548,7 +2548,7 @@ fn a_withdrawal_with_no_private_line_starts_one() {
     let before = snapshot(&c.repo);
     let error = refused(c.verb("update", &[&s1]), 1);
     assert!(
-        error.contains("holds each of these paths as a shared file, and the checkout keeps it as a private file:\n  a\n"),
+        error.contains("holds each of these paths as a shared file or directory, and the checkout keeps it as a private file:\n  a\n"),
         "{error}"
     );
     assert!(error.ends_with("Nothing was changed.\n"), "{error}");

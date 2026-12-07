@@ -49,6 +49,11 @@ const COMMAND: &str = "undo_cmdline";
 /// heads.
 const SHARED: &str = "undo_shared";
 
+/// Save the tracked rows of the checkout as the saved state of undo, as Fossil's
+/// `undo_save` of `vfile` does. A pending addition also keeps its chosen scope, which
+/// `g_path_scope` holds beside its row, so that undo and redo bring it back.
+const SAVE_ROWS: &str = "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,scope) SELECT v.checkout_id,v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,CASE WHEN v.rid=0 THEN (SELECT p.scope FROM g_path_scope p WHERE p.checkout_id=v.checkout_id AND p.path=v.pathname) END FROM g_vfile v WHERE v.checkout_id=?1";
+
 /// What `update` says about undo after a move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UndoNote {
@@ -730,19 +735,22 @@ impl LocalOwnerRepository {
             }
             pass.finish()?;
             let id = || vec![Value::Text(checkout.into())];
+            // The chosen scope of each saved pending addition, which the swap brings back
+            // after the scopes of the target version.
+            let scoped = bounded_rows(&mut tx, "SELECT CAST(pathname AS BLOB),CAST(scope AS BLOB) FROM g_undo_vfile WHERE checkout_id=?1 AND id>0 AND rid=0 AND scope IS NOT NULL", id(), tracking.paths, tracking.path_bytes.saturating_add(64), &mut work).await?;
             // The swap stores a new stamp, so no row may keep a racy time.
             tx.forget_racy_times(checkout, &mut work).await?;
             // Fossil's undo_all swaps vfile and undo_vfile. The rows of the checkout go
             // to the saved table with negative IDs first, since the saved table has no key.
             for sql in [
                 "UPDATE g_file_undo SET redoflag=NOT redoflag WHERE checkout_id=?1",
-                "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,-id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_vfile WHERE checkout_id=?1",
+                "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,scope) SELECT v.checkout_id,-v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,CASE WHEN v.rid=0 THEN (SELECT p.scope FROM g_path_scope p WHERE p.checkout_id=v.checkout_id AND p.path=v.pathname) END FROM g_vfile v WHERE v.checkout_id=?1",
                 "DELETE FROM g_vfile WHERE checkout_id=?1",
                 "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
                 "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
-                // A restored pending addition has no scope, because the revert dropped
-                // it with its row.
+                // A path that the swap takes away loses its scope. A restored pending
+                // addition gets its saved scope below.
                 "DELETE FROM g_path_scope WHERE checkout_id=?1 AND path NOT IN (SELECT pathname FROM g_vfile WHERE checkout_id=?1)",
             ] {
                 tx.recording_execute(sql, id(), &mut work).await?;
@@ -750,6 +758,17 @@ impl LocalOwnerRepository {
             // Each file of another version takes the scope that the version gives it.
             if moved {
                 write_scopes(&mut tx, checkout, &current.tree, (&target.tree, target.part.as_ref()), &mut work).await?;
+            }
+            // A pending addition that the swap brings back keeps the scope that was chosen
+            // for it.
+            for row in &scoped {
+                let (path, scope) = super::private_branch::scope_row(row);
+                tx.recording_execute(
+                    "INSERT OR REPLACE INTO g_path_scope(checkout_id,path,scope) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND rid=0)",
+                    vec![Value::Text(checkout.into()), Value::Text(path), Value::Text(scope)],
+                    &mut work,
+                )
+                .await?;
             }
             tx.set_undo_keys(checkout, 3 - keys.available, current.saved(), &mut work).await?;
             if moved {
@@ -868,12 +887,8 @@ impl WriteTransaction<'_> {
         self.reset_undo(checkout, work).await?;
         // The saved rows keep no racy time, since a later stamp would trust them.
         self.forget_racy_times(checkout, work).await?;
-        self.recording_execute(
-            "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime FROM g_vfile WHERE checkout_id=?1",
-            vec![Value::Text(checkout.into())],
-            work,
-        )
-        .await?;
+        self.recording_execute(SAVE_ROWS, vec![Value::Text(checkout.into())], work)
+            .await?;
         self.recording_execute(
             "INSERT INTO g_vvar(checkout_id,name,value) VALUES(?1,'undo_cmdline',?2)",
             vec![Value::Text(checkout.into()), Value::Text(command.into())],
@@ -1400,7 +1415,7 @@ impl WriteTransaction<'_> {
                         .is_ok_and(|rid| rid > 0 && rid.to_string() == *version) =>
             {
                 (
-                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id IS NOT ?1 OR typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob')) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL)) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
+                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id IS NOT ?1 OR typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob')) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id IS NOT ?1 OR typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout') OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL) OR (scope IS NOT NULL AND (rid<>0 OR typeof(scope)<>'text' OR scope NOT IN('shared','private')))) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
                     vec![Value::Text(checkout.into())],
                 )
             }

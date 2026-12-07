@@ -136,9 +136,11 @@ moves it to the other scope at the next shared commit.
 version also takes a branch or tag name. `branch new` and `commit --branch` start a
 [private branch](docs/cli.md#make-a-private-branch), or with `--scope shared` a
 [shared branch](docs/cli.md#make-a-shared-branch). `branch close` and `branch reopen` close
-and reopen a branch.
+and reopen a branch. [`tag`](docs/cli.md#tag-a-check-in) adds a private or shared tag to a
+check-in, cancels it, lists the tags and finds the check-ins of a tag, and `commit --tag` tags
+the new check-in.
 
-Sync, tags, merge, the other Gest
+Sync, merge, the other Gest
 commands, a server and a user interface remain planned.
 [Development](docs/development-plan.md#current-scope) lists what is done and what remains.
 

@@ -97,9 +97,27 @@ pub(super) struct Replay {
     pub(super) branch_names: Vec<(i64, String)>,
     /// The receipt of the oldest check-in of the private line, which made its tag.
     first_line: Option<i64>,
-    /// The RID and stored date of each check-in with the card `T +closed *` of
-    /// `commit --close`.
-    closed: Vec<(i64, Value)>,
+    /// Each card `T +closed *` of `commit --close` and `T +sym-NAME *` of
+    /// `commit --tag` that a check-in holds.
+    own_tags: Vec<OwnTag>,
+}
+
+/// One card `T +closed *` or `T +sym-NAME *` of a check-in, which gives the check-in a
+/// row of `tagxref` unless a later control artifact replaced it.
+#[derive(Clone, Debug)]
+pub(super) struct OwnTag {
+    /// The RID of the check-in.
+    pub(super) rid: i64,
+    /// Its receipt.
+    pub(super) receipt: i64,
+    /// Its date.
+    pub(super) julian: f64,
+    /// The name of the tag, `closed` or `sym-NAME`.
+    pub(super) tagname: String,
+    /// The place of a new `tag` row within the receipt. It is 1 for a tag of an S or
+    /// a W, which comes after the name of a new branch, and 3 for a tag of an L,
+    /// which comes after the name of the private line.
+    pub(super) rank: u8,
 }
 
 impl Replay {
@@ -133,7 +151,7 @@ impl Replay {
             scope_rows: 0,
             branch_names: Vec::new(),
             first_line: None,
-            closed: Vec::new(),
+            own_tags: Vec::new(),
         }
     }
 
@@ -270,7 +288,7 @@ impl Replay {
             branch_tag: self.branch_tag,
             scope_rows: self.scope_rows,
             branch_names: self.branch_names,
-            closed: self.closed,
+            own_tags: self.own_tags,
         })
     }
 }
@@ -296,8 +314,8 @@ pub(super) struct ReplayFacts {
     pub(super) scope_rows: usize,
     /// The receipt of each first check-in of a branch, and the name of its tag.
     pub(super) branch_names: Vec<(i64, String)>,
-    /// The RID and stored date of each check-in that `commit --close` closed.
-    pub(super) closed: Vec<(i64, Value)>,
+    /// Each card `T +closed *` and `T +sym-NAME *` of the check-ins.
+    pub(super) own_tags: Vec<OwnTag>,
 }
 
 /// The facts against which [`WriteTransaction::expect_shared_tables`] checks the
@@ -319,7 +337,9 @@ pub(super) struct SharedTables {
     pub(super) leaves: Vec<Vec<Value>>,
     /// The cluster artifacts that a stock Fossil wrote.
     pub(super) clusters: Clusters,
-    /// The control artifacts of `branch close` and `branch reopen`.
+    /// The control artifacts of `branch close`, `branch reopen`, `tag add` and
+    /// `tag cancel`, with the count of the rows of the tags that they and the cards of
+    /// the check-ins give.
     pub(super) controls: super::private_branch::ControlFacts,
 }
 
@@ -615,6 +635,28 @@ impl WriteTransaction<'_> {
         if parents.private && parents.branch.is_none() {
             replay.first_line = Some(commit.receipt);
         }
+        // The cards of `commit --close` and `commit --tag` give rows that a later
+        // control artifact may replace, so the proof compares them after it admits the
+        // control artifacts.
+        let close = parents.branch.is_some_and(|branch| branch.close);
+        let rank = if parents.private && parents.branch.is_none() {
+            3
+        } else {
+            1
+        };
+        for tagname in close
+            .then(|| "closed".to_owned())
+            .into_iter()
+            .chain(walked.tags.iter().map(|tag| format!("sym-{tag}")))
+        {
+            replay.own_tags.push(OwnTag {
+                rid: commit.rid,
+                receipt: commit.receipt,
+                julian: commit.julian,
+                tagname,
+                rank,
+            });
+        }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
             if named.insert(file.rid) {
@@ -726,7 +768,7 @@ impl WriteTransaction<'_> {
             ];
             let result = self
                 .keyed(
-                    "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
+                    "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND (tagtype=2 OR (tagtype=0 AND srcid=rid)) ORDER BY tagid",
                     rid.clone(),
                     2,
                     width,
@@ -746,7 +788,7 @@ impl WriteTransaction<'_> {
         };
         let result = self
             .keyed(
-                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid",
+                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND (tagtype=2 OR (tagtype=0 AND srcid=rid)) ORDER BY tagid",
                 rid.clone(),
                 3,
                 width,
@@ -812,11 +854,6 @@ impl WriteTransaction<'_> {
     ) -> Result<(), StorageError> {
         let (rid, receipt, date) = checkin;
         let width = replay.width;
-        // The row of the card `T +closed *` waits for the control artifacts, since a
-        // later reopen replaces it.
-        if branch.close {
-            replay.closed.push((rid, date.clone()));
-        }
         let sym = format!("sym-{}", branch.name);
         // The first W cancels the branch of its parent, which the walk always names.
         let cancel = if branch.start {
@@ -871,7 +908,7 @@ impl WriteTransaction<'_> {
         replay.tagxref += expected.len();
         let result = self
             .keyed(
-                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND tagid<>9 ORDER BY tagid",
+                "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND (tagtype=2 OR (tagtype=0 AND srcid=rid)) ORDER BY tagid",
                 own.clone(),
                 expected.len(),
                 width,

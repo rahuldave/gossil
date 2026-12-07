@@ -617,6 +617,29 @@ changes:      1 file modified.
 
 The [VCS guide](vcs.md#share-a-branch) gives the rules of shared branches.
 
+## Tag a version
+
+A tag names one check-in, such as a release. `gos v tag add NAME VERSION` writes a private tag, which
+stays in your file. With `--scope shared` the tag is public, and the next push sends it. A tag may hold
+a note, which `gos v tag list VERSION` prints after `=`. `gos v tag find` prints the timeline row of
+each check-in with the tag:
+
+```text
+$ gos v tag add --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk "first release"
+$ gos v tag add --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:14:00.000 try-next trunk
+$ gos v tag list --repository ~/demo/hello.gossil --checkout work trunk
+branch=trunk
+trunk
+try-next
+v0.1=first release
+$ gos v tag find --repository ~/demo/hello.gossil --checkout work v0.1
+{"hash":"5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"]}
+```
+
+`v0.1` now works as a version name in every command, such as `gos v update v0.1`. `gos v commit --tag
+NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` takes a tag off. The
+[command reference](cli.md#tag-a-check-in) gives every rule of tags.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -632,7 +655,7 @@ verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd
 
 The 13 check-ins are the six check-ins of the private line, the two of the private branches, the three
 shared check-ins of `trunk` and the two of the shared branch. The count leaves out the empty check-in of
-`gos v init`. It also leaves out the records of the closes, which are not check-ins. The 3 issues are
+`gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are
 the project and the two tasks.
 
 ## If you know Git or Fossil
@@ -653,6 +676,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
 | Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private, or with `--scope shared` |
 | Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
+| Tag a version | `git tag NAME REV` | `fossil tag add NAME REV` | `gos v tag add NAME REV`, private, or with `--scope shared` |
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
@@ -669,8 +693,8 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 
 The features below are planned, and this build does not have them. Look for them in a later release:
 
-- **Tags and merge.** Gossil makes, closes and reopens private and shared branches, and reads branch and
-  tag names. It cannot make a tag, and it cannot merge a branch.
+- **Merge.** Gossil makes, closes and reopens private and shared branches, and adds and cancels tags.
+  It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **The shared files alone.** An update to a shared check-in keeps your private files, so no command
   shows the shared files alone. A stock Fossil clone holds only the shared files.

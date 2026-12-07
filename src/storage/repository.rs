@@ -30,6 +30,9 @@ mod private_branch;
 pub use private_branch::{
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest,
 };
+/// Add, cancel, list and find the tags of check-ins, for `tag`.
+mod tags;
+pub use tags::{TagEntry, TagOutcome, TagRequest};
 /// Classify each tracked path as unchanged, edited, added, removed or missing.
 mod edits;
 /// Show the changes of tracked files, for `diff`.

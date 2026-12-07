@@ -214,7 +214,7 @@ fn output_bound(rows: &[RecordedCheckin], limit: usize) -> Result<usize, Error> 
 /// Compact key-ordered NDJSON with exactly one LF per row and no extra output.
 /// # Errors
 /// Preserves UTF-8, bound, allocation or serializer failure before stdout is touched.
-fn serialize(rows: &[RecordedCheckin], limit: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn serialize(rows: &[RecordedCheckin], limit: usize) -> Result<Vec<u8>, Error> {
     let capacity = output_bound(rows, limit)?;
     let mut output = Vec::new();
     output.try_reserve_exact(capacity)?;

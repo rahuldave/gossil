@@ -1169,13 +1169,12 @@ and `merge-in:` either, nor any other prefix, such as `teammate2:`. Each of thes
 exits 69. So the tag `a:b`, which stock Fossil can write, needs the name
 `tag:a:b`. An empty name, and a name over 255 bytes, exit 1.
 
-This build makes private branches, as the section
-[make a private branch](#make-a-private-branch) says, and no tag. A tag that stock
-Fossil adds to the repository works in each form of a version name above.
-`gos v verify` then refuses the repository with status 74, and names the tag
-and the control artifact that sets it. It refuses such a tag until a later
-version proves it. Fossil copies a propagating tag, such as one from `fossil tag add --propagate`, to each new check-in that
-follows on the line. Gossil cannot copy it yet, so a commit on a parent with such a
+A tag of `gos v tag add` or `commit --tag` works in each form of a version name
+above, as the section [tag a check-in](#tag-a-check-in) says. A tag that stock
+Fossil adds to the repository works too. `gos v verify` then refuses the
+repository with status 74, because the control artifact of stock Fossil has no
+receipt of publication. Fossil copies a propagating tag, such as one from `fossil tag add --propagate`, to each new check-in that
+follows on the line. Gossil does not copy it, so a commit on a parent with such a
 tag exits 69 and changes nothing.
 
 A move to a private check-in sets the private head to it, and the shared head to
@@ -1199,14 +1198,20 @@ check-in alone. No command shows the shared files alone yet.
 
 A shared check-in may hold a path that is a private file of the checkout. For
 example, a shared check-in from before the shared commit that moved the file to
-the private scope holds it. A path has one scope, so the update refuses with status 1, before any write. The message
-names each such path. Remove the file from the private line with `gos v rm` and a
-private commit, or update to a private check-in.
+the private scope holds it. A path has one scope, so the update refuses such a
+target with status 1, before any write. It also refuses a shared file below a
+private file, such as `p/x` for the private file `p`, and a shared file at a
+directory of a private file. The message names each such path.
+
+At the tip of the private line, remove the file with `gos v rm`
+and a private commit, move the file aside, and run the update again. Elsewhere, run
+`gos v update tip` first, because the private files come from the tip. Or update to a
+private check-in.
 
 `update` with no VERSION never changes the branch of the checkout. On a private
 branch it goes to the leaf that follows the check-in of the checkout on its
 branch, closed or not. On trunk or another shared branch, it goes to the tip of
-the private line when the shared check-in of that tip is on the same branch.
+the private line when the shared check-in of that tip is the leaf of the branch.
 Otherwise it goes to the leaf of the branch, and keeps the private files of the
 tip of the private line. So it never goes back to an older private check-in. With
 no private line, it goes to the leaf of the branch.
@@ -1765,13 +1770,14 @@ options `-m`, `--merged`, `-M`, `--unmerged`, `--self`, `--username` and
 `--users`. Any other prefix of a NAME, such as `tag:`, also exits 69. An unknown
 subcommand or option, and a second GLOB, exit 1.
 
-`just branch-oracle` runs three tests with stock Fossil. The first adds tags to a
+`just branch-oracle` runs five tests with stock Fossil. The first adds tags to a
 Gossil repository with stock Fossil. It then compares `fossil info NAME` with
 the version that each name selects in Gossil, and compares `fossil branch` and
 the timeline fields with Gossil. The second runs one history of private branches
-in Gossil, and checks it with Fossil, as the next section says. The third does
-the same for shared branches, as the section
-[make a shared branch](#make-a-shared-branch) says.
+in Gossil, and checks it with Fossil, as the next section says. The third and
+fourth do the same for shared branches, as the section
+[make a shared branch](#make-a-shared-branch) says. The fifth does the same for
+tags, as the section [tag a check-in](#tag-a-check-in) says.
 
 ## Make a private branch
 
@@ -1827,10 +1833,19 @@ Fossil makes the control artifact of a private leaf public, so a stock clone
 holds a phantom of the private check-in that it names. Gossil writes it private.
 A commit at the closed tip of a branch exits 1, and names `branch reopen`.
 
+A new branch cancels only the branch of its basis, with the card `-sym-OLD *`.
+Fossil cancels each `sym-` tag of the basis, so its new branch also drops the
+plain tags of the basis. Gossil keeps them, so that the first check-in of a
+shared branch never names a private tag.
+
 `new`, `close` and `reopen` need `--user USER` and `--date-override DATE`. The
 date of the check-in of `new` must follow each check-in of the repository, as for
-a commit. The date of a control artifact must follow each check-in and control
-artifact of the repository. `-n` or `--dry-run` runs the command, prints its usual line and then a
+a commit. The date of a control artifact must use the [native date
+grammar](task-ticket.md#date-domain), as the date of a commit does, so `now`
+exits 1. It must also follow each check-in and control artifact of the
+repository.
+
+`-n` or `--dry-run` runs the command, prints its usual line and then a
 line that starts `Dry-run mode: rolling back`, and records nothing. With `-v`,
 a dry run of `close` or `reopen` also prints the control artifact. `new` also
 takes `--private`, `--scope private` and `--nosync`, which change nothing.
@@ -1860,13 +1875,12 @@ check-in of a private branch has.
 | A name of an open branch, or the name of the branch of BASIS | 1 |
 | A private name that is the branch name of the shared check-in that the first check-in would name as its base. Fossil counts a merge child with that branch name, so the shared check-in would stop being a leaf | 1 |
 | A reopen of a leaf whose name another open leaf holds, or of two leaves of one name in one call. It prints `an open branch named "NAME" already exists` | 1 |
-| A BASIS with a tag that the new branch would cancel and that this build does not read | 69 |
 | `--scope shared` with `commit --branch` or `branch new` at a private check-in | 1 |
 | `branch new` with both `--scope shared` and `--private` | 1 |
 | `commit --scope shared` at a check-in of a private branch | 69 |
 | A commit at a check-in of a branch that is not its tip | 1 |
 | A close of `trunk`, of the private line, or of a check-in of either | 1 |
-| A control date that does not follow each check-in and control artifact | 1 |
+| A control date that is not a native date, such as `now`, or that does not follow each check-in and control artifact | 1 |
 | A commit at a closed tip | 1 |
 | `new`, `close` or `reopen` with no `--user` or no `--date-override` | 1 |
 | `--bgcolor`, `--nosign` or `--user-override`, and `new -c` | 69 |
@@ -1968,6 +1982,104 @@ the private line to trunk and back, with a shared commit on each branch. A
 rebuild gives the same native rows, and `fossil open` at each private check-in
 gives the files of `gos v checkout`. Both forms of a stock clone, and a push, hold
 no private content.
+
+## Tag a check-in
+
+A tag is a name of one check-in, such as `v1.0`, with an optional value. `vcs
+tag` adds, cancels, lists and finds tags, as `fossil tag` does. A tag is private
+unless `--scope shared` makes it public. No clone and no push gets a private tag,
+its value or the control artifact that holds it.
+
+```sh
+gos v tag add --repository R --checkout W --user me --date-override 2026-12-01T09:00:00.000 --scope shared v1.0 trunk "first release"
+gos v tag list --repository R --checkout W trunk
+```
+
+| Subcommand | Result |
+|---|---|
+| `add NAME VERSION ?VALUE?` | Write one control artifact with the card `T +sym-NAME HASH ?VALUE?` |
+| `cancel NAME VERSION` | Write one control artifact with the card `T -sym-NAME HASH` |
+| `list ?VERSION?` or `ls ?VERSION?` | Print each tag name, or each tag of one check-in |
+| `find NAME` | Print the timeline row of each check-in with the tag NAME |
+
+### Add and cancel a tag
+
+`add` and `cancel` need `--user USER` and `--date-override DATE`. The date must
+be a native date and follow each check-in and control artifact of the
+repository, as for `branch close`. They print nothing, as Fossil does. With `-n` or `--dry-run`, they print
+the control artifact and write nothing. A dry run of a public artifact prints the
+line `PUBLISH tag NAME` first.
+
+The scope of a tag follows these rules:
+
+- `add` writes a private tag, unless `--scope shared` is given.
+- A tag of a private check-in is private. `--scope shared` there exits 1.
+- `cancel` takes the scope of the tag that it cancels. A check-in holds a tag in
+  one scope only. A prefix, such as `private:v1`, checks that scope.
+- A tag of a shared check-in that `--scope shared` adds is public, and its
+  control artifact gets one row of `g_public_receipt`.
+
+A name follows the rules of a branch name, as the section
+[refusals of private branches](#refusals-of-private-branches) gives them. A value
+has 1 to 4096 bytes. The event comment of the control artifact is the comment
+of Fossil, such as `Edit [HASH16|HASH10]: Add tag "v1.0" with note "first
+release".`
+
+`commit --tag NAME` puts the card `T +sym-NAME *` in the new check-in. A shared
+commit puts it in the shared check-in only, and the private check-in that the
+commit writes beside it does not repeat it. A private commit puts it in the
+private check-in. A dry run of a shared commit prints `PUBLISH tag NAME` for
+each tag.
+
+### Read tags
+
+`list` with no VERSION prints each tag name that a check-in holds, one on each
+line, as `fossil tag list` does. It includes the branch names and the name of
+the private line, because each of them is a tag. With VERSION it prints each tag
+of that check-in, with the prefix `sym-` taken off, and as `NAME=VALUE` when the
+tag has a value. Both sort as Fossil sorts. Case is ignored, and a run of digits
+compares as a number. A byte above 0x7F sorts before each ASCII byte, as in
+Fossil.
+
+`find NAME` prints one line of NDJSON for each check-in with the tag NAME, newest
+first, as `gos v timeline` does. Fossil prints its own timeline format. `-n N` or
+`--limit N` keeps the first N lines, and the default is 2000. `-t ci` or `--type
+ci` changes nothing, because each tag names a check-in. A name with the prefix
+`private:` or `shared:` keeps the tags of that scope.
+
+The `tags` field of each line of `timeline` lists the tag names of the check-in.
+
+### Refusals of tags
+
+| Case | Status |
+|---|---|
+| A name that the branch rules refuse, such as `trunk`, `a:b` or `cafe` | 1 |
+| A value that is empty or over 4096 bytes | 1 |
+| `add --scope shared` at a private check-in | 1 |
+| `add` of a name that the check-in holds in the other scope, or that is its branch | 1 |
+| `add` at the empty root | 1 |
+| `cancel` of a tag that the check-in does not hold | 1 |
+| A prefix of the other scope, such as `private:v1` for a shared tag | 1 |
+| `cancel` of a branch name, which would end the branch | 69 |
+| A date that is not a native date, such as `now`, or that does not follow each check-in and control artifact | 1 |
+| `commit --tag` of one name twice, or of the branch of the new check-in or of a branch that it ends | 1 |
+| `add` or `cancel` with `--raw`, `--root` or `--user-override`, and `add --propagate` | 69 |
+| `list --raw`, `--prefix`, `-t`/`--tagtype`, `--values`, `--sep`, `-v`/`--inverse` or `--root` | 69 |
+| `find --raw`, or `-t`/`--type` with any type but `ci` | 69 |
+
+`gos v verify` proves each tag. A control artifact must parse, name a check-in
+other than the root, follow the name rules, and have the event row of Fossil. A
+public one names only public check-ins and has a receipt. Each row of `tagxref`
+of a tag must be the row of the newest card for that check-in and name. `verify`
+refuses a propagating tag, such as one from `fossil tag add --propagate`.
+
+`just branch-oracle` runs one history of tags in Gossil and in the pinned Fossil.
+The history adds a shared tag with a value, cancels it, adds it again, and
+commits with two `--tag` options. Each control artifact and the manifest have the
+same bytes in both. Gossil then adds private tags beside them. `fossil tag list`
+reads the same tags as `gos v tag list`, and a `fossil rebuild` of a copy gives
+the same native rows. Both forms of a stock clone, and a push, hold the shared
+tags and no private hash, tag name, value or comment.
 
 ## Select scopes and record private files
 
@@ -2084,6 +2196,7 @@ included, and so later than the root date. These examples assume a repository ma
 | `--scope shared` | Record the files of the shared scope on trunk, or on the shared branch of the checkout, as the next sections say |
 | `-b`, `--branch NAME` | Start a new branch at the check-in of the checkout: a private branch, as the section [make a private branch](#make-a-private-branch) says, or a shared one with `--scope shared`, as the section [make a shared branch](#make-a-shared-branch) says |
 | `--close` | Close the new check-in, as `fossil commit --close` does. It needs a branch other than trunk and the private line |
+| `--tag NAME` | Add the tag NAME to the new check-in, as `fossil commit --tag` does. Give it once for each tag, up to 255 times. The section [tag a check-in](#tag-a-check-in) gives the rules |
 | `--hash` | Read and hash every tracked file, as `fossil commit --hash` does |
 | `-n` or `--dry-run` | Run the whole commit, print what it would record, and roll it back |
 | `--nosync` | Changes nothing, because Gossil does not sync |
@@ -2482,8 +2595,8 @@ These flags of `fossil commit` exit with status 69 and name the flag:
 - a positional FILE, because each commit records every tracked path of its scope
 - `--private`, with a hint to use `--scope private`. Fossil's `--private` starts
   a branch named `private`, which is not Gossil's private line.
-- `--tag`, `--integrate`, `--bgcolor` and `--branchcolor`, which
-  wait for tags and merges
+- `--integrate`, `--bgcolor` and `--branchcolor`, which need merges and
+  colours that this build lacks
 - `--allow-fork`, with a hint to give `--branch NAME`
 - `--allow-older`, `--allow-empty`, `--allow-conflict`, `--baseline`, `--delta`,
   `--if-changes`, `--user-override`, `--editor`, `--no-prompt`,
@@ -2491,7 +2604,7 @@ These flags of `fossil commit` exit with status 69 and name the flag:
   `--override-lock`, `--ignore-clock-skew`, `--ignore-oversize`, `--proxy`,
   `--trace`, `-v`/`--verbose`, `-w`/`--wiki` and `--wm`/`--wiki-mimetype`
 
-Fossil also takes a flag in the form `--name=value`, such as `--tag=b`. Each
+Fossil also takes a flag in the form `--name=value`, such as `--bgcolor=red`. Each
 flag of the list above also exits with status 69 in that form, and names the
 flag, also when the value is not UTF-8. A positional argument that is not UTF-8
 is refused as `FILE`.
@@ -2685,7 +2798,9 @@ the command name also returns status 2, with two lines on stderr.
 A repository whose catalog marker names an older Gossil catalog, 2, 4, 5 or 6,
 returns status 78 before any effect. The three lines on stderr name the
 repository, the catalog found and catalog7, and say to create a new repository
-with `gos v init`. The CAT-07 message of the specification also names `gos i init`.
+with `gos v init`. A repository at catalog 7 of Gossil 0.42.0 or earlier, which lacks the column
+`scope` of `g_undo_vfile`, also returns status 78, and the message names both
+releases. The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.
 The catalog marker is the `storage_version` value of the `g_storage` table, and
 not the `.gossil` checkout marker.

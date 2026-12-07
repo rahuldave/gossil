@@ -263,8 +263,23 @@ impl LocalOwnerRepository {
         let CommitOptions {
             branch: new_branch,
             close,
+            tags: wanted_tags,
             dry_run,
         } = options;
+        // The tags of `commit --tag`, sorted, each once and each a name that Gossil may
+        // create.
+        let mut tags: Vec<String> = Vec::with_capacity(wanted_tags.len());
+        for tag in wanted_tags {
+            super::private_branch::new_tag_name(tag)?;
+            if tags.iter().any(|known| known == tag) {
+                return Err(StorageError::state(format!(
+                    "the tag {tag:?} is given twice; give each --tag once"
+                )));
+            }
+            tags.push((*tag).to_owned());
+        }
+        tags.sort_unstable();
+        let tags = tags.as_slice();
         // Ceilings bound each file, artifact and row, not the whole command, so the cost
         // of a commit follows the count and size of the tracked files.
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
@@ -447,6 +462,21 @@ impl LocalOwnerRepository {
             let shared_tip = shared_mode.as_ref().map_or(shared_head.clone(), |commit| commit.parent.clone());
             // The branch of the S that a new L includes, which a first L cancels.
             let line_branch = shared_mode.as_ref().map_or(shared_branch.clone(), |commit| commit.name.clone());
+            // A tag of `commit --tag` is neither the branch of the new check-in nor a
+            // branch that one of its cards cancels: the branch of the parent of a new
+            // branch, or of the S of a first L.
+            let own_branch = match (&branch_mode, &shared_mode) {
+                (Some(commit), _) => commit.name.clone(),
+                (None, Some(commit)) => commit.name.clone(),
+                (None, None) if public => shared_branch.clone(),
+                (None, None) => walk.branch.clone(),
+            };
+            let cancelled = branch_mode.as_ref().and_then(|commit| commit.cancel.clone())
+                .or_else(|| shared_mode.as_ref().and_then(|commit| commit.cancel.clone()))
+                .or_else(|| (!public && branch_mode.is_none() && private_tip.is_none()).then(|| line_branch.clone()));
+            if let Some(tag) = tags.iter().find(|tag| **tag == own_branch || Some(*tag) == cancelled.as_ref()) {
+                return Err(StorageError::state(format!("the tag {tag:?} is the branch of the new check-in, or a branch that it leaves; give the tag another name")));
+            }
             let shared_root = walk.shared.clone();
             let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
             // Each row brings the size of its recorded version, as Fossil's
@@ -540,7 +570,7 @@ impl LocalOwnerRepository {
             };
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
-            check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).chain(carried.iter().map(|f|(f.path.as_str(),Some(f.hash.as_str())))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
+            check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).chain(carried.iter().map(|f|(f.path.as_str(),Some(f.hash.as_str())))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
             let [row] = bindings.as_slice() else { return Err(StorageError::state("recording root binding unavailable")); };
             let [Value::Text(device),Value::Text(inode)] = row.as_slice() else { return Err(StorageError::state("recording root binding invalid")); };
@@ -683,7 +713,7 @@ impl LocalOwnerRepository {
                 // A manifest with no file checks the actor, the comment and the date as
                 // the full one does, so malformed metadata never passes. Its cost does
                 // not grow with the tracked files.
-                let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},&mut work,limits.parser.input_bytes)?;
+                let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},&mut work,limits.parser.input_bytes)?;
                 work.charge_decoded(bytes.len())?;
                 parse_check_in(&mut tx, bytes, (shared_root.julian, after), &mut parse, &mut work).await?;
                 // As Fossil's vfile_check_signature does, store the new time of each
@@ -736,7 +766,7 @@ impl LocalOwnerRepository {
             let receipt = match receipt { Some(receipt) => receipt, None => tx.recording_receipt(began, &mut work).await? };
             recording_boundary(RecordingPhase::Payloads)?;
             let commit = NewCheckIn {
-                spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch},
+                spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},
                 files: &files,
                 parents: match &branch_mode {
                     Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,line_cancel: "trunk", branch:Some(BranchParent{name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
@@ -783,7 +813,7 @@ impl LocalOwnerRepository {
                     ),
                 };
                 let commit = NewCheckIn {
-                    spec: PrivateManifestSpec{parents:spec_parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&walk.branch},
+                    spec: PrivateManifestSpec{parents:spec_parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&walk.branch,tags:&[]},
                     files: &private_files,
                     parents,
                     after,
@@ -1411,6 +1441,9 @@ pub struct CommitOptions<'a> {
     pub branch: Option<&'a str>,
     /// Close the branch of the new check-in, for `commit --close`.
     pub close: bool,
+    /// The name of each tag of `commit --tag`, which the new check-in carries. That
+    /// check-in is the S of a shared commit, and otherwise the L or the W.
+    pub tags: &'a [&'a str],
     /// Roll the transaction back at the end.
     pub dry_run: bool,
 }
@@ -1965,6 +1998,7 @@ mod rollback_controls {
                     comment: b"projection",
                     date: b"2026-11-20T00:00:01",
                     branch: &history.branch,
+                    tags: &[],
                 },
                 &mut work,
                 b.parser.input_bytes,
@@ -2229,6 +2263,7 @@ mod rollback_controls {
                 comment: b"late",
                 date: b"2026-11-20T00:00:01",
                 branch: &history.branch,
+                tags: &[],
             },
             &mut work,
             b.parser.input_bytes,

@@ -752,6 +752,18 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
             "UPDATE g_undo_vfile SET vid=vid+1;",
         ),
         (
+            "a saved scope on a recorded row",
+            "UPDATE g_undo_vfile SET scope='shared';",
+        ),
+        (
+            "a saved scope of another name",
+            "UPDATE g_undo_vfile SET rid=0,mrid=0,scope='public';",
+        ),
+        (
+            "a saved scope that is no text",
+            "UPDATE g_undo_vfile SET rid=0,mrid=0,scope=X'736861726564';",
+        ),
+        (
             "a shared head of a carried pair that is private",
             "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',(SELECT uuid FROM blob WHERE rid=(SELECT max(rid) FROM private)) FROM g_checkout;",
         ),

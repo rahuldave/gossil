@@ -599,16 +599,19 @@ pub(super) struct AdmittedIssue {
 
 /// Give the ID of each tag above the 12 built-in tags, in the order of the receipts that created them.
 ///
-/// The first check-in creates the private branch tag, each first check-in of a new
-/// branch creates its `sym-NAME` tag, and each issue creates its `tkt-K` tag. Each
-/// takes the next free ID, so the IDs follow the receipt order. Within one receipt
-/// the name of a branch comes before the tag of the private line.
+/// The first check-in creates the private branch tag. Each first check-in of a new
+/// branch creates its `sym-NAME` tag, each first use of a tag creates its `sym-NAME`
+/// tag, and each issue creates its `tkt-K` tag. Each takes the next free ID, so the
+/// IDs follow the receipt order. Within one receipt the rank orders them, and then
+/// the name. The rank is 0 for the name of a branch or of a control artifact, and 1
+/// for a tag of an S or a W. It is 2 for the tag of the private line, 3 for a tag of
+/// an L and 4 for an issue.
 /// # Arguments
 /// * `first_commit` - The receipt of the first private check-in, if any.
 /// * `branch` - The name of the private branch tag.
 /// * `issues` - Every admitted issue.
-/// * `names` - The receipt and the `sym-NAME` tag of each first check-in of a branch,
-///   private or shared.
+/// * `names` - The receipt, the rank and the `sym-NAME` tag of each first check-in of a
+///   branch, private or shared, and of each tag of a check-in or a control artifact.
 /// # Returns
 /// The ID of the branch tag, or 0 without a check-in, and each expected
 /// `(tagid, tagname)` row in ID order.
@@ -616,7 +619,7 @@ pub(super) fn assign_tags(
     first_commit: Option<i64>,
     branch: &str,
     issues: &[IssueFact],
-    names: &[(i64, String)],
+    names: &[(i64, u8, String)],
 ) -> (i64, Vec<Vec<Value>>) {
     // A shared commit that starts a branch and writes the first private check-in
     // beside it makes both tags with one receipt: the name of the branch first, as
@@ -624,12 +627,12 @@ pub(super) fn assign_tags(
     // shares a receipt with a check-in.
     let mut created: Vec<(i64, u8, &str)> = issues
         .iter()
-        .map(|issue| (issue.receipt, 2, issue.tag.as_str()))
-        .chain(first_commit.map(|receipt| (receipt, 1, branch)))
+        .map(|issue| (issue.receipt, 4, issue.tag.as_str()))
+        .chain(first_commit.map(|receipt| (receipt, 2, branch)))
         .chain(
             names
                 .iter()
-                .map(|(receipt, name)| (*receipt, 0, name.as_str())),
+                .map(|(receipt, rank, name)| (*receipt, *rank, name.as_str())),
         )
         .collect();
     created.sort_unstable();

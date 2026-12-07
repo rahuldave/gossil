@@ -55,9 +55,9 @@ pub use repository::{
     LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
     PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
     RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, ScopeMove,
-    ScopeOutcome, SharedView, SkippedPath, TrackedChange, TrackedState, TrackingLimits, UndoAction,
-    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
-    VerifySummary, VersionStamp,
+    ScopeOutcome, SharedView, SkippedPath, TagEntry, TagOutcome, TagRequest, TrackedChange,
+    TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome,
+    UndoRequest, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
@@ -202,12 +202,11 @@ impl StorageError {
     fn naming_repository(mut self, repository: &Path) -> Self {
         if let Some(older) = self.older() {
             self.operation = format!(
-                "gossil: repository {} is at catalog {}, and this build needs catalog {}.\n\
+                "gossil: repository {} is at {}.\n\
                  Gossil has no upgrade path before its first real release.\n\
                  Create a new repository with gos v init.",
                 repository.display(),
-                older.found,
-                schema::NEWEST_CATALOG
+                older.catalogs(),
             );
         }
         self
@@ -232,15 +231,35 @@ pub(crate) struct OlderCatalog {
     /// The catalog that the one stored marker names.
     pub(crate) found: i64,
 }
+impl OlderCatalog {
+    /// Name the catalog found and the catalog that this build needs.
+    ///
+    /// Catalog 7 of Gossil 0.42.0 and earlier lacks the column `scope` of
+    /// `g_undo_vfile`, which 0.43.0 added in place, so its schema has the fingerprint
+    /// [`schema::OLD_CATALOG7_FINGERPRINT`]. Such a repository counts as an older
+    /// catalog with the same number.
+    /// # Returns
+    /// The text `catalog N, and this build needs catalog M`, with both releases named
+    /// for the old catalog 7.
+    fn catalogs(self) -> String {
+        if self.found == schema::NEWEST_CATALOG {
+            format!(
+                "catalog {0} of Gossil 0.42.0 or earlier, and this build needs catalog {0} of Gossil 0.43.0 or later",
+                self.found
+            )
+        } else {
+            format!(
+                "catalog {}, and this build needs catalog {}",
+                self.found,
+                schema::NEWEST_CATALOG
+            )
+        }
+    }
+}
 impl fmt::Display for OlderCatalog {
     /// Name the catalog found and the catalog that this build needs.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "repository is at catalog {}, and this build needs catalog {}",
-            self.found,
-            schema::NEWEST_CATALOG
-        )
+        write!(f, "repository is at {}", self.catalogs())
     }
 }
 impl std::error::Error for OlderCatalog {}
