@@ -346,8 +346,8 @@ Each command that takes a version also takes a branch or tag name, such as `trun
 Gossil cannot sync yet, so stock Fossil 2.29 carries the public check-ins to your team.
 
 Do not run stock `fossil server`, `fossil ui` or `fossil clone --private` on the Gossil repository file.
-A stock Fossil server lists each private check-in in its timeline. It serves each private file and
-task to any reader, even one who has not logged in. A private clone copies them too.
+A stock Fossil server lists each private check-in and private tag in its timeline. It serves each
+private file and task to any reader, even one who has not logged in. A private clone copies them too.
 
 Instead, share a separate clone:
 
@@ -757,6 +757,20 @@ starts one, and its check-ins stay in your repository. `gos v branch new` with `
 a shared branch, which a clone and a push carry. When a private branch and a shared branch have one
 name, write `private:NAME` or `shared:NAME`.
 
+### Tags
+
+- **Git** has `git tag NAME`, which names one commit. A plain `git push` does not send tags. `git push
+  --tags` sends them, and `git tag -d` deletes one.
+- **Fossil** writes a tag as a record that names a check-in, with `fossil tag add NAME VERSION`.
+  `fossil tag cancel` writes a second record that takes the tag off. Several check-ins can hold one
+  tag name, and the name then selects the newest of them. A sync carries each tag of a public
+  check-in.
+- **Gossil** has `gos v tag add NAME VERSION`, `gos v tag cancel`, `gos v tag list` and
+  `gos v tag find`, and `gos v commit --tag NAME` tags the new check-in. A tag is private unless
+  `--scope shared` makes it public, and a clone or push gets a private tag only with `--private`.
+
+The section [tag a version](#tag-a-version) shows the commands.
+
 ### Forks
 
 A fork is a branch with two newest check-ins.
@@ -901,6 +915,8 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **Stricter branch names.** Fossil takes any branch name. Gossil refuses a name with a space or a
   colon, a keyword such as `tip`, the name `trunk`, and a name that starts with `gossil-private/`. So
   a branch name never reads as another kind of version name.
+- **Private tags.** A tag of Gossil is private unless `--scope shared` makes it public. A tag of a
+  private check-in is always private.
 - **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`.
 - **Tasks.** Gossil keeps the tasks of Gest as private Fossil tickets.
 - **Explicit names.** Each `gos v` command, except `init` and `verify`, names the repository and the
@@ -911,12 +927,12 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **Do not run `fossil rebuild` on the Gossil file.** The rebuild drops each `g_` table. Each later `gos`
   command then exits with status 78, and asks you to restore the file from a backup.
 - **Do not run stock `fossil server` or `fossil ui` on the Gossil file.** A server lists each private
-  check-in in its timeline. It serves each private file and task to any reader, even one who has not
+  check-in and private tag in its timeline. It serves each private file and task to any reader, even one who has not
   logged in.
 - **Do not run `fossil scrub` on the Gossil file.** With `--private` or `--verily`, it deletes each
   private check-in, file and task.
 - **Do not use `--private` with a clone, push, pull or sync of the Gossil file.** With `--private`,
-  stock Fossil copies each private check-in, file and task. Share a stock clone instead, as the section
+  stock Fossil copies each private check-in, file, tag and task. Share a stock clone instead, as the section
   [share with a team](#share-with-a-team-through-a-stock-fossil-clone) shows.
 - **Do not let a stock commit reach the Gossil file.** A commit in a checkout of a clone, with
   autosync, pushes its check-in into the Gossil file. So does a `fossil commit` in a `fossil open` of
@@ -928,7 +944,7 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 
 ### What Fossil has and Gossil lacks
 
-Fossil has features that this build of Gossil lacks. Examples are tags, merge, sync, renames, the stash,
+Fossil has features that this build of Gossil lacks. Examples are merge, sync, renames, the stash,
 the web interface, the wiki and the forum. The section [not yet in Gossil](#not-yet-in-gossil) lists
 the planned ones.
 
