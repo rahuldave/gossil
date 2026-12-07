@@ -911,7 +911,7 @@ the database facts of every checkout, and reads the folder of the selected
 checkout only. So a moved or deleted folder of one checkout never blocks a
 command of another checkout, <code>verify</code> or a command that names only the
 repository. <code>gos v verify</code> checks the whole history. The command refuses a
-repository at an older Gossil catalog, 2, 4, 5, 6 or 7, before any effect, with
+repository at an older Gossil catalog, 2, 4, 5, 6, 7 or 8, before any effect, with
 exit 78. The <a href="native-storage.html">storage guide</a> defines those catalog formats.</p>
 <p>Native admission of the selected checkout checks the repository and owner
 binding, canonical root, device/inode, registration and checkout keys. The
@@ -1549,9 +1549,10 @@ exits 69. So the tag <code>a:b</code>, which stock Fossil can write, needs the n
 <code>tag:a:b</code>. An empty name, and a name over 255 bytes, exit 1.</p>
 <p>A tag of <code>gos v tag add</code> or <code>commit --tag</code> works in each form of a version name
 above, as the section <a href="#tag-a-check-in">tag a check-in</a> says. A tag that stock
-Fossil adds to the repository works too. <code>gos v verify</code> then refuses the
-repository with status 74, because the control artifact of stock Fossil has no
-receipt of publication. Fossil copies a propagating tag, such as one from <code>fossil tag add --propagate</code>, to each new check-in that
+Fossil adds works too, and <code>gos v verify</code> admits it. Stock Fossil makes the tag
+of a private check-in private, so it stays out of a push, as the section
+<a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a>
+says. Fossil copies a propagating tag, such as one from <code>fossil tag add --propagate</code>, to each new check-in that
 follows on the line. Gossil does not copy it, so a commit on a parent with such a
 tag exits 69 and changes nothing.</p>
 <p>A move to a private check-in sets the private head to it, and the shared head to
@@ -2450,8 +2451,11 @@ check-in of a private branch has.</p>
 </table>
 </div>
 <p><code>gos v verify</code> proves each check-in of a branch, its cards, its scope rows and
-its control artifacts. It refuses a public control artifact that names a private
-check-in, such as one that stock <code>fossil branch close</code> writes. Each write
+its control artifacts. It admits a public control artifact of stock Fossil for a
+public check-in, such as one of <code>fossil branch close</code>, <code>fossil tag add</code> or
+<code>fossil amend</code>. It also admits a private one of <code>fossil tag add</code> for a private
+check-in. It refuses a public control artifact that names a private check-in, such as one that
+stock <code>fossil branch close</code> writes for a private branch. Each write
 command refuses a row of <code>g_checkin_scope</code> that names no check-in of a private
 branch.</p>
 <p><code>just branch-oracle</code> runs the same history in Gossil and in the pinned Fossil.
@@ -2712,9 +2716,11 @@ first, as <code>gos v timeline</code> does. Fossil prints its own timeline forma
 </tbody>
 </table>
 </div>
-<p><code>gos v verify</code> proves each tag. A control artifact must parse, name a check-in
-other than the root, follow the name rules, and have the event row of Fossil. A
-public one names only public check-ins and has a receipt. Each row of <code>tagxref</code>
+<p><code>gos v verify</code> proves each tag. A control artifact must parse, name a check-in,
+follow the name rules, and have the event row of Fossil. <code>gos v tag add</code> refuses
+the empty root, but <code>verify</code> admits a tag of the root that stock Fossil wrote.</p>
+<p>A public control artifact names only public check-ins. It has a receipt, unless stock Fossil
+wrote it. Each row of <code>tagxref</code>
 of a tag must be the row of the newest card for that check-in and name. <code>verify</code>
 refuses a propagating tag, such as one from <code>fossil tag add --propagate</code>.</p>
 <p><code>just branch-oracle</code> runs one history of tags in Gossil and in the pinned Fossil.
@@ -3049,11 +3055,42 @@ and serve that clone. Push each later shared check-in to it with
 gives the steps.</p>
 <p>Do not commit in a checkout of a clone that still names the Gossil repository file
 as its remote. Fossil has autosync on by default, so <code>fossil commit</code> there pushes
-the check-in back into the Gossil repository file. <code>gos v commit</code> then refuses the
-repository, and <code>gos v verify</code> exits with status 74. Then restore the repository from a
-backup. <code>fossil remote off -R CLONE</code> prevents the push.
-<code>fossil settings autosync off -R CLONE</code> also prevents it, but only until the next
-<code>fossil sync</code>.</p>
+the check-in back into the Gossil repository file. <code>fossil remote off -R CLONE</code>
+prevents the push. <code>fossil settings autosync off -R CLONE</code> also prevents it, but
+only until the next <code>fossil sync</code>.</p>
+<p>Gossil reads a check-in that stock Fossil adds to the file as a public check-in.
+The read commands show it on its branch, and <code>gos v verify</code> proves it. When the
+stock check-in moves the tip of the branch of the checkout, <code>gos v status</code> prints a
+<code>NOTE:</code> line with its hash, user and date. <code>gos v update</code> then moves the checkout
+there and keeps the private files. Each checkout of the repository prints the note
+until its own update. Until then, <code>gos v commit</code> in that checkout refuses a commit
+with <code>would fork</code>, and the message names the stock check-in.</p>
+<p>A stock leaf beside the tip that Gossil wrote is a fork, and <code>gos v status</code> prints a
+<code>WARNING:</code> line. Merge the fork in a stock clone.</p>
+<p>Gossil refuses these stock artifacts:</p>
+<ul>
+<li>a stock check-in on a name that starts with <code>gossil-private/</code></li>
+<li>a public artifact that names a private check-in or a private file</li>
+<li>a public ticket change or attachment that names the ticket ID of a private task or project</li>
+<li>a stock check-in that makes the bytes of a private file public, by a push, a pull or a stock
+commit, unless the file is empty</li>
+<li>an artifact that stock <code>fossil publish</code> makes public, such as a private tag, task or file</li>
+</ul>
+<p>The read commands still run, except on a stock check-in whose Q card, the card of a
+cherry-pick, names a
+private check-in, or on one from <code>fossil commit --delta</code>. Then a read such as
+<code>gos v timeline</code> exits with status 1. A read also refuses after <code>fossil publish</code>
+of the private tip of a checkout, and its message names an artifact that the
+publish made public.</p>
+<p>On each of these artifacts, <code>gos v verify</code> exits with status 74. Each command that writes, such as a
+commit, an update or a revert, applies the same rule as <code>verify</code> and exits with status 1. Each message names
+the artifact by its hash and gives the recovery. The message of a check-in also names its user and its date.</p>
+<p><code>gos v verify</code> also refuses a version of a wiki page whose P card names a version of another page.
+Each command admits the <code>backlink</code> rows that a link in a stock check-in or a wiki page makes, and
+refuses any other <code>backlink</code> row.</p>
+<p>The section
+<a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a>
+lists each case.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span> --dry-run
 /path/to/gos v commit --repository /absolute/history.gossil --checkout work --scope shared --all-tracked --user alice -m <span class="st">&#x27;Publish the guide&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00.000&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -3456,9 +3493,9 @@ symlink in a version that <code>update</code> would write, as the
 and <a href="#show-one-task"><code>issue task show</code></a>. An unknown group or command returns status 2,
 as the <a href="#get-help">help section</a> says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.</p>
-<p>A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6 or 7,
+<p>A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7 or 8,
 returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 8, and say to create a new repository
+repository, the catalog found and catalog 9, and say to create a new repository
 with <code>gos v init</code>. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column <code>scope</code> of <code>g_undo_vfile</code>, gives
 the same message. The CAT-07 message of the specification also names <code>gos i init</code>.
@@ -3685,9 +3722,12 @@ The API then walks the manifests from the tips of both lines to the end of the
 page, in its own transaction. It reads the skipped manifests too, because each
 manifest names its parent. It refuses an event of the page whose user or comment
 is not the U or C card of its manifest.</p>
-<p>The API refuses a walk that passes the generation of the checkout. Each update
-adds 1 to the generation, and each commit adds the count of check-ins that it
-writes, so the history can be shorter than the generation. When the walk reaches
+<p>In a walk, the API counts the check-ins that Gossil wrote. It refuses the walk
+when the count passes the sum of the generations of all checkouts, closed ones
+included. A check-in that stock
+Fossil added does not count. Each update adds 1 to a generation, and each commit
+adds the count of check-ins that it writes, so the history can be shorter than
+that sum. When the walk reaches
 the shared root, the API also refuses a generation above 0 with no check-in, and
 a checkout whose version is on neither line.</p>
 <p>A manifest or event row past the end of the page is not read, so only
@@ -3778,7 +3818,7 @@ facts of each check-in and issue, such as its hash.
 <a href="native-storage.html#the-memory-of-the-proof">The memory of the proof</a> gives the
 details, and the order in which the proof reports a defect.</p>
 <p>On success the command prints one line and exits 0:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb59"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb59"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 16 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The first count gives the check-ins of both lines and of each private branch. It
 leaves out the empty check-in of <code>vcs init</code> and each control artifact of
 <code>branch close</code> or <code>branch reopen</code>. The second count gives the task and project

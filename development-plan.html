@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.45.0:</p>
+<p>Done in 0.46.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -89,6 +89,11 @@ same bytes as the pinned Fossil.</li>
 <li><strong>Tags.</strong> <code>tag add</code>, <code>tag cancel</code>, <code>tag list</code> and <code>tag find</code> add, cancel and
 read tags, and <code>commit --tag</code> tags the new check-in. A tag is private unless
 <code>--scope shared</code> makes it public, and no clone gets a private tag. <code>just branch-oracle</code> checks the shared tags against the pinned Fossil.</li>
+<li><strong>Stock artifacts.</strong> Gossil reads the public check-ins, tags, closes, amends,
+wiki pages and unversioned files that stock Fossil adds to the file. They arrive
+by a push back, a pull or a stock command. <code>status</code> names a stock tip, and <code>update</code>
+moves to it. <code>verify</code> refuses a stock artifact that shows private data, and
+names the recovery. <code>just shared-oracle</code> runs each case with the pinned Fossil.</li>
 <li><strong>Revert, undo and redo.</strong> <code>revert</code> drops edits, and <code>undo</code> and <code>redo</code> take
 the last revert or update back, with one saved state, as in Fossil. They
 write through the journal of update.</li>
@@ -562,7 +567,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.45.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.46.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

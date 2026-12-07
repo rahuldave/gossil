@@ -298,11 +298,14 @@ README.md</code></pre></div><button title="Copy to Clipboard" class="code-copy-b
 the script and the readme, and not the plan.</p>
 <p>Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on by
 default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil file.</p>
-<p>Gossil cannot read a check-in that it did not record. <code>gos v status</code>, <code>gos v info</code> and <code>gos i task list</code>
-still run on that file, but <code>gos v commit</code>, <code>update</code>, <code>revert</code>, <code>undo</code>, <code>cat</code>, <code>diff</code> and <code>verify</code> refuse it with an error about
-its recorded history. <code>gos v timeline</code> and <code>gos v log</code> refuse it too, and only a short page, such as
-<code>--limit 2</code>, may still list the stock check-in. You must then restore the file from a backup. Before you make
-the clone, keep a backup copy of the Gossil file.</p>
+<p>Gossil reads such a check-in as a public check-in of your team. <code>gos v status</code> then says that stock
+Fossil moved the branch, and <code>gos v update</code> moves the checkout there and keeps your private files. But
+Gossil refuses some stock artifacts, for example a stock close of a private branch. The section
+<a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a> of the guide
+lists them, with the recovery of each. The recovery needs a backup, so keep a backup copy of the Gossil
+file before you make the clone.</p>
+<p>Do not run <code>fossil all</code> on a computer that opened the Gossil file with stock Fossil. A <code>fossil open</code> of
+the file adds it to the list of <code>fossil all list</code>, and a later <code>fossil all rebuild</code> drops the <code>g_</code> tables.</p>
 <p>After each later shared commit, push the new public check-ins into the clone. With <code>--once</code>, the Gossil
 file does not store the clone as its remote:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;\nIt greets NAME.\n&#x27; &gt;&gt; README.md
@@ -552,7 +555,7 @@ is gone, run <code>gos v close</code> with <code>--force</code> from any folder.
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 15 tables compared
+verified: 14 check-ins, 3 issues, 16 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The 13 check-ins are the six check-ins of the private line, the two of the private branches, the three
@@ -952,7 +955,8 @@ colon, a keyword such as <code>tip</code>, the name <code>trunk</code>, and a na
 a branch name never reads as another kind of version name.</li>
 <li><strong>Private tags.</strong> A tag of Gossil is private unless <code>--scope shared</code> makes it public. A tag of a
 private check-in is always private.</li>
-<li><strong>No forks.</strong> Gossil refuses a commit that would fork, and has no <code>--allow-fork</code>.</li>
+<li><strong>No forks.</strong> Gossil refuses a commit that would fork, and has no <code>--allow-fork</code>. A fork that a stock
+clone pushes back stays readable, and <code>gos v status</code> warns of it. Merge the fork in a stock clone.</li>
 <li><strong>Tasks.</strong> Gossil keeps the tasks of Gest as private Fossil tickets.</li>
 <li><strong>Explicit names.</strong> Each <code>gos v</code> command, except <code>init</code> and <code>verify</code>, names the repository and the
 checkout with <code>--repository</code> and <code>--checkout</code>.</li>
@@ -971,19 +975,23 @@ private check-in, file and task.</li>
 <li><strong>Do not use <code>--private</code> with a clone, push, pull or sync of the Gossil file.</strong> With <code>--private</code>,
 stock Fossil copies each private check-in, file, tag and task. Share a stock clone instead, as the section
 <a href="#share-with-a-team-through-a-stock-fossil-clone">share with a team</a> shows.</li>
-<li><strong>Do not let a stock commit reach the Gossil file.</strong> A commit in a checkout of a clone, with
-autosync, pushes its check-in into the Gossil file. So does a <code>fossil commit</code> in a <code>fossil open</code> of
-the Gossil file. Gossil cannot read a check-in that it did not record. <code>gos v commit</code>, <code>update</code>,
-<code>revert</code>, <code>undo</code>, <code>cat</code>, <code>diff</code> and <code>verify</code> then refuse the file with an error such as
-<code>recording noncanonical full manifest</code>, which does not name the cause. <code>gos v timeline</code> and
-<code>gos v log</code> refuse it too, and only a short page, such as <code>--limit 2</code>, may still list the stock
-check-in. Restore the file from a backup.</li>
+<li><strong>Do not run <code>fossil all</code> after a <code>fossil open</code> of the Gossil file.</strong> The open adds the file to the
+list of <code>fossil all list</code>. A later <code>fossil all rebuild</code> then drops each <code>g_</code> table, as <code>fossil rebuild</code> does.</li>
+<li><strong>Keep a backup before a stock command writes to the Gossil file.</strong> A push back from a clone, a
+<code>fossil pull -R</code> and a stock command such as <code>fossil commit</code> or <code>fossil tag add</code> add public artifacts.
+Gossil reads a stock check-in, tag, close, amend, wiki page and unversioned file as public history.
+It refuses a public artifact that names a private check-in, a public branch whose name starts with
+<code>gossil-private/</code>, and a stock check-in that makes private bytes public. Each refusal names the
+artifact and gives the recovery, which starts from the backup. The section
+<a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a> of the guide
+lists each case.</li>
 </ul>
 </section>
 <section id="what-fossil-has-and-gossil-lacks" class="level3">
 <h3 class="anchored" data-anchor-id="what-fossil-has-and-gossil-lacks">What Fossil has and Gossil lacks</h3>
 <p>Fossil has features that this build of Gossil lacks. Examples are merge, sync, renames, the stash,
-the web interface, the wiki and the forum. The section <a href="#not-yet-in-gossil">not yet in Gossil</a> lists
+the web interface, the wiki and the forum. Gossil reads the merges, renames and wiki pages that stock
+Fossil writes, but it does not write them. The section <a href="#not-yet-in-gossil">not yet in Gossil</a> lists
 the planned ones.</p>
 </section>
 </section>

@@ -1,14 +1,14 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="generator" content="smalldocs-0.5.13"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"><title>Native local storage – Gossil</title><link rel="icon" href="site_libs/themes/atelier/logo.svg"><link rel="stylesheet" href="site_libs/themes/atelier/atelier.css" data-mode="light" class="quarto-color-scheme" id="quarto-bootstrap-light" media="not all and (prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/themes/atelier/atelier-dark.css" data-mode="dark" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap-dark" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="site_libs/smalldocs.css"><meta name="smalldocs:offset" content="./"><script src="site_libs/bootstrap/bootstrap.bundle.min.js"></script><script src="site_libs/fuse/fuse.min.js"></script><script src="site_libs/smalldocs.js" defer></script><script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('smalldocs-scheme')}catch(e){}var alt=s?s==='alternate':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var ls=document.querySelectorAll('link.quarto-color-scheme');if(alt)d.dataset.scheme='alternate';if(s)ls.forEach(function(l){var on=l.classList.contains('quarto-color-alternate')===alt;if(on)l.setAttribute('blocking','render');l.media=on?'all':'not all'});var on=ls[alt?1:0];if(on&&on.dataset.mode==='dark')d.classList.add('quarto-dark')})();</script></head><body class="nav-sidebar floating nav-fixed"><header id="quarto-header" class="headroom sticky-top"><nav class="navbar navbar-expand-lg sd-navbar-default"><div class="navbar-container container-fluid"><div class="navbar-brand-container mx-auto"><a class="navbar-brand" href="index.html"><span class="navbar-title">Gossil</span></a></div><button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button><div class="collapse navbar-collapse" id="navbarCollapse"><ul class="navbar-nav navbar-nav-scroll me-auto"><li class="nav-item"><a class="nav-link" href="tutorial.html"><span class="menu-text">Tutorial</span></a></li><li class="nav-item"><a class="nav-link" href="getting-started.html"><span class="menu-text">Start</span></a></li><li class="nav-item"><a class="nav-link" href="concepts.html"><span class="menu-text">Library concepts</span></a></li><li class="nav-item"><a class="nav-link" href="cli.html"><span class="menu-text">CLI</span></a></li><li class="nav-item"><a class="nav-link" href="api/index.html"><span class="menu-text">Rust API</span></a></li><li class="nav-item"><a class="nav-link" href="development-plan.html"><span class="menu-text">Development</span></a></li></ul><ul class="navbar-nav navbar-nav-scroll ms-auto"><li class="nav-item compact"><a class="nav-link" href="https://github.com/rahuldave/gossil" aria-label="github"><i class="bi bi-github" role="img"></i></a></li><li class="nav-item compact"><a class="quarto-color-scheme-toggle nav-link" href="" title="Toggle dark mode" onclick="window.smalldocsToggleScheme(); return false;"><i class="bi"></i></a></li></ul><div class="quarto-navbar-tools"><div class="smalldocs-search" id="quarto-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search" autocomplete="off"><div class="smalldocs-search-results dropdown-menu"></div></div></div></div></div></nav><nav class="quarto-secondary-nav"><div class="container-fluid d-flex"><button type="button" class="quarto-btn-toggle btn" aria-controls="quarto-sidebar" aria-label="Toggle sidebar navigation"><i class="bi bi-layout-text-sidebar-reverse"></i></button><nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="native-storage.html">Native local storage</a></li></ol></nav></div></nav></header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article has-sidebar has-margin"><nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto"><div class="sidebar-menu-container"><ul class="list-unstyled mt-1"><li class="sidebar-item"><div class="sidebar-item-container"><a href="index.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="tutorial.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Tutorial</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="getting-started.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Get started</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="cli.html" class="sidebar-item-text sidebar-link"><span class="menu-text">CLI reference</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true"><span class="menu-text">Guides</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="vcs.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Keep versions of your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issues.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Track issues beside your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="working-with-repositories.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Working with repositories</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="compare-with-git.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare Gossil with Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="concepts.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Library concepts</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="examples.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Rust library examples</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-encoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta encoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-decoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta decoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="blob-primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Byte digests and packed blobs</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact byte checksums</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="token-codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Fossil token bytes</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded Fossil glob port</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="file-path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Lexical file paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Check-in graph paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="git-reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Git reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-parser.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact parser</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="diff.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare normalized byte lines</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="task-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit a task creation artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit artifact and project creation tickets</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Store a private issue ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-read.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Read tasks with task list and task show</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Local database ownership</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="native-storage.html" class="sidebar-item-text sidebar-link active" aria-current="page"><span class="menu-text">Native local storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="capacity.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Capacity against Fossil and Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-records.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Strict local records and metered queries</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-project-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest project values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-author-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest author values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-artifact-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest artifact values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-note-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest note values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-relationship-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest relationship values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-entity-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest entity tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-model.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest model</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/index.html"><span class="menu-text">Rust API</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact_checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact_checksum</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/compression.html" class="sidebar-item-text sidebar-link"><span class="menu-text">compression</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/content_hash.html" class="sidebar-item-text sidebar-link"><span class="menu-text">content_hash</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/delta.html" class="sidebar-item-text sidebar-link"><span class="menu-text">delta</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/file_path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">file_path</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_artifact_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_artifact_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_author_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_author_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_entity_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_entity_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_note_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_note_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_project_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_project_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_relationship_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_relationship_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/git_reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">git_reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">glob</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">history</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/native_date.html" class="sidebar-item-text sidebar-link"><span class="menu-text">native_date</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/product.html" class="sidebar-item-text sidebar-link"><span class="menu-text">product</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/task_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/token_codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">token_codec</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/diff/index.html"><span class="menu-text">diff</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/diff/unified.html" class="sidebar-item-text sidebar-link"><span class="menu-text">unified</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/gest_model/index.html"><span class="menu-text">gest_model</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/author.html" class="sidebar-item-text sidebar-link"><span class="menu-text">author</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/entity_tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">entity_tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/iteration.html" class="sidebar-item-text sidebar-link"><span class="menu-text">iteration</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/note.html" class="sidebar-item-text sidebar-link"><span class="menu-text">note</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">primitives</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/project.html" class="sidebar-item-text sidebar-link"><span class="menu-text">project</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/relationship.html" class="sidebar-item-text sidebar-link"><span class="menu-text">relationship</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/task.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task</span></a></div></li></ul></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true"><span class="menu-text">Development</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="development-plan.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Development and contributing</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="conformance.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Inherited-test runner</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="libsql-wrapper.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Exact libsql TEXT retrieval</span></a></div></li></ul></li></ul></div></nav><div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item"></div><div id="quarto-margin-sidebar" class="sidebar margin-sidebar"><nav id="TOC" role="doc-toc" class="toc-active"><h2 id="toc-title">On this page</h2><ul><li><a href="#initialize-without-a-checkout" id="toc-initialize-without-a-checkout" class="nav-link" data-scroll-target="#initialize-without-a-checkout">Initialize without a checkout</a></li><li><a href="#register-one-existing-directory" id="toc-register-one-existing-directory" class="nav-link" data-scroll-target="#register-one-existing-directory">Register one existing directory</a></li><li><a href="#track-native-pending-additions" id="toc-track-native-pending-additions" class="nav-link" data-scroll-target="#track-native-pending-additions">Track native pending additions</a></li><li><a href="#private-recording-library" id="toc-private-recording-library" class="nav-link" data-scroll-target="#private-recording-library">Private recording library</a></li><li><a href="#shared-recording" id="toc-shared-recording" class="nav-link" data-scroll-target="#shared-recording">Shared recording</a><ul><li><a href="#two-lines" id="toc-two-lines" class="nav-link" data-scroll-target="#two-lines">Two lines</a></li><li><a href="#carried-pair" id="toc-carried-pair" class="nav-link" data-scroll-target="#carried-pair">Carried pair</a></li><li><a href="#change-of-scope" id="toc-change-of-scope" class="nav-link" data-scroll-target="#change-of-scope">Change of scope</a></li></ul></li><li><a href="#local-owner-and-shared-view" id="toc-local-owner-and-shared-view" class="nav-link" data-scroll-target="#local-owner-and-shared-view">Local owner and shared view</a></li><li><a href="#check-a-repository" id="toc-check-a-repository" class="nav-link" data-scroll-target="#check-a-repository">Check a repository</a></li><li><a href="#content-bounds-and-rollback" id="toc-content-bounds-and-rollback" class="nav-link" data-scroll-target="#content-bounds-and-rollback">Content bounds and rollback</a></li><li><a href="#the-memory-of-the-proof" id="toc-the-memory-of-the-proof" class="nav-link" data-scroll-target="#the-memory-of-the-proof">The memory of the proof</a></li><li><a href="#delta-storage" id="toc-delta-storage" class="nav-link" data-scroll-target="#delta-storage">Delta storage</a><ul><li><a href="#deltas-at-a-commit" id="toc-deltas-at-a-commit" class="nav-link" data-scroll-target="#deltas-at-a-commit">Deltas at a commit</a></li><li><a href="#one-chain-reader" id="toc-one-chain-reader" class="nav-link" data-scroll-target="#one-chain-reader">One chain reader</a></li><li><a href="#the-cache-and-the-cost-of-a-long-chain" id="toc-the-cache-and-the-cost-of-a-long-chain" class="nav-link" data-scroll-target="#the-cache-and-the-cost-of-a-long-chain">The cache and the cost of a long chain</a></li><li><a href="#the-proof-in-verify" id="toc-the-proof-in-verify" class="nav-link" data-scroll-target="#the-proof-in-verify">The proof in verify</a></li><li><a href="#differences-from-fossil" id="toc-differences-from-fossil" class="nav-link" data-scroll-target="#differences-from-fossil">Differences from Fossil</a></li></ul></li><li><a href="#read-recorded-checkout-ancestry" id="toc-read-recorded-checkout-ancestry" class="nav-link" data-scroll-target="#read-recorded-checkout-ancestry">Read recorded checkout ancestry</a></li><li><a href="#read-recorded-files-of-a-version" id="toc-read-recorded-files-of-a-version" class="nav-link" data-scroll-target="#read-recorded-files-of-a-version">Read recorded files of a version</a></li><li><a href="#show-the-changes-of-files" id="toc-show-the-changes-of-files" class="nav-link" data-scroll-target="#show-the-changes-of-files">Show the changes of files</a></li><li><a href="#update-journal" id="toc-update-journal" class="nav-link" data-scroll-target="#update-journal">Update journal</a></li><li><a href="#undo-state" id="toc-undo-state" class="nav-link" data-scroll-target="#undo-state">Undo state</a></li><li><a href="#private-branches" id="toc-private-branches" class="nav-link" data-scroll-target="#private-branches">Private branches</a></li><li><a href="#shared-branches" id="toc-shared-branches" class="nav-link" data-scroll-target="#shared-branches">Shared branches</a></li><li><a href="#tags" id="toc-tags" class="nav-link" data-scroll-target="#tags">Tags</a></li><li><a href="#schema-and-remaining-work" id="toc-schema-and-remaining-work" class="nav-link" data-scroll-target="#schema-and-remaining-work">Schema and remaining work</a></li><li><a href="#recommendations" id="toc-recommendations" class="nav-link" data-scroll-target="#recommendations">Recommendations</a></li></ul></nav></div><main class="content" id="quarto-document-content"><header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="native-storage.html">Native local storage</a></li></ol></nav><div class="quarto-title"><h1 class="title">Native local storage</h1></div><div class="quarto-title-meta"></div></header><p><a href="api/storage.html#LocalOwnerRepository">API: <code>LocalOwnerRepository</code></a> gives the exact contract.</p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="generator" content="smalldocs-0.5.13"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"><title>Native local storage – Gossil</title><link rel="icon" href="site_libs/themes/atelier/logo.svg"><link rel="stylesheet" href="site_libs/themes/atelier/atelier.css" data-mode="light" class="quarto-color-scheme" id="quarto-bootstrap-light" media="not all and (prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/themes/atelier/atelier-dark.css" data-mode="dark" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap-dark" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="site_libs/smalldocs.css"><meta name="smalldocs:offset" content="./"><script src="site_libs/bootstrap/bootstrap.bundle.min.js"></script><script src="site_libs/fuse/fuse.min.js"></script><script src="site_libs/smalldocs.js" defer></script><script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('smalldocs-scheme')}catch(e){}var alt=s?s==='alternate':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var ls=document.querySelectorAll('link.quarto-color-scheme');if(alt)d.dataset.scheme='alternate';if(s)ls.forEach(function(l){var on=l.classList.contains('quarto-color-alternate')===alt;if(on)l.setAttribute('blocking','render');l.media=on?'all':'not all'});var on=ls[alt?1:0];if(on&&on.dataset.mode==='dark')d.classList.add('quarto-dark')})();</script></head><body class="nav-sidebar floating nav-fixed"><header id="quarto-header" class="headroom sticky-top"><nav class="navbar navbar-expand-lg sd-navbar-default"><div class="navbar-container container-fluid"><div class="navbar-brand-container mx-auto"><a class="navbar-brand" href="index.html"><span class="navbar-title">Gossil</span></a></div><button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button><div class="collapse navbar-collapse" id="navbarCollapse"><ul class="navbar-nav navbar-nav-scroll me-auto"><li class="nav-item"><a class="nav-link" href="tutorial.html"><span class="menu-text">Tutorial</span></a></li><li class="nav-item"><a class="nav-link" href="getting-started.html"><span class="menu-text">Start</span></a></li><li class="nav-item"><a class="nav-link" href="concepts.html"><span class="menu-text">Library concepts</span></a></li><li class="nav-item"><a class="nav-link" href="cli.html"><span class="menu-text">CLI</span></a></li><li class="nav-item"><a class="nav-link" href="api/index.html"><span class="menu-text">Rust API</span></a></li><li class="nav-item"><a class="nav-link" href="development-plan.html"><span class="menu-text">Development</span></a></li></ul><ul class="navbar-nav navbar-nav-scroll ms-auto"><li class="nav-item compact"><a class="nav-link" href="https://github.com/rahuldave/gossil" aria-label="github"><i class="bi bi-github" role="img"></i></a></li><li class="nav-item compact"><a class="quarto-color-scheme-toggle nav-link" href="" title="Toggle dark mode" onclick="window.smalldocsToggleScheme(); return false;"><i class="bi"></i></a></li></ul><div class="quarto-navbar-tools"><div class="smalldocs-search" id="quarto-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search" autocomplete="off"><div class="smalldocs-search-results dropdown-menu"></div></div></div></div></div></nav><nav class="quarto-secondary-nav"><div class="container-fluid d-flex"><button type="button" class="quarto-btn-toggle btn" aria-controls="quarto-sidebar" aria-label="Toggle sidebar navigation"><i class="bi bi-layout-text-sidebar-reverse"></i></button><nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="native-storage.html">Native local storage</a></li></ol></nav></div></nav></header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article has-sidebar has-margin"><nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto"><div class="sidebar-menu-container"><ul class="list-unstyled mt-1"><li class="sidebar-item"><div class="sidebar-item-container"><a href="index.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="tutorial.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Tutorial</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="getting-started.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Get started</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="cli.html" class="sidebar-item-text sidebar-link"><span class="menu-text">CLI reference</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true"><span class="menu-text">Guides</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="vcs.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Keep versions of your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issues.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Track issues beside your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="working-with-repositories.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Working with repositories</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="compare-with-git.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare Gossil with Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="concepts.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Library concepts</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="examples.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Rust library examples</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-encoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta encoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-decoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta decoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="blob-primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Byte digests and packed blobs</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact byte checksums</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="token-codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Fossil token bytes</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded Fossil glob port</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="file-path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Lexical file paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Check-in graph paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="git-reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Git reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-parser.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact parser</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="diff.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare normalized byte lines</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="task-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit a task creation artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit artifact and project creation tickets</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Store a private issue ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-read.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Read tasks with task list and task show</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Local database ownership</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="native-storage.html" class="sidebar-item-text sidebar-link active" aria-current="page"><span class="menu-text">Native local storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="capacity.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Capacity against Fossil and Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-records.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Strict local records and metered queries</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-project-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest project values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-author-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest author values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-artifact-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest artifact values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-note-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest note values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-relationship-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest relationship values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-entity-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest entity tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-model.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest model</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/index.html"><span class="menu-text">Rust API</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact_checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact_checksum</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/compression.html" class="sidebar-item-text sidebar-link"><span class="menu-text">compression</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/content_hash.html" class="sidebar-item-text sidebar-link"><span class="menu-text">content_hash</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/delta.html" class="sidebar-item-text sidebar-link"><span class="menu-text">delta</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/file_path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">file_path</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_artifact_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_artifact_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_author_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_author_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_entity_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_entity_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_note_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_note_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_project_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_project_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_relationship_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_relationship_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/git_reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">git_reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">glob</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">history</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/native_date.html" class="sidebar-item-text sidebar-link"><span class="menu-text">native_date</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/product.html" class="sidebar-item-text sidebar-link"><span class="menu-text">product</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/task_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/token_codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">token_codec</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/diff/index.html"><span class="menu-text">diff</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/diff/unified.html" class="sidebar-item-text sidebar-link"><span class="menu-text">unified</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/gest_model/index.html"><span class="menu-text">gest_model</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/author.html" class="sidebar-item-text sidebar-link"><span class="menu-text">author</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/entity_tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">entity_tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/iteration.html" class="sidebar-item-text sidebar-link"><span class="menu-text">iteration</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/note.html" class="sidebar-item-text sidebar-link"><span class="menu-text">note</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">primitives</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/project.html" class="sidebar-item-text sidebar-link"><span class="menu-text">project</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/relationship.html" class="sidebar-item-text sidebar-link"><span class="menu-text">relationship</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/task.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task</span></a></div></li></ul></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true"><span class="menu-text">Development</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="development-plan.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Development and contributing</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="conformance.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Inherited-test runner</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="libsql-wrapper.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Exact libsql TEXT retrieval</span></a></div></li></ul></li></ul></div></nav><div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item"></div><div id="quarto-margin-sidebar" class="sidebar margin-sidebar"><nav id="TOC" role="doc-toc" class="toc-active"><h2 id="toc-title">On this page</h2><ul><li><a href="#initialize-without-a-checkout" id="toc-initialize-without-a-checkout" class="nav-link" data-scroll-target="#initialize-without-a-checkout">Initialize without a checkout</a></li><li><a href="#register-one-existing-directory" id="toc-register-one-existing-directory" class="nav-link" data-scroll-target="#register-one-existing-directory">Register one existing directory</a></li><li><a href="#track-native-pending-additions" id="toc-track-native-pending-additions" class="nav-link" data-scroll-target="#track-native-pending-additions">Track native pending additions</a></li><li><a href="#private-recording-library" id="toc-private-recording-library" class="nav-link" data-scroll-target="#private-recording-library">Private recording library</a></li><li><a href="#shared-recording" id="toc-shared-recording" class="nav-link" data-scroll-target="#shared-recording">Shared recording</a><ul><li><a href="#two-lines" id="toc-two-lines" class="nav-link" data-scroll-target="#two-lines">Two lines</a></li><li><a href="#carried-pair" id="toc-carried-pair" class="nav-link" data-scroll-target="#carried-pair">Carried pair</a></li><li><a href="#change-of-scope" id="toc-change-of-scope" class="nav-link" data-scroll-target="#change-of-scope">Change of scope</a></li></ul></li><li><a href="#local-owner-and-shared-view" id="toc-local-owner-and-shared-view" class="nav-link" data-scroll-target="#local-owner-and-shared-view">Local owner and shared view</a></li><li><a href="#check-a-repository" id="toc-check-a-repository" class="nav-link" data-scroll-target="#check-a-repository">Check a repository</a></li><li><a href="#content-bounds-and-rollback" id="toc-content-bounds-and-rollback" class="nav-link" data-scroll-target="#content-bounds-and-rollback">Content bounds and rollback</a></li><li><a href="#the-memory-of-the-proof" id="toc-the-memory-of-the-proof" class="nav-link" data-scroll-target="#the-memory-of-the-proof">The memory of the proof</a></li><li><a href="#delta-storage" id="toc-delta-storage" class="nav-link" data-scroll-target="#delta-storage">Delta storage</a><ul><li><a href="#deltas-at-a-commit" id="toc-deltas-at-a-commit" class="nav-link" data-scroll-target="#deltas-at-a-commit">Deltas at a commit</a></li><li><a href="#one-chain-reader" id="toc-one-chain-reader" class="nav-link" data-scroll-target="#one-chain-reader">One chain reader</a></li><li><a href="#the-cache-and-the-cost-of-a-long-chain" id="toc-the-cache-and-the-cost-of-a-long-chain" class="nav-link" data-scroll-target="#the-cache-and-the-cost-of-a-long-chain">The cache and the cost of a long chain</a></li><li><a href="#the-proof-in-verify" id="toc-the-proof-in-verify" class="nav-link" data-scroll-target="#the-proof-in-verify">The proof in verify</a></li><li><a href="#differences-from-fossil" id="toc-differences-from-fossil" class="nav-link" data-scroll-target="#differences-from-fossil">Differences from Fossil</a></li></ul></li><li><a href="#read-recorded-checkout-ancestry" id="toc-read-recorded-checkout-ancestry" class="nav-link" data-scroll-target="#read-recorded-checkout-ancestry">Read recorded checkout ancestry</a></li><li><a href="#read-recorded-files-of-a-version" id="toc-read-recorded-files-of-a-version" class="nav-link" data-scroll-target="#read-recorded-files-of-a-version">Read recorded files of a version</a></li><li><a href="#show-the-changes-of-files" id="toc-show-the-changes-of-files" class="nav-link" data-scroll-target="#show-the-changes-of-files">Show the changes of files</a></li><li><a href="#update-journal" id="toc-update-journal" class="nav-link" data-scroll-target="#update-journal">Update journal</a></li><li><a href="#undo-state" id="toc-undo-state" class="nav-link" data-scroll-target="#undo-state">Undo state</a></li><li><a href="#private-branches" id="toc-private-branches" class="nav-link" data-scroll-target="#private-branches">Private branches</a></li><li><a href="#shared-branches" id="toc-shared-branches" class="nav-link" data-scroll-target="#shared-branches">Shared branches</a></li><li><a href="#tags" id="toc-tags" class="nav-link" data-scroll-target="#tags">Tags</a></li><li><a href="#stock-artifacts" id="toc-stock-artifacts" class="nav-link" data-scroll-target="#stock-artifacts">Stock artifacts</a><ul><li><a href="#admission-at-arrival" id="toc-admission-at-arrival" class="nav-link" data-scroll-target="#admission-at-arrival">Admission at arrival</a></li></ul></li><li><a href="#schema-and-remaining-work" id="toc-schema-and-remaining-work" class="nav-link" data-scroll-target="#schema-and-remaining-work">Schema and remaining work</a></li><li><a href="#recommendations" id="toc-recommendations" class="nav-link" data-scroll-target="#recommendations">Recommendations</a></li></ul></nav></div><main class="content" id="quarto-document-content"><header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="native-storage.html">Native local storage</a></li></ol></nav><div class="quarto-title"><h1 class="title">Native local storage</h1></div><div class="quarto-title-meta"></div></header><p><a href="api/storage.html#LocalOwnerRepository">API: <code>LocalOwnerRepository</code></a> gives the exact contract.</p>
 <p>The storage API creates an empty native repository without a checkout. After
-registration, its catalog 8 library can track paths, select explicit scopes and
+registration, its catalog 9 library can track paths, select explicit scopes and
 record the complete private tracked tree through one owned libSQL transaction.
 It also records shared check-ins on <code>trunk</code> and on shared branches, beside the
 private line, as the section <a href="#shared-recording">shared recording</a> says. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.</p>
 <p>Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog 8 starts without a checkout
+and supports bounded private content bytes. Catalog 9 starts without a checkout
 and supports any number of later registrations. Generic catalog1 content writes remain
-separate from catalog 8 recording.</p>
+separate from catalog 9 recording.</p>
 <section id="initialize-without-a-checkout" class="level2">
 <h2 class="anchored" data-anchor-id="initialize-without-a-checkout">Initialize without a checkout</h2>
 <p><code>LocalOwnerRepository::initialize(path, InitializeOptions)</code> creates a native
@@ -18,7 +18,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 <a href="cli.html#initialize-a-repository"><code>vcs init</code> CLI adapter</a> supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog 8 contract; it does not bind a checkout.</p>
+environment. It uses this strict catalog 9 contract; it does not bind a checkout.</p>
 <p>Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
 hashes the actual root with SHA1. Otherwise the root uses SHA3-256.
@@ -30,10 +30,10 @@ that opens the repository reads that setting and does not write it. Up to 0.28.8
 init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.</p>
-<p>This constructor installs catalog 8 with <code>checkout_count=0</code>. Its only nonempty
+<p>This constructor installs catalog 9 with <code>checkout_count=0</code>. Its only nonempty
 <code>g_*</code> tables are <code>g_storage</code>, <code>g_local_owner</code> and <code>g_public_receipt</code>.
 <a href="#check-a-repository">Check a repository</a> says what open, each command and
-<code>gos v verify</code> check in a catalog 8 repository.</p>
+<code>gos v verify</code> check in a catalog 9 repository.</p>
 <p>The full proof of <code>gos v verify</code> authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
 remaining local tables must be empty, except for the exact registration,
@@ -47,13 +47,13 @@ where <code>issue init</code> ran. Each row binds a registered checkout to the o
 the repository.</p>
 <p>No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the <code>storage_version</code> value of <code>g_storage</code>, names catalog2,
-catalog4, catalog5, catalog6 or catalog7. The message names the catalog found and catalog 8, and the CLI exits 78.
+catalog4, catalog5, catalog6, catalog7 or catalog8. The message names the catalog found and catalog 9, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.</p>
 <p>Open refuses an unknown marker, such as 3 or 9, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog 8.</p>
+Generic private content writes through this handle refuse catalog 9.</p>
 <p>The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
 Failures retain the first cause and report cleanup uncertainty separately.
@@ -65,7 +65,7 @@ Templates, global preferences and project display fields are outside this API.</
 <h2 class="anchored" data-anchor-id="register-one-existing-directory">Register one existing directory</h2>
 <p>After checkout-free initialization, call
 <code>LocalOwnerRepository::register_checkout(checkout_id, root, limits)</code> to register
-one existing directory against the shared root. A repository at catalog 8 holds
+one existing directory against the shared root. A repository at catalog 9 holds
 any number of checkouts. The API refuses catalog1, an ID that is already
 registered, and a root that is, holds or lies inside the root of another
 checkout, including an alias of the same root.</p>
@@ -115,7 +115,7 @@ project, issue or author initialization. The source
 with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.</p>
-<p>Reopen accepts any number of catalog 8 registrations. It checks the
+<p>Reopen accepts any number of catalog 9 registrations. It checks the
 checkout and owner rows against <code>checkout_count</code>, and the three native keys of
 each checkout against its head. It reads no folder. The view of one checkout
 then checks the canonical root, device and inode of that checkout only, so a
@@ -128,7 +128,7 @@ with a check-in other than its shared root. A task or a tag does not count.</p>
 the new root, device and inode, and refuses when the old folder still
 authenticates. The <a href="cli.html#close-a-checkout">CLI guide</a> gives the commands. The full proof of <code>gos v verify</code> checks the
 supported recording history. Generic private content writes still refuse
-catalog 8.</p>
+catalog 9.</p>
 </section>
 <section id="track-native-pending-additions" class="level2">
 <h2 class="anchored" data-anchor-id="track-native-pending-additions">Track native pending additions</h2>
@@ -187,7 +187,7 @@ inventory in pathname order. <code>tracked_paths</code> lists both pending and r
 paths, marked or not, and <code>path_scopes</code> reads only explicit scope choices.
 <code>PendingAdd::executable</code> records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.</p>
-<p>Only this producer’s exact catalog 8 state is admitted. New <code>g_vfile</code> rows use
+<p>Only this producer’s exact catalog 9 state is admitted. New <code>g_vfile</code> rows use
 the current combined-head <code>vid</code>, or the initial root before recording. They use
 <code>rid=mrid=0</code>, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
@@ -417,13 +417,13 @@ card, which Fossil accepts.</p>
 <p><code>request.expected</code> supplies all seven <a href="api/storage.html#CheckoutView"><code>CheckoutView</code></a> fields. They are repository ID, checkout ID, registered root,
 shared head, combined head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.</p>
-<p>Catalog1 stores loose private content bytes without a file tree. Catalog 8
+<p>Catalog1 stores loose private content bytes without a file tree. Catalog 9
 recording stores a complete file tree and its admitted history.</p>
 <p>The request supplies actor, comment and native date bytes. The actor is nonempty
 UTF-8 without NUL. The comment is UTF-8 with no NUL, and it may hold <code>[</code>.
 Fossil’s comment format uses <code>[</code> to start a link, and Fossil fills the
-<code>backlink</code> table from a link to a hash. Gossil builds no backlinks yet. The
-recorder writes no <code>backlink</code> row, so the table stays empty.</p>
+<code>backlink</code> table from a link to a hash. Gossil builds no backlinks yet, so the
+recorder writes no <code>backlink</code> row. Only a stock check-in or wiki page adds one.</p>
 <p>The date must use the <a href="task-ticket.html#date-domain">native date grammar</a> and
 be strictly later than every parent, including under native SQL date conversion.
 A shared commit beside a private line also writes the private check-in that names
@@ -602,7 +602,7 @@ current combined-head RID as their <code>vid</code>.</p>
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog 8 recording stores each new version in full. Then it stores the old
+Catalog 9 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 <a href="#delta-storage">delta storage</a> gives the rules.</p>
 <p>Content that already
@@ -781,7 +781,8 @@ artifact in <code>event</code>, <code>plink</code>, <code>ticketchng</code> or <
 <p>Open finds the root as the one artifact with rid 1, no parent in <code>plink</code>, no
 <code>private</code> row and a receipt of itself. So open checks no shared check-in, and its
 cost does not grow with the history. The shared head must be the root, or a public
-check-in with a receipt of itself. A combined head must be private. Open admits
+check-in. A stock check-in has no receipt, and a checkout can be at one after
+<code>gos v update</code>. A combined head must be private. Open admits
 several receipts.</p>
 <p><code>verify</code> replays the shared line as it replays the private one. It also proves
 these rules of a shared commit:</p>
@@ -804,8 +805,10 @@ recorded file has a stored scope. It may differ from the scope of its line,
 which is a pending change of scope.</li>
 <li>The <code>private</code> table holds exactly each private check-in, each private file
 version and each private ticket.</li>
-<li>Each public artifact has a receipt. Each receipt names a public artifact that is
-the check-in of the receipt or a file of its tree.</li>
+<li>Each public artifact that Gossil wrote has a receipt. Each receipt names a public
+artifact that is the check-in of the receipt or a file of its tree. A public
+artifact that stock Fossil wrote has none, as the section
+<a href="#stock-artifacts">stock artifacts</a> says.</li>
 <li><code>unclustered</code> holds each public artifact that no cluster names, and no private
 artifact.</li>
 <li><code>leaf</code> holds exactly the tip of each line, and the root when the shared line has
@@ -849,7 +852,7 @@ remain, including a private delta whose baseline is the public root. These rows
 do not extend the supported public graph or implement their corresponding
 product operations.</p>
 <p><a href="api/storage.html#AdmissionLimits"><code>AdmissionLimits</code></a> bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog 8 open checks only the facts
+validates its root. Catalog 9 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -865,7 +868,7 @@ an unsupported general graph cannot grant shared access.</p>
 </section>
 <section id="check-a-repository" class="level2">
 <h2 class="anchored" data-anchor-id="check-a-repository">Check a repository</h2>
-<p>Gossil checks a catalog 8 repository in three places, which are open, each
+<p>Gossil checks a catalog 9 repository in three places, which are open, each
 command and <code>gos v verify</code>.</p>
 <ol>
 <li><strong>Open</strong> checks only the facts whose cost does not grow with the history.
@@ -885,7 +888,9 @@ that the write read. A read checks what it prints against what it parses.
 The <a href="issue-ticket.html">issue ticket guide</a>,
 <a href="#private-recording-library">private recording</a> and
 <a href="#read-recorded-checkout-ancestry">recorded ancestry</a> give the checks of each
-command.</li>
+command. Each write also runs the rule of the public artifacts that <code>verify</code>
+runs, and the first write after stock Fossil adds artifacts runs the full
+proof, as the section <a href="#admission-at-arrival">admission at arrival</a> says.</li>
 <li><strong><code>gos v verify</code></strong> gives the full proof. It first checks the repository as
 open does. It also checks the shared root, the tables that must stay empty and,
 when the repository has one, the registration. Then it runs <code>PRAGMA integrity_check</code>
@@ -916,11 +921,11 @@ refuses an <code>unsent</code> row that replay does not give.</p>
 <p>A push leaves <code>unclustered</code> unchanged, and so does a sync or pull that receives
 nothing. So <code>verify</code> still requires that <code>unclustered</code> hold exactly the rows that
 replay gives. A pull or sync that receives a public artifact adds rows to <code>blob</code>,
-<code>unclustered</code> and other tables, and <code>verify</code> refuses the repository. By default, a
-commit in a checkout of a clone has the same effect, because autosync pushes the
-commit back into the Gossil file. Gossil does not support receiving artifacts yet.
-So run <code>fossil remote off -R CLONE</code> on each clone of the Gossil file, and push to
-the clone with <code>fossil push CLONE -R REPOSITORY --once</code>.</p>
+<code>unclustered</code> and other tables. By default, a commit in a checkout of a clone has
+the same effect, because autosync pushes the commit back into the Gossil file. The
+section <a href="#stock-artifacts">stock artifacts</a> says what <code>verify</code> admits. Run
+<code>fossil remote off -R CLONE</code> on each clone of the Gossil file, and push to the
+clone with <code>fossil push CLONE -R REPOSITORY --once</code>.</p>
 <p>Do not run stock <code>fossil server</code>, <code>fossil ui</code> or <code>fossil clone --private</code> on the
 Gossil file. Stock Fossil serves each private artifact through <code>/raw</code> to a reader
 who names its hash, and a private clone copies each private artifact. Serve a
@@ -1053,14 +1058,14 @@ same point. So each phase of the proof still reports in the order of the earlier
 proof:</p>
 <ol>
 <li>a defect of a manifest or of the chain, newest first</li>
-<li>a history longer than the generation of the checkout, a generation above 0
+<li>a history of more check-ins that Gossil wrote than the bound of the walk, a generation above 0
 with no check-in, or a checkout version that is on neither line</li>
 <li>a defect of an issue or of the project binding</li>
 <li>a first use of a file artifact under another receipt, or a user or comment
 that is not UTF-8, of the oldest check-in first</li>
 <li>a table that differs from the replay</li>
-<li>a receive record that no check-in, issue or cluster owns, then the checkout
-keys and the tracked files</li>
+<li>a receive record that no check-in, issue, cluster or stock artifact owns, then
+the checkout keys and the tracked files</li>
 </ol>
 <p>In a repository with two defects in one phase, the proof can report a different
 one of them than the earlier proof did. Most refusals of phase 5 have the same message,
@@ -1081,7 +1086,7 @@ page, besides the page cache.</p>
 <h2 class="anchored" data-anchor-id="delta-storage">Delta storage</h2>
 <p>Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the <code>delta</code> table names the target RID and its source RID, and
-the <code>blob</code> row of the target holds the compressed delta. Each catalog 8 command
+the <code>blob</code> row of the target holds the compressed delta. Each catalog 9 command
 reads these deltas, and <code>gos v commit</code> writes them as <code>fossil commit</code> does.</p>
 <p>Stock <code>fossil repack</code> and
 <code>fossil rebuild --compress-only</code> both leave a repository that Gossil admits. Each
@@ -1260,7 +1265,7 @@ the pack. Fossil sets no such limit, and neither does Gossil when it reads.</li>
 <section id="read-recorded-checkout-ancestry" class="level2">
 <h2 class="anchored" data-anchor-id="read-recorded-checkout-ancestry">Read recorded checkout ancestry</h2>
 <p><code>LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)</code>
-returns one page of the ancestry of an explicit existing catalog 8 checkout, as a
+returns one page of the ancestry of an explicit existing catalog 9 checkout, as a
 <code>Vec&lt;RecordedCheckin&gt;</code>. The page skips the newest <code>offset</code> entries and then holds
 at most <code>limit</code> entries. A <code>limit</code> of 0 holds every remaining entry, as in
 <code>fossil timeline</code>. <code>LocalOwnerRepository::recorded_timeline(checkout, limits)</code>
@@ -1288,10 +1293,12 @@ display metadata.</p>
 <p>The reader walks the manifests from the tips of both lines to the end of the page.
 It reads the manifests of the skipped entries too, because each manifest names
 its parent. It reads the event row of each entry of the page, and refuses an
-event whose user or comment is not the U or C card of its manifest. The reader
-refuses a walk that passes the generation of the checkout. Each update adds 1 to
-the generation, and each commit adds the count of check-ins that it writes, so the
-history can be shorter than the generation. When the walk reaches S, the reader
+event whose user or comment is not the U or C card of its manifest.</p>
+<p>In a walk, the reader counts the check-ins that Gossil wrote, and refuses the walk when
+the count passes the bound of the walk. The bound is the sum of the generations of all checkouts and
+<code>closed_generation</code>. A stock check-in does not count. Each update adds 1 to
+a generation, and each commit adds the count of check-ins that it writes, so the
+history can be shorter than the bound. When the walk reaches S, the reader
 also refuses a generation above 0 with no check-in, and a checkout whose version
 is on neither line.</p>
 <p>It reads no file content,
@@ -1524,8 +1531,9 @@ of the private tip.</p>
 bytes, the <code>event</code> row, and the newest <code>closed</code> row of each tip. It refuses a
 control artifact that sets a tag other than <code>closed</code> and <code>sym-NAME</code>, and names
 the tag. It refuses a public control artifact that names a private check-in,
-because a clone would hold that hash. It also refuses a public control artifact
-with no receipt, such as one of stock <code>fossil tag add</code>.</p>
+because a clone would hold that hash. A public control artifact with no receipt,
+such as one of stock <code>fossil tag add</code> on a public check-in, is a stock artifact,
+which the section <a href="#stock-artifacts">stock artifacts</a> describes.</p>
 </section>
 <section id="shared-branches" class="level2">
 <h2 class="anchored" data-anchor-id="shared-branches">Shared branches</h2>
@@ -1590,17 +1598,207 @@ of a tag is the scope of the artifact that set its row.</p>
 same. <code>fossil branch new</code> writes a cancel card for each <code>sym-</code> tag of the basis,
 including the plain tags, though a plain tag never reaches the new check-in.</p>
 </section>
+<section id="stock-artifacts" class="level2">
+<h2 class="anchored" data-anchor-id="stock-artifacts">Stock artifacts</h2>
+<p>A stock artifact is a public artifact that stock Fossil wrote into the Gossil file.
+It has no row of <code>g_public_receipt</code> that names it as its own root. A check-in or a
+control artifact of Gossil always has one. The walk and the proof read the rows of
+a stock artifact as Fossil’s crosslink writes them for a received artifact. The
+code is in <code>recorded_history.rs</code>, <code>history_proof.rs</code> and <code>stock_artifacts.rs</code> of
+<code>src/storage/repository/</code>.</p>
+<ul>
+<li><strong>Check-ins.</strong> The walk reads a stock check-in on <code>trunk</code> or a shared branch on
+its line. The proof replays its <code>mlink</code> rows with Fossil’s rules for a merge, a
+cherry-pick and a rename. The rule for a rename gives the old name in <code>pfnid</code>.
+The proof also replays the rows of <code>cherrypick</code> from each Q card. A stock leaf
+beside the tip that Gossil wrote is a fork. The walk reads the check-ins of the
+fork as a side line that ends at the first check-in of a line.</li>
+<li><strong>Branch cards.</strong> A first check-in of <code>fossil branch new</code> cancels each
+propagating <code>sym-</code> tag of its basis, so the proof admits more than one cancel on
+a stock check-in.</li>
+<li><strong>Control artifacts.</strong> The proof admits a stock tag, close and reopen of a
+public check-in, and a stock <code>fossil amend</code> of its comment or its user. A stock
+tag may name the shared root, though <code>gos v tag add</code> refuses it. The proof checks <code>euser</code> and <code>ecomment</code> of the amended <code>event</code> row.</li>
+<li><strong>Wiki pages and unversioned files.</strong> <code>admit_wiki</code> admits each version of a wiki
+page, with its <code>event</code> row of type <code>w</code> and its <code>wiki-</code> tag row. A later version
+also has one <code>plink</code> row for each P card, as Fossil’s <code>manifest_add_fwt_plink</code>
+writes. Each P card must name a version of the same page. <code>verify</code> refuses any
+other P card, and its message names the version and the recovery. The tables
+<code>unversioned</code> and <code>cherrypick</code> may hold rows.</li>
+<li><strong>Links.</strong> Stock Fossil writes a <code>backlink</code> row for a link such as
+<code>[1234abcd]</code> in the comment of a check-in or in a wiki page. Each command admits
+a row whose source is a public check-in, with <code>srctype</code> 0, or the tag of a wiki
+page, with <code>srctype</code> 2. A sync never sends the table. Each command refuses any
+other row, such as a ticket link from a stock <code>configuration import</code>, with
+<code>unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</li>
+<li><strong>Order of new tags.</strong> Fossil numbers the new tags of one push or pull in the
+order that it crosslinks the artifacts, and the rows do not record that order.
+So within one receive record, the new tags may hold their IDs in any order when
+they are tags of check-ins, wiki pages and control artifacts that stock Fossil may
+have written. The
+proof checks that they hold the IDs and the names that it expects.</li>
+<li><strong>Order of new file names.</strong> A name of <code>filename</code> takes its ID at the first
+check-in that names it, in path order within that check-in. Fossil names the
+new files of one push or pull in the order that it crosslinks the check-ins.
+So within one receive record of stock check-ins, the new names may hold their
+IDs in any order. The IDs must still run from 1 with no gap.</li>
+<li><strong>Receive records.</strong> Stock Fossil writes its own receive record for a push or
+for one of its commands. The proof admits such a record when it owns a stock
+check-in, a stock control artifact, a wiki page or an unversioned file. It also
+admits a record that owns only the files of stock check-ins. A push of several
+round trips writes one record for each round trip. So the files can arrive in a
+record before the record of their check-in.</li>
+<li><strong>Kinds that the proof does not read.</strong> <code>refuse_exposed</code>, the rule below, refuses
+a technote, a forum post and each other kind of event by name. It also refuses a
+control artifact with a propagating tag or a tag other than a branch name,
+<code>closed</code>, or a stock <code>fossil amend</code> of the comment or the user. So <code>verify</code> and
+each write refuse them alike. The walk refuses a stock check-in with
+an N card, a merge that renames a file, and a delta manifest with a B card, in
+<code>check_foreign_manifest</code> of <code>recorded_history.rs</code>. A read refuses a delta
+manifest too, because the files of its baseline are not in its cards.</li>
+</ul>
+<p>Fossil sums the parts of a date in its own order when it computes the Julian day
+that it stores. So a
+date in a row of stock Fossil can differ from the value of Gossil in the last
+bits. The proof takes a date of a stock row as equal when it is within <code>1e-8</code> of a
+day. A date at noon UTC is a whole Julian day, which SQLite stores as an integer.
+The proof compares that integer with the same tolerance.</p>
+<p>Two kinds of stock artifact would show private data, and one would break the
+private line. <code>refuse_exposed</code> in <code>recorded_history.rs</code> holds the one rule for the
+first two, and <code>verify</code> and each write run that same function. The rule refuses:</p>
+<ul>
+<li>a public artifact that names a private artifact as the target of a T card of a
+public control artifact, as a parent in <code>plink</code>, in a Q card in <code>cherrypick</code>, or
+as a file in <code>mlink</code></li>
+<li>a public artifact that names the ticket of a private task or project, through a
+row of <code>tagxref</code> for its <code>tkt-</code> tag, which stock <code>fossil ticket change</code> writes</li>
+<li>a public artifact with no receipt under a receive record that Gossil wrote</li>
+</ul>
+<p>No command of Gossil writes a row of <code>attachment</code>, so each write and <code>verify</code> refuse
+a file that holds one, before the rule runs. The web pages of stock Fossil write a
+public attachment on a private task or project, and its A card holds the ticket ID.
+For such an attachment, the refusal from <code>attachment_refusal</code> in
+<code>stock_artifacts.rs</code> names the attachment, and it starts the recovery with <code>Do not push this file</code>, as the rule does for a ticket change.</p>
+<p>The walk refuses the third kind, a public check-in on a name that starts with
+<code>gossil-private/</code>. A write refuses it when the walk reaches it, and <code>verify</code> refuses it too.</p>
+<p>The third part of the rule reads the table <code>g_receive</code>, which catalog 9 adds.
+Each command of Gossil that writes a receive record also writes its ID and its
+time to <code>g_receive</code>, in the same transaction. Stock Fossil writes no <code>g_</code> table,
+so a receive record of stock Fossil is never in <code>g_receive</code>.</p>
+<p>Gossil writes a private artifact or a published one under its own records, and
+each published one has a receipt. So a public artifact with no receipt under a
+record of Gossil was private content, which stock Fossil made public. <code>fossil publish</code> of a private tag, task or file does this, because it keeps the receive
+record of the artifact. A stock check-in of the bytes of a private file does it
+too, because Fossil’s crosslink of a public check-in removes the private mark of
+each of its files. A cluster of a stock server comes under a stock record, so the
+rule admits it. When a stock check-in holds such a file, the message names that
+check-in, its user and its date.</p>
+<p>The rule admits one such file, the empty file, by any route, because it has no
+bytes. It refuses each other file by any route. Fossil makes public each file
+that a public check-in names, even when the sender held only its hash. So a
+crafted check-in that names the hash of a private file or of a private task
+makes it public on a push, and no fact of the file tells that apart from a
+sender that held the bytes. The message says to copy the backup, and to publish
+the file with <code>gos v scope</code> and a shared commit if the bytes are meant to be
+public. The crosslink leaves the empty file out of <code>unclustered</code>, and the walk
+accepts it with no row there.</p>
+<p><code>tagxref</code> keeps only the newest card of each tag, so the rule parses the T cards
+of each control artifact. It reads them up to the first artifact that the
+SQL part of the rule finds, and the first refusal by RID wins. For one artifact, a refusal
+that names a private hash comes before the refusal of its receive record.</p>
+<p>Last, the rule checks <code>g_receive</code> against <code>rcvfrom</code>. Each row of <code>g_receive</code> needs
+a row of <code>rcvfrom</code> with the same ID and time and the user ID 0, which Gossil
+writes, and each row of <code>rcvfrom</code> with the user ID 0 needs a row of <code>g_receive</code>.
+Only an edit of the file by hand breaks this match. A hand edit that gives a record of
+Gossil another user ID does not hide a publish, because <code>g_receive</code> still holds the
+record.</p>
+<p>A read command runs the rule only when the check of a checkout registration
+refuses. Otherwise a read shows each check-in that the rule would refuse, or
+leaves it out, as its lenient walk decides. A read refuses a public check-in whose Q card names a private check-in,
+because the walk checks each Q card. Each refusal names the artifact and gives the
+recovery.</p>
+<p>Each write runs the rule in <code>check_recording_state</code>, after the checks that open
+also runs, so a commit, an update, a revert, an add, a tag and a task creation all
+refuse such an artifact before they write. Open and the reads run it only when the
+check of a checkout registration refuses, as the paragraph after next says. The
+cost of the rule grows with the history. It reads each row of <code>blob</code> and looks up
+each public blob under a record of Gossil in <code>g_public_receipt</code>. It reads the rows
+of <code>plink</code>, <code>cherrypick</code> and <code>mlink</code> that name a private artifact through their
+indexes. On a file of 300,000 blobs, half of them public with a receipt, the rule
+took about 315 ms, and a revert took about 330 ms where <code>status</code> took 10 ms.</p>
+<p>The rule also parses each control artifact, which costs about 0.75 ms each in a
+release build. With 3,000 stock tags, <code>gos v scope</code> took 2.24 s where <code>status</code>
+took 10 ms.</p>
+<p>When the check of a checkout registration refuses, a command runs the rule
+first, a read and open included, so the message names the artifact. <code>fossil publish</code> of the private tip of a
+checkout leaves the checkout at a head that is no longer private. The message
+then names an artifact that the publish made public, such as the check-in that
+names its private parent.</p>
+<section id="admission-at-arrival" class="level3">
+<h3 class="anchored" data-anchor-id="admission-at-arrival">Admission at arrival</h3>
+<p>Stock Fossil can add artifacts to the Gossil file at any time, by a push from a
+clone or by a stock command on the file. The first write of Gossil after they
+arrive admits them, or refuses to run. That write runs the full proof, the one that
+<code>gos v verify</code> runs, on every artifact that arrived since the mark, in its own
+transaction. So a write accepts exactly what <code>verify</code> accepts of those artifacts.</p>
+<p>A stock command that rewrites rows of the file in place, and adds no artifact and
+no receive record, adds nothing past the mark. Examples are <code>fossil configuration pull ticket</code>, the ticket setup page and the debug command <code>fossil test-content-erase</code>. A write does not see such a change, and goes on. <code>gos v verify</code> sees it, as it sees any edit of the file in place, and so does the proof
+of the first write after stock artifacts next arrive. Do not run these commands on the Gossil file, and copy the
+backup over it if <code>verify</code> refuses it.</p>
+<p>The table <code>g_admitted</code> of catalog 9 holds the mark of what the file admitted. It
+has one row, with the largest RID of <code>blob</code> and the largest ID of <code>rcvfrom</code> at the
+last write. Stock Fossil writes each artifact under a receive record of its own,
+which is never in <code>g_receive</code>. So an artifact of stock Fossil is new when its blob
+lies above the mark under such a record, or when such a record lies above the
+mark. The receive record of an unversioned file counts too, though it has no blob.</p>
+<p>Each write runs these steps in <code>check_recording_state</code>, before it writes:</p>
+<ol>
+<li>It checks that the mark names no RID and no receive ID past the file. Each
+command, a read too, refuses a missing mark, or one past the file, as an edit
+by hand.</li>
+<li>It runs <code>refuse_exposed</code>, the rule of the public artifacts, in full.</li>
+<li>It runs <code>admit_arrivals</code>. With nothing new, that compares the mark alone. With
+something new, it runs <code>full_proof</code>, the function that <code>verify</code> runs. On a
+pass, the mark moves to the end of the file, in the transaction of the write.</li>
+</ol>
+<p>A refused write leaves the mark where it was. The mark moves only after a write
+finds nothing new, or after the full proof admits the file. Each artifact that
+Gossil itself writes comes under a record of <code>g_receive</code>, so it never counts as
+new.</p>
+<p>The proof is the same for every write, so a refusal names the same fault that
+<code>verify</code> names. When new artifacts have arrived, a refusal of the proof also names
+up to three of them, with the kind, the user and the date of each. The message
+then says that no gos write has run since they arrived, so the copy of a backup
+from before their arrival loses no gos work. A refusal for an artifact that shows
+private data keeps its own recovery, which starts with <code>Do not push this file</code>.</p>
+<p>The mark is checked only for its place, not for what lies under it. So an edit of
+the file by hand under the mark is found by <code>gos v verify</code>, and by a write only
+when stock artifacts next arrive and the write runs the full proof.</p>
+<p>A read does not move the mark, and does not run the proof. When stock artifacts
+lie above the mark, each read that names a checkout, such as <code>gos v status</code> or
+<code>gos i task list</code>, prints a note on standard error, and goes on. <code>admit</code> in
+<code>src/vcs_open.rs</code> prints it. <code>gos v verify</code> prints no note, because it runs the
+proof. The lenient walk of a read takes a private check-in under a stock receive
+record as one of stock Fossil, so that a read goes on beside it.</p>
+<p>The cost was measured on 2026-12-07 on Linux, with release builds, on a file with
+200 shared check-ins of <code>gos</code>. A private commit with nothing new took 0.030 s, and
+0.031 s with Gossil 0.45.0. A stock clone then pushed 1,000 check-ins.
+The first private commit after that took 0.639 s, and 0.037 s with 0.45.0.
+<code>gos v verify</code> on the same file took 0.61 s, so the first write after an arrival
+costs about one <code>verify</code>. The next commit took 0.037 s again.</p>
+</section>
+</section>
 <section id="schema-and-remaining-work" class="level2">
 <h2 class="anchored" data-anchor-id="schema-and-remaining-work">Schema and remaining work</h2>
-<p>Each catalog installs six SQL inputs under <code>src/storage/schema/</code>. Catalog 8
-substitutes <code>adapter-catalog8.sql</code> for the catalog1 adapter. That file adds the
+<p>Each catalog installs six SQL inputs under <code>src/storage/schema/</code>. Catalog 9
+substitutes <code>adapter-catalog9.sql</code> for the catalog1 adapter. That file adds the
 local audit tables <code>transactions</code>, <code>transaction_events</code> and <code>g_command_audit</code>,
 which stay empty in this build. It also adds <code>g_checkin_scope</code>, which maps a
 check-in of a private branch and a path to the scope of that file in the
 check-in. The section <a href="#private-branches">private branches</a> gives its rows.
 <code>verify</code> and each write command refuse a row that names no check-in of a
 private branch.</p>
-<p>Catalog 8 also substitutes <code>checkout-catalog8.sql</code> for <code>checkout.sql</code>. It adds the
+<p>Catalog 9 also substitutes <code>checkout-catalog9.sql</code> for <code>checkout.sql</code>. It adds the
 columns <code>inode</code> and <code>ctime</code> to <code>g_vfile</code> and <code>g_undo_vfile</code>. They hold the inode
 of each file and its change time in nanoseconds, as the status of the file gives
 them, and a row holds both or neither. A repository at catalog 6 has neither column, and
@@ -1609,14 +1807,20 @@ each command refuses it with exit 78.</p>
 <code>scope</code> to <code>g_undo_vfile</code>, in place, with no new catalog number. A catalog 7
 repository of 0.42.0 or earlier lacks it, so its schema has another fingerprint,
 and each command refuses it with exit 78 too.</p>
-<p>Catalog 8, of 0.45.0, is catalog 7 with several checkouts. Its files are
-<code>adapter-catalog8.sql</code> and <code>checkout-catalog8.sql</code>. <code>g_storage</code> gains
+<p>Catalog 8, of 0.45.0, was catalog 7 with several checkouts. <code>g_storage</code> gained
 <code>closed_generation</code>, the sum of the generations of the closed checkouts, so the
 walk of the history keeps a bound when a checkout is closed. The bound of a
 walk is the sum of the generations of all checkouts and <code>closed_generation</code>.
 The <code>g_journal</code> check lets the first update of a checkout lift its pending
-version, as the section <a href="#update-journal">update journal</a> says. Each command
-refuses a repository at catalog 7 with exit 78, and there is no migration.</p>
+version, as the section <a href="#update-journal">update journal</a> says.</p>
+<p>Catalog 9, of 0.46.0, is catalog 8 with the tables <code>g_receive</code> and <code>g_admitted</code>.
+Its files are <code>adapter-catalog9.sql</code> and <code>checkout-catalog9.sql</code>. <code>g_receive</code>
+holds the ID and the time of each receive record that Gossil wrote, in the
+transaction that writes the <code>rcvfrom</code> row. <code>g_admitted</code> holds the mark of what the
+file admitted. The sections <a href="#stock-artifacts">stock artifacts</a> and
+<a href="#admission-at-arrival">admission at arrival</a> give their use.
+Each command refuses a repository at catalog 7 or 8 with exit 78, and there is no
+migration.</p>
 <p>Initialization also stores the SQL of the installed ticket tables in the native <code>ticket-table</code> setting. A stock
 <code>fossil rebuild</code> recreates the ticket tables from that setting, so they keep
 their Gest columns.</p>
@@ -1628,7 +1832,7 @@ Last, it makes a stock Fossil repository and checks that <code>verify</code> and
 it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.</p>
 <p>The <a href="issue-ticket.html">issue ticket writer</a> stores one private task or project
-ticket in a catalog 8 repository. <code>open</code> admits a repository that holds such
+ticket in a catalog 9 repository. <code>open</code> admits a repository that holds such
 tickets beside private check-ins, and the project binding that <code>issue init</code> writes.</p>
 <p><a href="api/storage.html#LocalOwnerRepository.verify"><code>LocalOwnerRepository::verify</code></a> runs the full proof on demand, and
 <code>verify_issue</code> proves one issue from its own rows. Both read in a transaction that
@@ -1655,7 +1859,7 @@ native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for <a href="local-records.html">strict local records</a> are the base
-for the record readers of catalog 8, which are not built yet.</p>
+for the record readers of catalog 9, which are not built yet.</p>
 </section>
 <section id="recommendations" class="level2">
 <h2 class="anchored" data-anchor-id="recommendations">Recommendations</h2>

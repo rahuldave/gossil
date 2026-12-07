@@ -7,7 +7,7 @@ only artifact of a ticket in this build.</p>
 method, <code>init_private_project</code>, writes a project and binds it to the registered checkout. The command
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a> calls that method, and
 <a href="cli.html#create-a-task"><code>gos i task create</code></a> calls <code>create_private_issue</code> for a task in the bound
-project. The repository must be at catalog 8, the newest catalog of Gossil storage.</p>
+project. The repository must be at catalog 9, the newest catalog of Gossil storage.</p>
 <section id="write-and-read-a-ticket" class="level2">
 <h2 class="anchored" data-anchor-id="write-and-read-a-ticket">Write and read a ticket</h2>
 <p>Emit the creation artifact first, with <a href="api/task_ticket.html#task_creation_bytes"><code>task_creation_bytes</code></a> or <a href="api/gest_ticket.html#project_creation_bytes"><code>project_creation_bytes</code></a>. Then give the
@@ -113,7 +113,7 @@ belong to the issue and that an index reaches. The rows are its artifact, ticket
 private mark, typed row and, for a task, its project. It does not claim that no other row in the
 repository names the issue. Only the full proof, <code>gos v verify</code> without <code>--issue</code>, makes that claim.</p>
 <p>It then checks that each table that the full proof keeps empty in every repository has no row, for example
-<code>cherrypick</code>, <code>g_gest_notes</code> and <code>g_gest_relationships</code>. The check takes one fixed query per table. A row
+<code>g_gest_notes</code> and <code>g_gest_relationships</code>. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with <code>unsupported nonempty catalog7 table:</code> and the name
 of the table. A repository with no checkout must also keep <code>unsent</code>, <code>filename</code>, <code>mlink</code>, <code>plink</code>,
 <code>g_path_scope</code>, <code>g_project_binding</code> and <code>g_checkout_project</code> empty. The proof does not check those
@@ -172,14 +172,18 @@ first check-in comes before the first ticket, its branch tag takes 13, and the f
 The first check-in of each new branch gives its tag <code>sym-NAME</code> the next free number in the same way.
 One shared commit can start a branch and write the first private check-in beside it. Then the tag of
 the branch takes the lower number, and the tag of the private line the next one.</p>
+<p>A push or a pull from stock Fossil gives the new tags of its artifacts the next free numbers, in the
+order that Fossil crosslinks the artifacts. The rows do not record that order, so within one push or
+pull Gossil accepts those numbers in any order.</p>
 </section>
 <section id="link-forms-in-the-text" class="level2">
 <h2 class="anchored" data-anchor-id="link-forms-in-the-text">Link forms in the text</h2>
 <p>A J value may hold <code>[</code>, and the writer stores it as written. Fossil reads <code>[</code> in ticket text as the
 start of a wiki link. Gossil has no port of that code yet, so the writer writes no <code>backlink</code> row.
-<code>gos v verify</code> and the <code>vcs</code> commands that write, such as <code>add</code> and <code>commit</code>, still require an
-empty <code>backlink</code> table. So do <code>gos v verify --issue</code> and <code>gos i task show</code>. They refuse every
-<code>backlink</code> row, whichever issue it names.</p>
+Each command admits only the <code>backlink</code> rows that a link in a stock check-in or a wiki page makes, as
+the section “Stock artifacts” of <a href="native-storage.html#stock-artifacts">native storage</a> says. It refuses
+each other row. <code>gos v verify --issue</code> and <code>gos i task show</code> also refuse a <code>backlink</code> row whose
+source is the artifact of the issue.</p>
 <p>Fossil makes these rows in <code>backlink_extract</code> of <code>src/backlink.c</code>. It makes a row only for a link
 whose target is 4 or more hexadecimal digits, alone or after <code>/info/</code>. Examples are <code>[abcdef1234]</code>
 and <code>[/info/abcd]</code>. A link to a wiki page, as in <code>[wiki page]</code>, makes no row. Neither does a URL,
@@ -222,7 +226,7 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 </tr>
 <tr>
 <td><code>fossil configuration import</code> of the ticket settings into a copy</td>
-<td>Rebuilds the ticket tables and fills <code>backlink</code> from the ticket text. <code>gos v verify</code> refuses the copy with status 74 and <code>unsupported nonempty catalog7 table: backlink</code>.</td>
+<td>Rebuilds the ticket tables and fills <code>backlink</code> from the ticket text. <code>gos v verify</code> refuses the copy with status 74 and <code>unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -337,10 +341,12 @@ check-ins and 3 issues. A parser input ceiling of 64 bytes makes <code>verify</c
 <code>find_issue</code> refuses the prefixes <code>&quot;&quot;</code>, <code>&quot;a&quot;</code> and 33 letters with <code>invalid issue ID prefix</code>. No step
 changes a byte.</p>
 <p>Most cases of <code>the_issue_proof_refuses_each_row_that_names_its_artifact</code> add one row that names the
-task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</code>, <code>cherrypick</code>, <code>g_gest_notes</code> or
-<code>g_gest_relationships</code> row makes the proof of the task refuse with the message of that nonempty table.
-An <code>mlink</code> row with the artifact as its <code>mid</code>, or as its <code>fid</code> or <code>pid</code> under the root check-in, makes it
-refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
+task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</code>, <code>g_gest_notes</code> or
+<code>g_gest_relationships</code> row makes the proof of the task refuse with the message of that nonempty table.</p>
+<p>The <code>cherrypick</code> table may hold rows, because a Q card of stock Fossil may give them. A <code>cherrypick</code> row
+that names the artifact makes the proof of the task refuse with <code>stored issue rows differ from the ticket artifact</code>, and the full proof with <code>recording native projection differs</code>.
+An <code>mlink</code> row with the artifact as its <code>mid</code>, or as its <code>fid</code> or <code>pid</code> under the root check-in, makes the
+proof of the task refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
 <code>g_public_receipt</code> row with the hash of the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
 <p>One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.</p>
@@ -363,7 +369,7 @@ also refuses an ID that no ticket holds.</p>
 <code>src/storage/repository.rs</code> checks that a per-artifact parser ledger keeps its whole allowance after each
 parse, and still refuses one artifact over its ceiling.</p>
 <p><code>tests/vcs_verify_cli.rs</code> checks <code>gos v verify</code> in all four forms. It checks the exact summary
-<code>verified: 1 check-ins, 4 issues, 15 tables compared</code>. It proves one task by its full ID and by a prefix,
+<code>verified: 1 check-ins, 4 issues, 16 tables compared</code>. It proves one task by its full ID and by a prefix,
 and the project by a prefix. It checks the usage line and the status of a usage error. It also checks the statuses of an invalid,
 missing or ambiguous prefix, and the exact count of an ambiguous prefix.</p>
 <p>A changed typed row makes both forms exit with status 74 and the fixed message. Open admits the row,
@@ -375,7 +381,7 @@ at open, before their own work, and print the same message, and neither changes 
 78 to both. Lost tables also make <code>gos i task list</code> and <code>gos i task show</code> exit with 78 and the same
 message.</p>
 <p><code>verify_counts_no_check_in_and_refuses_an_older_catalog</code> checks a repository without a commit. It prints
-<code>verified: 0 check-ins, 3 issues, 15 tables compared</code>. With stdout closed, the command exits with 1 and
+<code>verified: 0 check-ins, 3 issues, 16 tables compared</code>. With stdout closed, the command exits with 1 and
 prints <code>gossil: unable to write the summary: </code>. A repository at catalog 4 makes both forms exit with 78
 and print three lines. No case changes a byte of the repository.</p>
 <p>Further unit controls cover <code>init_private_project</code>. A failure injected after each write step, the

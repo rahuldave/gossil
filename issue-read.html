@@ -156,7 +156,7 @@ a <code>task create</code> and a <code>task list</code> at the same time, and bo
 runs every read command beside a held write lock and beside a commit, and checks that none of them
 changes a byte of the repository.</p>
 <p>The unit controls in <code>tests/support/product_issue_read.rs</code> check the parsers, the lookup, the selection
-and the exact bytes of each printer. Further controls build a catalog 8 repository through the library,
+and the exact bytes of each printer. Further controls build a catalog 9 repository through the library,
 with a project and four tasks, two of them after a private check-in. Then they run both handlers and
 check:</p>
 <ul>
