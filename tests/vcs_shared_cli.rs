@@ -469,7 +469,7 @@ fn shared_commits_move_trunk_through_every_alias() {
         assert_eq!(c.info("private-head: "), "none");
         assert_eq!(
             c.verify(),
-            "verified: 3 check-ins, 0 issues, 15 tables compared\n"
+            "verified: 3 check-ins, 0 issues, 16 tables compared\n"
         );
         let status = ok(c.verb("status", &[]));
         for path in ["a", "c", "d/e", "x"] {
@@ -824,7 +824,7 @@ fn shared_commits_beside_private_files_keep_both_lines() {
     };
     assert_eq!(
         c.verify(),
-        "verified: 8 check-ins, 0 issues, 15 tables compared\n"
+        "verified: 8 check-ins, 0 issues, 16 tables compared\n"
     );
     assert_eq!(c.info("shared-head: "), s3);
     assert_eq!(c.info("private-head: "), l5);
@@ -1124,7 +1124,7 @@ fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
     );
     assert_eq!(
         c.verify(),
-        "verified: 1 check-ins, 2 issues, 15 tables compared\n"
+        "verified: 1 check-ins, 2 issues, 16 tables compared\n"
     );
     ok(c.run(&[
         "v",
@@ -1159,7 +1159,7 @@ fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
     );
     assert_eq!(
         c.verify(),
-        "verified: 2 check-ins, 2 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 2 issues, 16 tables compared\n"
     );
     let listed = ok(c.run(&["i", "task", "list"]));
     assert!(listed.contains("Hold my bytes"), "{listed}");
@@ -1278,13 +1278,14 @@ fn revert_undo_and_redo_keep_a_carried_pair() {
     assert_eq!(c.info("shared-head: "), s2.0);
     c.verify();
     // The included S of the tip is S2. An S2 that is private, or on no shared branch,
-    // is refused, by the check of the checkout heads or of the native rows, before the
-    // walk meets it.
+    // is refused before the walk meets it: a private S2 by the rule of the public
+    // artifacts, since the public check-in after it names it as a parent, and one on no
+    // shared branch by the check of the native rows.
     let s2_rid = format!("(SELECT rid FROM blob WHERE uuid='{}')", s2.0);
     for (case, message, statements) in [
         (
             "private",
-            "unsupported recording checkout state",
+            "as a parent",
             format!("INSERT INTO private(rid) VALUES({s2_rid})"),
         ),
         (
@@ -1686,12 +1687,12 @@ fn verify_refuses_each_broken_rule_of_two_lines() {
         ),
         (
             "a private file out of private",
-            "recording native projection differs",
+            "was private content that Gossil wrote",
             format!("DELETE FROM private WHERE rid={secret}"),
         ),
         (
             "a shared file in private",
-            "recording native projection differs",
+            "names the private file",
             format!("INSERT INTO private(rid) VALUES({shared_file})"),
         ),
         (
@@ -1787,6 +1788,206 @@ fn unclustered(repo: &Path) -> Vec<String> {
         repo,
         "SELECT b.uuid FROM unclustered u JOIN blob b ON b.rid=u.rid ORDER BY 1",
     )
+}
+
+/// Run `verify` and a shared commit, and require both to refuse with `words` and the
+/// file to keep every byte. Both run before the check fails, so a change of the rule
+/// that stops one of them shows at each.
+/// # Panics
+/// Panics with each run that did not refuse with `words`.
+fn refused_at_both(c: &Checkout, case: &str, words: &str) {
+    let before = std::fs::read(&c.repo).unwrap();
+    let verify = c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]);
+    std::fs::write(c.root.join("c"), b"sea once more\n").unwrap();
+    let shared = c.commit("shared", 9, &[]);
+    let private = c.commit("private", 9, &[]);
+    let revert = c.verb("revert", &[]);
+    let update = c.verb("update", &[]);
+    let trunk = c.verb("update", &["trunk"]);
+    // Every other write runs the same check, so a sample of them must refuse alike.
+    std::fs::write(c.root.join("fresh"), b"fresh\n").unwrap();
+    let add = c.verb("add", &["--path", "fresh"]);
+    std::fs::remove_file(c.root.join("fresh")).unwrap();
+    let rm = c.verb("rm", &["--path", "c"]);
+    let undo = c.verb("undo", &[]);
+    let date = "2026-11-20T00:00:30.000";
+    let branch = c.verb(
+        "branch",
+        &[
+            "new",
+            "--user",
+            "tester",
+            "--date-override",
+            date,
+            "fresh",
+            "trunk",
+        ],
+    );
+    let three = c.home.join("three");
+    std::fs::create_dir_all(&three).unwrap();
+    let repo = c.repo.to_str().unwrap();
+    let root = three.to_str().unwrap();
+    let open = c.run(&[
+        c.group,
+        "open",
+        "--repository",
+        repo,
+        "--checkout",
+        "three",
+        "--root",
+        root,
+    ]);
+    let mut faults = Vec::new();
+    for (site, output) in [
+        ("verify", verify),
+        ("commit --scope shared", shared),
+        ("commit --scope private", private),
+        ("revert", revert),
+        ("update", update),
+        ("update trunk", trunk),
+        ("add", add),
+        ("rm", rm),
+        ("undo", undo),
+        ("branch new", branch),
+        ("open of a new checkout", open),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        if output.status.success() || !stderr.contains(words) {
+            faults.push(format!("{site}: {:?} {stderr}", output.status.code()));
+        }
+    }
+    if std::fs::read(&c.repo).unwrap() != before {
+        faults.push("a refused commit changed the file".to_owned());
+    }
+    assert!(faults.is_empty(), "{case}: {faults:#?}");
+}
+
+#[test]
+/// One public check-in that names a private file and also lost its receipt breaks two
+/// parts of the rule of the public artifacts. Verify and each write name the private
+/// file, the fault that would send a private hash, before the missing receipt.
+fn an_artifact_that_breaks_two_rules_is_refused_for_the_private_file() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.two_lines();
+    let shared = "(SELECT b.rid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND b.rid NOT IN(SELECT rid FROM private) ORDER BY e.mtime DESC LIMIT 1)";
+    let receipt = format!(
+        "DELETE FROM g_public_receipt WHERE native_hash=(SELECT uuid FROM blob WHERE rid={shared})"
+    );
+    let link = format!(
+        "INSERT INTO mlink(mid,fid,pmid,pid,fnid,mperm,isaux) SELECT {shared},(SELECT fid FROM mlink WHERE fid IN(SELECT rid FROM private) LIMIT 1),0,0,(SELECT fnid FROM filename WHERE name='secret/plan'),0,0"
+    );
+    let pristine = c.home.join("pristine.fossil");
+    std::fs::copy(&c.repo, &pristine).unwrap();
+    for (case, statements, words) in [
+        ("the receipt alone", receipt.clone(), "was private content"),
+        ("the file alone", link.clone(), "names the private file"),
+        (
+            "both",
+            format!("{receipt}; {link}"),
+            "names the private file",
+        ),
+    ] {
+        std::fs::copy(&pristine, &c.repo).unwrap();
+        sql(&c.repo, &statements);
+        refused_at_both(&c, case, words);
+    }
+}
+
+#[test]
+/// The mark of `g_admitted` moves to the end of the file at each write. A mark that
+/// names a row past the file, or no mark, is an edit by hand, which verify and each
+/// write refuse. A lower mark over rows of Gossil alone admits a write, which moves it.
+fn the_admitted_mark_moves_at_each_write_and_refuses_a_hand_edit() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.history();
+    let mark = |c: &Checkout| {
+        rows(
+            &c.repo,
+            "SELECT rid=(SELECT max(rid) FROM blob) AND rcvid=(SELECT max(rcvid) FROM rcvfrom) FROM g_admitted",
+        )
+    };
+    assert_eq!(mark(&c), ["1"]);
+    let pristine = c.home.join("pristine.fossil");
+    std::fs::copy(&c.repo, &pristine).unwrap();
+    for (case, statements) in [
+        ("a mark past the blobs", "UPDATE g_admitted SET rid=rid+100"),
+        (
+            "a mark past the receive records",
+            "UPDATE g_admitted SET rcvid=rcvid+100",
+        ),
+        ("no mark", "DELETE FROM g_admitted"),
+    ] {
+        std::fs::copy(&pristine, &c.repo).unwrap();
+        sql(&c.repo, statements);
+        refused_at_both(
+            &c,
+            case,
+            "the admitted mark in g_admitted differs from the file",
+        );
+    }
+    std::fs::copy(&pristine, &c.repo).unwrap();
+    sql(&c.repo, "UPDATE g_admitted SET rid=1,rcvid=1");
+    std::fs::write(c.root.join("c"), b"sea once more\n").unwrap();
+    ok(c.commit("shared", 9, &[]));
+    assert_eq!(mark(&c), ["1"]);
+}
+
+#[test]
+/// A receive record of Gossil whose user ID a hand edit changed no longer matches its
+/// row of `g_receive`, so verify and a commit refuse the file as an edit by hand.
+fn a_receive_record_of_gossil_with_another_user_is_refused() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.history();
+    sql(&c.repo, "UPDATE rcvfrom SET uid=1 WHERE rcvid=2");
+    refused_at_both(
+        &c,
+        "the user ID 1",
+        "the receive records of Gossil in g_receive differ from rcvfrom",
+    );
+}
+
+#[test]
+/// A cluster artifact has no receipt of publication, so the rule of the public
+/// artifacts admits one only under a receive record of stock Fossil. Under a receive
+/// record that Gossil wrote, as `fossil publish` of private content and a hand edit to
+/// the user ID 0 leave it, verify and a commit refuse it as content of Gossil made
+/// public. A receive record with the user ID 0 that `g_receive` lacks is refused as an
+/// edit by hand. A real cluster, under the user ID 1, passes at both, as
+/// `verify_admits_the_cluster_of_a_stock_pull` shows.
+fn a_cluster_under_a_receive_record_of_gossil_is_refused() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    c.history();
+    let names = unclustered(&c.repo);
+    let pristine = c.home.join("pristine.fossil");
+    std::fs::copy(&c.repo, &pristine).unwrap();
+    let all = cluster_sql(&names);
+    let gossil = all.replacen(
+        ",1,julianday('now'),NULL,'127.0.0.1')",
+        ",0,julianday('now'),NULL,NULL)",
+        1,
+    );
+    assert_ne!(gossil, all);
+    for (case, statements, words) in [
+        (
+            "a cluster under a receive record of Gossil",
+            format!(
+                "{gossil} INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom);"
+            ),
+            "was private content that Gossil wrote",
+        ),
+        (
+            "a cluster under the user ID 0 that g_receive lacks",
+            gossil.clone(),
+            "the receive records of Gossil in g_receive differ from rcvfrom",
+        ),
+    ] {
+        std::fs::copy(&pristine, &c.repo).unwrap();
+        sql(&c.repo, &statements);
+        refused_at_both(&c, case, words);
+    }
+    std::fs::copy(&pristine, &c.repo).unwrap();
+    sql(&c.repo, &all);
+    c.verify();
 }
 
 #[test]

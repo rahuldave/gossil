@@ -636,7 +636,7 @@ the database facts of every checkout, and reads the folder of the selected
 checkout only. So a moved or deleted folder of one checkout never blocks a
 command of another checkout, `verify` or a command that names only the
 repository. `gos v verify` checks the whole history. The command refuses a
-repository at an older Gossil catalog, 2, 4, 5, 6 or 7, before any effect, with
+repository at an older Gossil catalog, 2, 4, 5, 6, 7 or 8, before any effect, with
 exit 78. The [storage guide](native-storage.md) defines those catalog formats.
 
 Native admission of the selected checkout checks the repository and owner
@@ -1277,9 +1277,10 @@ exits 69. So the tag `a:b`, which stock Fossil can write, needs the name
 
 A tag of `gos v tag add` or `commit --tag` works in each form of a version name
 above, as the section [tag a check-in](#tag-a-check-in) says. A tag that stock
-Fossil adds to the repository works too. `gos v verify` then refuses the
-repository with status 74, because the control artifact of stock Fossil has no
-receipt of publication. Fossil copies a propagating tag, such as one from `fossil tag add --propagate`, to each new check-in that
+Fossil adds works too, and `gos v verify` admits it. Stock Fossil makes the tag
+of a private check-in private, so it stays out of a push, as the section
+[public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds)
+says. Fossil copies a propagating tag, such as one from `fossil tag add --propagate`, to each new check-in that
 follows on the line. Gossil does not copy it, so a commit on a parent with such a
 tag exits 69 and changes nothing.
 
@@ -1997,8 +1998,11 @@ check-in of a private branch has.
 | `--allow-fork` of `commit` | 69 |
 
 `gos v verify` proves each check-in of a branch, its cards, its scope rows and
-its control artifacts. It refuses a public control artifact that names a private
-check-in, such as one that stock `fossil branch close` writes. Each write
+its control artifacts. It admits a public control artifact of stock Fossil for a
+public check-in, such as one of `fossil branch close`, `fossil tag add` or
+`fossil amend`. It also admits a private one of `fossil tag add` for a private
+check-in. It refuses a public control artifact that names a private check-in, such as one that
+stock `fossil branch close` writes for a private branch. Each write
 command refuses a row of `g_checkin_scope` that names no check-in of a private
 branch.
 
@@ -2188,9 +2192,12 @@ The `tags` field of each line of `timeline` lists the tag names of the check-in.
 | `find --raw`, or `-t`/`--type` with any type but `ci` | 69 |
 | An unknown subcommand or option, a repeated option, or a wrong count of arguments | 1 |
 
-`gos v verify` proves each tag. A control artifact must parse, name a check-in
-other than the root, follow the name rules, and have the event row of Fossil. A
-public one names only public check-ins and has a receipt. Each row of `tagxref`
+`gos v verify` proves each tag. A control artifact must parse, name a check-in,
+follow the name rules, and have the event row of Fossil. `gos v tag add` refuses
+the empty root, but `verify` admits a tag of the root that stock Fossil wrote.
+
+A public control artifact names only public check-ins. It has a receipt, unless stock Fossil
+wrote it. Each row of `tagxref`
 of a tag must be the row of the newest card for that check-in and name. `verify`
 refuses a propagating tag, such as one from `fossil tag add --propagate`.
 
@@ -2536,11 +2543,48 @@ gives the steps.
 
 Do not commit in a checkout of a clone that still names the Gossil repository file
 as its remote. Fossil has autosync on by default, so `fossil commit` there pushes
-the check-in back into the Gossil repository file. `gos v commit` then refuses the
-repository, and `gos v verify` exits with status 74. Then restore the repository from a
-backup. `fossil remote off -R CLONE` prevents the push.
-`fossil settings autosync off -R CLONE` also prevents it, but only until the next
-`fossil sync`.
+the check-in back into the Gossil repository file. `fossil remote off -R CLONE`
+prevents the push. `fossil settings autosync off -R CLONE` also prevents it, but
+only until the next `fossil sync`.
+
+Gossil reads a check-in that stock Fossil adds to the file as a public check-in.
+The read commands show it on its branch, and `gos v verify` proves it. When the
+stock check-in moves the tip of the branch of the checkout, `gos v status` prints a
+`NOTE:` line with its hash, user and date. `gos v update` then moves the checkout
+there and keeps the private files. Each checkout of the repository prints the note
+until its own update. Until then, `gos v commit` in that checkout refuses a commit
+with `would fork`, and the message names the stock check-in.
+
+A stock leaf beside the tip that Gossil wrote is a fork, and `gos v status` prints a
+`WARNING:` line. Merge the fork in a stock clone.
+
+Gossil refuses these stock artifacts:
+
+- a stock check-in on a name that starts with `gossil-private/`
+- a public artifact that names a private check-in or a private file
+- a public ticket change or attachment that names the ticket ID of a private task or project
+- a stock check-in that makes the bytes of a private file public, by a push, a pull or a stock
+  commit, unless the file is empty
+- an artifact that stock `fossil publish` makes public, such as a private tag, task or file
+
+The read commands still run, except on a stock check-in whose Q card, the card of a
+cherry-pick, names a
+private check-in, or on one from `fossil commit --delta`. Then a read such as
+`gos v timeline` exits with status 1. A read also refuses after `fossil publish`
+of the private tip of a checkout, and its message names an artifact that the
+publish made public.
+
+On each of these artifacts, `gos v verify` exits with status 74. Each command that writes, such as a
+commit, an update or a revert, applies the same rule as `verify` and exits with status 1. Each message names
+the artifact by its hash and gives the recovery. The message of a check-in also names its user and its date.
+
+`gos v verify` also refuses a version of a wiki page whose P card names a version of another page.
+Each command admits the `backlink` rows that a link in a stock check-in or a wiki page makes, and
+refuses any other `backlink` row.
+
+The section
+[public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds)
+lists each case.
 
 ```sh
 /path/to/gos v scope --repository /absolute/history.gossil --checkout work --scope shared --path .
@@ -2916,9 +2960,9 @@ and [`issue task show`](#show-one-task). An unknown group or command returns sta
 as the [help section](#get-help) says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6 or 7,
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7 or 8,
 returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 8, and say to create a new repository
+repository, the catalog found and catalog 9, and say to create a new repository
 with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message. The CAT-07 message of the specification also names `gos i init`.
@@ -3178,9 +3222,12 @@ page, in its own transaction. It reads the skipped manifests too, because each
 manifest names its parent. It refuses an event of the page whose user or comment
 is not the U or C card of its manifest.
 
-The API refuses a walk that passes the generation of the checkout. Each update
-adds 1 to the generation, and each commit adds the count of check-ins that it
-writes, so the history can be shorter than the generation. When the walk reaches
+In a walk, the API counts the check-ins that Gossil wrote. It refuses the walk
+when the count passes the sum of the generations of all checkouts, closed ones
+included. A check-in that stock
+Fossil added does not count. Each update adds 1 to a generation, and each commit
+adds the count of check-ins that it writes, so the history can be shorter than
+that sum. When the walk reaches
 the shared root, the API also refuses a generation above 0 with no check-in, and
 a checkout whose version is on neither line.
 
@@ -3297,7 +3344,7 @@ details, and the order in which the proof reports a defect.
 On success the command prints one line and exits 0:
 
 ```text
-verified: 1 check-ins, 4 issues, 15 tables compared
+verified: 1 check-ins, 4 issues, 16 tables compared
 ```
 
 The first count gives the check-ins of both lines and of each private branch. It

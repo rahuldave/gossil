@@ -46,7 +46,7 @@ pub struct Limits {
     /// Total compressed envelope bytes consumed by the operation; positive.
     pub max_total_stored_bytes: u64,
     /// Total decoded content and reconstructed intermediates; positive.
-    /// Catalog 8 operations also charge metadata, parser, capture and retained SQL work.
+    /// Catalog 9 operations also charge metadata, parser, capture and retained SQL work.
     pub max_total_decoded_bytes: u64,
 }
 impl Limits {

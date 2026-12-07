@@ -478,7 +478,7 @@ fn demo() -> Demo {
     let repo_arg = repo.to_str().unwrap();
     assert_eq!(
         ok(home, &["v", "verify", "--repository", repo_arg]),
-        "verified: 2 check-ins, 4 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 4 issues, 16 tables compared\n"
     );
     // `verify --issue` looks up tasks and projects together, so the prefix must also
     // differ from the project ID.
@@ -758,7 +758,7 @@ fn stock_fossil_reads_the_demo_repository() {
     };
     assert_eq!(
         verify(home),
-        "verified: 2 check-ins, 4 issues, 15 tables compared\n"
+        "verified: 2 check-ins, 4 issues, 16 tables compared\n"
     );
     record(
         home,
@@ -773,6 +773,6 @@ fn stock_fossil_reads_the_demo_repository() {
     );
     assert_eq!(
         verify(home),
-        "verified: 3 check-ins, 5 issues, 15 tables compared\n"
+        "verified: 3 check-ins, 5 issues, 16 tables compared\n"
     );
 }

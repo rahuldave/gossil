@@ -197,7 +197,7 @@ async fn policy_cost(path: &Path) -> SqlWork {
 }
 
 /// CONTENT-01: a private put reads back after reopen with its exact size and private
-/// membership, and the product admission of catalog 8 opens no shared view of it.
+/// membership, and the product admission of catalog 9 opens no shared view of it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_private_put_reads_back_after_reopen_and_opens_no_shared_view() {
     let temp = tempfile::tempdir().unwrap();
@@ -263,8 +263,16 @@ async fn a_private_put_reads_back_after_reopen_and_opens_no_shared_view() {
         .await
         .unwrap_err();
     assert_eq!(hidden.operation, "shared content unavailable");
+    // The put wrote under a receive record that is not one of `g_receive`, so the
+    // refusal also names the blob as one that arrived.
     let refused = owner.verify(admission).await.unwrap_err();
-    assert_eq!(refused.operation, "recording native projection differs");
+    assert!(
+        refused
+            .operation
+            .starts_with("recording native projection differs. Stock Fossil added artifacts"),
+        "{}",
+        refused.operation
+    );
 }
 
 /// Full and delta reads spend the exact preflight and result cells on one ledger.
@@ -613,7 +621,7 @@ async fn an_older_catalog_is_refused_before_any_effect() {
     };
     drop(LocalOwnerRepository::create(&path, options).await.unwrap());
     let before = snapshot_of(&path).await;
-    let message = "repository catalog 1 is not the newest catalog 8";
+    let message = "repository catalog 1 is not the newest catalog 9";
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let refused = tx

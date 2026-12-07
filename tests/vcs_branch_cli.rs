@@ -660,11 +660,10 @@ fn a_leaf_of_another_branch_is_refused() {
             "UPDATE tagxref SET value='feature' WHERE rid=(SELECT rid FROM blob WHERE uuid='{shared}') AND tagid=(SELECT tagid FROM tag WHERE tagname='branch')"
         ),
     );
+    // The private tip names the shared check-in as its parent, which now looks like
+    // the tip of a shared branch, so the walk finds no shared parent to pair it with.
     let error = refused(c.verb("timeline", &[]), 1);
-    assert!(
-        error.contains("recording generation/history mismatch"),
-        "{error}"
-    );
+    assert!(error.contains("recording exact paired parents"), "{error}");
     sql(
         &c.repo,
         &format!(
@@ -943,10 +942,10 @@ fn stock_fossil_reads_the_same_names() {
         );
         assert!(out.status.success(), "{name}: {out:?}");
     }
-    // verify names the tag of a control artifact that stock Fossil wrote.
-    let verify = c.run(&["v", "verify", "--repository", &repo]);
-    let error = refused(verify, 74);
-    assert!(error.contains("has no receipt of publication"), "{error}");
+    // verify admits the tags of stock Fossil: a public one of a public check-in, and a
+    // private one of a private check-in, as `fossil tag add` writes it.
+    let verified = ok(c.run(&["v", "verify", "--repository", &repo]));
+    assert!(verified.starts_with("verified:"), "{verified}");
     ok(c.verb("update", &[&root]));
     // The names that both read alike.
     let mut compared = 0;
@@ -1708,7 +1707,7 @@ fn verify_refuses_a_changed_private_branch() {
         ),
         (
             format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{w1}')"),
-            "unsupported recording checkout state",
+            "as a parent",
         ),
         (
             format!(
@@ -3474,6 +3473,7 @@ fn verify_refuses_changed_shared_branch_rows() {
             &format!(
                 "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}');
                  INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL);
+                 INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom);
                  UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE uuid='{hash}';
                  INSERT INTO unclustered(rid) SELECT rid FROM blob WHERE uuid='{hash}';
                  INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES('{hash}','local-explicit-publication','{hash}');
@@ -4997,13 +4997,17 @@ fn verify_refuses_changed_tags() {
             format!("D 2026-11-20T00:00:09\nT +sym-v2 {shared}\nU tester\n"),
             true,
             format!("{} Add tag \"v2\".", edit(&shared)),
-            "has no receipt of publication",
+            // A public tag with no receipt is one of stock Fossil, which verify admits
+            // only with the rows of tagxref that Fossil writes for it.
+            "differs",
         ),
         (
             format!("D 2026-11-20T00:00:09\nT +sym-a:b {shared}\nU tester\n"),
             false,
             format!("{} Add tag \"a:b\".", edit(&shared)),
-            "holds a colon",
+            // A private tag may be one of stock Fossil, which takes any name, so the
+            // proof admits the name and refuses the missing row of tagxref.
+            "differs",
         ),
         (
             format!("D 2026-11-20T00:00:09\nT +sym-v2 {root}\nU tester\n"),
@@ -5039,11 +5043,15 @@ fn verify_refuses_changed_tags() {
             "tester",
             &comment,
         );
+        // A public control artifact is one of stock Fossil, under a receive record of
+        // stock Fossil, with the user ID 1.
         if public {
             sql(
                 &c.repo,
                 &format!(
-                    "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}')"
+                    "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}');
+                     INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(1,julianday('now'),NULL,'127.0.0.1');
+                     UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE uuid='{hash}';"
                 ),
             );
         }

@@ -1,0 +1,7 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,153,'4835fe1a8c509cd7f680e8ccff5fbc2da6e563822e4095507f7a385c2d143386',x'00000099789c0dcc3b0ec2300c00d03da7c88e8a6cc7769cce1ca12c6ccea774a0ad84e0fef00ef06e918074429a202fc833f39ce86a58c2122feddcf7717ca29a17c45e581376ed156508ae2c390f5f1bd7cac09e818dd04713e052b50e704a6059a5c5b6f9f11c3ddce3dbb7ef2b3c22fc47425bc551ba2618a0ac86d08d4bd156c30fcad52802');
+DELETE FROM "event" WHERE rowid IS 7 AND "type" IS 'ci' AND "mtime" IS 2461375.876388889 AND "objid" IS 7 AND "tagid" IS NULL AND "uid" IS NULL AND "bgcolor" IS NULL AND "euser" IS NULL AND "user" IS 'me' AND "ecomment" IS NULL AND "comment" IS 'Add script' AND "brief" IS NULL AND "omtime" IS 2461375.876388889;
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(7,'ci',2461375.876388889,7,NULL,NULL,NULL,NULL,'me','changed','Add script',NULL,2461375.876388889);
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(15,'g',2461382.114268739,15,NULL,NULL,NULL,NULL,'rahul',NULL,'Edit [68a911d94631d6db|68a911d946]: Edit check-in comment.',NULL,NULL);
+INSERT INTO "private"(rowid,"rid") VALUES(15,15);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.1142687383,NULL,NULL);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,2,1,15,7,'changed',2461382.1142687383,7);

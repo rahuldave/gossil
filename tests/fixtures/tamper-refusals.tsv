@@ -5,7 +5,7 @@ DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
 DELETE FROM leaf WHERE rid<>1	recording checkout version is not on the private line
 DELETE FROM mlink	recording native projection differs
-DELETE FROM private	unsupported recording checkout state
+DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so copy the backup that you made before the pull, the push or the stock command over the repository file, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
@@ -22,18 +22,19 @@ INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mri
 INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty catalog7 table: g_vmerge
 INSERT INTO leaf VALUES(2)	recording native projection differs
 INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty catalog7 table: plink
-INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	recording unexplained receipt
-INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	recording unexplained receipt
+INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file
+INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file
 INSERT INTO tag(tagname) VALUES('extra')	recording native projection differs
 INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363.5,2)	recording native projection differs
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs
 INSERT INTO unclustered VALUES(2)	recording native projection differs
 INSERT INTO unsent VALUES(1)	recording native projection differs
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 8.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 8.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 8.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 8.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 9.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 9.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 9.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 9.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 9.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	unsupported storage version
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
 UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
 UPDATE blob SET uuid=printf('%064d',0)	unsupported required public graph closure

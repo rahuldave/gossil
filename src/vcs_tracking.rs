@@ -344,10 +344,18 @@ where
             let moves = owner
                 .scope_moves(&view.checkout_id, crate::vcs_open::limits(), limits())
                 .await?;
-            Ok::<_, Error>((changes, (scopes, moves), warnings))
+            // Status names each leaf of the branch of the checkout that stock Fossil added.
+            let stock = if verb == Verb::Status {
+                owner
+                    .stock_leaves(&view.checkout_id, crate::vcs_open::limits())
+                    .await?
+            } else {
+                Vec::new()
+            };
+            Ok::<_, Error>((changes, (scopes, moves, stock), warnings))
         }
     };
-    let (changes, (scopes, moves), warnings) = tokio::runtime::Builder::new_current_thread()
+    let (changes, (scopes, moves, stock), warnings) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
             crate::vcs_open::is_locked(&**error)
@@ -376,6 +384,9 @@ where
             moved.get(path.as_str()).copied(),
         );
         writeln!(output, "{state}\t{scope}\t{path:?}")?;
+    }
+    for leaf in stock {
+        writeln!(output, "{}", stock_line(&leaf))?;
     }
     Ok(())
 }
@@ -420,6 +431,27 @@ fn letter(state: crate::storage::TrackedState) -> &'static str {
         TrackedState::Added => "A",
         TrackedState::Removed => "D",
         TrackedState::Missing => "!",
+    }
+}
+
+/// Give the line of `status` for a leaf that stock Fossil added.
+/// # Arguments
+/// * `leaf` - The leaf.
+/// # Returns
+/// A `NOTE` that the branch moved on, with the update that follows it, or a `WARNING`
+/// of a fork, with the merge in a stock clone that joins it, as `docs/vcs.md` says.
+fn stock_line(leaf: &crate::storage::StockLeaf) -> String {
+    let who = format!("by {}, {}", leaf.user, leaf.date);
+    if leaf.fork {
+        format!(
+            "WARNING: {} has a second open leaf, {} ({who}), which stock Fossil added. Gossil has no merge yet: merge the two leaves in a stock clone, as the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md says.",
+            leaf.branch, leaf.hash
+        )
+    } else {
+        format!(
+            "NOTE: stock Fossil moved {} to {} ({who}). Run gos v update to move the checkout there.",
+            leaf.branch, leaf.hash
+        )
     }
 }
 

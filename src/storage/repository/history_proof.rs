@@ -92,14 +92,19 @@ pub(super) struct Replay {
     branch_tag: Option<i64>,
     /// The count of the rows of `g_checkin_scope` of the check-ins W.
     pub(super) scope_rows: usize,
-    /// The first check-in of each branch, private or shared, as its receipt and the
-    /// name of its tag `sym-NAME`.
-    pub(super) branch_names: Vec<(i64, String)>,
+    /// The first check-in of each branch, private or shared, as its receipt, its order
+    /// key (its RID for a check-in of stock Fossil, else 0) and the name of its tag
+    /// `sym-NAME`.
+    pub(super) branch_names: Vec<(i64, i64, String)>,
     /// The receipt of the oldest check-in of the private line, which made its tag.
     first_line: Option<i64>,
     /// Each card `T +closed *` of `commit --close` and `T +sym-NAME *` of
     /// `commit --tag` that a check-in holds.
     own_tags: Vec<OwnTag>,
+    /// The RID and receipt of each check-in that stock Fossil added.
+    foreign: Vec<(i64, i64)>,
+    /// The `cherrypick` rows of the Q cards of the check-ins of stock Fossil.
+    cherrypick: usize,
 }
 
 /// One card `T +closed *` or `T +sym-NAME *` of a check-in, which gives the check-in a
@@ -118,6 +123,10 @@ pub(super) struct OwnTag {
     /// a W, which comes after the name of a new branch, and 3 for a tag of an L,
     /// which comes after the name of the private line.
     pub(super) rank: u8,
+    /// The order key of the new `tag` row within the receipt. It is the RID for a
+    /// check-in of stock Fossil, whose tags may take their IDs in any order within the
+    /// receipt, and 0 for one of Gossil.
+    pub(super) order: i64,
 }
 
 impl Replay {
@@ -152,6 +161,8 @@ impl Replay {
             branch_names: Vec::new(),
             first_line: None,
             own_tags: Vec::new(),
+            foreign: Vec::new(),
+            cherrypick: 0,
         }
     }
 
@@ -289,6 +300,8 @@ impl Replay {
             scope_rows: self.scope_rows,
             branch_names: self.branch_names,
             own_tags: self.own_tags,
+            foreign: self.foreign,
+            cherrypick: self.cherrypick,
         })
     }
 }
@@ -312,10 +325,15 @@ pub(super) struct ReplayFacts {
     pub(super) branch_tag: Option<i64>,
     /// The count of the rows of `g_checkin_scope` of the check-ins W.
     pub(super) scope_rows: usize,
-    /// The receipt of each first check-in of a branch, and the name of its tag.
-    pub(super) branch_names: Vec<(i64, String)>,
+    /// The receipt of each first check-in of a branch, its order key, and the name of
+    /// its tag.
+    pub(super) branch_names: Vec<(i64, i64, String)>,
     /// Each card `T +closed *` and `T +sym-NAME *` of the check-ins.
     pub(super) own_tags: Vec<OwnTag>,
+    /// The RID and receipt of each check-in that stock Fossil added.
+    pub(super) foreign: Vec<(i64, i64)>,
+    /// The `cherrypick` rows of the Q cards of the check-ins of stock Fossil.
+    pub(super) cherrypick: usize,
 }
 
 /// The facts against which [`WriteTransaction::expect_shared_tables`] checks the
@@ -333,6 +351,9 @@ pub(super) struct SharedTables {
     pub(super) branch_tag: i64,
     /// Every `tag` row above the built-in 12, in ID order.
     pub(super) tags: Vec<Vec<Value>>,
+    /// For each row of `tags`, the receipt of a tag that stock Fossil may have made,
+    /// or `None`. The tags of one such receipt may hold their IDs in any order.
+    pub(super) tag_groups: Vec<Option<i64>>,
     /// Every `leaf` row, in RID order.
     pub(super) leaves: Vec<Vec<Value>>,
     /// The cluster artifacts that a stock Fossil wrote.
@@ -341,6 +362,8 @@ pub(super) struct SharedTables {
     /// `tag cancel`, with the count of the rows of the tags that they and the cards of
     /// the check-ins give.
     pub(super) controls: super::private_branch::ControlFacts,
+    /// The wiki pages that stock Fossil added.
+    pub(super) wiki: super::stock_artifacts::WikiFacts,
 }
 
 /// The cluster artifacts that a stock Fossil server writes into the repository.
@@ -405,9 +428,17 @@ impl Card {
 /// * `date` - Its native date value.
 /// * `actor` - The card of its user.
 /// * `comment` - The card of its comment.
+/// * `amended` - The user and the comment that a stock `fossil amend` set, or NULL.
 /// # Returns
 /// True for the exact row.
-fn event_matches(row: &[Value], rid: i64, date: &Value, actor: &Card, comment: &Card) -> bool {
+fn event_matches(
+    row: &[Value],
+    rid: i64,
+    date: &Value,
+    actor: &Card,
+    comment: &Card,
+    amended: &[Value; 2],
+) -> bool {
     matches!(
         row,
         [
@@ -417,14 +448,15 @@ fn event_matches(row: &[Value], rid: i64, date: &Value, actor: &Card, comment: &
             Value::Null,
             Value::Null,
             Value::Null,
-            Value::Null,
+            euser,
             Value::Text(user),
-            Value::Null,
+            ecomment,
             Value::Text(text),
             Value::Null,
             omtime,
         ] if kind == "ci" && mtime == date && *objid == rid && actor.is(user)
             && comment.is(text) && omtime == date
+            && *euser == amended[0] && *ecomment == amended[1]
     )
 }
 
@@ -434,8 +466,11 @@ pub(super) struct ExpectedLink<'a> {
     pub(super) path: &'a str,
     /// The `isaux` value.
     pub(super) isaux: i64,
-    /// The values mid, fid, pmid, pid, pfnid and mperm.
+    /// The values mid, fid, pmid, pid, pfnid and mperm. The pfnid of a rename is 0
+    /// here, and `prior` names it.
     pub(super) values: [i64; 6],
+    /// The prior name of a file that a check-in of stock Fossil renamed.
+    pub(super) prior: Option<&'a str>,
 }
 
 /// Give the `mlink` rows that replay of one check-in gives, in path order.
@@ -450,13 +485,23 @@ pub(super) struct ExpectedLink<'a> {
 /// * `commit` - The check-in.
 /// * `primary` - Its first parent.
 /// * `merge` - Its second parent, when it has one.
+/// * `renames` - The new and the prior name of each file that a check-in of stock
+///   Fossil renamed, from the fourth field of its F card. A rename whose prior name the
+///   first parent holds gives a row with that file as `pid` and the prior name as
+///   `pfnid`, also when the content is the same, as Fossil's `add_mlink` does.
+/// * `picks` - The count of the `+` Q cards of a cherry-pick. Fossil's
+///   `manifest_add_checkin_linkages` counts them with the parents, so a new file of a
+///   check-in with a parent and a cherry-pick also has `pid` -1.
 /// # Returns
 /// The rows, sorted by path and `isaux`.
 pub(super) fn expected_links<'a>(
     commit: &'a RecordedCommit,
     primary: &'a RecordedCommit,
     merge: Option<&'a RecordedCommit>,
+    renames: &'a [(String, String)],
+    picks: usize,
 ) -> Vec<ExpectedLink<'a>> {
+    let links_of = 1 + usize::from(merge.is_some()) + picks;
     let find = |files: &'a [RecordedFile], path: &str| {
         files
             .binary_search_by(|file| file.path.as_str().cmp(path))
@@ -468,6 +513,19 @@ pub(super) fn expected_links<'a>(
     };
     let mut links = Vec::new();
     for file in &commit.files {
+        let prior = renames
+            .iter()
+            .find(|(new, _)| *new == file.path)
+            .and_then(|(_, prior)| find(&primary.files, prior).map(|old| (prior, old)));
+        if let Some((prior, old)) = prior {
+            links.push(ExpectedLink {
+                path: &file.path,
+                isaux: 0,
+                values: [commit.rid, file.rid, primary.rid, old.rid, 0, file.mode],
+                prior: Some(prior),
+            });
+            continue;
+        }
         let old = find(&primary.files, &file.path);
         if changed(old, file) {
             let mut pid = old.map_or(0, |old| old.rid);
@@ -484,16 +542,19 @@ pub(super) fn expected_links<'a>(
                         0,
                         file.mode,
                     ],
+                    prior: None,
                 })
             });
-            // A file that the merge brought has no auxiliary row.
-            if merge.is_some() && aux.is_none() && pid == 0 {
+            // A new file with fewer rows than the parents and the cherry-picks came
+            // from one of them, so its row has `pid` -1.
+            if links_of > 1 && pid == 0 && 1 + usize::from(aux.is_some()) < links_of {
                 pid = -1;
             }
             links.push(ExpectedLink {
                 path: &file.path,
                 isaux: 0,
                 values: [commit.rid, file.rid, primary.rid, pid, 0, file.mode],
+                prior: None,
             });
             links.extend(aux);
         }
@@ -504,6 +565,7 @@ pub(super) fn expected_links<'a>(
                 path: &old.path,
                 isaux: 0,
                 values: [commit.rid, 0, primary.rid, old.rid, 0, 0],
+                prior: None,
             });
             // A file of the second parent that the check-in leaves out.
             if let Some(merge) = merge
@@ -513,6 +575,7 @@ pub(super) fn expected_links<'a>(
                     path: &old.path,
                     isaux: 1,
                     values: [commit.rid, 0, merge.rid, other.rid, 0, 0],
+                    prior: None,
                 });
             }
         }
@@ -549,6 +612,7 @@ fn links_match(rows: &[Vec<Value>], expected: &[ExpectedLink<'_>]) -> bool {
             Value::Integer(mperm),
             Value::Integer(isaux),
             Value::Text(name),
+            prior,
         ] = row.as_slice()
         else {
             return false;
@@ -558,10 +622,62 @@ fn links_match(rows: &[Vec<Value>], expected: &[ExpectedLink<'_>]) -> bool {
         else {
             return false;
         };
-        if used[index] || expected[index].values != [*mid, *fid, *pmid, *pid, *pfnid, *mperm] {
+        let link = &expected[index];
+        let pfnid = match (link.prior, prior) {
+            (None, _) => *pfnid,
+            (Some(name), Value::Text(held)) if held == name && *pfnid > 0 => 0,
+            _ => return false,
+        };
+        if used[index] || link.values != [*mid, *fid, *pmid, *pid, pfnid, *mperm] {
             return false;
         }
         used[index] = true;
+    }
+    true
+}
+
+/// Compare the `tag` rows with the rows of the replay.
+///
+/// A row of Gossil must match exactly. The rows of one receipt of stock Fossil must hold
+/// the IDs and the names of the replay, in any order, because Fossil numbers the tags of
+/// one pull in the order that it crosslinks the artifacts.
+/// # Arguments
+/// * `held` - The rows of the table, in ID order.
+/// * `expected` - The rows of the replay, in ID order.
+/// * `groups` - The receipt of each row of stock Fossil, or `None`.
+/// # Returns
+/// True when the rows match.
+fn tags_match(held: &[Vec<Value>], expected: &[Vec<Value>], groups: &[Option<i64>]) -> bool {
+    if held.len() != expected.len() || groups.len() != expected.len() {
+        return false;
+    }
+    let mut start = 0;
+    while start < expected.len() {
+        let end = groups[start].map_or(start + 1, |receipt| {
+            start
+                + groups[start..]
+                    .iter()
+                    .take_while(|group| **group == Some(receipt))
+                    .count()
+        });
+        let names = |rows: &[Vec<Value>]| {
+            let mut names: Vec<String> =
+                rows.iter().map(|row| format!("{:?}", row.get(1))).collect();
+            names.sort_unstable();
+            names
+        };
+        let ids = |rows: &[Vec<Value>]| {
+            rows.iter()
+                .map(|row| format!("{:?}", row.first()))
+                .collect::<Vec<String>>()
+        };
+        if ids(&held[start..end]) != ids(&expected[start..end])
+            || names(&held[start..end]) != names(&expected[start..end])
+            || held[start..end].iter().any(|row| row.len() != 2)
+        {
+            return false;
+        }
+        start = end;
     }
     true
 }
@@ -628,6 +744,9 @@ impl WriteTransaction<'_> {
         let commit = &walked.commit;
         let parent = parents.primary;
         replay.checkins.push((commit.rid, commit.receipt));
+        if walked.foreign {
+            replay.foreign.push((commit.rid, commit.receipt));
+        }
         if parents.private {
             replay.private.push((commit.rid, commit.receipt));
         }
@@ -655,12 +774,21 @@ impl WriteTransaction<'_> {
                 julian: commit.julian,
                 tagname,
                 rank,
+                order: if walked.foreign { commit.rid } else { 0 },
             });
         }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
             if named.insert(file.rid) {
-                replay.use_file(file.rid, *receipt, commit.receipt);
+                // A push of stock Fossil can bring a file in an earlier round trip than
+                // its check-in. The proof of the blobs refuses such a file when its
+                // receipt is one of Gossil, which made private content public.
+                let receipt = if walked.foreign {
+                    (*receipt).max(commit.receipt)
+                } else {
+                    *receipt
+                };
+                replay.use_file(file.rid, receipt, commit.receipt);
             }
         }
         // Only the digest of each card is compared. The block `{ comment }` moves the
@@ -685,7 +813,26 @@ impl WriteTransaction<'_> {
             return Ok(());
         };
         let width = replay.width;
-        let date = super::native_stored_date(commit.julian);
+        let mut date = super::native_stored_date(commit.julian);
+        // Stock Fossil turns the D card into a Julian day by its own sums, which can
+        // differ from Gossil's in the last bits. The rows of a check-in of stock Fossil
+        // then hold its value, which must be within a millisecond of the D card.
+        if walked.foreign
+            && let Some(rows) = self
+                .keyed(
+                    "SELECT mtime FROM event WHERE objid=?1 AND typeof(mtime)='real'",
+                    Value::Integer(commit.rid),
+                    1,
+                    64,
+                    work,
+                )
+                .await?
+            && let [row] = rows.as_slice()
+            && let [Value::Real(stored)] = row.as_slice()
+            && (stored - commit.julian).abs() < 1.0e-8
+        {
+            date = Value::Real(*stored);
+        }
         let rid = Value::Integer(commit.rid);
         // Only a later private check-in names its included S as a second parent.
         let merge = parents.included;
@@ -717,11 +864,60 @@ impl WriteTransaction<'_> {
             .await
             .map(|held| held.is_some_and(|held| held == plink));
         self.defer(replay, result)?;
-        let links = expected_links(commit, parent, merge);
+        // Each Q card of a check-in of stock Fossil gives one `cherrypick` row, as
+        // Fossil's crosslink does with REPLACE, so a repeated target gives one.
+        // A target that the file lacks gives no row, as in Fossil.
+        let mut by_parent: BTreeMap<i64, bool> = BTreeMap::new();
+        for (target, exclude) in &walked.cherrypicks {
+            let parent = self
+                .keyed(
+                    "SELECT rid FROM blob WHERE uuid=?1",
+                    Value::Text(target.clone()),
+                    1,
+                    width,
+                    work,
+                )
+                .await?
+                .and_then(|rows| rows.into_iter().next())
+                .and_then(|row| row.into_iter().next());
+            by_parent.extend(
+                parent
+                    .and_then(|parent| parent.as_integer().copied())
+                    .map(|parent| (parent, *exclude)),
+            );
+        }
+        let picks: Vec<Vec<Value>> = by_parent
+            .into_iter()
+            .map(|(parent, exclude)| {
+                vec![
+                    Value::Integer(parent),
+                    rid.clone(),
+                    Value::Integer(i64::from(exclude)),
+                ]
+            })
+            .collect();
+        replay.cherrypick += picks.len();
+        let result = self
+            .keyed(
+                "SELECT parentid,childid,isExclude FROM cherrypick WHERE childid=?1 ORDER BY parentid",
+                rid.clone(),
+                picks.len(),
+                width,
+                work,
+            )
+            .await
+            .map(|held| held.unwrap_or_default() == picks);
+        self.defer(replay, result)?;
+        let plus = walked
+            .cherrypicks
+            .iter()
+            .filter(|(_, exclude)| !exclude)
+            .count();
+        let links = expected_links(commit, parent, merge, &walked.renames, plus);
         replay.mlink += links.len();
         let result = self
             .keyed(
-                "SELECT m.mid,m.fid,m.pmid,m.pid,m.fnid,m.pfnid,m.mperm,m.isaux,f.name FROM mlink m LEFT JOIN filename f ON f.fnid=m.fnid WHERE m.mid=?1",
+                "SELECT m.mid,m.fid,m.pmid,m.pid,m.fnid,m.pfnid,m.mperm,m.isaux,f.name,(SELECT g.name FROM filename g WHERE g.fnid=m.pfnid) FROM mlink m LEFT JOIN filename f ON f.fnid=m.fnid WHERE m.mid=?1",
                 rid.clone(),
                 links.len(),
                 width,
@@ -730,6 +926,28 @@ impl WriteTransaction<'_> {
             .await
             .map(|held| held.is_some_and(|held| links_match(&held, &links)));
         self.defer(replay, result)?;
+        // A stock `fossil amend` sets the user or the comment that Fossil shows, in the
+        // row of the tag `user` or `comment`, which the proof compares with the
+        // control artifacts. The `event` row holds the same values.
+        let mut amended = [Value::Null, Value::Null];
+        for (index, tag) in [3, 2].into_iter().enumerate() {
+            if let Some(rows) = self
+                .keyed(
+                    "SELECT value FROM tagxref WHERE rid=?1 AND tagid=TAG AND tagtype=1"
+                        .replace("TAG", &tag.to_string())
+                        .as_str(),
+                    rid.clone(),
+                    1,
+                    width,
+                    work,
+                )
+                .await?
+                && let [row] = rows.as_slice()
+                && let [value] = row.as_slice()
+            {
+                amended[index] = value.clone();
+            }
+        }
         let result = self
             .keyed(
                 "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1",
@@ -740,12 +958,18 @@ impl WriteTransaction<'_> {
             )
             .await
             .map(|held| {
-                matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment))
+                matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment, &amended))
             });
         self.defer(replay, result)?;
         if let Some(branch) = parents.branch {
             return self
-                .replay_branch_tags(replay, (commit.rid, commit.receipt, &date), branch, work)
+                .replay_branch_tags(
+                    replay,
+                    (commit.rid, commit.receipt, &date),
+                    branch,
+                    walked.foreign,
+                    work,
+                )
                 .await;
         }
         if !parents.private {
@@ -831,8 +1055,8 @@ impl WriteTransaction<'_> {
 
     /// Compare the `tagxref` rows of a check-in W of a private branch with replay.
     ///
-    /// The first W of a branch has the rows of its three T cards: `branch` with the
-    /// name, the cancel of the branch of its first parent, and `sym-NAME`, each with
+    /// The first W of a branch has the rows of its three T cards, which are `branch` with
+    /// the name, the cancel of the branch of its first parent, and `sym-NAME`, each with
     /// the W as its source and origin. A later W inherits `branch` and `sym-NAME` from
     /// the first W of its branch, with no source, that W as origin, and its date, as
     /// Fossil's `tag_propagate` gives them.
@@ -840,6 +1064,8 @@ impl WriteTransaction<'_> {
     /// * `replay` - The replay.
     /// * `checkin` - The RID, the receipt and the stored date of the W.
     /// * `branch` - Its branch.
+    /// * `stock` - True for a check-in of stock Fossil, whose tag rows hold the Julian
+    ///   day of its D card, which can differ in the last bits from its `event` row.
     /// * `work` - The ledger of the operation.
     /// # Returns
     /// Success, also when a difference waits.
@@ -850,6 +1076,7 @@ impl WriteTransaction<'_> {
         replay: &mut Replay,
         checkin: (i64, i64, &Value),
         branch: super::recorded_history::BranchParent<'_>,
+        stock: bool,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         let (rid, receipt, date) = checkin;
@@ -868,7 +1095,9 @@ impl WriteTransaction<'_> {
         };
         let own = Value::Integer(rid);
         let expected = if branch.start {
-            replay.branch_names.push((receipt, sym));
+            replay
+                .branch_names
+                .push((receipt, if stock { rid } else { 0 }, sym));
             let row = |tag: i64, kind: i64, value: Value| {
                 vec![
                     Value::Integer(tag),
@@ -885,6 +1114,14 @@ impl WriteTransaction<'_> {
                 (cancel, row(cancel, 0, Value::Null)),
                 (sym_id, row(sym_id, 2, Value::Null)),
             ];
+            for name in branch.extra {
+                // A missing tag gives the ID -1, which no row holds, so the rows differ.
+                let id = self
+                    .tag_id(format!("sym-{name}"), work)
+                    .await?
+                    .unwrap_or(-1);
+                rows.push((id, row(id, 0, Value::Null)));
+            }
             rows.sort_by_key(|(id, _)| *id);
             rows.into_iter().map(|(_, row)| row).collect()
         } else {
@@ -915,7 +1152,20 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await
-            .map(|held| held.is_some_and(|held| held == expected));
+            .map(|held| {
+                held.is_some_and(|held| {
+                    held.len() == expected.len()
+                        && held.iter().zip(&expected).all(|(held, row)| {
+                            held.len() == row.len()
+                                && held.iter().zip(row).enumerate().all(|(index, (a, b))| {
+                                    a == b
+                                        || (stock
+                                            && index == 5
+                                            && matches!(b, Value::Real(b) if super::recorded_history::near_date(a, *b)))
+                                })
+                        })
+                })
+            });
         self.defer(replay, result)
     }
 
@@ -1166,7 +1416,7 @@ impl WriteTransaction<'_> {
         let plink = self
             .count_rows("SELECT count(*) FROM plink NOT INDEXED", vec![], work)
             .await?;
-        if plink != tables.replay.plink {
+        if plink != tables.replay.plink.saturating_add(tables.wiki.plink) {
             return Err(differs());
         }
         work.count_comparison();
@@ -1174,6 +1424,13 @@ impl WriteTransaction<'_> {
             .count_rows("SELECT count(*) FROM mlink NOT INDEXED", vec![], work)
             .await?;
         if mlink != tables.replay.mlink {
+            return Err(differs());
+        }
+        work.count_comparison();
+        let cherrypick = self
+            .count_rows("SELECT count(*) FROM cherrypick", vec![], work)
+            .await?;
+        if cherrypick != tables.replay.cherrypick {
             return Err(differs());
         }
         work.count_comparison();
@@ -1189,14 +1446,22 @@ impl WriteTransaction<'_> {
             )
             .await?;
         let controls = &tables.controls;
-        if events != n.saturating_add(extra).saturating_add(controls.rids.len()) {
+        let wiki = &tables.wiki;
+        let is_wiki = |rid: i64| wiki.rids.binary_search(&rid).is_ok();
+        if events
+            != n.saturating_add(extra)
+                .saturating_add(controls.rids.len())
+                .saturating_add(wiki.rids.len())
+        {
             return Err(differs());
         }
         work.count_comparison();
-        // Tag rows 1..12 and the root's two xrefs are authenticated before this call.
+        // Tag rows 1..12 and the root's two xrefs of `branch` and `sym-trunk` are
+        // authenticated before this call. A tag of the root that a control artifact
+        // sets is one of its targets.
         let tagxref = self
             .count_rows(
-                "SELECT count(*) FROM tagxref NOT INDEXED WHERE rid IS NOT ?1",
+                "SELECT count(*) FROM tagxref NOT INDEXED WHERE rid IS NOT ?1 OR tagid NOT IN(8,12)",
                 vec![shared.clone()],
                 work,
             )
@@ -1208,6 +1473,7 @@ impl WriteTransaction<'_> {
                 .saturating_add(extra)
                 .saturating_add(tables.clusters.rids.len())
                 .saturating_add(controls.targets)
+                .saturating_add(wiki.rids.len())
             || tables.replay.branch_tag.unwrap_or(0) != tables.branch_tag
         {
             return Err(differs());
@@ -1222,11 +1488,17 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        if tags != tables.tags {
+        if !tags_match(&tags, &tables.tags, &tables.tag_groups) {
             return Err(differs());
         }
         work.count_comparison();
-        self.expect_filenames(width, work).await?;
+        let stock_receipts: BTreeSet<i64> = tables
+            .replay
+            .foreign
+            .iter()
+            .map(|(_, receipt)| *receipt)
+            .collect();
+        self.expect_filenames(&stock_receipts, width, work).await?;
         work.count_comparison();
         if bounded_rows(
             self,
@@ -1251,6 +1523,7 @@ impl WriteTransaction<'_> {
                 || checkins.binary_search(&rid).is_ok()
                 || issue_rids.binary_search(&rid).is_ok()
                 || controls.rids.binary_search(&rid).is_ok()
+                || is_wiki(rid)
                 || *file == Value::Integer(1)
         };
         // Each artifact that replay names exists, because the walk read each check-in
@@ -1258,14 +1531,28 @@ impl WriteTransaction<'_> {
         // So the table equals replay when each row is a member. The root is public, each
         // issue is private, and each check-in and file is public on the shared line and
         // private on the private line. Each public artifact is in `unclustered` and has
-        // a receipt, and no private one is or has.
+        // a receipt, and no private one is or has, except as the checks below allow for
+        // clusters, stock artifacts and a private file that a stock check-in made public.
         let clusters = &tables.clusters;
         let cluster = |rid: i64| clusters.rids.binary_search(&rid).is_ok();
+        let mut foreign_rids: Vec<i64> = tables
+            .replay
+            .foreign
+            .iter()
+            .map(|(rid, _)| *rid)
+            .chain(controls.foreign.iter().map(|(rid, _)| *rid))
+            .chain(wiki.rids.iter().copied())
+            .collect();
+        foreign_rids.sort_unstable();
+        // A push of stock Fossil can take several round trips, each with its own
+        // receive record, so a file can arrive in a record before its check-in.
+        let mut stock_files: BTreeSet<i64> = BTreeSet::new();
         let private_checkins = &tables.replay.private;
         let expect_private = |rid: i64, public_file: bool| {
             rid != tables.shared_rid
                 && !cluster(rid)
                 && controls.public.binary_search(&rid).is_err()
+                && !is_wiki(rid)
                 && (issue_rids.binary_search(&rid).is_ok()
                     || controls.rids.binary_search(&rid).is_ok()
                     || private_checkins.binary_search(&rid).is_ok()
@@ -1278,7 +1565,7 @@ impl WriteTransaction<'_> {
         loop {
             let (rows, last) = self
                 .page(
-                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid)),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) FROM blob b",
+                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid)),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid),coalesce((SELECT min(c.rcvid) FROM mlink m JOIN blob c ON c.rid=m.mid WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=c.uuid AND r.supporting_root=c.uuid)),0),EXISTS(SELECT 1 FROM g_receive g WHERE g.rcvid=b.rcvid) FROM blob b",
                     "b.rid",
                     after,
                     width,
@@ -1295,19 +1582,37 @@ impl WriteTransaction<'_> {
                     Value::Integer(private),
                     Value::Integer(unclustered),
                     Value::Integer(receipt),
+                    Value::Integer(foreign_holder),
+                    Value::Integer(own_record),
                 ] = row.as_slice()
                 else {
                     return Err(differs());
                 };
                 let private = *private == 1;
                 let unclustered = *unclustered == 1;
+                // A public artifact that stock Fossil added has no receipt: a check-in or
+                // a control artifact of stock Fossil, or a file that a push or a commit of
+                // stock Fossil brought. `refuse_exposed` refused one under a receive
+                // record of Gossil before the walk.
+                let foreign_artifact = foreign_rids.binary_search(rid).is_ok();
+                // A private file of Gossil whose bytes a check-in of stock Fossil also
+                // holds: Fossil's crosslink took it out of `private` and did not put it
+                // in `unclustered`. Rule 5 of `refuse_exposed` refused each such file
+                // before the walk but the empty file, whose bytes show nothing.
+                let made_public =
+                    !private && *receipt == 0 && *foreign_holder > 0 && *own_record == 1;
+                if !private && *receipt == 0 && *foreign_holder > 0 && !made_public {
+                    stock_files.insert(*rcvid);
+                }
+                let unreceipted = foreign_artifact || *foreign_holder > 0;
                 // A cluster takes the artifacts that it names out of `unclustered`. It
                 // names no private artifact, and it has no receipt of publication.
                 let in_cluster = clusters.names.contains(uuid);
                 if private != expect_private(*rid, *public_file == 1)
                     || (private && (unclustered || in_cluster))
-                    || (!private && !unclustered && !in_cluster)
-                    || (*receipt == 1) == (private || cluster(*rid))
+                    || (!private && !unclustered && !in_cluster && !made_public)
+                    || ((*receipt == 1) == (private || cluster(*rid))
+                        && !(unreceipted && *receipt == 0 && !private))
                 {
                     return Err(differs());
                 }
@@ -1351,7 +1656,10 @@ impl WriteTransaction<'_> {
         work.count_comparison();
         work.count_comparison();
         // Each receipt names a public artifact: a public check-in itself, or a file
-        // that the check-in brought, which has an `mlink` row of that check-in.
+        // that the check-in brought, which has an `mlink` row of that check-in. The
+        // check-in of a file receipt has its own receipt, because Gossil writes both in
+        // one commit, so a check-in of Gossil whose own receipt is gone does not pass
+        // as one of stock Fossil.
         let receipts = self
             .count_rows(
                 "SELECT count(*) FROM g_public_receipt NOT INDEXED",
@@ -1361,7 +1669,7 @@ impl WriteTransaction<'_> {
             .await?;
         let valid = self
             .count_rows(
-                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type IN('ci','g')) AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid))",
+                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type IN('ci','g')) AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid)) AND EXISTS(SELECT 1 FROM g_public_receipt o WHERE o.native_hash=r.supporting_root AND o.supporting_root=r.supporting_root)",
                 vec![],
                 work,
             )
@@ -1390,6 +1698,7 @@ impl WriteTransaction<'_> {
                     && *file != Value::Integer(1)
                     && !cluster(*rid)
                     && controls.rids.binary_search(rid).is_err()
+                    && !is_wiki(*rid)
                 {
                     return Err(differs());
                 }
@@ -1408,13 +1717,48 @@ impl WriteTransaction<'_> {
             .iter()
             .map(|(_, receipt)| *receipt)
             .collect();
+        // Stock `fossil uv add` and `fossil uv sync` store unversioned files, each with
+        // the receive record of the command that wrote it. Gossil reads no such file.
+        let unversioned: Vec<i64> = bounded_rows(
+            self,
+            "SELECT DISTINCT rcvid FROM unversioned WHERE rcvid IS NOT NULL ORDER BY rcvid",
+            vec![],
+            width.max(1),
+            width,
+            work,
+        )
+        .await?
+        .iter()
+        .map(|row| match row.as_slice() {
+            [Value::Integer(rcvid)] => Ok(*rcvid),
+            _ => Err(differs()),
+        })
+        .collect::<Result<_, _>>()?;
         let owners: Vec<i64> = paired
             .into_iter()
+            .chain(unversioned.iter().copied())
             .chain(issues.iter().map(|issue| issue.receipt))
             .chain(clusters.receipts.iter().copied())
             .chain(controls.receipts.iter().copied())
+            .chain(wiki.foreign.iter().map(|(_, receipt)| *receipt))
+            .chain(stock_files.iter().copied())
             .collect();
-        self.expect_receipts(tables.shared_receipt, owners, &clusters.receipts, work)
+        // Stock Fossil writes the receive record of a push or of its own commit, so
+        // those records need not be the local records of Gossil.
+        let mut stock: Vec<i64> = clusters
+            .receipts
+            .iter()
+            .copied()
+            .chain(tables.replay.foreign.iter().map(|(_, receipt)| *receipt))
+            .chain(controls.foreign.iter().map(|(_, receipt)| *receipt))
+            .chain(controls.private_receipts.iter().copied())
+            .chain(wiki.foreign.iter().map(|(_, receipt)| *receipt))
+            .chain(unversioned.iter().copied())
+            .chain(stock_files.iter().copied())
+            .collect();
+        stock.sort_unstable();
+        stock.dedup();
+        self.expect_receipts(tables.shared_receipt, owners, &stock, work)
             .await
     }
 
@@ -1424,11 +1768,14 @@ impl WriteTransaction<'_> {
     /// inside that check-in. The first check-in of a name is the one with the earliest
     /// receipt among the `mlink` rows of the name. So the IDs must run from 1 without a
     /// gap, and the receipt and the name of each must come after those of the one
-    /// before. Every name of the history has a row, because each expected `mlink` row
-    /// names one. The unique index of `filename` keeps each name to one row, and the
+    /// before. Within one receive record of stock Fossil, the names may take any order,
+    /// because Fossil names them in the order that it crosslinks the check-ins. Every
+    /// name of the history has a row, because each expected `mlink` row names one.
+    /// The unique index of `filename` keeps each name to one row, and the
     /// integrity check before the proof refuses that index when it no longer matches
     /// its table.
     /// # Arguments
+    /// * `stock` - The receive records of the check-ins of stock Fossil.
     /// * `width` - The ceiling of the bytes of one row.
     /// * `work` - The ledger of the operation.
     /// # Returns
@@ -1438,6 +1785,7 @@ impl WriteTransaction<'_> {
     /// failures.
     async fn expect_filenames(
         &mut self,
+        stock: &BTreeSet<i64>,
         width: usize,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
@@ -1464,8 +1812,11 @@ impl WriteTransaction<'_> {
                 else {
                     return Err(StorageError::state(DIFFERS));
                 };
+                // Fossil names the new files of one receive in the order that it
+                // crosslinks the check-ins, which the rows do not record.
                 let ordered = previous.as_ref().is_none_or(|(receipt, prior)| {
                     (*receipt, prior.as_str()) < (first, name.as_str())
+                        || (*receipt == first && stock.contains(&first))
                 });
                 if fnid != next || !ordered {
                     return Err(StorageError::state(DIFFERS));
@@ -1480,17 +1831,18 @@ impl WriteTransaction<'_> {
         }
     }
 
-    /// Check every receive record against the receipts that check-ins, issues and
-    /// clusters own.
+    /// Check every receive record against the receipts that the artifacts own.
     ///
-    /// The first record is the shared root's. Each later one belongs to exactly one
-    /// check-in, issue or cluster, with no gap. Each record is a local record, except
-    /// the record of a cluster. The records are read in pages.
+    /// The first record is the shared root's. Each later one belongs to a check-in, an
+    /// issue, a cluster or an artifact of stock Fossil, with no gap. Only a record of
+    /// stock Fossil may own more than one of them. Each record is a local record,
+    /// except a record of stock Fossil. The records are read in pages.
     /// # Arguments
     /// * `root_receipt` - The receipt of the shared root.
-    /// * `owners` - The receipt of each check-in, issue and cluster, in any order.
-    /// * `foreign` - The receipts of the clusters, sorted. A stock Fossil wrote them,
-    ///   so they need not be local records.
+    /// * `owners` - The receipt of each owner, in any order.
+    /// * `foreign` - The records that stock Fossil wrote, sorted. They hold clusters,
+    ///   check-ins, control artifacts, wiki pages, unversioned files and the files of
+    ///   stock check-ins, and need not be local records.
     /// * `work` - The ledger of the operation.
     /// # Returns
     /// Success when every record is explained.
@@ -1505,6 +1857,9 @@ impl WriteTransaction<'_> {
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         owners.sort_unstable();
+        // One push of stock Fossil can bring check-ins and control artifacts under one
+        // receive record.
+        owners.dedup_by(|a, b| a == b && foreign.binary_search(a).is_ok());
         let mut after = None;
         let (mut count, mut policy) = (0_usize, None);
         loop {
@@ -1879,10 +2234,11 @@ mod controls {
         let root = commit(1, vec![]);
         let parent = commit(2, vec![file("a", 10), file("b", 11)]);
         let child = commit(3, vec![file("a", 12), file("c", 11)]);
-        let links = expected_links(&child, &parent, Some(&root));
+        let links = expected_links(&child, &parent, Some(&root), &[], 0);
         let row = |values: [i64; 8], name: &str| {
             let mut row: Vec<Value> = values.into_iter().map(Value::Integer).collect();
             row.push(Value::Text(name.into()));
+            row.push(Value::Null);
             row
         };
         let rows = vec![
@@ -1906,7 +2262,7 @@ mod controls {
         // A file of the merge parent that the check-in removes against its primary
         // parent gets an aux row with no version, as `add_mlink` of Fossil gives it.
         let merge = commit(4, vec![file("b", 13)]);
-        let links = expected_links(&child, &parent, Some(&merge));
+        let links = expected_links(&child, &parent, Some(&merge), &[], 0);
         let removed: Vec<[i64; 6]> = links
             .iter()
             .filter(|link| link.path == "b")

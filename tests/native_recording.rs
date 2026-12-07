@@ -1409,7 +1409,9 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
                 "mode",
                 "the version holds the symlink \"a\", and Gossil does not support symlinks",
             ),
-            ("rename", "recording rename unsupported"),
+            // Only a check-in of stock Fossil may rename a file. Gossil writes no prior
+            // name, so a check-in with a receipt that renames one is not its manifest.
+            ("rename", "recording noncanonical full manifest"),
             ("date", "recording SQL parent date ordering"),
             (
                 "unchanged",
@@ -2600,15 +2602,26 @@ async fn with_stale_index(repo: &std::path::Path, index: &str, sql: &str) {
 /// Panics if the proof admits a case, refuses it with another message, or changes a
 /// byte.
 async fn the_proof_refuses_a_bad_row_past_the_first_page() {
-    for sql in [
-        // A file artifact gives its place in `private` to a RID that no blob has.
-        "UPDATE private SET rid=(SELECT max(rid)+1000 FROM blob)
+    const DIFFERS: &str = "recording native projection differs";
+    for (sql, expected) in [
+        // A file artifact gives its place in `private` to a RID that no blob has, so
+        // the file is private content made public, as `fossil publish` makes it.
+        (
+            "UPDATE private SET rid=(SELECT max(rid)+1000 FROM blob)
            WHERE rid=(SELECT max(fid) FROM mlink)",
+            "was private content that Gossil wrote",
+        ),
         // A RID that no blob has waits to be sent.
-        "INSERT INTO unsent VALUES((SELECT max(rid)+1000 FROM blob))",
+        (
+            "INSERT INTO unsent VALUES((SELECT max(rid)+1000 FROM blob))",
+            DIFFERS,
+        ),
         // The last name takes an ID past a gap.
-        "UPDATE mlink SET fnid=1000 WHERE fnid=(SELECT max(fnid) FROM filename);
+        (
+            "UPDATE mlink SET fnid=1000 WHERE fnid=(SELECT max(fnid) FROM filename);
          UPDATE filename SET fnid=1000 WHERE fnid=(SELECT max(fnid) FROM filename)",
+            DIFFERS,
+        ),
     ] {
         let mut f = Fixture::new().await;
         let names: Vec<String> = (0..300).map(|i| format!("f{i:03}")).collect();
@@ -2678,11 +2691,8 @@ async fn the_proof_refuses_a_bad_row_past_the_first_page() {
         drop(db);
         let corrupt = snapshot(&repo).await;
         let (_, message) = proof::verify_refusal(&repo, limits()).await;
-        assert_eq!(
-            message.lines().next(),
-            Some("recording native projection differs"),
-            "{sql}"
-        );
+        let first = message.lines().next().unwrap_or_default();
+        assert!(first.contains(expected), "{sql}: {first}");
         assert_eq!(snapshot(&repo).await, corrupt, "repaired {sql}");
     }
 }
@@ -2962,7 +2972,7 @@ async fn the_proof_by_key_refuses_rows_that_no_key_reaches() {
         ),
         // A table that differs comes before a receive record that no one owns.
         (
-            "UPDATE mlink SET mperm=2; INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))",
+            "UPDATE mlink SET mperm=2; INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now')); INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom)",
             differs,
         ),
     ] {

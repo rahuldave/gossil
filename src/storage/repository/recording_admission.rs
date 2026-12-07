@@ -143,6 +143,18 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
 /// already reads, and not with the history.
 const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_path_scope x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_pending_path x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
 
+/// The query that checks that the one row of `g_admitted` names no RID and no receive
+/// ID above the largest of the file.
+const MARK: &str = "SELECT count(*)=1 AND max(id)=1 AND max(rid)<=(SELECT max(rid) FROM blob) AND max(rcvid)<=(SELECT max(rcvid) FROM rcvfrom) FROM g_admitted";
+
+/// The query that tells whether stock Fossil added anything above the mark, either a
+/// blob under a receive record that Gossil did not write or such a receive record.
+pub(super) const ARRIVED: &str = "SELECT EXISTS(SELECT 1 FROM blob b WHERE b.rid>(SELECT rid FROM g_admitted) AND NOT EXISTS(SELECT 1 FROM g_receive g WHERE g.rcvid=b.rcvid)) OR EXISTS(SELECT 1 FROM rcvfrom r WHERE r.rcvid>(SELECT rcvid FROM g_admitted) AND NOT EXISTS(SELECT 1 FROM g_receive g WHERE g.rcvid=r.rcvid))";
+
+/// Move the mark to the largest RID and receive ID of the file.
+const MOVE_MARK: &str =
+    "UPDATE g_admitted SET rid=(SELECT max(rid) FROM blob),rcvid=(SELECT max(rcvid) FROM rcvfrom)";
+
 impl WriteTransaction<'_> {
     /// Charge the complete result before a fixed authority query materializes rows.
     /// # Arguments
@@ -273,8 +285,18 @@ impl WriteTransaction<'_> {
     /// own transaction. The check reads the one receipt of the shared root and the
     /// row of its blob, the server code, the checkout count and the registration.
     /// With a registration it also reads the head of the checkout, its three native
-    /// keys and the receipt that the fingerprint names. Last it checks the project
-    /// binding. It reads no content, parses no artifact and compares no whole table.
+    /// keys and the receipt that the fingerprint names. Then it checks the project
+    /// binding, and the mark of `g_admitted` with
+    /// [`WriteTransaction::check_admitted_mark`].
+    ///
+    /// A read stops there. It reads no
+    /// content, parses no artifact and compares no whole table, except when the check
+    /// of a registration refuses. Then each command runs
+    /// [`WriteTransaction::refuse_exposed`] first, so the message names an artifact
+    /// that stock Fossil made public. A write then runs that rule of the public
+    /// artifacts, which the full proof runs too, and whose cost grows with the history.
+    /// Last, a write runs [`WriteTransaction::admit_arrivals`], which runs the full
+    /// proof when stock Fossil added artifacts above the mark.
     /// [`Self::validate_recording_repository_history`] is the full proof.
     /// # Arguments
     /// * `principal` - Sealed owner binding.
@@ -285,7 +307,11 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a missing or changed root receipt, a bad server code, an unsupported
     /// checkout inventory, an invalid registration, checkout keys or fingerprint that
-    /// do not match the head, an unsupported project binding and SQL failures.
+    /// do not match the head, an unsupported project binding, a mark of `g_admitted`
+    /// that differs from the file and SQL failures. In a write, or when the check of a
+    /// registration refuses, also returns each refusal of
+    /// [`WriteTransaction::refuse_exposed`]. In a write, also returns each refusal of
+    /// the full proof that [`WriteTransaction::admit_arrivals`] runs.
     pub(in crate::storage) async fn check_recording_state(
         &mut self,
         principal: &Principal,
@@ -303,12 +329,23 @@ impl WriteTransaction<'_> {
                 ));
             }
             if count > 0 {
-                self.validate_recording_registration(principal, &root, limits)
+                let mut parse = ParseWork::new(limits.parser)?;
+                self.registration_or_exposed(principal, &root, limits, budget, &mut parse)
                     .await?;
                 self.check_checkout_keys(count, limits.parser.input_bytes, budget)
                     .await?;
             }
-            self.admit_project_binding(budget).await
+            self.admit_project_binding(budget).await?;
+            // Each write runs the one rule of the public artifacts, as `verify` does, so
+            // that no write builds beside an artifact that shows private data. It then
+            // admits what stock Fossil added since the last admission.
+            self.check_admitted_mark().await?;
+            if self.writes() {
+                let mut parse = ParseWork::new(limits.parser)?;
+                self.refuse_exposed(principal, budget, &mut parse).await?;
+                self.admit_arrivals(principal, limits).await?;
+            }
+            Ok(())
         }
         .await;
         self.record(result)
@@ -651,7 +688,7 @@ impl WriteTransaction<'_> {
             let user=std::str::from_utf8(&user.bytes[..user.c_string_len]).map_err(|e|StorageError::caused("shared root user UTF-8",e))?;
             let event=self.query_bound("SELECT objid,type,mtime,user,comment,omtime,tagid,uid,bgcolor,euser,ecomment,brief FROM event WHERE objid=1",vec![]).await?;
             if event!=vec![vec![Value::Integer(1),Value::Text("ci".into()),date.clone(),Value::Text(user.into()),Value::Text("initial empty check-in".into()),date.clone(),Value::Null,Value::Null,Value::Null,Value::Null,Value::Null,Value::Null]] {return Err(StorageError::state("root event differs from canonical bytes"));}
-            let root_tags=self.query_bound("SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=1 ORDER BY tagid",vec![]).await?;
+            let root_tags=self.query_bound("SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=1 AND tagid IN(8,12) ORDER BY tagid",vec![]).await?;
             if root_tags!=vec![vec![Value::Integer(8),Value::Integer(2),Value::Integer(1),Value::Integer(1),Value::Text("trunk".into()),date.clone(),Value::Integer(1)],vec![Value::Integer(12),Value::Integer(2),Value::Integer(1),Value::Integer(1),Value::Null,date.clone(),Value::Integer(1)]] {return Err(StorageError::state("root branch crosslinks differ from canonical bytes"));}
             let receive=self.query_bound("SELECT rcvid,uid,mtime,nonce,ipaddr FROM rcvfrom WHERE rcvid=1",vec![]).await?;
             if receive!=vec![vec![Value::Integer(1),Value::Integer(0),date.clone(),Value::Null,Value::Null]] {return Err(StorageError::state("native root receive facts differ"));}
@@ -666,7 +703,7 @@ impl WriteTransaction<'_> {
                 self.validate_empty_catalog7(root,principal,limits,budget,parse).await?;
                 None
             } else {
-                self.validate_recording_registration(principal,root,limits).await?;
+                self.registration_or_exposed(principal,root,limits,budget,parse).await?;
                 self.require_index_integrity(budget).await?;
                 Some(self.validate_recorded_history(principal,root,limits,budget,parse).await?)
             };
@@ -729,12 +766,94 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
+    /// Check the one row of `g_admitted`, the mark of what the repository admitted.
+    ///
+    /// The mark never names a row that the file lacks. Its cost does not grow with the
+    /// history.
+    /// # Returns
+    /// Success for one row whose RID and receive ID are at most the largest of the file.
+    /// # Errors
+    /// Refuses any other content of `g_admitted`, and SQL failures.
+    pub(super) async fn check_admitted_mark(&mut self) -> Result<(), StorageError> {
+        if self.query_bound(MARK, vec![]).await? != vec![vec![Value::Integer(1)]] {
+            return Err(StorageError::state(
+                "the admitted mark in g_admitted differs from the file, which only an edit of the file by hand does; copy a backup over the repository file",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Admit the artifacts that stock Fossil added since the last admission, then move
+    /// the mark of `g_admitted` to the end of the file.
+    ///
+    /// Stock Fossil writes each artifact under a receive record of its own, which is
+    /// not in `g_receive`. A blob above the mark under such a record, or such a record
+    /// above the mark, is new. Then the write runs the full proof, the one that
+    /// `verify` runs, so a write admits exactly what `verify` admits. With nothing new,
+    /// the write compares the mark alone. The mark moves in the transaction of the
+    /// write, so a refused write leaves it where it was.
+    /// # Arguments
+    /// * `principal` - Sealed owner binding.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// Success when nothing is new, or when the full proof admits the file.
+    /// # Errors
+    /// Gives each refusal of the full proof, and SQL failures.
+    pub(super) async fn admit_arrivals(
+        &mut self,
+        principal: &Principal,
+        limits: AdmissionLimits,
+    ) -> Result<(), StorageError> {
+        if self.query_bound(ARRIVED, vec![]).await? != vec![vec![Value::Integer(0)]] {
+            let (content, mut budget, mut parse) = super::verification::proof_ledgers(limits)?;
+            self.full_proof(principal, limits, content, &mut budget, &mut parse)
+                .await?;
+        }
+        self.execute_bound(MOVE_MARK, vec![]).await?;
+        Ok(())
+    }
+
+    /// Check the registration of each checkout, and name a public artifact that shows
+    /// private data when the check refuses.
+    ///
+    /// `fossil publish` of the private tip of a checkout leaves the checkout at a head
+    /// that is no longer private, which the check of the registration refuses. The
+    /// refusal of [`WriteTransaction::refuse_exposed`] names the artifact and gives the
+    /// recovery, so it comes first.
+    /// # Arguments
+    /// * `principal` - Sealed owner binding.
+    /// * `shared` - The hash of the shared root.
+    /// * `limits` - Registration text ceilings.
+    /// * `budget` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// Success when each registration holds.
+    /// # Errors
+    /// Refuses a public artifact that shows private data, then the refusal of the
+    /// registration, and SQL failures.
+    async fn registration_or_exposed(
+        &mut self,
+        principal: &Principal,
+        shared: &str,
+        limits: AdmissionLimits,
+        budget: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(), StorageError> {
+        if let Err(error) = self
+            .validate_recording_registration(principal, shared, limits)
+            .await
+        {
+            self.refuse_exposed(principal, budget, parse).await?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Check exact owner/root and scalar boundaries independently of private history.
     ///
-    /// The shared head is the root, or a public check-in whose receipt names itself.
-    /// A combined head is a private check-in, and it is allowed only when the shared
-    /// head is the root, since a private check-in beside a shared one is not supported
-    /// yet.
+    /// The shared head is the root, or a public check-in. A check-in of stock Fossil has
+    /// no receipt, and a checkout is at one after an update to it. A combined head is a
+    /// private check-in.
     ///
     /// Before the first check-in, the pending version is 0 exactly when the checkout
     /// tracks nothing. After it, the version is above 0, and a commit that removed the
@@ -756,7 +875,7 @@ impl WriteTransaction<'_> {
         // Admission reads no folder, so it checks the spelling of each root alone: an
         // absolute path with no NUL, no empty, `.` or `..` component and no final `/`.
         // The view of the selected checkout then checks its folder.
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid AND r.supporting_root=b.uuid WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
         if valid.is_empty() || valid.iter().any(|row| row != &vec![Value::Integer(1)]) {
             return Err(StorageError::state("unsupported recording checkout state"));
         }
@@ -783,9 +902,7 @@ impl WriteTransaction<'_> {
             ("accesslog", "SELECT EXISTS(SELECT 1 FROM accesslog)"),
             ("admin_log", "SELECT EXISTS(SELECT 1 FROM admin_log)"),
             ("attachment", "SELECT EXISTS(SELECT 1 FROM attachment)"),
-            ("backlink", "SELECT EXISTS(SELECT 1 FROM backlink)"),
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
-            ("cherrypick", "SELECT EXISTS(SELECT 1 FROM cherrypick)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
@@ -917,14 +1034,26 @@ impl WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM transaction_events)",
             ),
             ("transactions", "SELECT EXISTS(SELECT 1 FROM transactions)"),
-            ("unversioned", "SELECT EXISTS(SELECT 1 FROM unversioned)"),
         ];
         for &(table, sql) in GUARDS {
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
+                if table == "attachment" {
+                    return Err(super::stock_artifacts::attachment_refusal(self).await?);
+                }
                 return Err(StorageError::state(format!(
                     "unsupported nonempty catalog7 table: {table}"
                 )));
             }
+        }
+        // Stock Fossil writes a `backlink` row for each link such as `[1234abcd]` in the
+        // comment of a public check-in (srctype 0, the RID of the check-in) or in a wiki
+        // page (srctype 2, the ID of its tag `wiki-TITLE`). Gossil writes none. The table
+        // is local to the file and a sync never sends it, so the guard only checks that
+        // each row names such a source. It scans the rows, which only stock links add.
+        if self.query_bound("SELECT EXISTS(SELECT 1 FROM backlink k WHERE NOT ((k.srctype=0 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=k.srcid AND e.type='ci') AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=k.srcid)) OR (k.srctype=2 AND EXISTS(SELECT 1 FROM tag t WHERE t.tagid=k.srcid AND t.tagname GLOB 'wiki-*'))))", vec![]).await? != vec![vec![Value::Integer(0)]] {
+            return Err(StorageError::state(
+                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+            ));
         }
         // Each row of `g_checkin_scope` names a check-in W of a private branch: a
         // private check-in whose branch is neither the private line nor `trunk`. The

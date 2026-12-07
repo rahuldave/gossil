@@ -245,6 +245,12 @@ pub(super) fn control_comment(cards: &[ControlCard]) -> String {
         let text = match card.tag.as_str() {
             "+closed" => " Mark \"Closed\".".to_owned(),
             "-closed" => " Remove the \"Closed\" mark.".to_owned(),
+            // `fossil amend --comment` and `--user` in a stock clone write these two.
+            "+comment" => " Edit check-in comment.".to_owned(),
+            "+user" => format!(
+                " Change user to \"{}\".",
+                htmlize(card.value.as_deref().unwrap_or_default())
+            ),
             // Each other card is `+sym-NAME` or `-sym-NAME`.
             tag => match tag.strip_prefix("+sym-") {
                 Some(name) => note("Add tag", name),
@@ -360,6 +366,45 @@ pub struct BranchMarkOutcome {
     pub saved: Vec<(String, i64)>,
     /// The bytes of each control artifact, in the order of `saved`.
     pub artifacts: Vec<Vec<u8>>,
+}
+
+/// Refuse a T card of a control artifact that this build does not read.
+///
+/// `refuse_exposed`, the rule of the public artifacts that `verify` and each write run,
+/// calls it for each card of each control artifact, so a write never goes on beside a
+/// card that `verify` refuses.
+/// # Arguments
+/// * `hash` - The hash of the control artifact.
+/// * `name` - The name of the card, such as `+sym-v1` or `+closed`.
+/// * `foreign` - True for a public control artifact with no receipt, one of stock Fossil.
+/// # Returns
+/// Success for a card of a symbolic tag, of `closed`, or of a stock `fossil amend` of
+/// the comment or the user.
+/// # Errors
+/// Refuses a propagating tag and each other tag by its name, with the recovery.
+pub(super) fn refuse_unread_card(
+    hash: &str,
+    name: &str,
+    foreign: bool,
+) -> Result<(), StorageError> {
+    let bare = name
+        .trim_start_matches(['+', '-', '*'])
+        .trim_start_matches("sym-");
+    let symbolic = name.starts_with("+sym-") || name.starts_with("-sym-");
+    let amend = foreign && (name == "+comment" || name == "+user");
+    if name.starts_with("*sym-") {
+        return Err(StorageError::state(format!(
+            "the control artifact {hash} sets the propagating tag {bare:?}, which this build does not read; stock fossil tag add --propagate and fossil amend --branch write it. {}",
+            super::recorded_history::FOREIGN_RECOVERY
+        )));
+    }
+    if !symbolic && !amend && name != "+closed" && name != "-closed" {
+        return Err(StorageError::state(format!(
+            "the control artifact {hash} sets the tag {bare:?}, which this build does not read; stock fossil amend and fossil tag add write such an artifact. {}",
+            super::recorded_history::FOREIGN_RECOVERY
+        )));
+    }
+    Ok(())
 }
 
 impl WriteTransaction<'_> {
@@ -823,15 +868,20 @@ impl WriteTransaction<'_> {
     /// Admit every control artifact that the repository holds, with the rows it gives.
     ///
     /// Each one is the control artifact of a `branch close`, `branch reopen`, `tag add`
-    /// or `tag cancel` of this build. It has canonical bytes, the cards `+closed`,
-    /// `-closed`, `+sym-NAME` or `-sym-NAME`, and its `event` row of type `g`. A card of
-    /// `closed` of a private artifact names only W, and of a public one only S of
-    /// shared branches other than `trunk`. A card of a tag names a check-in other than
-    /// the shared root, and its name follows the rules of a new tag. A public control
-    /// artifact that names a private check-in would give its hash to a clone, so the
-    /// method refuses it (rule 6 of the branch and tag amendment). The method also
-    /// refuses a propagating tag, which this build does not write, and a control
-    /// artifact with any other card, and names its tag.
+    /// or `tag cancel` of this build or of stock Fossil, or of a stock `fossil amend` of
+    /// the comment or the user of a public check-in. It has canonical bytes, the cards
+    /// `+closed`, `-closed`, `+sym-NAME`, `-sym-NAME`, `+comment` or `+user`, and its
+    /// `event` row of type `g`.
+    ///
+    /// A card of `closed` of a private artifact names only W,
+    /// and of a public one only S of shared branches other than `trunk`. A card of a
+    /// tag names any check-in, the shared root too, and an amend any check-in but the
+    /// shared root. The name of a tag of this build follows the rules of a new tag. A
+    /// tag of stock Fossil may take a name that those rules refuse, but never a name of
+    /// the private line. A public control artifact with no receipt is one of stock
+    /// Fossil. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
+    /// public control artifact that names a private check-in (rule 6 of the branch and
+    /// tag amendment), a propagating tag and any other card.
     ///
     /// The method gives the newest control artifact of each check-in and tag, as
     /// Fossil's `tag_insert` keeps it. The caller compares the rows of `tagxref`
@@ -880,6 +930,23 @@ impl WriteTransaction<'_> {
             if artifact.artifact_type() != crate::artifact::ArtifactType::Control {
                 return Err(StorageError::state(DIFFERS));
             }
+            // A public control artifact with no receipt of publication is one that stock
+            // Fossil added, such as by `fossil tag add` or `fossil branch close` in a clone.
+            // Fossil's `fossil branch close` and `reopen` write a public artifact even for a
+            // private check-in, where `tag add` and `amend` write a private one.
+            let foreign = *private != 1
+                && bounded_scalar(
+                    self,
+                    "SELECT count(*) FROM g_public_receipt WHERE native_hash=?1",
+                    vec![Value::Text(hash.clone())],
+                    work,
+                )
+                .await?
+                    == 0;
+            // A private control artifact has no receipt either, so stock Fossil can have
+            // written it, as `fossil tag add` does for a private check-in. Its tag name
+            // and its dates take the rules of stock Fossil; it stays private.
+            let stock = foreign || *private == 1;
             let mut cards = Vec::new();
             for tag in artifact.tags() {
                 let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
@@ -888,36 +955,32 @@ impl WriteTransaction<'_> {
                     .trim_start_matches("sym-")
                     .to_owned();
                 let symbolic = name.starts_with("+sym-") || name.starts_with("-sym-");
-                if name.starts_with("*sym-") {
-                    return Err(StorageError::state(format!(
-                        "the control artifact {hash} sets the propagating tag {bare:?}, which this build does not write; stock fossil tag add --propagate writes such an artifact. Restore the repository from a backup"
-                    )));
-                }
-                if !symbolic && name != "+closed" && name != "-closed" {
-                    return Err(StorageError::state(format!(
-                        "the control artifact {hash} sets the tag {bare:?}, which this build does not read"
-                    )));
-                }
-                if symbolic {
+                // `fossil amend --comment` and `--user` in a stock clone set the comment
+                // and the user that Fossil shows for a public check-in.
+                let amend = foreign && (name == "+comment" || name == "+user");
+                // `refuse_exposed` refused a card that this build does not read before
+                // the proof reads the control artifacts.
+                // Gossil reads a tag name of stock Fossil that it would refuse to
+                // make, but never one of its private line.
+                if symbolic && !(stock && !bare.is_empty() && !bare.starts_with("gossil-private/"))
+                {
                     new_tag_name(&bare)?;
                 }
                 let target = tag
                     .target()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
                     .ok_or(StorageError::state(DIFFERS))?;
-                if *private != 1 && self.artifact_is_private(&target, work).await? {
-                    return Err(StorageError::state(format!(
-                        "the public control artifact {hash} names the private check-in {target}, so a clone would hold that hash; stock fossil branch close writes such an artifact. Restore the repository from a backup"
-                    )));
-                }
+                // `refuse_exposed` refused a public control artifact whose target is a
+                // private check-in before the proof reads the control artifacts.
                 // A card of `closed` of a private control artifact names only W, and of
                 // a public one only S of shared branches other than `trunk`. A tag names
-                // any check-in but the root.
-                let named = if symbolic {
+                // any check-in, the root too, and an amend any check-in but the root,
+                // whose event the proof compares with its canonical bytes.
+                let named = if symbolic || amend {
                     bounded_scalar(
                         self,
-                        "SELECT count(*) FROM event e JOIN blob b ON b.rid=e.objid WHERE b.uuid=?1 AND e.type='ci' AND b.rid<>1",
-                        vec![Value::Text(target.clone())],
+                        "SELECT count(*) FROM event e JOIN blob b ON b.rid=e.objid WHERE b.uuid=?1 AND e.type='ci' AND (b.rid<>1 OR ?2)",
+                        vec![Value::Text(target.clone()), Value::Integer(i64::from(!amend))],
                         work,
                     )
                     .await?
@@ -933,7 +996,9 @@ impl WriteTransaction<'_> {
                 let value = tag
                     .value()
                     .map(|value| String::from_utf8_lossy(&value.bytes).into_owned());
-                if let Some(value) = &value {
+                if amend {
+                    ensure(value.is_some(), DIFFERS)?;
+                } else if let Some(value) = &value {
                     ensure(name.starts_with('+') && symbolic, DIFFERS)?;
                     new_tag_value(value)?;
                 }
@@ -945,20 +1010,14 @@ impl WriteTransaction<'_> {
             }
             ensure(!cards.is_empty(), DIFFERS)?;
             if *private != 1 {
-                // Rule 5 of the amendment: a public control artifact has a receipt.
-                let published = bounded_scalar(
-                    self,
-                    "SELECT count(*) FROM g_public_receipt WHERE native_hash=?1",
-                    vec![Value::Text(hash.clone())],
-                    work,
-                )
-                .await?;
-                if published == 0 {
-                    return Err(StorageError::state(format!(
-                        "the public control artifact {hash} has no receipt of publication, so Gossil did not write it; stock fossil tag add and fossil branch close write such an artifact. Restore the repository from a backup, and add tags with gos v tag add"
-                    )));
+                // Rule 5 of the amendment: a public control artifact has a receipt, or
+                // stock Fossil added it, and it names only public check-ins.
+                if foreign {
+                    facts.foreign.push((*rid, receipt));
                 }
                 facts.public.push(*rid);
+            } else {
+                facts.private_receipts.push(receipt);
             }
             let date = artifact
                 .date_token()
@@ -978,7 +1037,8 @@ impl WriteTransaction<'_> {
             let event = matches!(
                 (mtime, user, comment, rest),
                 (date_value, Value::Blob(user), Value::Blob(comment), [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null])
-                    if *date_value == super::native_stored_date(julian)
+                    if (*date_value == super::native_stored_date(julian)
+                        || (stock && super::recorded_history::near_date(date_value, julian)))
                         && *user == actor
                         && comment.as_slice() == expected_comment.as_bytes()
             );
@@ -992,14 +1052,21 @@ impl WriteTransaction<'_> {
                 )
                 .await?;
                 let tagname = card.tag[1..].to_owned();
-                if facts.first_use.iter().all(|(_, known)| *known != tagname) {
-                    facts.first_use.push((receipt, tagname.clone()));
+                if facts
+                    .first_use
+                    .iter()
+                    .all(|(_, _, known)| *known != tagname)
+                {
+                    // The tags of stock Fossil within one receipt may take any order.
+                    let order = if stock { *rid } else { 0 };
+                    facts.first_use.push((receipt, order, tagname.clone()));
                 }
                 let newer = ControlTag {
                     control: *rid,
                     tagtype: i64::from(card.tag.starts_with('+')),
                     value: card.value,
                     julian,
+                    foreign: stock,
                 };
                 match facts.newest.get(&(target_rid, tagname.clone())) {
                     Some(known) if known.julian == julian => {
@@ -1031,6 +1098,10 @@ pub(super) struct ControlTag {
     pub(super) value: Option<String>,
     /// The date of the control artifact.
     pub(super) julian: f64,
+    /// True for a control artifact that stock Fossil may have written: a public one
+    /// with no receipt, or a private one. Its stored dates can differ from the Julian
+    /// day of Gossil in the last bits.
+    pub(super) foreign: bool,
 }
 
 /// The control artifacts that [`WriteTransaction::admit_controls`] admitted.
@@ -1049,8 +1120,15 @@ pub(super) struct ControlFacts {
     /// `closed` or `sym-v1`.
     pub(super) newest: BTreeMap<(i64, String), ControlTag>,
     /// The receipt of the first control artifact that names each tag, in receipt
-    /// order, which gives the order of the new rows of `tag`.
-    pub(super) first_use: Vec<(i64, String)>,
+    /// order, with its RID when stock Fossil may have written it, or else 0. The
+    /// receipt and the RID give the order of the new rows of `tag`.
+    pub(super) first_use: Vec<(i64, i64, String)>,
+    /// The RID and receipt of each public control artifact that stock Fossil added,
+    /// which has no receipt of publication.
+    pub(super) foreign: Vec<(i64, i64)>,
+    /// The receive record of each private control artifact. Stock Fossil writes its
+    /// own record for a private tag of `fossil tag add`, which need not be local.
+    pub(super) private_receipts: Vec<i64>,
 }
 
 impl LocalOwnerRepository {
@@ -1130,6 +1208,7 @@ impl LocalOwnerRepository {
                         rescoped: false,
                         origin: (0, 0.0),
                         close: false,
+                        extra: &[],
                     }),
                 },
                 after,
@@ -1235,6 +1314,7 @@ impl LocalOwnerRepository {
                         rescoped: false,
                         origin: (0, 0.0),
                         close: false,
+                        extra: &[],
                     }),
                 },
                 after,

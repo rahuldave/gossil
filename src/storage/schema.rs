@@ -1,10 +1,10 @@
-//! Install six accepted DDL inputs for catalog1 or empty catalog 8 inside the borrowed writer.
+//! Install six accepted DDL inputs for catalog1 or empty catalog 9 inside the borrowed writer.
 //!
 //! ## Recommendations
 //! Install only as part of complete repository initialization; validate before admission.
 use super::{StorageError, WriteTransaction, content::Budget, metered_query::SqlWork};
 
-/// Exact catalog1 schema inputs; catalog 8 substitutes its adapter and its checkout
+/// Exact catalog1 schema inputs; catalog 9 substitutes its adapter and its checkout
 /// tables at installation.
 const DDL: [&str; 6] = [
     include_str!("schema/native-repository.sql"),
@@ -57,12 +57,17 @@ fn encode_catalog_value(value: libsql::Value, bytes: &mut Vec<u8>) -> Result<(),
 /// The catalog that this build creates and that new routes admit (CAT-04).
 ///
 /// Older routes still admit catalog 1. A metered route admits only this catalog.
-pub(super) const NEWEST_CATALOG: i64 = 8;
+pub(super) const NEWEST_CATALOG: i64 = 9;
 
-/// The registered raw schema fingerprint of catalog 8 (CAT-04), which CAT-T02 compares.
+/// The registered raw schema fingerprint of catalog 9 (CAT-04), which CAT-T02 compares.
 ///
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
+const CATALOG9_FINGERPRINT: &str =
+    "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
+
+/// The fingerprint of catalog 8, of Gossil 0.45.0, before `g_receive`. Each
+/// command refuses it as an older catalog, with exit 78.
 const CATALOG8_FINGERPRINT: &str =
     "46ce701fcaf2b5dde6365ba8451f8a438d4afc70a5b51a46df2a7ae059f35a5e";
 
@@ -116,16 +121,21 @@ fn encoded_catalog_len(rows: &[Vec<libsql::Value>]) -> Result<usize, StorageErro
 fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     use std::collections::BTreeSet;
     let required: BTreeSet<&str> = include_str!("schema/required-names.txt").lines().collect();
-    let required7: BTreeSet<&str> = include_str!("schema/required-names-catalog8.txt")
+    let required9: BTreeSet<&str> = include_str!("schema/required-names-catalog9.txt")
         .lines()
         .collect();
+    // Catalogs 7 and 8 have each name of catalog 9 but `g_receive` and `g_admitted`, so that their
+    // fingerprints name them.
+    let mut older = required9.clone();
+    older.remove("g_receive");
+    older.remove("g_admitted");
     let mut seen = BTreeSet::new();
     let mut bytes = Vec::new();
     for row in rows {
         let Some(libsql::Value::Text(name)) = row.get(1) else {
             return Err(StorageError::state("corrupt schema object name"));
         };
-        if !required.contains(name.as_str()) && !required7.contains(name.as_str()) {
+        if !required.contains(name.as_str()) && !required9.contains(name.as_str()) {
             let trigger = row.first() == Some(&libsql::Value::Text("trigger".into()));
             let optional = ["fx_", "ticket", "fts", "subscriber", "alert"]
                 .iter()
@@ -145,7 +155,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         }
     }
     let seen: BTreeSet<&str> = seen.iter().map(String::as_str).collect();
-    if seen != required && seen != required7 {
+    if seen != required && seen != required9 && seen != older {
         return Err(StorageError::state(
             "missing required repository catalog object",
         ));
@@ -154,7 +164,8 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG8_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG9_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG8_FINGERPRINT => Err(StorageError::older_catalog(8)),
         hash if CATALOG7_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(7)),
         hash => Err(StorageError::state(format!(
             "unsupported repository catalog: {hash}"
@@ -259,7 +270,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn install_schema(&mut self) -> Result<(), StorageError> {
         self.install_schema_catalog(false).await
     }
-    /// Install the exact catalog 8 adapter and checkout tables with the four unchanged
+    /// Install the exact catalog 9 adapter and checkout tables with the four unchanged
     /// base DDL inputs.
     /// # Returns
     /// Success after all schema inputs execute inside the owned writer.
@@ -282,8 +293,8 @@ impl WriteTransaction<'_> {
         let result = async {
             for (index, sql) in DDL.into_iter().enumerate() {
                 let sql = match (newest, index) {
-                    (true, 1) => include_str!("schema/adapter-catalog8.sql"),
-                    (true, 2) => include_str!("schema/checkout-catalog8.sql"),
+                    (true, 1) => include_str!("schema/adapter-catalog9.sql"),
+                    (true, 2) => include_str!("schema/checkout-catalog9.sql"),
                     _ => sql,
                 };
                 self.connection().execute_batch(sql).await?;

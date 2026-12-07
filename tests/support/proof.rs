@@ -50,6 +50,32 @@ pub async fn verify_refusal(path: &Path, limits: AdmissionLimits) -> (bool, Stri
     refusal
 }
 
+/// Replace each run of 64 hexadecimal digits with `HASH`.
+/// # Arguments
+/// * `text` - The message.
+/// # Returns
+/// The message with each hash spelt `HASH`.
+fn hide_hashes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let run = bytes[index..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_hexdigit())
+            .count();
+        if run == 64 {
+            out.push_str("HASH");
+            index += run;
+        } else {
+            let end = index + run.max(1);
+            out.push_str(&text[index..end]);
+            index = end;
+        }
+    }
+    out
+}
+
 /// The exact refusal of the full proof for each tamper case, one `SQL<TAB>message` line each.
 const REFUSALS: &str = include_str!("../fixtures/tamper-refusals.tsv");
 
@@ -78,5 +104,8 @@ pub fn assert_refusal(sql: &str, message: &str) {
         (Some(_), Some(end)) => format!("gossil: repository REPO{}", &first[end..]),
         _ => first.to_owned(),
     };
+    // A message that names an artifact holds its hash, which changes with the
+    // fixture, so the table spells each hash of 64 digits as `HASH`.
+    let shown = hide_hashes(&shown);
     assert_eq!(expected, Some(shown.as_str()), "{sql}");
 }

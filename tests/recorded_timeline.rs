@@ -668,10 +668,11 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
             "UPDATE g_checkout SET generation=generation+1",
             "unsupported recording checkout state",
         ),
-        // Open refuses a private head that is no longer private.
+        // Open refuses a private head that is no longer private, and names the file
+        // that the change made public.
         (
             "DELETE FROM private",
-            "unsupported recording checkout state",
+            "was private content before the check-in",
         ),
         (
             "UPDATE plink SET isprim=0",
@@ -707,7 +708,12 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         drop(f.owner);
         let (opened, refusal) = proof::verify_refusal(&f.repo, limits()).await;
         let admitted = !sql.contains("generation") && sql != "DELETE FROM private";
-        assert_eq!((opened, refusal.as_str()), (admitted, expected), "{sql}");
+        let shown = if sql == "DELETE FROM private" && refusal.contains(expected) {
+            expected
+        } else {
+            refusal.as_str()
+        };
+        assert_eq!((opened, shown), (admitted, expected), "{sql}");
         assert_eq!(snapshot(&f.repo).await, before);
     }
 }

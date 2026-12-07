@@ -382,11 +382,15 @@ the script and the readme, and not the plan.
 Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on by
 default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil file.
 
-Gossil cannot read a check-in that it did not record. `gos v status`, `gos v info` and `gos i task list`
-still run on that file, but `gos v commit`, `update`, `revert`, `undo`, `cat`, `diff` and `verify` refuse it with an error about
-its recorded history. `gos v timeline` and `gos v log` refuse it too, and only a short page, such as
-`--limit 2`, may still list the stock check-in. You must then restore the file from a backup. Before you make
-the clone, keep a backup copy of the Gossil file.
+Gossil reads such a check-in as a public check-in of your team. `gos v status` then says that stock
+Fossil moved the branch, and `gos v update` moves the checkout there and keeps your private files. But
+Gossil refuses some stock artifacts, for example a stock close of a private branch. The section
+[public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of the guide
+lists them, with the recovery of each. The recovery needs a backup, so keep a backup copy of the Gossil
+file before you make the clone.
+
+Do not run `fossil all` on a computer that opened the Gossil file with stock Fossil. A `fossil open` of
+the file adds it to the list of `fossil all list`, and a later `fossil all rebuild` drops the `g_` tables.
 
 After each later shared commit, push the new public check-ins into the clone. With `--once`, the Gossil
 file does not store the clone as its remote:
@@ -696,7 +700,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 15 tables compared
+verified: 14 check-ins, 3 issues, 16 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
 ```
@@ -961,7 +965,8 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
   a branch name never reads as another kind of version name.
 - **Private tags.** A tag of Gossil is private unless `--scope shared` makes it public. A tag of a
   private check-in is always private.
-- **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`.
+- **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`. A fork that a stock
+  clone pushes back stays readable, and `gos v status` warns of it. Merge the fork in a stock clone.
 - **Tasks.** Gossil keeps the tasks of Gest as private Fossil tickets.
 - **Explicit names.** Each `gos v` command, except `init` and `verify`, names the repository and the
   checkout with `--repository` and `--checkout`.
@@ -978,18 +983,22 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **Do not use `--private` with a clone, push, pull or sync of the Gossil file.** With `--private`,
   stock Fossil copies each private check-in, file, tag and task. Share a stock clone instead, as the section
   [share with a team](#share-with-a-team-through-a-stock-fossil-clone) shows.
-- **Do not let a stock commit reach the Gossil file.** A commit in a checkout of a clone, with
-  autosync, pushes its check-in into the Gossil file. So does a `fossil commit` in a `fossil open` of
-  the Gossil file. Gossil cannot read a check-in that it did not record. `gos v commit`, `update`,
-  `revert`, `undo`, `cat`, `diff` and `verify` then refuse the file with an error such as
-  `recording noncanonical full manifest`, which does not name the cause. `gos v timeline` and
-  `gos v log` refuse it too, and only a short page, such as `--limit 2`, may still list the stock
-  check-in. Restore the file from a backup.
+- **Do not run `fossil all` after a `fossil open` of the Gossil file.** The open adds the file to the
+  list of `fossil all list`. A later `fossil all rebuild` then drops each `g_` table, as `fossil rebuild` does.
+- **Keep a backup before a stock command writes to the Gossil file.** A push back from a clone, a
+  `fossil pull -R` and a stock command such as `fossil commit` or `fossil tag add` add public artifacts.
+  Gossil reads a stock check-in, tag, close, amend, wiki page and unversioned file as public history.
+  It refuses a public artifact that names a private check-in, a public branch whose name starts with
+  `gossil-private/`, and a stock check-in that makes private bytes public. Each refusal names the
+  artifact and gives the recovery, which starts from the backup. The section
+  [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of the guide
+  lists each case.
 
 ### What Fossil has and Gossil lacks
 
 Fossil has features that this build of Gossil lacks. Examples are merge, sync, renames, the stash,
-the web interface, the wiki and the forum. The section [not yet in Gossil](#not-yet-in-gossil) lists
+the web interface, the wiki and the forum. Gossil reads the merges, renames and wiki pages that stock
+Fossil writes, but it does not write them. The section [not yet in Gossil](#not-yet-in-gossil) lists
 the planned ones.
 
 ## Not yet in Gossil

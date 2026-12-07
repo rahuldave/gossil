@@ -917,6 +917,25 @@ impl LocalOwnerRepository {
         Ok(Some(text_value(state, JOURNAL)?))
     }
 
+    /// Tell whether stock Fossil added artifacts since the last write of Gossil.
+    ///
+    /// The next write admits them with the full proof, as `verify` does, or refuses
+    /// them. A read only says so, and reads on.
+    /// # Returns
+    /// True when a blob or a receive record of stock Fossil lies above the mark of
+    /// `g_admitted`.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub async fn unadmitted_arrivals(&mut self) -> Result<bool, StorageError> {
+        let mut tx = self.store.begin_read().await?;
+        let rows = tx
+            .query_bound(super::recording_admission::ARRIVED, vec![])
+            .await;
+        let rows = tx.record(rows);
+        tx.commit().await?;
+        Ok(rows? != vec![vec![Value::Integer(0)]])
+    }
+
     /// Read the view of the checkout in its own transaction.
     /// # Arguments
     /// * `checkout` - The checkout.
@@ -1205,11 +1224,58 @@ impl Line {
             starts.push((first + count - 1, left));
         }
         for (start, left) in starts {
-            let parent = versions
-                .iter()
-                .position(|version| version.hash == left)
-                .ok_or(StorageError::state("update private branch parent"))?;
-            versions[start].prev = Some(parent);
+            let parent = versions.iter().position(|version| version.hash == left);
+            // A read leaves out a public check-in of stock Fossil on a name of a private
+            // line, which `verify` and each write refuse, so a stock branch that grows
+            // from it starts with no parent in a read.
+            if parent.is_none() && tx.lenient {
+                continue;
+            }
+            versions[start].prev =
+                Some(parent.ok_or(StorageError::state("update private branch parent"))?);
+        }
+        // After a merge of stock Fossil from its own leaf, the S that the checkout is at,
+        // or that the private tip includes, can be the side of the merge, on no line.
+        // It joins the versions with its first parent, so that plain `update` moves on
+        // to the leaf of `trunk`, which follows it.
+        let mut side = vec![walk.shared_head.clone()];
+        if let Some(tip) = private.first() {
+            let rows = bounded_rows(
+                tx,
+                "SELECT CAST(b.uuid AS BLOB) FROM blob b WHERE b.rid=(SELECT pid FROM plink WHERE cid=?1 ORDER BY isprim LIMIT 1)",
+                vec![Value::Integer(tip.0)],
+                1,
+                width,
+                work,
+            )
+            .await?;
+            side.push(one_text(&rows, "update private line parent")?);
+        }
+        for hash in side {
+            if versions.iter().any(|version| version.hash == hash) {
+                continue;
+            }
+            let rows = bounded_rows(
+                tx,
+                "SELECT b.rid,(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=b.rid AND p.isprim=1) FROM blob b WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)",
+                vec![Value::Text(hash.clone())],
+                1,
+                width,
+                work,
+            )
+            .await?;
+            // The query gives two columns.
+            let row = exactly_one(&rows, "update side version")?;
+            let (rid, parent) = (&row[0], &row[1]);
+            let parent = text_value(parent, "update side version")?;
+            let prev = versions.iter().position(|version| version.hash == parent);
+            versions.push(LineVersion {
+                rid: integer_value(rid, "update side version")?,
+                hash,
+                prev,
+                next: None,
+                branch_tip: None,
+            });
         }
         let current_hash = walk
             .current
@@ -1996,18 +2062,21 @@ async fn chain(
     let mut left = None;
     while let Some((rid, hash)) = next {
         line.push((rid, hash));
-        *budget -= 1;
-        ensure(*budget >= 0, "update private line length")?;
         let rows = bounded_rows(
             tx,
-            "SELECT p.pid,CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private v WHERE v.rid=p.pid) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+            "SELECT p.pid,CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private v WHERE v.rid=p.pid),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
             vec![Value::Integer(rid)],
             1,
             width,
             work,
         )
         .await?;
-        let [parent, hash, flag] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        let [parent, hash, flag, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        // Only the check-ins that Gossil wrote count against the generation.
+        if *foreign != Value::Integer(1) {
+            *budget -= 1;
+        }
+        ensure(*budget >= 0, "update private line length")?;
         let parent = integer_value(parent, PARENT)?;
         let hash = text_value(hash, PARENT)?;
         let on_line = if private {
@@ -2054,18 +2123,21 @@ async fn branch_chain(
     let mut line = Vec::new();
     let mut next = tip;
     loop {
-        *budget -= 1;
-        ensure(*budget >= 0, "update private line length")?;
         let rows = bounded_rows(
             tx,
-            "SELECT p.pid,CAST(b.uuid AS BLOB),CAST(c.uuid AS BLOB),EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=p.cid AND x.tagid=8 AND x.srcid=p.cid) FROM plink p JOIN blob b ON b.rid=p.pid JOIN blob c ON c.rid=p.cid WHERE p.cid=?1 AND p.isprim=1",
+            "SELECT p.pid,CAST(b.uuid AS BLOB),CAST(c.uuid AS BLOB),EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=p.cid AND x.tagid=8 AND x.srcid=p.cid),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid JOIN blob c ON c.rid=p.cid WHERE p.cid=?1 AND p.isprim=1",
             vec![Value::Integer(next)],
             1,
             width,
             work,
         )
         .await?;
-        let [parent, hash, own, start] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        let [parent, hash, own, start, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        // Only the check-ins that Gossil wrote count against the generation.
+        if *foreign != Value::Integer(1) {
+            *budget -= 1;
+        }
+        ensure(*budget >= 0, "update private line length")?;
         line.push((next, text_value(own, PARENT)?));
         let parent_hash = text_value(hash, PARENT)?;
         if *start == Value::Integer(1) {

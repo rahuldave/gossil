@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 8 repository and reads it again; its guide is
+  creation in a catalog 9 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -142,8 +142,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 8, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6 or 7 with exit 78 and a message to create a new
+New repositories start at catalog 9, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7 or 8 with exit 78 and a message to create a new
 repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -151,8 +151,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore the repository from a backup.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 8. The metered private put admits
-only catalog 8, and the issue ticket writer is its one caller. A fresh open
+Generic private content writes refuse catalog 9. The metered private put admits
+only catalog 9, and the issue ticket writer is its one caller. A fresh open
 admits the private ticket rows and the project binding that it writes.
 
 The private recording library requires the complete tracked set, explicit
@@ -240,6 +240,68 @@ pulls and `unclustered` holds 100 rows or more, in `admit_clusters` of
 `src/storage/repository/history_proof.rs`. It also admits a checkout fingerprint
 that holds the receive record of such a cluster, which an update after the pull
 stores.
+
+Stock artifacts: a public artifact with no row of `g_public_receipt` that names
+it as its own root is one that stock Fossil wrote, by a push back, a pull or a
+stock command on the file. The walk in `recorded_history.rs` reads a stock
+check-in on its line, and a stock fork as a side line from `side_lines`. Reads
+set `WriteTransaction.lenient`, so they show what the proof refuses, except a
+delta manifest and a public Q card that names a private check-in. The proof
+replays stock renames, merges, cherry-picks, `fossil branch new`, tags, closes,
+`fossil amend`, wiki pages (`admit_wiki` in `stock_artifacts.rs`) and
+unversioned files. It refuses a public leaf of a `gossil-private/` name, with a
+recovery. It also refuses a wiki P card that names another page.
+
+`refuse_exposed` in `recorded_history.rs` is the one rule of the public
+artifacts. `verify` runs it in both proofs, and each write runs it in
+`check_recording_state` of `recording_admission.rs`. Open and reads run it only
+when the check of a checkout registration refuses, through
+`registration_or_exposed`, so that a `fossil publish` of the private tip names
+the artifact.
+
+It refuses a public artifact that names a private one, in `plink`,
+`cherrypick`, `mlink` or a T card of a public control artifact. It refuses a
+public row of `tagxref` for the `tkt-` tag of a private task or project, which
+stock `fossil ticket change` writes. It refuses a
+public artifact with no receipt under a receive record of `g_receive`, which
+holds each record that Gossil wrote, as `fossil publish` leaves it. It also
+refuses a T card that this build does not read, through `refuse_unread_card` in
+`private_branch.rs`, and an event of a kind that it does not read, such as a
+technote, through `refuse_unread_events` in `stock_artifacts.rs`.
+
+Keep no second copy of these conditions in another check. Its recoveries are
+`EXPOSED_RECOVERY`, `CHECKIN_RECOVERY`, `FOREIGN_RECOVERY` and `PUBLISHED_RECOVERY` in
+`recorded_history.rs`. The check of the tables that stay empty refuses a public attachment on a private
+task or project, which holds the ticket ID, through `attachment_refusal` in
+`stock_artifacts.rs`, with `Do not push this file`.
+
+The part of the rule on content with no receipt admits only the empty file. It
+refuses other equal bytes by a push, a pull or a stock commit, because Fossil makes
+public each file that a public check-in names, even when the sender held only its
+hash.
+
+Admission at arrival: `admit_arrivals` in `recording_admission.rs` runs in each
+write after `refuse_exposed`. When stock Fossil added a blob or a receive record
+above the mark of `g_admitted`, it runs `full_proof` of `verification.rs`, the
+function that `verify` runs, and then moves the mark. So a write admits exactly
+what `verify` admits of the artifacts that arrived since the mark. A stock command
+that rewrites rows in place, and adds no artifact and no receive record, such as
+`fossil configuration pull ticket` or `fossil test-content-erase`, is seen by
+`verify`, as any edit of the file in place is. A write sees it only when stock
+artifacts next arrive and the write runs the full proof.
+
+`name_arrivals` names the new artifacts in a refusal of the
+proof. A read prints a note through `unadmitted_arrivals`, in `admit` of
+`src/vcs_open.rs`. Keep one proof: never give a write its own copy of a check.
+
+Admission in `recording_admission.rs` accepts a `backlink` row whose source is a
+public check-in or a wiki tag, and refuses any other row.
+
+`stock_leaves` gives the `NOTE:` and `WARNING:` lines of
+`status`. When the shared head of the checkout is no longer a leaf, the first
+stock leaf in RID order that follows it gets the `NOTE:`, and each other leaf a
+`WARNING:` of a fork. `just shared-oracle` runs `tests/stock_fossil_writes.rs`, and the
+guide is the section "Public artifacts that stock Fossil adds" of `docs/vcs.md`.
 
 `add` of a directory, or of `.` for the root, walks it as `fossil add DIR` does,
 in `Pass::walk` of `src/storage/repository/tracking/capture.rs`. It reads the
@@ -380,9 +442,11 @@ pinned Fossil, a rebuild, both clone forms and a push.
 
 Catalog 8 adds `closed_generation` to `g_storage`, and lets the `g_journal` row
 of a first update lift the pending version to two above the new generation, in
-`next_pending` of `src/storage/repository/update.rs`. Each command refuses every
-catalog 7 repository, by its schema fingerprint, with exit 78 and a message to
-create a new repository.
+`next_pending` of `src/storage/repository/update.rs`. Catalog 9 adds `g_receive`,
+the receive records that Gossil wrote, with the time of each, and `g_admitted`,
+the mark of what the file admitted. Each command
+refuses every catalog 7 or 8 repository, by its schema fingerprint, with exit 78
+and a message to create a new repository.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
@@ -616,7 +680,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.45.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.46.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

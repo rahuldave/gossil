@@ -1,0 +1,12 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,379,'df5614299e41a59753acf39bee003f1d3feebf284296b5080e7d73ccb745f288',x'0000017b789c2d8fbb4a85410c84fbff29f6053ce6b2c92676e2a51344b4b1dbfdb351f08822a7d0b77705618a29866f66aecafed5f33463bb2e04a4674867408f0817f0a703006cb7e5e1e6f2faeee6f01e85f6249c1d0388ac416bc9eaadbb65d69d04ea54236f2492016c31a46135ce8a3cbd212fd8eb3c1e3f0e9f3f25205a056a8d53f70108e0e98377b345234e18ca95b8917a8c91553aa0d32ac5040d198bf5f9f672fe7fe070fa3e95c4b47d984f93106494a8bd7b08ec41a3925168ebcd86bb6076266853341dc6ae75a4cdedbe68afac89d108573490268a8150530085dea38aba54ad8e2ce4330226bbda14ab6b7d6c4fe57d6ecfc59c987228aa100d4d73596b0497ab0bcedb2f631262b4');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(15,'ci',2461376.916666667,15,NULL,NULL,NULL,NULL,'me',NULL,'crafted',NULL,2461376.916666667);
+INSERT INTO "filename"(rowid,"fnid","name") VALUES(4,4,'pkg/crafted.txt');
+DELETE FROM "leaf" WHERE rowid IS 6 AND "rid" IS 6;
+INSERT INTO "leaf"(rowid,"rid") VALUES(15,15);
+INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux") VALUES(8,15,2,6,0,4,0,0,0);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(8,6,15,1,2461376.916666667,NULL);
+DELETE FROM "private" WHERE rowid IS 2 AND "rid" IS 2;
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.2814613655,NULL,'127.0.0.1');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,8,2,0,1,'trunk',2461375.875,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(22,12,2,0,1,NULL,2461375.875,15);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(15,15);

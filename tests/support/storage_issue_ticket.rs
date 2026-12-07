@@ -155,7 +155,7 @@ fn artifact_for(k: &str, letter: &str) -> Vec<u8> {
     crate::task_ticket::task_creation_bytes(&task, k.as_bytes(), b"agent", date, 65_536).unwrap()
 }
 
-/// Create a new catalog 8 repository through the product initializer.
+/// Create a new catalog 9 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -406,6 +406,26 @@ async fn an_exhausted_ceiling_refuses_without_effect() {
     }
 }
 
+/// The words that stand for the refusal of a public attachment on a private ticket,
+/// which names the hash of the attachment.
+const ATTACHED: &str = "a public attachment on a private ticket";
+
+/// Give [`ATTACHED`] for the refusal of a public attachment on a private ticket, which
+/// starts its recovery with `Do not push this file`, and each other refusal as it is.
+fn attached(message: &str) -> String {
+    if message.starts_with("the public attachment ")
+        && message.contains("names the ticket")
+        && message.contains("Do not push this file")
+    {
+        ATTACHED.to_owned()
+    } else {
+        message.to_owned()
+    }
+}
+
+/// The refusal of a receive record of Gossil that `g_receive` does not match.
+const RECEIVE: &str = "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file";
+
 #[tokio::test]
 /// The full proof refuses each stored row that is not exactly what replay of the
 /// issue artifacts gives, in every admitted table, and changes nothing. The proof of
@@ -417,9 +437,9 @@ async fn verify_refuses_each_changed_issue_row() {
     let last = "(SELECT max(rcvid) FROM rcvfrom)";
     const PROJECTION: &str = "recording native projection differs";
     let cases = [
-        ("a second artifact", format!("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES({tag},1,1,1,NULL,0,1)"), "root branch crosslinks differ from canonical bytes"),
-        ("an attachment", format!("INSERT INTO attachment(attachid,isLatest,mtime,src,target,filename,comment,user) VALUES(1,1,0,NULL,'{K}','f','c','u')"), "unsupported nonempty catalog7 table: attachment"),
-        ("an artifact that is not a ticket", format!("UPDATE tagxref SET rid=1 WHERE tagid={tag}"), "root branch crosslinks differ from canonical bytes"),
+        ("a second artifact", format!("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES({tag},1,1,1,NULL,0,1)"), "names the ticket of the private task or project"),
+        ("an attachment", format!("INSERT INTO attachment(attachid,isLatest,mtime,src,target,filename,comment,user) VALUES(1,1,0,NULL,'{K}','f','c','u')"), ATTACHED),
+        ("an artifact that is not a ticket", format!("UPDATE tagxref SET rid=1 WHERE tagid={tag}"), "only one complete Gest task or project creation per ticket ID is supported in this build"),
         ("a changed ticket title", "UPDATE ticket SET title='\"other\"' WHERE tkt_uuid IS NOT NULL".to_owned(), DIFFERS),
         ("a changed change row", "UPDATE ticketchng SET tkt_user='other'".to_owned(), DIFFERS),
         ("a changed event comment", "UPDATE event SET comment='other' WHERE type='t'".to_owned(), PROJECTION),
@@ -427,7 +447,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a changed tag row", format!("UPDATE tagxref SET tagtype=2 WHERE tagid={tag}"), PROJECTION),
         ("a renamed tag", format!("UPDATE tag SET tagname='tkt-x' WHERE tagid={tag}"), DIFFERS),
         ("an unrelated tag", "INSERT INTO tag(tagname) VALUES('unrelated')".to_owned(), PROJECTION),
-        ("a public ticket", format!("DELETE FROM private WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), PROJECTION),
+        ("a public ticket", format!("DELETE FROM private WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), "was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does"),
         ("a changed task row", "UPDATE g_gest_tasks SET title='other'".to_owned(), DIFFERS),
         ("a changed project row", "UPDATE g_gest_projects SET archived_at='2026-11-19T00:00:00Z'".to_owned(), DIFFERS),
         ("a missing project row", "DELETE FROM g_gest_projects".to_owned(), DIFFERS),
@@ -436,11 +456,11 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a leaf row", format!("INSERT INTO leaf(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
         ("a blob without a receipt", format!("UPDATE blob SET rcvid=NULL WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
         ("a blob under the root receipt", format!("UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
-        ("a receipt from another user", format!("UPDATE rcvfrom SET uid=1 WHERE rcvid={last}"), "recording local receipt policy"),
+        ("a receipt from another user", format!("UPDATE rcvfrom SET uid=1 WHERE rcvid={last}"), RECEIVE),
         ("a receipt with a nonce", format!("UPDATE rcvfrom SET nonce='n' WHERE rcvid={last}"), "recording local receipt policy"),
         ("a receipt from an address", format!("UPDATE rcvfrom SET ipaddr='127.0.0.1' WHERE rcvid={last}"), "recording local receipt policy"),
-        ("a receipt that no artifact owns", "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)".to_owned(), "recording unexplained receipt"),
-        ("a backlink from the ticket", format!("INSERT INTO backlink(target,srctype,srcid,mtime) SELECT 'x',1,rid,0 FROM tagxref WHERE tagid={tag}"), "unsupported nonempty catalog7 table: backlink"),
+        ("a receipt that no artifact owns", "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL); INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom)".to_owned(), "recording unexplained receipt"),
+        ("a backlink from the ticket", format!("INSERT INTO backlink(target,srctype,srcid,mtime) SELECT 'x',1,rid,0 FROM tagxref WHERE tagid={tag}"), "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes"),
         ("a change row of the artifact under another ticket", format!("INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user) SELECT 999,rid,0,'u' FROM tagxref WHERE tagid={tag}"), DIFFERS),
         ("a second event of the ticket", format!("INSERT INTO event(type,tagid,mtime,objid,user,comment) VALUES('t',{tag},0,999,'u','forged')"), PROJECTION),
         ("a second typed row", "INSERT INTO g_gest_tasks SELECT 'shared',id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks".to_owned(), DIFFERS),
@@ -455,11 +475,7 @@ async fn verify_refuses_each_changed_issue_row() {
     type Proof = Result<(), &'static str>;
     let proofs: [(&str, Proof, Proof); 29] = [
         ("a second artifact", Err(DIFFERS), Ok(())),
-        (
-            "an attachment",
-            Err("unsupported nonempty catalog7 table: attachment"),
-            Err("unsupported nonempty catalog7 table: attachment"),
-        ),
+        ("an attachment", Err(ATTACHED), Err(ATTACHED)),
         ("an artifact that is not a ticket", Err(DIFFERS), Ok(())),
         ("a changed ticket title", Err(DIFFERS), Err(DIFFERS)),
         ("a changed change row", Err(DIFFERS), Err(DIFFERS)),
@@ -483,8 +499,12 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a receipt that no artifact owns", Ok(()), Ok(())),
         (
             "a backlink from the ticket",
-            Err("unsupported nonempty catalog7 table: backlink"),
-            Err("unsupported nonempty catalog7 table: backlink"),
+            Err(
+                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+            ),
+            Err(
+                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+            ),
         ),
         (
             "a change row of the artifact under another ticket",
@@ -510,7 +530,9 @@ async fn verify_refuses_each_changed_issue_row() {
         let before = snapshot(&mut owner).await;
         let (_, task, project) = proofs.iter().find(|row| row.0 == case).expect(case);
         let result = |proof: Result<IssueTicket, StorageError>| {
-            proof.map(|_| ()).map_err(|error| error.to_string())
+            proof
+                .map(|_| ())
+                .map_err(|error| attached(&error.to_string()))
         };
         let task_proof = result(prove(&mut owner, K).await);
         assert_eq!(task_proof, task.map_err(str::to_owned), "{case}: task");
@@ -525,7 +547,13 @@ async fn verify_refuses_each_changed_issue_row() {
             assert_eq!(renamed, Err(DIFFERS.to_owned()), "{case}");
         }
         let verified = owner.verify(limits().admission).await.unwrap_err();
-        assert_eq!(verified.to_string(), message, "{case}");
+        // A public ticket is private content made public, and a public artifact with the
+        // tag of a private ticket would send its ID. Each refusal names the hash.
+        if case == "a public ticket" || case == "a second artifact" {
+            assert!(verified.to_string().contains(message), "{case}: {verified}");
+        } else {
+            assert_eq!(attached(&verified.to_string()), message, "{case}");
+        }
         assert_eq!(snapshot(&mut owner).await, before, "{case}");
         // The read parses the one artifact that the tag names, and compares no row.
         let read = result(owner.read_private_issue(K, limits()).await);
@@ -554,7 +582,15 @@ async fn verify_refuses_each_changed_issue_row() {
             "an attachment" | "a backlink from the ticket" => Err(message),
             _ => Ok(()),
         };
-        assert_eq!(write, expected.map_err(str::to_owned), "{case}: write");
+        // A write runs the rule of the public artifacts that verify runs.
+        if case == "a receipt from another user" {
+            assert_eq!(write, Err(RECEIVE.to_owned()), "{case}: write");
+        } else if case == "a public ticket" || case == "a second artifact" {
+            let refused = write.unwrap_err();
+            assert!(refused.contains(message), "{case}: write: {refused}");
+        } else {
+            assert_eq!(write, expected.map_err(str::to_owned), "{case}: write");
+        }
         drop(owner);
         assert!(
             LocalOwnerRepository::open(&path, limits().admission)
@@ -703,6 +739,7 @@ async fn verify_refuses_a_project_that_reuses_a_task_gest_id() {
         let typed = format!("id='{}'", letter.repeat(32));
         for (table, filter) in [
             ("rcvfrom", "rcvid=4"),
+            ("g_receive", "rcvid=4"),
             ("blob", "rid=4"),
             ("private", "rid=4"),
             ("tag", tag.as_str()),
@@ -776,7 +813,7 @@ fn htmlize_escapes_the_five_fossil_characters() {
 /// The refusal of the binding admission.
 const BINDING_STATE: &str = "unsupported project binding state";
 
-/// Create a catalog 8 repository with the checkout `work` registered at `DIR/root`.
+/// Create a catalog 9 repository with the checkout `work` registered at `DIR/root`.
 /// # Arguments
 /// * `dir` - An empty directory, which gets the repository `repo` and the root `root`.
 /// # Returns
@@ -1142,13 +1179,18 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
         ),
         (
             format!("INSERT INTO cherrypick(parentid,childid,isExclude) SELECT {rid},1,0"),
-            empty("cherrypick"),
-            empty("cherrypick"),
+            DIFFERS.to_owned(),
+            // The public root names the private ticket, which the rule of the public
+            // artifacts refuses before the proof counts the rows of the Q cards.
+            // The test compares the words of this refusal, which name both hashes.
+            "names the private artifact".to_owned(),
         ),
         (
             format!("INSERT INTO cherrypick(parentid,childid,isExclude) SELECT 1,{rid},0"),
-            empty("cherrypick"),
-            empty("cherrypick"),
+            DIFFERS.to_owned(),
+            // A Q card of stock Fossil gives a row, so the proof counts the rows of
+            // the Q cards that it replays.
+            "recording native projection differs".to_owned(),
         ),
         (
             format!(
@@ -1221,7 +1263,15 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
         let refused = prove(&mut owner, K).await.unwrap_err();
         assert_eq!(refused.to_string(), expected, "{sql}");
         let full = owner.verify(limits().admission).await.unwrap_err();
-        assert_eq!(full.to_string(), full_expected, "{sql}");
+        if full_expected.starts_with("names ") {
+            assert!(full.to_string().contains(&full_expected), "{sql}: {full}");
+            assert!(
+                full.to_string().contains("in a cherry-pick Q card"),
+                "{sql}: {full}"
+            );
+        } else {
+            assert_eq!(full.to_string(), full_expected, "{sql}");
+        }
         assert_eq!(snapshot(&mut owner).await, before, "{sql}");
     }
 }

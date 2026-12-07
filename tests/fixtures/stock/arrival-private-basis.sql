@@ -1,0 +1,11 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,509,'b51c8a316e1a04fd9edf5a491d69ce0f92912496ca625dc39d061dfc87bdc6f9',x'000001fd789c8591cb6a1c410c45f7fd158597033d9654aa9777c18f5d20046713662355a932c63d0fa69d04ff7d6a980fc84a5c21aea4731fdde3c5e4c376ebd1feee56bdc8b1ee879083b5dd7ab798bc5bbb9b9e1c01c5196986f48ae181e9c1972dc532bdb8efcf5f9ebe3e6f0fcd51ed8426d880282748a9fb589294dc3b570ac01633954421f4063e370d0939fbcee8ad24f4c36c6fcb72da9e3f5d8396182825df63554080d28bfa9af37023df41a367f269dcd0543b07012c34966287d8820eafe3e9c3d6fbf322c7eb711d7bae9a8be5d0027a0c8d454a0b501b2953a61693a4aca504ece2099285d80b688dac3ddbf4cdc52c05b1158e1e5b6c8ac1c62c87944c7a65550696049c09c5eaf8b7685403210f39c550a757b7b911761b77437b6dad9f87f9a6dc66e8f9aa7f9dd6f56d99cf97b73f239dfb500545d1fe5787c10f7791fdef65fae938f8a2033a33c6560c7b1d9c8c9ac430228936fd035a9c904c');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(15,'ci',2461382.154621169,15,NULL,NULL,NULL,NULL,'rahul',NULL,'Create new branch named "leaked"',NULL,2461382.154621169);
+INSERT INTO "leaf"(rowid,"rid") VALUES(15,15);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(8,7,15,1,2461382.154621169,NULL);
+INSERT INTO "private"(rowid,"rid") VALUES(15,15);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.154621169,NULL,NULL);
+INSERT INTO "tag"(rowid,"tagid","tagname") VALUES(20,20,'sym-leaked');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,8,2,15,15,'leaked',2461382.154621169,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(22,20,2,15,15,NULL,2461382.154621169,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(23,13,0,15,15,NULL,2461382.154621169,15);
+INSERT INTO "unsent"(rowid,"rid") VALUES(15,15);
