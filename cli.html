@@ -1405,14 +1405,12 @@ symlink, so it cannot tell whether the path is missing.</li>
 <p><code>vcs update</code> moves the checkout to another version and writes the working files
 of that version, as <code>fossil update</code> does. A repository has a private line and a
 shared line on <code>trunk</code>, and it may have private and shared branches. With no
-VERSION it moves to the tip. On the private line or on trunk, the tip is the
-newest check-in of the private line, or of the shared line when the private line
-has none. On another branch, the tip is the leaf of that branch, as a later paragraph
+VERSION it moves to the tip of the branch of the checkout, as a later paragraph
 of this section says.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">/path/to/gos v update 4f2a --repository /absolute/history.gossil --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>vcs checkout</code>, or <code>co</code>, moves a clean checkout to VERSION or to <code>--latest</code>, as
-<code>fossil checkout</code> does. Both commands take <code>--repository</code> and <code>--checkout</code>
-exactly once.</p>
+<code>fossil checkout</code> does. In both commands <code>--latest</code> names <code>tip</code>. Both commands
+take <code>--repository</code> and <code>--checkout</code> exactly once.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -1448,11 +1446,13 @@ branch or tag NAME</li>
 <li>a full hash, or a unique prefix of at least 4 hexadecimal digits</li>
 <li>a branch or tag name, the newest check-in with that name</li>
 </ul>
-<p>Gossil reads the names in that order. A branch or tag name is the tag <code>sym-NAME</code>
+<p>Gossil reads the names in the order of the list. A branch or tag name is the tag <code>sym-NAME</code>
 of Fossil, and the newest check-in is the one with the latest date, as Fossil
 selects it. A name of 4 to 64 hexadecimal digits is a hash prefix first. When no
 version matches it, Gossil reads it as a branch or tag name, as Fossil does. A
 prefix ends at the first colon, so <code>shared:a:b</code> names the tag <code>a:b</code>.</p>
+<p>After an update to a shared check-in that keeps the private files, <code>prev</code> and
+<code>next</code> start from that shared check-in.</p>
 <p>When a private check-in and a shared check-in both have the name, Gossil refuses
 the plain name, and the message gives <code>private:NAME</code> and <code>shared:NAME</code>. Fossil
 selects the newer of the two instead. A hash must name the shared root, or a
@@ -1474,20 +1474,34 @@ and the control artifact that sets it. It refuses such a tag until a later
 version proves it. Fossil copies a propagating tag, such as one from <code>fossil tag add --propagate</code>, to each new check-in that
 follows on the line. Gossil cannot copy it yet, so a commit on a parent with such a
 tag exits 69 and changes nothing.</p>
-<p>A move to a check-in of the shared line sets the shared head to that check-in,
-with no private head. It gives each file the shared scope. A move to a private
-check-in sets the private head to it, and the shared head to the shared check-in
-that it includes. It gives each file of that shared check-in the shared scope,
+<p>A move to a private check-in sets the private head to it, and the shared head to
+the shared check-in that it includes. It gives each file of that shared check-in the shared scope,
 and each other file the private scope. A check-in of a private branch includes
 its base, the shared check-in that its last parent names. Each file of the
 check-in then takes the scope that the check-in recorded for it, which the
 section <a href="#make-a-private-branch">make a private branch</a> describes.</p>
-<p><code>update</code> with no VERSION goes to the tip of the branch of the checkout. On a
-private branch or a shared branch other than trunk, the tip is the leaf that
-follows the check-in of the checkout on its branch, closed or not. Elsewhere it
-is the tip of the private line, or the tip of trunk when there is no private line.
-A move to a check-in of a shared branch other than trunk sets the shared head to
-it, with no private head, as a move to trunk does.</p>
+<p>A move to a check-in of a shared line, on trunk or on another shared branch,
+keeps the private files. The shared head becomes that check-in. The private head
+stays the private check-in of the checkout. When the checkout is at a check-in of a
+private branch, the private head becomes the tip of the private line instead. The checkout then holds the files of the
+shared check-in, with the shared scope, and the private files of the private
+head.</p>
+<p>The private files of a private check-in are its files that its own shared
+check-in does not hold. When the target is that shared check-in, the move gives
+the private check-in itself. With no private line, the move gives the shared
+check-in alone. No command shows the shared files alone yet.</p>
+<p>A shared check-in may hold a path that is a private file of the checkout. For
+example, a shared check-in from before the shared commit that moved the file to
+the private scope holds it. A path has one scope, so the update refuses with status 1, before any write. The message
+names each such path. Remove the file from the private line with <code>gos v rm</code> and a
+private commit, or update to a private check-in.</p>
+<p><code>update</code> with no VERSION never changes the branch of the checkout. On a private
+branch it goes to the leaf that follows the check-in of the checkout on its
+branch, closed or not. On trunk or another shared branch, it goes to the tip of
+the private line when the shared check-in of that tip is on the same branch.
+Otherwise it goes to the leaf of the branch, and keeps the private files of the
+tip of the private line. So it never goes back to an older private check-in. With
+no private line, it goes to the leaf of the branch.</p>
 <p><code>--nosync</code> changes nothing, because Gossil does not sync. <code>update</code> refuses a
 FILES argument after VERSION with status 69. Each other Fossil option of the
 command, such as <code>update --setmtime</code> or <code>checkout --force</code>, also exits 69 and
@@ -1502,7 +1516,8 @@ executable bit prints <code>UNCHANGED</code> with <code>-v</code>, and the updat
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">updated-from: HASH 2026-11-20 00:00:03 UTC
 updated-to:   HASH 2026-11-20 00:00:01 UTC
 changes:      4 files modified.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Each HASH holds the first 40 digits. When nothing changes, update prints one
+<p>Each HASH holds the first 40 digits. After a move that keeps the private files,
+<code>updated-to:</code> names the shared check-in. When nothing changes, update prints one
 <code>checkout:</code> line and <code>changes:      None. Already up-to-date.</code> Gossil leaves
 out the tags and the comment that Fossil prints in the summary.</p>
 <p>With <code>-n</code>, update prints the same lines and writes nothing. If an update was
@@ -1633,10 +1648,11 @@ finish after a crash may leave an empty directory behind, and recreates each
 parent that a new file needs.</li>
 </ul>
 <p><code>just update-oracle</code> runs the same history in <code>gos</code> and in the pinned Fossil.
-It moves both checkouts back to the first version, to the root, to the tip and
-by checkout. It compares the lines and the trees, byte for byte and mode for
-mode. Stock Fossil then opens a copy of the Gossil repository at each version,
-and its tree equals that of <code>gos v checkout</code>.</p>
+It moves both checkouts back to the first version, to the tip and by checkout.
+It compares the lines and the trees, byte for byte and mode for mode. Each file
+of that history is private, so an update to the root keeps every file in <code>gos</code>,
+where Fossil removes them all. The recipe checks that move in <code>gos</code> alone. Stock
+Fossil then opens a copy of the Gossil repository at each version, and its tree equals that of <code>gos v checkout</code>.</p>
 <p>After an update that changes a file, update prints the line
 <code> &quot;gos v undo&quot; is available to undo changes to the working checkout.</code>, as Fossil
 does. The <a href="#revert-undo-and-redo">next section</a> describes undo.</p>
@@ -1917,7 +1933,10 @@ that no version holds. For each read, it compares the bytes, the exit status and
 the message of a refusal.</p>
 <p>Last, <code>just cat-oracle</code> opens a copy with stock Fossil at each version,
 beside the Gossil checkout at the same version. There it compares <code>cat</code> with no
-version and with <code>prev</code>. After one more shared commit, it checks the names <code>tip</code>,
+version and with <code>prev</code>. At a shared version, the Gossil checkout keeps the
+private files of the last private check-in, and <code>cat</code> reads them where Fossil
+has no such file. The recipe checks those bytes against that check-in.</p>
+<p>After one more shared commit, it checks the names <code>tip</code>,
 <code>latest</code> and <code>next</code> as known differences. <code>gos v cat</code> reads <code>tip</code> and <code>latest</code> as
 the private tip, and <code>fossil cat</code> reads <code>tip</code> as the shared tip and knows no
 <code>latest</code>. With no checkout, <code>fossil cat</code> knows no <code>next</code>, and <code>gos v cat</code> refuses
@@ -2208,10 +2227,13 @@ The section <a href="#make-a-shared-branch">make a shared branch</a> gives the p
 <p><code>commit --branch NAME</code>, <code>-b NAME</code> or <code>--branch=NAME</code> records the first check-in
 of a new branch, from the check-in of the checkout. That check-in may be any
 version, even one that is not a tip. A later commit at the tip of the branch
-needs no <code>--branch</code>, and adds to the branch.</p>
-<p>With <code>--scope shared</code>, <code>--branch</code> makes a shared branch, and at a private
-check-in that commit exits 1. A commit with <code>--scope shared</code> at a check-in of a
-private branch exits 69, because it would publish the branch. A publication of the branch needs a merge,
+needs no <code>--branch</code>, and adds to the branch. At a private check-in beside an
+older shared check-in, after an update that kept the private files, the first
+check-in follows the private check-in and takes that shared check-in as its base.</p>
+<p>With <code>--scope shared</code>, <code>--branch</code> makes a shared branch from the shared head.
+At a check-in of a private branch, Gossil refuses a commit with <code>--scope shared</code>.
+With <code>--branch</code> it exits 1. Without <code>--branch</code> it exits 69, because it would
+publish the branch. A publication of the branch needs a merge,
 and this build has no merge. A commit at a check-in of the branch that is not
 its tip exits 1 with <code>would fork</code>, and names the tip of the branch.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v commit --repository R --checkout W --all-tracked --user me -m <span class="st">&quot;Try it&quot;</span> --date-override <span class="dv">2026</span>-12-01T09:00:00 --branch idea</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -2277,6 +2299,10 @@ check-in of a private branch has.</p>
 </tr>
 <tr>
 <td>A name of an open branch, or the name of the branch of BASIS</td>
+<td>1</td>
+</tr>
+<tr>
+<td>A private name that is the branch name of the shared check-in that the first check-in would name as its base. Fossil counts a merge child with that branch name, so the shared check-in would stop being a leaf</td>
 <td>1</td>
 </tr>
 <tr>
@@ -2363,16 +2389,21 @@ That check-in may be any version of a shared line, so the commit gives a name to
 <code>fossil commit --close</code> does. A dry run prints <code>PUBLISH branch NAME</code> before its
 <code>PUBLISH PATH</code> lines.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v commit --repository R --checkout W --scope shared --all-tracked --user me -m <span class="st">&quot;Try it&quot;</span> --date-override <span class="dv">2026</span>-12-01T09:05:00.000 --branch feat</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>update feat</code> moves the checkout to a check-in of the shared branch <code>feat</code>. The
-checkout then has a shared head and no private head. At a check-in of a shared
-branch other than trunk:</p>
+<p><code>update feat</code> moves the checkout to a check-in of the shared branch <code>feat</code>, and
+keeps the private files, as the section
+<a href="#update-or-check-out-a-version">update or check out a version</a> says. The private
+line follows the checkout to the branch:</p>
 <ul>
-<li><code>commit --scope shared</code> records the next check-in of the branch. It writes the
-shared check-in only, with no private check-in, and the private line stays on
-trunk. The check-in of the checkout must be the leaf of its branch. Otherwise
-the commit would fork, and its message names that leaf.</li>
-<li>A private commit exits 69, because it would start a private line on the
-branch. <code>commit --branch NAME</code> there starts a private branch instead.</li>
+<li><code>commit --scope shared</code> records the next check-in of the branch. Beside a
+private line it then writes the next private check-in, which includes the new
+shared check-in, as a shared commit on trunk does. The check-in of the checkout
+must be the leaf of its branch. Otherwise the commit would fork, and its message
+names that leaf.</li>
+<li>A private commit records a private check-in that includes the shared check-in
+of the checkout. The first private check-in of a repository cancels the branch
+of its shared check-in with a card such as <code>T -sym-feat *</code>, as <code>fossil commit --private --branch</code> does. A later one cancels <code>trunk</code>, on any branch.</li>
+<li>A move of a file to the private scope works as on trunk. The next shared commit
+leaves the file out of the branch, and the private check-in keeps it.</li>
 </ul>
 <p><code>branch close</code> and <code>branch reopen</code> of a shared branch write a public control
 artifact, with the bytes of <code>fossil branch close</code>, and give it one row of
@@ -2389,7 +2420,7 @@ own names. A new shared branch with the name of an open shared branch exits 1.</
 </thead>
 <tbody>
 <tr>
-<td>A shared branch from a private check-in, which would publish a private hash</td>
+<td>A shared branch from a check-in of a private branch, which would publish a private hash</td>
 <td>1</td>
 </tr>
 <tr>
@@ -2412,14 +2443,6 @@ own names. A new shared branch with the name of an open shared branch exits 1.</
 <td>A commit at a check-in of a shared branch that is not its leaf</td>
 <td>1</td>
 </tr>
-<tr>
-<td>A private commit at a check-in of a shared branch other than trunk</td>
-<td>69</td>
-</tr>
-<tr>
-<td>A move of a file to the private scope in a shared commit at such a check-in, or in <code>commit --scope shared --branch</code></td>
-<td>69</td>
-</tr>
 </tbody>
 </table>
 </div>
@@ -2432,9 +2455,15 @@ pinned Fossil. The history holds a <code>branch new</code>, a commit on the bran
 with <code>--branch --close</code>, a reopen and a close. Each manifest and each control
 artifact has the same bytes in both. The history then adds a private branch and
 a check-in of the private line beside them. A <code>fossil rebuild</code> of a copy gives the same
-native rows, and <code>fossil open</code> at each shared check-in gives the files of
+native rows, and <code>fossil open</code> at each shared check-in gives the shared files of
 <code>gos v checkout</code>. Both forms of a stock clone, and a push, hold each shared
 check-in and no private hash, path, branch name or comment.</p>
+<p>A second history makes the first private check-in on the shared branch
+<code>release-1</code>. Its manifest has the bytes of <code>fossil commit --private --branch gossil-private/SERVER-CODE</code> from the same shared check-in. The history then moves
+the private line to trunk and back, with a shared commit on each branch. A
+rebuild gives the same native rows, and <code>fossil open</code> at each private check-in
+gives the files of <code>gos v checkout</code>. Both forms of a stock clone, and a push, hold
+no private content.</p>
 </section>
 <section id="select-scopes-and-record-private-files" class="level2">
 <h2 class="anchored" data-anchor-id="select-scopes-and-record-private-files">Select scopes and record private files</h2>
@@ -2701,10 +2730,11 @@ such a file changed during the commit.</p>
 <li>Fossil’s <code>status</code> also writes the new time of a touched file. Gossil’s status
 writes nothing, so only a commit stores that time.</li>
 </ul>
-<p>The first private check-in names the tip of the shared line as its parent. That
-tip is the last shared check-in, or the empty shared root. A later private check-in names the
-previous private check-in, then the tip of the shared line. It holds the files of
-that shared check-in and the private files. The shared head stays unchanged.</p>
+<p>The first private check-in names the shared check-in of the checkout as its
+parent. It may be any shared check-in, or the empty shared root.
+A later private check-in names the previous private check-in, then the shared
+check-in of the checkout, on trunk or on another shared branch. It holds the files
+of that shared check-in and the private files. The shared head stays unchanged.</p>
 <p>Dates must satisfy the <a href="task-ticket.html#date-domain">native date grammar</a>. The
 date of a commit must be strictly later than the tip of the shared line and the
 tip of the private line, under native SQL date conversion. It must also be later
@@ -2779,8 +2809,7 @@ replaces its parent in <code>leaf</code>. Each artifact that the check-in makes 
 one row in <code>g_public_receipt</code> that names the check-in.</p>
 <p>After the commit, the shared head of the checkout is the new check-in. A checkout
 with no private line still has no private head. Beside a private line, a commit on
-<code>trunk</code> also writes a private check-in, as the next section says. A commit on
-another shared branch writes the shared check-in alone.</p>
+any shared branch also writes a private check-in, as the next section says.</p>
 <p>Fossil writes the date of the D card with milliseconds. Gossil writes the date as
 given. So give the date as <code>2026-11-21T12:00:00.000</code> to get the bytes, and the
 hash, of the same check-in in Fossil.</p>
@@ -2814,7 +2843,7 @@ record of the cluster, and <code>verify</code> admits it.</p>
 <td><code>would fork</code></td>
 </tr>
 <tr>
-<td>A commit from a version behind the tip of trunk, with no private line</td>
+<td>A shared commit on trunk from a version behind the tip of trunk</td>
 <td>1</td>
 <td><code>would fork</code></td>
 </tr>
@@ -2852,7 +2881,8 @@ scope. A commit without <code>--scope</code> records the private files.</p>
 names the previous shared check-in, or the root.</li>
 <li>The private line, on the branch <code>gossil-private/SERVER-CODE</code>, holds the
 private files and the shared files. Each private check-in names the previous
-private check-in, then the tip of the shared line, as a merge in Fossil does.</li>
+private check-in, then the shared check-in of the checkout, as a merge in Fossil
+does. That shared check-in may be on trunk or on another shared branch.</li>
 </ul>
 <p>A shared commit from the tip of the private line writes two check-ins in one
 transaction. The first is the shared check-in. The second is a private check-in
@@ -2867,19 +2897,22 @@ Recorded private check-in: HASH</code></pre></div><button title="Copy to Clipboa
 check-in of a shared commit holds the private files of the tip, and not the
 edited ones. A later private commit records the edit. In the same way, an edit of
 a shared file stays pending through a private commit.</p>
-<p>A commit must start from the tip of the private line, or from the tip of trunk
-when the private line has no check-in. A shared commit may also start from the
-leaf of a shared branch other than trunk, as the section
-<a href="#make-a-shared-branch">make a shared branch</a> says. A commit from an older
-version would fork, and the table above gives its refusal.</p>
+<p>A commit must start from the tip of the private line, whatever the shared check-in
+of the checkout is.
+A shared commit must also start from the leaf of its shared branch, which is the
+tip of trunk on trunk, as the section <a href="#make-a-shared-branch">make a shared branch</a>
+says. With no private line, a private commit may start from any shared check-in,
+and writes the first private check-in there. A commit from an older version would
+fork, and the table above gives its refusal.</p>
 <p>A file of the shared scope is public from the shared check-in that records it.
 Its version goes into <code>unclustered</code> and <code>unsent</code>, as <code>fossil commit</code> writes it.
 No public artifact is a delta of a private one. The private check-ins and the
 private files stay in <code>private</code>, so a stock clone or push carries none of them.</p>
-<p><code>update</code> with no version, and <code>update tip</code>, go to the tip of the private line
-when it exists. <code>update trunk</code> goes to the tip of the shared line. <code>prev</code> follows
-the first parent, so from a private check-in it stays on the private line. <code>next</code>
-follows the line of the current version. See
+<p><code>update tip</code> goes to the tip of the private line when it exists. <code>update trunk</code>
+goes to the tip of the shared line, and keeps the private files. <code>update</code> with no
+version stays on the shared branch of the checkout. <code>prev</code> follows the first
+parent, so from a private check-in it stays on the private line. <code>next</code> follows
+the line of the current version. See
 <a href="#update-or-check-out-a-version">update or check out a version</a>.</p>
 <p><code>timeline</code> lists the check-ins of both lines and of each private branch, newest
 first. The private check-in of a shared commit comes before its shared check-in,

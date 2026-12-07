@@ -74,12 +74,12 @@ Fossil alone. The recipe runs <code>jlog run fossil version</code> once, to reco
 </tr>
 <tr>
 <td>many-files</td>
-<td>20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, a diff from the version before, and a revert of 1,000 edited files</td>
-<td>As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil, and the diff at most 5 times. The update writes only the changed file, the update back restores the tip, the diff shows only the changed file, and the revert restores each edited file</td>
+<td>20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, an update to <code>trunk</code>, a diff from the version before, and a revert of 1,000 edited files</td>
+<td>As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil, and the diff at most 5 times. The update writes only the changed file, the update back restores the tip, the update to <code>trunk</code> keeps each private file and writes none, the diff shows only the changed file, and the revert restores each edited file</td>
 </tr>
 <tr>
 <td>large-file</td>
-<td>A random file of 100,000,000 bytes and a text file of 10,000,000 bytes, a <code>gos v cat</code> of the random file, a <code>gos v diff</code> of each file after a line is added to its end, then an update to the shared root and back</td>
+<td>A random file of 100,000,000 bytes and a text file of 10,000,000 bytes in the shared scope, a <code>gos v cat</code> of the random file, a <code>gos v diff</code> of each file after a line is added to its end, then an update to the shared root and back</td>
 <td>The peak memory of each <code>gos</code> step is under 4 times the largest file, and so is the peak of each update. <code>gos v cat</code> prints the bytes of the file. <code>gos v diff</code> prints the binary text for the random file and the added line for the text file. The update back restores each file</td>
 </tr>
 <tr>
@@ -257,7 +257,7 @@ its own, so it does not depend on a line of <code>EXPECTED_FAILURES</code>.</p>
 </tr>
 <tr>
 <td>large-file</td>
-<td>A random file of 10,000,000 bytes, a <code>gos v cat</code> of it, a <code>gos v diff</code> of it after an edit, and an update to the shared root and back</td>
+<td>A random file of 10,000,000 bytes in the shared scope, a <code>gos v cat</code> of it, a <code>gos v diff</code> of it after an edit, and an update to the shared root and back</td>
 </tr>
 <tr>
 <td>long-history</td>

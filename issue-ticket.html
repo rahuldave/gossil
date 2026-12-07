@@ -163,7 +163,10 @@ rows for a private ticket, except a <code>modreq</code> row for moderation, whic
 local audit tables <code>transactions</code>, <code>transaction_events</code> and <code>g_command_audit</code> stay empty.</p>
 <p>Tag IDs above 12 follow the order of the writes. When a ticket comes before the first check-in, that
 ticket takes <code>tagid</code> 13, and the first check-in gives its branch tag the next free number. When the
-first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.</p>
+first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.
+The first check-in of each new branch gives its tag <code>sym-NAME</code> the next free number in the same way.
+One shared commit can start a branch and write the first private check-in beside it. Then the tag of
+the branch takes the lower number, and the tag of the private line the next one.</p>
 </section>
 <section id="link-forms-in-the-text" class="level2">
 <h2 class="anchored" data-anchor-id="link-forms-in-the-text">Link forms in the text</h2>

@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.41.0:</p>
+<p>Done in 0.42.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -44,7 +44,7 @@ or by its hash with <code>--hash</code>.
 <code>scope</code> selects the scope of a path or of each path below a directory.</li>
 <li><strong>Private commits.</strong> <code>commit</code> takes <code>--comment</code> or <code>--message-file</code> and records
 every tracked file of the private scope in a private check-in, beside the files
-of the tip of the shared line. A commit without <code>--scope</code> is private. It stores the old version of each
+of the shared check-in of the checkout. A commit without <code>--scope</code> is private. It stores the old version of each
 changed file and the parent manifest as deltas, as <code>fossil commit</code> does. A
 commit with no change stores the new time of each touched file, so the next
 status or commit does not read it again.</li>
@@ -62,9 +62,11 @@ commit publishes the bytes of the file on disk, or leaves the file out of
 scope. <code>update</code> and <code>checkout</code> refuse a pending move as an unsaved change, and
 so do <code>undo</code> and <code>redo</code> to another version.</li>
 <li><strong>Update and checkout.</strong> <code>update</code> and <code>checkout</code>, or <code>co</code>, move the checkout
-to any version of either line, and write its files, as Fossil does. <code>update</code>
-with no version goes to the tip of the private line when it exists. The name
-<code>trunk</code> selects the tip of the shared line.
+to any version of either line, and write its files, as Fossil does. An update
+to a shared check-in keeps the private files of the checkout, and refuses by
+name a private file that the shared check-in holds. <code>update</code> with no version
+stays on the branch of the checkout, and never goes back to an older private
+check-in. The name <code>trunk</code> selects the tip of the shared line.
 Each refuses an edit or an untracked file in the way before any write. A
 journal lets the next write command finish an update that stopped.</li>
 <li><strong>Private branches.</strong> <code>commit --branch NAME</code> and <code>branch new NAME BASIS</code>
@@ -76,8 +78,10 @@ write private control artifacts, where stock Fossil writes public ones.
 both forms of a stock clone and a push.</li>
 <li><strong>Shared branches.</strong> <code>branch new NAME BASIS --scope shared</code> and
 <code>commit --scope shared --branch NAME</code> start a public branch beside <code>trunk</code>, and
-<code>commit --close</code> closes the new check-in. A shared commit on such a branch
-writes one public check-in, and the private line stays on <code>trunk</code>.
+<code>commit --close</code> closes the new check-in. The private line follows the
+checkout to any shared branch. A shared commit there writes the public
+check-in and the private one beside it, and a private commit there writes a
+private check-in that includes the leaf of the branch.
 <code>branch close</code> and <code>reopen</code> of a shared branch write a public control
 artifact, as Fossil does. <code>just branch-oracle</code> checks that Gossil writes the
 same bytes as the pinned Fossil.</li>
@@ -548,7 +552,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.41.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.42.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree
