@@ -37,6 +37,8 @@ TEST_CASES = {
     "full_busy_writer": "busy-writer",
     "full_file_over_the_ceiling": "file-over-ceiling",
     "full_file_at_the_ceiling": "file-at-ceiling",
+    "full_many_branches": "many-branches",
+    "full_branch_of_a_large_tree": "branch-large-tree",
     "by_hand_random_file_of_999_mb": "large-file-999mb",
 }
 

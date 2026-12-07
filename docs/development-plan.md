@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.43.0:
+Done in 0.44.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -104,8 +104,9 @@ Done in 0.43.0:
   write through the journal of update.
 - **User guide.** [Keep versions of your files](vcs.md) walks from an empty
   folder through a commit, an update to an older version and back, a revert and
-  an undo. It then records shared files beside private ones, and shares them
-  with a team through a stock Fossil clone and a push.
+  an undo. It then records shared files beside private ones, works on private
+  and shared branches and tags, and shares them with a team through a stock
+  Fossil clone and a push.
   `tests/vcs_guide.rs` runs each of its commands on the real programs, and
   `just tutorial-fossil` also runs its stock Fossil steps.
   `tests/fossil_update_revert_cases.rs` ports the cases of Fossil's
@@ -122,7 +123,8 @@ Done in 0.43.0:
   shared commit of one of 20,000 shared files beside 1,000 private ones. It
   measures the publication of a private file of 100,000,000 bytes stored as a
   delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
-  clone. The [capacity page](capacity.md) gives the results.
+  clone. It measures 1,000 branches and 1,000 tags, and a branch of 20,000
+  files. The [capacity page](capacity.md) gives the results.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
   history. `cat` prints recorded files of any version of either line, by the
   names of `update`, and `just cat-oracle` compares it with `fossil cat`.
@@ -152,8 +154,9 @@ Remains:
   whitespace, line-number and external-command options with status 69. It also
   refuses `-R` and the diff of a directory with `--from DIRECTORY`.
 - **Branches and tags.** No command hides a branch, and no tag propagates.
-  Slice 6 of the branch and tag amendment adds the capacity cases and the
-  release.
+  With 1,000 branches, `tag list` and an update to a branch by its name take
+  more than 2 times as long as in Fossil. With 20,000 files, so does
+  `branch new`.
 - **Merge.** No command.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
@@ -305,7 +308,8 @@ staged tree. After a release, `just install-bin` builds the release binaries
 into `~/.cargo/bin`.
 
 `just capacity` compares `gos` with the pinned Fossil and with Git on large
-trees, long histories, shared commits and many tasks, in about 25 minutes. It writes one record of
+trees, long histories, shared commits, many tasks and many branches and tags, in about 32 minutes.
+It writes one record of
 each case under `evidence/capacity/`. Its small tier runs in `just integration`.
 See [the capacity suite](capacity.md).
 
@@ -639,7 +643,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.43.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.44.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 
