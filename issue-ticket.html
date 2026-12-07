@@ -7,7 +7,7 @@ only artifact of a ticket in this build.</p>
 method, <code>init_private_project</code>, writes a project and binds it to the registered checkout. The command
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a> calls that method, and
 <a href="cli.html#create-a-task"><code>gos i task create</code></a> calls <code>create_private_issue</code> for a task in the bound
-project. The repository must be at catalog 7, the newest catalog of Gossil storage.</p>
+project. The repository must be at catalog 8, the newest catalog of Gossil storage.</p>
 <section id="write-and-read-a-ticket" class="level2">
 <h2 class="anchored" data-anchor-id="write-and-read-a-ticket">Write and read a ticket</h2>
 <p>Emit the creation artifact first, with <a href="api/task_ticket.html#task_creation_bytes"><code>task_creation_bytes</code></a> or <a href="api/gest_ticket.html#project_creation_bytes"><code>project_creation_bytes</code></a>. Then give the
@@ -54,8 +54,13 @@ checkout.</li>
 changes anything, it refuses an artifact that is not one project creation, a checkout that is not registered and
 a checkout that already has a project. It also refuses a repository that already holds a project
 ticket, for example one that <code>create_private_issue</code> wrote. The refusal for these cases is
-<code>issue init needs one project creation, a registered checkout with no bound project, and a repository with no project; binding an existing project is not available in this build</code>. A failure before the
+<code>issue init needs one project creation, a registered checkout with no bound project, and a repository with no project</code>. A failure before the
 commit leaves every byte of the repository files unchanged.</p>
+<p><code>bind_live_project</code> binds a checkout with no project to the one live project of the repository, as Gest
+binds the live project of a repository. It writes no ticket, only the two binding rows of the checkout.
+With no live project, or with more than one, it writes nothing and returns <code>None</code>.
+<code>gos i init</code> calls it before <code>init_private_project</code>, so <code>init</code> in a second checkout shares the project of
+the first.</p>
 <p><code>bound_project</code> returns the Gest ID of the project bound to a checkout, or <code>None</code> when the checkout has
 no binding. It runs the checks of each command first, and it writes nothing.
 <code>bound_project</code> does not use the SQL limits in <code>limits</code>.</p>
@@ -244,16 +249,16 @@ as not supported in this build, and the refusal leaves every table unchanged:</p
 <p>Issues are private only. A write can fail and roll back after its checks passed. The next command runs
 its checks again in its own transaction, so a failed write does not lock out the stored tickets.</p>
 <p>Open and each command accept the binding tables <code>g_project_binding</code> and <code>g_checkout_project</code> in two states only.
-In the first, both tables are empty. In the second, each table holds the one row that
-<code>init_private_project</code> writes. Both rows then name the registered checkout and the Gest ID of one
-project that is not archived. The row of <code>g_project_binding</code> also holds the exact root of the
+In the first, both tables are empty. In the second, each table holds one row for each bound checkout, as
+<code>init_private_project</code> and <code>bind_live_project</code> write them. The two rows of a checkout name that checkout
+and the Gest ID of a project that is not archived, and every row names the same project. The row of <code>g_project_binding</code> also holds the exact root of the
 checkout, and each ID must be text. Open refuses every other state with
 <code>unsupported project binding state</code>, and so does each command.</p>
 <p>In a repository without a checkout registration, open refuses every binding row.</p>
 <p>The tables <code>g_identity</code> and <code>g_contributor</code> stay empty, and the full proof refuses a row in either of
 them.
 The writer writes no audit row and no undo history. <code>init_private_project</code> does not bind a project that
-the repository already holds.</p>
+the repository already holds. <code>bind_live_project</code> binds such a project.</p>
 <p>The writer writes no selectors, tags of Gest or links. The scope key is the literal <code>combined</code>, and not
 the full key of the specification, because the full key needs selectors.</p>
 </section>
