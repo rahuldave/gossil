@@ -720,7 +720,8 @@ async fn a_crash_at_each_step_of_an_undo_or_a_redo_is_finished() {
     }
 }
 
-/// Open refuses a saved state that does not match its keys.
+/// Open refuses a saved state that does not match its keys, and a key `undo_shared`
+/// that is alone or names no public check-in.
 #[tokio::test]
 async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
     let refused = "the saved undo state does not match the checkout";
@@ -749,6 +750,22 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
         (
             "a saved row of another version",
             "UPDATE g_undo_vfile SET vid=vid+1;",
+        ),
+        (
+            "a shared head of a carried pair that is private",
+            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',(SELECT uuid FROM blob WHERE rid=(SELECT max(rid) FROM private)) FROM g_checkout;",
+        ),
+        (
+            "a shared head of a carried pair that names no check-in",
+            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared','nothing' FROM g_checkout;",
+        ),
+        (
+            "a shared head of a carried pair with no other key",
+            "DELETE FROM g_vvar WHERE name LIKE 'undo_%'; DELETE FROM g_file_undo; DELETE FROM g_undo_vfile; INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',shared_head FROM g_checkout;",
+        ),
+        (
+            "a shared head of a carried pair that is no text",
+            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',X'31' FROM g_checkout;",
         ),
     ];
     for (case, sql) in cases {

@@ -1653,11 +1653,23 @@ fn gos_track_both(case: &mut Case, place: &Place) -> bool {
 /// # Returns
 /// True when every step succeeded.
 fn gos_track(case: &mut Case, place: &Place) -> bool {
+    gos_track_in(case, place, "private")
+}
+
+/// Track every file of a place with one add of the root, and select one scope for
+/// every tracked file with one scope of the root.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of `gos`.
+/// * `scope` - `private` or `shared`.
+/// # Returns
+/// True when every step succeeded.
+fn gos_track_in(case: &mut Case, place: &Place, scope: &str) -> bool {
     let mut command = gos_v(place, &["add", "--dotfiles", "--path", "."]);
     if !case.step("gos", "add", &mut command, Expect::Success).ok() {
         return false;
     }
-    let mut command = gos_v(place, &["scope", "--scope", "private", "--path", "."]);
+    let mut command = gos_v(place, &["scope", "--scope", scope, "--path", "."]);
     case.step("gos", "scope", &mut command, Expect::Success)
         .ok()
 }
@@ -2181,8 +2193,9 @@ fn edit_files(root: &Path, names: &[String], edits: usize) -> Vec<Vec<u8>> {
 }
 
 /// In `gos`: update to the previous version, which changes one file, then back to the
-/// tip, then edit `edits` files and revert them. It checks that the update writes only
-/// the changed file, and that the revert brings back each edited file.
+/// tip, then to `trunk`, then edit `edits` files and revert them. It checks that the
+/// update writes only the changed file, that the update to `trunk` keeps each private
+/// file, and that the revert brings back each edited file.
 /// # Arguments
 /// * `case` - The case.
 /// * `place` - The folders of `gos`.
@@ -2241,6 +2254,23 @@ fn gos_update_and_revert(
         "an update back to the tip writes the bytes of the tip again",
         run.ok() && back == bytes,
         json!({"same": back == bytes, "stdout_tail": run.out().lines().last()}),
+    );
+    // Each file is private, and an update to `trunk` keeps each private file, so it
+    // writes no file.
+    let before = stamps(&place.root, names);
+    let mut command = gos_v(place, &["update", "trunk"]);
+    let run = case.step("gos", "update to trunk", &mut command, Expect::Success);
+    let after = stamps(&place.root, names);
+    let written = before
+        .iter()
+        .zip(&after)
+        .filter(|(old, new)| old != new)
+        .count();
+    case.check(
+        "update-to-trunk-keeps-the-private-files",
+        "an update to trunk keeps each private file and writes no file",
+        run.ok() && written == 0 && run.out().contains("Already up-to-date"),
+        json!({"written_count": written, "stdout_tail": run.out().lines().last()}),
     );
     // The diff from the version before joins every tracked file of both versions with
     // the working files, and only the changed file differs.
@@ -2976,8 +3006,10 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let base = case.dir().join("run");
     let names = files(&tree);
     let g = place(&base, "gos", Some(&tree));
-    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
-        gos_commit(&mut case, &g, "commit", 1);
+    // The files are shared. An update to a shared version keeps each private file, so
+    // only shared files leave the checkout in an update to the shared root.
+    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
+        gos_commit_in(&mut case, &g, "commit", 1, "shared");
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
         // cat prints the largest file of the check-in through the chain reader.

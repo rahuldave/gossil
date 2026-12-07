@@ -173,7 +173,7 @@ commit with the pinned Fossil.
 
 `commit --scope shared` records a public check-in S on `trunk`, or on the shared
 branch of the checkout, with the same bytes and native rows as
-`fossil commit`. On `trunk`, beside a private line, it then writes,
+`fossil commit`. Beside a private line it then writes,
 in the same transaction, the private check-in L that names the private tip and
 S, with the date and the receipt of S. L has the `mlink` aux rows of
 `fossil rebuild`, from `expected_links` in
@@ -185,9 +185,9 @@ published artifact a receipt in `g_public_receipt`, and moves `shared_head` and
 `src/storage/content/deltify.rs` publishes an existing private file version.
 
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks both
-lines. A commit starts from the private tip, from the shared tip with no
-private line, or from the open tip of a private branch. A shared commit may also
-start from the open leaf of a shared branch. Any other start is refused as
+lines. A commit starts from the private tip, from any shared check-in with no
+private line, or from the open tip of a private branch. A shared commit must
+also start from the open leaf of its shared branch. Any other start is refused as
 `would fork`, unless `--branch NAME` starts a branch there. A fossil commit flag
 that this build lacks and a positional FILE are refused.
 
@@ -234,10 +234,16 @@ changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 checks that both store the same deltas.
 
 `update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
-any version of either line or of a private branch. Plain `update` goes to the
-tip of the branch of the checkout, which is the private tip on the private line,
-and `trunk` names the shared tip. The engine is `src/storage/repository/update.rs`,
-and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
+any version of either line or of a branch. An update to an S keeps the private
+files, and the checkout is then the carried pair of that S and an L, from
+`checkout_tree` and `carry` in `update.rs`. `carry` refuses by name a private
+path that the S holds, before any write.
+
+Plain `update` stays on the branch of the checkout, through `plain_target`, and
+never goes back to an older L. `trunk` names the shared tip. An undo of a carried
+pair keeps its S in the `g_vvar` key `undo_shared`.
+
+The engine is `src/storage/repository/update.rs`, and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
 transaction writes `g_journal` and `g_journal_file`, and the next write command
 finishes an update that stopped, through `finish_update`. A commit from a
 version that is not the tip is refused. `just update-oracle` compares the lines
@@ -313,28 +319,31 @@ W of a branch in `record_tracked_files` of `recording.rs`. W holds the files of
 both scopes as private content. Its P card names its parent, then its base S
 last, and its first check-in has the T cards of `fossil commit --private
 --branch`. A row of `g_checkin_scope` records a file whose scope differs from
-the rule that a path of S is shared.
+the rule that a path of S is shared. `refuse_base_branch` refuses a first W
+whose name is the shared branch of its base S, because Fossil would then take S
+out of `leaf`.
 
 Close and reopen write private control
 artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
 the names, and a history of private branches against the pinned Fossil, a
 rebuild, an open at each W, both clone forms and a push. The design is the
-branch and tag amendment of the specification, and this build has its slice 3.
+branch and tag amendment of the specification, and this build has its slice 4.
 
 Shared branches: `branch new --scope shared`, in `new_shared_branch` of
 `private_branch.rs`, and `commit --scope shared --branch NAME` write a public
 check-in with the T cards of `fossil branch new` and `fossil commit --branch`.
 `commit_with_options` in `recording.rs` takes `--branch` and `--close`, which
-adds `T +closed *`. A shared commit at a check-in of a shared branch other than
-`trunk` writes the S alone, with no L, and must be at the open leaf of its
-branch. A private commit there exits 69.
+adds `T +closed *`. A shared commit on any shared branch must be at the open
+leaf of its branch, and writes the S and then the L that includes it. A private
+commit there writes an L that includes the shared head. A first L cancels the
+branch of its S, such as `T -sym-release-1 *`.
 
 `branch close` and `branch reopen`
 write one public control artifact, with a receipt, for the shared leaves, and a
 private one for the private leaves. `shared_branch_facts` in
-`recorded_history.rs` proves each S of a shared branch. An update to such an S
-gives the shared head alone. `just branch-oracle` also checks a history of
-shared branches against the pinned Fossil.
+`recorded_history.rs` proves each S of a shared branch. `just branch-oracle`
+also checks a history of shared branches, and the private line on `release-1`,
+against the pinned Fossil.
 
 Broader crosslinks, tags, merge,
 sync, the other Gest commands and issue-to-code binding remain planned work.
@@ -563,7 +572,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.41.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.42.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

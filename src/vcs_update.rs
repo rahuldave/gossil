@@ -124,6 +124,11 @@ fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
     if kind == MaterializeKind::Checkout && !latest && version.is_none() {
         return Err("checkout requires VERSION or --latest".into());
     }
+    // `--latest` names the tip, the newest check-in of the private line, or of the
+    // shared line when the private line has none.
+    if latest {
+        version = Some("tip".to_owned());
+    }
     Ok(Options {
         repository: repository.ok_or_else(|| format!("{command} requires --repository REPO"))?,
         checkout: checkout.ok_or_else(|| format!("{command} requires --checkout ID"))?,
@@ -382,11 +387,12 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.version.as_deref(), Some("abcd"));
         assert!(parsed.dry_run && parsed.verbose);
-        assert!(
+        assert_eq!(
             options(&with(&["--latest"]), MaterializeKind::Update)
                 .unwrap()
                 .version
-                .is_none()
+                .as_deref(),
+            Some("tip")
         );
         for flag in UPDATE_REFUSED {
             let error = options(&with(&[flag]), MaterializeKind::Update).unwrap_err();
@@ -420,8 +426,9 @@ mod tests {
         assert_eq!(
             options(&with(&["--latest"]), MaterializeKind::Checkout)
                 .unwrap()
-                .version,
-            None
+                .version
+                .as_deref(),
+            Some("tip")
         );
     }
 

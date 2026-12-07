@@ -4,8 +4,9 @@
 //! and the recovery of an update that did not finish.
 //!
 //! The ignored test `stock_fossil_matches_updates` runs the same history in the
-//! pinned Fossil 2.29. It moves both checkouts forward, backward, to the root and
-//! back, and compares the lines and the trees, bytes and modes. It then opens a copy of the
+//! pinned Fossil 2.29. It moves both checkouts forward and backward, and compares the
+//! lines and the trees, bytes and modes. An update to the root keeps each private file
+//! in Gossil, where Fossil removes it, so that move is checked in Gossil alone. It then opens a copy of the
 //! Gossil repository with stock Fossil at each version and compares that tree with
 //! `gos v checkout`. Run it with `just update-oracle`.
 use std::{
@@ -960,14 +961,6 @@ fn stock_fossil_matches_updates() {
         ],
     );
     fossil_ok(&fossil, &home, &work, &["open", &frepo_text, "--force"]);
-    let root_hash = fossil_ok(&fossil, &home, &work, &["info"])
-        .lines()
-        .find_map(|line| line.strip_prefix("checkout:"))
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_owned();
     let ours = c.history();
     let mut theirs = Vec::new();
     let mut previous: &[File<'_>] = &[];
@@ -1019,10 +1012,11 @@ fn stock_fossil_matches_updates() {
             .unwrap()
             .to_owned()
     };
-    // Each move, in both: the lines and the tree.
-    let moves: [(&str, String, String); 5] = [
+    // Each move, in both: the lines and the tree. Each file here is private, so an
+    // update to the shared root keeps every file, where Fossil removes them all. That
+    // move is checked alone, in Gossil only.
+    let moves: [(&str, String, String); 4] = [
         ("update", ours[0].clone(), theirs[0].clone()),
-        ("update", shared.clone(), root_hash.clone()),
         ("update", ours[2].clone(), theirs[2].clone()),
         ("update", ours[1].clone(), theirs[1].clone()),
         ("checkout", ours[0].clone(), theirs[0].clone()),
@@ -1038,6 +1032,10 @@ fn stock_fossil_matches_updates() {
         assert_eq!(tree(&c.root), tree(&work), "{verb} {gos_version}");
         c.verify();
     }
+    let before = tree(&c.root);
+    let kept = ok(c.verb("update", &[&shared]));
+    assert!(kept.contains("Already up-to-date"), "{kept}");
+    assert_eq!(tree(&c.root), before);
     // A dry run prints the same lines and changes nothing in either.
     let mine = c.verb("update", &["-n", &ours[2]]);
     let other = fossil_run(&fossil, &home, &work, &["update", "-n", &theirs[2]]);

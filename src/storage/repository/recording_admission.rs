@@ -431,7 +431,7 @@ impl WriteTransaction<'_> {
                 self,
                 "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
                 vec![Value::Text(id.clone())],
-                7,
+                8,
                 width,
                 budget,
             )

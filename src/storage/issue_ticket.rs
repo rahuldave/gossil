@@ -599,13 +599,16 @@ pub(super) struct AdmittedIssue {
 
 /// Give the ID of each tag above the 12 built-in tags, in the order of the receipts that created them.
 ///
-/// The first check-in creates the private branch tag, and each issue creates its
-/// `tkt-K` tag. Each takes the next free ID, so the IDs follow the receipt order.
+/// The first check-in creates the private branch tag, each first check-in of a new
+/// branch creates its `sym-NAME` tag, and each issue creates its `tkt-K` tag. Each
+/// takes the next free ID, so the IDs follow the receipt order. Within one receipt
+/// the name of a branch comes before the tag of the private line.
 /// # Arguments
 /// * `first_commit` - The receipt of the first private check-in, if any.
 /// * `branch` - The name of the private branch tag.
 /// * `issues` - Every admitted issue.
-/// * `names` - The receipt and the `sym-NAME` tag of each first W of a private branch.
+/// * `names` - The receipt and the `sym-NAME` tag of each first check-in of a branch,
+///   private or shared.
 /// # Returns
 /// The ID of the branch tag, or 0 without a check-in, and each expected
 /// `(tagid, tagname)` row in ID order.
@@ -615,25 +618,29 @@ pub(super) fn assign_tags(
     issues: &[IssueFact],
     names: &[(i64, String)],
 ) -> (i64, Vec<Vec<Value>>) {
-    let mut created: Vec<(i64, &str)> = issues
+    // A shared commit that starts a branch and writes the first private check-in
+    // beside it makes both tags with one receipt: the name of the branch first, as
+    // the shared check-in comes first, then the tag of the private line. An issue never
+    // shares a receipt with a check-in.
+    let mut created: Vec<(i64, u8, &str)> = issues
         .iter()
-        .map(|issue| (issue.receipt, issue.tag.as_str()))
-        .chain(first_commit.map(|receipt| (receipt, branch)))
+        .map(|issue| (issue.receipt, 2, issue.tag.as_str()))
+        .chain(first_commit.map(|receipt| (receipt, 1, branch)))
         .chain(
             names
                 .iter()
-                .map(|(receipt, name)| (*receipt, name.as_str())),
+                .map(|(receipt, name)| (*receipt, 0, name.as_str())),
         )
         .collect();
     created.sort_unstable();
     // A name that many first W of private branches share gets its tag at the first.
     let mut made = std::collections::BTreeSet::new();
-    created.retain(|(_, name)| made.insert(*name));
+    created.retain(|(_, _, name)| made.insert(*name));
     let mut branch_id = 0;
     let rows = created
         .into_iter()
         .zip(13..)
-        .map(|((_, name), id)| {
+        .map(|((_, _, name), id)| {
             if name == branch {
                 branch_id = id;
             }

@@ -293,7 +293,8 @@ impl WriteTransaction<'_> {
     /// The first parent, the base S and the cancel of the new W.
     /// # Errors
     /// Refuses a name that [`new_branch_name`] refuses, the name of an open private
-    /// branch, the branch of the basis, a basis with another `sym-` tag, and the
+    /// branch, the branch of the basis, a basis with another `sym-` tag, a base S on
+    /// the shared branch of the name, through [`Self::refuse_base_branch`], and the
     /// refusals of the reads.
     #[allow(
         clippy::too_many_arguments,
@@ -363,12 +364,49 @@ impl WriteTransaction<'_> {
                 .await?
                 .ok_or(StorageError::state("recording private branch shape"))?
         };
-        Ok(BranchCommit {
+        let start = BranchCommit {
             name: name.to_owned(),
             first,
             base,
             cancel: Some(old),
-        })
+        };
+        self.refuse_base_branch(walk, &start, width, work).await?;
+        Ok(start)
+    }
+
+    /// Refuse the first W of a private branch NAME whose base S, a second parent, is on
+    /// the shared branch NAME.
+    ///
+    /// When Fossil decides whether a check-in is a leaf, it counts each child with the
+    /// same branch value, and a merge child too. So such a W would take the S out of
+    /// `leaf` in a stock rebuild, where Gossil keeps it.
+    /// # Arguments
+    /// * `walk` - The walk of the tips.
+    /// * `start` - The first W: its first parent, its base and its name.
+    /// * `width` - The parser input ceiling.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success when the W names no base S, or a base S of another branch.
+    /// # Errors
+    /// Refuses a base S on the shared branch of the name, and the refusals of the reads.
+    pub(super) async fn refuse_base_branch(
+        &mut self,
+        walk: &Walk,
+        start: &BranchCommit,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        if start.base.hash == start.first.hash {
+            return Ok(());
+        }
+        let base = self.basis_branch(walk, &start.base, width, work).await?;
+        if base == start.name {
+            return Err(StorageError::state(format!(
+                "the shared check-in {} is on the shared branch {:?}, and a private branch of that name that names it as a parent would end that branch for Fossil; give the new branch another name",
+                start.base.hash, start.name
+            )));
+        }
+        Ok(())
     }
 
     /// Add 1 to the generation and to the pending version of the checkout, for a new
@@ -795,8 +833,9 @@ impl LocalOwnerRepository {
     /// The hash of the new W.
     /// # Errors
     /// Refuses a name that the branch name rules refuse, an open private branch of that
-    /// name, a basis that names no version, a date that does not follow every check-in,
-    /// and the refusals of the proof of the checkout.
+    /// name, and the name of the shared branch of the base S of the new W. Also refuses
+    /// a basis that names no version, a date that does not follow every check-in, and
+    /// the refusals of the proof of the checkout.
     pub async fn new_private_branch(
         &mut self,
         checkout: &str,
@@ -849,7 +888,7 @@ impl LocalOwnerRepository {
                     primary: &start.first,
                     included: two.then_some(&start.base),
                     private: true,
-                    branch: Some(BranchParent {
+                    line_cancel: "trunk", branch: Some(BranchParent {
                         name: request.name,
                         cancel,
                         start: true,
@@ -953,7 +992,7 @@ impl LocalOwnerRepository {
                     primary: &start.parent,
                     included: None,
                     private: false,
-                    branch: Some(BranchParent {
+                    line_cancel: "trunk", branch: Some(BranchParent {
                         name: request.name,
                         cancel,
                         start: true,

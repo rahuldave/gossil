@@ -114,8 +114,9 @@ the combined head while the shared head stays fixed. A
 [shared recording](#shared-recording) advances the shared head. With no private
 line, it leaves the combined head absent. Beside a private line, it also writes
 a private check-in, which becomes the combined head. An [update](#update-journal) moves the combined head to
-another version of the private line, or moves the shared head along the shared
-line. At the shared root, the combined head is absent.
+another version of the private line, or moves the shared head to another shared
+check-in and keeps the combined head. With no private line, the combined head is
+absent.
 
 `checkout_view(checkout_id, limits)` authenticates
 that exact persisted registration. `checkout_view_for_root(root, limits)`
@@ -682,9 +683,9 @@ once more.
 
 Call the initial shared empty root S and private recordings L1, L2 and so on.
 For example, recording edited notes creates L2. The shared empty root S remains
-immutable. The first private manifest L1 has the tip of the shared line as its
+immutable. The first private manifest L1 has the shared head of the checkout as its
 parent, which is S before any shared commit. Later manifests have parents Lprev,
-then the tip of the shared line. Every private manifest contains the complete
+then the shared head, which may be on any shared branch. Every private manifest contains the complete
 tree, with the files of that shared check-in.
 
 The second parent keeps the shared base explicit, while the first parent
@@ -787,17 +788,18 @@ check-in and `combined_head` is null.
 
 A repository can hold a shared line and a private line beside each other:
 
-- S, the shared line on `trunk`, holds the shared files. Each S names the previous
-  S, or the root.
+- S, the shared line on `trunk` or on another shared branch, holds the shared
+  files. Each S names the previous S of its branch, or the root.
 - L, the private line on the branch `gossil-private/SERVER-CODE`, holds the
-  private files and the files of one S. The first L names the tip of the shared
-  line when it was written. A later L names the previous L, then the tip of the
-  shared line, as a merge in Fossil does.
+  private files and the files of one S. The first L names the shared head of the
+  checkout when it was written. A later L names the previous L, then the shared
+  head, as a merge in Fossil does. That S may be on any shared branch.
 
-A commit must start from the tip of the private line, or from the tip of the
-shared line when the private line has no check-in. A shared commit may also start
-from the open leaf of a shared branch other than `trunk`. A commit from any other
-version would fork. A shared commit behind the private tip gives a message that
+A commit must start from the tip of the private line, whatever the shared head
+is. A shared commit must also start from the open leaf of the branch of the shared
+head, which is the tip of `trunk` on `trunk`. With no private line, a private
+commit may start from any shared check-in. A commit from any other version would
+fork. A shared commit behind the private tip gives a message that
 names `gos v update tip` and the steps to keep an edit.
 
 A shared commit from the private tip writes S and then L in one transaction:
@@ -843,10 +845,38 @@ and Gossil writes none either.
 
 After a shared commit, `shared_head` is S and `combined_head` is L. After a
 private commit, `combined_head` is the new L, and `shared_head` stays. Update,
-checkout, revert, undo and redo move that pair. A public target sets the shared
-head with no combined head. A private target sets the combined head, and the
-shared head to the S that it names second, or to the root. Each gives a file of
-that S the shared scope, and each other file the private scope.
+checkout, revert, undo and redo move that pair.
+
+A private target sets the combined head, and the shared head to the S that it
+names second, or to the root. A public target sets the shared head and keeps the
+combined head. From a check-in W of a private branch, it sets the combined head to the tip of the private line
+instead. With no private line it sets no combined head. Each gives a file of that S the shared scope, and each
+other file the private scope.
+
+### Carried pair
+
+When the shared head is not the S that the combined head L includes, the pair is
+carried. Its tree holds each file of the shared head and each private file of L.
+A private file of L is a file of L that the S of L does not hold. `checkout_tree` in
+`update.rs` reads the tree of the checkout. It calls `carry`, which refuses a pair
+whose shared head holds a private file of L. So an update refuses such a target by
+name before any write.
+
+The `g_vfile` rows, the stored scopes and `vid` name L, as at any private
+check-in. `checkout-hash` of `g_vvar` names L too. `verify` proves the
+tracked rows against the tree of the pair.
+
+A private commit from a carried pair writes an L whose P cards name L and the
+shared head, also when no file changed. A shared commit writes S on the branch of
+the shared head and then the L that includes it. A commit with `--branch` writes a
+first W whose P cards name L and the shared head, which is the base S of the W.
+Only a first W may name a base S that differs from the S that its first parent
+includes.
+
+The saved state of an undo names the version in `undo_checkout`, as Fossil does.
+For a carried pair it also names the shared head in the `g_vvar` key
+`undo_shared`, which Fossil does not have. Admission accepts that key only beside
+the three keys of Fossil, and only when it names a public check-in or the root.
 
 ### Change of scope
 
@@ -1645,7 +1675,8 @@ A revert that changes no file and no row keeps the saved state.
 `undo_reset` does.
 
 Admission accepts either no undo keys and empty tables, or the three keys with
-rows of the shape that undo writes. `undo_checkout` must name a check-in, and
+rows of the shape that undo writes, and the key `undo_shared` of a carried pair
+beside them. `undo_checkout` must name a check-in, and
 each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
 checks the saved version against the line before it swaps. It gives each file
 the scope of the line of that version.
@@ -1654,11 +1685,20 @@ the scope of the line of that version.
 
 A check-in W of a private branch is a private manifest, written as
 `fossil commit --private --branch NAME` writes one. It holds every tracked file
-of both scopes, and each new file version is private content. Its base is a
-shared check-in S. When W follows S, S is its only parent. When W follows an L
-or another W, its P card names that parent first and S last, and its base is the
-base of the parent. So the base is always the last parent, and a later version
-can move a W onto a newer S by a new P card, with no other change to the form.
+of both scopes, and each new file version is private content.
+
+Its base is a shared check-in S. When W follows S, S is its only parent. When W
+follows an L or another W, its P card names that parent first and S last, and its
+base is the base of the parent. A first W at a carried pair follows the L, and its
+base is the shared head of the pair. So the base is always the last parent, and a
+later version can move a W onto a newer S by a new P card, with no other change to
+the form.
+
+When the first W names S as its second parent, the branch name of W must differ
+from the shared branch of S. When Fossil decides whether S is a leaf, it counts
+each child with the same branch name, and a merge child too. So a stock rebuild
+would take S out of `leaf`. `commit --branch` and `branch new` refuse that name
+with status 1, in `refuse_base_branch` of `private_branch.rs`.
 
 The first W of a branch has the T cards `*branch * NAME`, `*sym-NAME *` and
 `-sym-OLD *`, where OLD is the branch of the parent. A later W has no T card. Its
@@ -1711,9 +1751,13 @@ check-in of trunk. Its tag rows are those of a check-in W of a private branch.
 The first check-in sets `branch` and `sym-NAME` and cancels `sym-OLD`, and each
 later one copies the first two.
 
-No check-in of the private line follows a check-in of a shared branch other than
-`trunk`. A W may follow it, and then names it as its base. A check-in of a shared
-branch has no row of `g_checkin_scope`.
+A check-in L of the private line may include a check-in of any shared branch. The
+first L names it as its only parent, and a later L as its last parent. The first
+L cancels the branch of its S, such as `T -sym-release-1 *`, and so writes the
+bytes of `fossil commit --private --branch gossil-private/SERVER-CODE`. A later L
+cancels `trunk`, on any branch. A W may also follow a check-in of a shared branch, and
+then names it as its base. A check-in of a shared branch has no row of
+`g_checkin_scope`.
 
 `commit --close` adds the card `T +closed *`, after the cards of the branch and
 before the cancel. Its native row is a `closed` row of `tagxref` with the

@@ -309,8 +309,9 @@ The private files of the private check-in are those of the last private check-in
 file stays pending through a shared commit, and the next private commit records it. In the same way, an
 edit of a shared file stays pending through a private commit.
 
-`gos v update` with no version goes to the newest private check-in. `gos v update trunk` goes to the
-newest shared check-in, which holds the shared files only. The section
+`gos v update trunk` goes to the newest shared check-in, and keeps the private files. `gos v update`
+with no version stays on the branch of the checkout. It goes to the newest private check-in when that
+check-in includes a shared check-in of the branch. The section
 [record shared check-ins beside private files](cli.md#record-shared-check-ins-beside-private-files) of
 the command reference gives the rules.
 
@@ -505,40 +506,40 @@ $ fossil timeline -R ~/demo/team.fossil
 
 A shared branch is a public line of work beside `trunk`. `gos v branch new NAME BASIS --scope shared`
 starts one from a shared check-in, as `fossil branch new` does, and `commit --scope shared --branch
-NAME` starts one with a commit. Its check-ins hold the shared files only. A shared commit on the
-branch records one shared check-in, and the private line stays on `trunk`.
+NAME` starts one with a commit. Its check-ins hold the shared files only.
 
-`gos v branch close` writes a public record of the close, as Fossil does. `tip` still names the tip of
-the private line:
+An update to the branch keeps your private files, and the private line follows you there. A shared
+commit on the branch records the shared check-in, and then a private check-in beside it, as on
+`trunk`. `gos v branch close` writes a public record of the close, as Fossil does. `gos v update trunk`
+then goes back to `trunk`, and keeps the private files too:
 
 ```text
 $ gos v branch new --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:06:00.000 --scope shared lake trunk
 New branch: eb10a54c5c9de810952de0f983d9964edbab0db615782bc131815c2b1d5cfeee
 $ gos v update --repository ~/demo/demo.gossil --checkout work lake
-REMOVE notes.txt
 -------------------------------------------------------------------------------
-updated-from: fa8b0f365bf46979be2a539313243b185d4d3342 2026-12-01 09:05:00 UTC
-updated-to:   eb10a54c5c9de810952de0f983d9964edbab0db6 2026-12-01 09:06:00 UTC
-changes:      1 file modified.
+checkout:     eb10a54c5c9de810952de0f983d9964edbab0db6 2026-12-01 09:06:00 UTC
+changes:      None. Already up-to-date.
  "gos v undo" is available to undo changes to the working checkout.
 $ printf 'Row on the lake\n' >> plans/summer.txt
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment "Add a row" --date-override 2026-12-01T09:07:00.000
 Recorded shared check-in: 61f6c501fb2cb95f35f81eb673b6e9b476eb642a77999a4be979a2d0e75022fa
+Recorded private check-in: 8b6ea4c65032d15a62feee987bc6bed59a16f8a2b9afb1138d9f537ca063beac
 $ gos v branch close --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:08:00 lake
-Saved new control artifact 7bdd5d6b382733d1509a3cf6e37b16875c11b206e418205d95948a6b79587775 (RID 23).
-$ gos v update --repository ~/demo/demo.gossil --checkout work tip
-ADD notes.txt
+Saved new control artifact 7bdd5d6b382733d1509a3cf6e37b16875c11b206e418205d95948a6b79587775 (RID 24).
+$ gos v update --repository ~/demo/demo.gossil --checkout work trunk
 UPDATE plans/summer.txt
 -------------------------------------------------------------------------------
-updated-from: 61f6c501fb2cb95f35f81eb673b6e9b476eb642a 2026-12-01 09:07:00 UTC
-updated-to:   fa8b0f365bf46979be2a539313243b185d4d3342 2026-12-01 09:05:00 UTC
-changes:      2 files modified.
+updated-from: 8b6ea4c65032d15a62feee987bc6bed59a16f8a2 2026-12-01 09:07:00 UTC
+updated-to:   750fdabae79af85a6b722111cf463b1f068017c2 2026-12-01 09:05:00 UTC
+changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 ```
 
-A move to the branch removes `notes.txt`, because the check-ins of the branch hold only the shared
-files, and `tip` brings it back. The next push sends 4 artifacts, which are the two check-ins, the new
-version of the plan and the record of the close:
+The update to the branch changes no file, because the branch starts at the tip of `trunk`. The private
+file `notes.txt` stays. The update to `trunk` takes the row out of the plan and keeps `notes.txt`. The next
+private commit records a private check-in on `trunk` again. The push sends 4 artifacts, which are the
+two shared check-ins, the new version of the plan and the record of the close:
 
 ```text
 $ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once

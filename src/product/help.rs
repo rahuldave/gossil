@@ -76,7 +76,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["update"],
         usage: "Usage: gossil vcs update [VERSION] --repository REPO --checkout ID [-n|--dry-run] [-v|--verbose] [--latest] [--nosync]",
-        summary: "Move a clean checkout to a version, the tip by default, and write its files",
+        summary: "Move a clean checkout to a version, the tip of its branch by default, and write its files, keeping the private files at a shared version",
         own_help: false,
     },
     VcsCommand {
