@@ -1,0 +1,435 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="generator" content="smalldocs-0.5.13"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"><title>Use Gossil with stock Fossil – Gossil</title><link rel="icon" href="site_libs/themes/atelier/logo.svg"><link rel="stylesheet" href="site_libs/themes/atelier/atelier.css" data-mode="light" class="quarto-color-scheme" id="quarto-bootstrap-light" media="not all and (prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/themes/atelier/atelier-dark.css" data-mode="dark" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap-dark" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="site_libs/smalldocs.css"><meta name="smalldocs:offset" content="./"><script src="site_libs/bootstrap/bootstrap.bundle.min.js"></script><script src="site_libs/fuse/fuse.min.js"></script><script src="site_libs/smalldocs.js" defer></script><script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('smalldocs-scheme')}catch(e){}var alt=s?s==='alternate':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var ls=document.querySelectorAll('link.quarto-color-scheme');if(alt)d.dataset.scheme='alternate';if(s)ls.forEach(function(l){var on=l.classList.contains('quarto-color-alternate')===alt;if(on)l.setAttribute('blocking','render');l.media=on?'all':'not all'});var on=ls[alt?1:0];if(on&&on.dataset.mode==='dark')d.classList.add('quarto-dark')})();</script></head><body class="nav-sidebar floating nav-fixed"><header id="quarto-header" class="headroom sticky-top"><nav class="navbar navbar-expand-lg sd-navbar-default"><div class="navbar-container container-fluid"><div class="navbar-brand-container mx-auto"><a class="navbar-brand" href="index.html"><span class="navbar-title">Gossil</span></a></div><button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button><div class="collapse navbar-collapse" id="navbarCollapse"><ul class="navbar-nav navbar-nav-scroll me-auto"><li class="nav-item"><a class="nav-link" href="tutorial.html"><span class="menu-text">Tutorial</span></a></li><li class="nav-item"><a class="nav-link" href="getting-started.html"><span class="menu-text">Start</span></a></li><li class="nav-item"><a class="nav-link" href="concepts.html"><span class="menu-text">Library concepts</span></a></li><li class="nav-item"><a class="nav-link" href="cli.html"><span class="menu-text">CLI</span></a></li><li class="nav-item"><a class="nav-link" href="api/index.html"><span class="menu-text">Rust API</span></a></li><li class="nav-item"><a class="nav-link" href="development-plan.html"><span class="menu-text">Development</span></a></li></ul><ul class="navbar-nav navbar-nav-scroll ms-auto"><li class="nav-item compact"><a class="nav-link" href="https://github.com/rahuldave/gossil" aria-label="github"><i class="bi bi-github" role="img"></i></a></li><li class="nav-item compact"><a class="quarto-color-scheme-toggle nav-link" href="" title="Toggle dark mode" onclick="window.smalldocsToggleScheme(); return false;"><i class="bi"></i></a></li></ul><div class="quarto-navbar-tools"><div class="smalldocs-search" id="quarto-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search" autocomplete="off"><div class="smalldocs-search-results dropdown-menu"></div></div></div></div></div></nav><nav class="quarto-secondary-nav"><div class="container-fluid d-flex"><button type="button" class="quarto-btn-toggle btn" aria-controls="quarto-sidebar" aria-label="Toggle sidebar navigation"><i class="bi bi-layout-text-sidebar-reverse"></i></button><nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="fossil.html">Use Gossil with stock Fossil</a></li></ol></nav></div></nav></header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article has-sidebar has-margin"><nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto"><div class="sidebar-menu-container"><ul class="list-unstyled mt-1"><li class="sidebar-item"><div class="sidebar-item-container"><a href="index.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="tutorial.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Tutorial</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="getting-started.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Get started</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="cli.html" class="sidebar-item-text sidebar-link"><span class="menu-text">CLI reference</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true"><span class="menu-text">Guides</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="vcs.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Keep versions of your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="fossil.html" class="sidebar-item-text sidebar-link active" aria-current="page"><span class="menu-text">Use Gossil with stock Fossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issues.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Track issues beside your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="working-with-repositories.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Working with repositories</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="compare-with-git.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare Gossil with Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="concepts.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Library concepts</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="examples.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Rust library examples</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-encoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta encoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-decoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta decoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="blob-primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Byte digests and packed blobs</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact byte checksums</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="token-codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Fossil token bytes</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded Fossil glob port</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="file-path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Lexical file paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Check-in graph paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="git-reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Git reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-parser.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact parser</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="diff.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare normalized byte lines</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="task-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit a task creation artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit artifact and project creation tickets</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Store a private issue ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-read.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Read tasks with task list and task show</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Local database ownership</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="native-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Native local storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="capacity.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Capacity against Fossil and Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-records.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Strict local records and metered queries</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-project-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest project values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-author-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest author values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-artifact-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest artifact values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-note-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest note values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-relationship-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest relationship values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-entity-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest entity tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-model.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest model</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/index.html"><span class="menu-text">Rust API</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact_checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact_checksum</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/compression.html" class="sidebar-item-text sidebar-link"><span class="menu-text">compression</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/content_hash.html" class="sidebar-item-text sidebar-link"><span class="menu-text">content_hash</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/delta.html" class="sidebar-item-text sidebar-link"><span class="menu-text">delta</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/file_path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">file_path</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_artifact_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_artifact_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_author_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_author_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_entity_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_entity_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_note_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_note_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_project_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_project_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_relationship_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_relationship_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/git_reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">git_reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">glob</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">history</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/native_date.html" class="sidebar-item-text sidebar-link"><span class="menu-text">native_date</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/product.html" class="sidebar-item-text sidebar-link"><span class="menu-text">product</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/task_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/token_codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">token_codec</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/diff/index.html"><span class="menu-text">diff</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/diff/unified.html" class="sidebar-item-text sidebar-link"><span class="menu-text">unified</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/gest_model/index.html"><span class="menu-text">gest_model</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/author.html" class="sidebar-item-text sidebar-link"><span class="menu-text">author</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/entity_tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">entity_tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/iteration.html" class="sidebar-item-text sidebar-link"><span class="menu-text">iteration</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/note.html" class="sidebar-item-text sidebar-link"><span class="menu-text">note</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">primitives</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/project.html" class="sidebar-item-text sidebar-link"><span class="menu-text">project</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/relationship.html" class="sidebar-item-text sidebar-link"><span class="menu-text">relationship</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/task.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task</span></a></div></li></ul></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true"><span class="menu-text">Development</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="development-plan.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Development and contributing</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="conformance.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Inherited-test runner</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="libsql-wrapper.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Exact libsql TEXT retrieval</span></a></div></li></ul></li></ul></div></nav><div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item"></div><div id="quarto-margin-sidebar" class="sidebar margin-sidebar"><nav id="TOC" role="doc-toc" class="toc-active"><h2 id="toc-title">On this page</h2><ul><li><a href="#words-on-this-page" id="toc-words-on-this-page" class="nav-link" data-scroll-target="#words-on-this-page">Words on this page</a></li><li><a href="#the-safe-pattern" id="toc-the-safe-pattern" class="nav-link" data-scroll-target="#the-safe-pattern">The safe pattern</a></li><li><a href="#why-a-clone-or-a-push-carries-no-private-data" id="toc-why-a-clone-or-a-push-carries-no-private-data" class="nav-link" data-scroll-target="#why-a-clone-or-a-push-carries-no-private-data">Why a clone or a push carries no private data</a></li><li><a href="#what-is-the-same-in-both-programs" id="toc-what-is-the-same-in-both-programs" class="nav-link" data-scroll-target="#what-is-the-same-in-both-programs">What is the same in both programs</a></li><li><a href="#every-stock-fossil-command" id="toc-every-stock-fossil-command" class="nav-link" data-scroll-target="#every-stock-fossil-command">Every stock Fossil command</a></li><li><a href="#why-this-list-is-not-complete" id="toc-why-this-list-is-not-complete" class="nav-link" data-scroll-target="#why-this-list-is-not-complete">Why this list is not complete</a></li><li><a href="#what-stock-fossil-sees-of-each-gossil-action" id="toc-what-stock-fossil-sees-of-each-gossil-action" class="nav-link" data-scroll-target="#what-stock-fossil-sees-of-each-gossil-action">What stock Fossil sees of each Gossil action</a></li><li><a href="#recover-after-a-refusal" id="toc-recover-after-a-refusal" class="nav-link" data-scroll-target="#recover-after-a-refusal">Recover after a refusal</a></li><li><a href="#use-stock-fossil-for-what-gossil-lacks" id="toc-use-stock-fossil-for-what-gossil-lacks" class="nav-link" data-scroll-target="#use-stock-fossil-for-what-gossil-lacks">Use stock Fossil for what Gossil lacks</a></li></ul></nav></div><main class="content" id="quarto-document-content"><header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="fossil.html">Use Gossil with stock Fossil</a></li></ol></nav><div class="quarto-title"><h1 class="title">Use Gossil with stock Fossil</h1></div><div class="quarto-title-meta"></div></header><p>Run stock Fossil on a stock clone, not on the Gossil file.</p>
+<p>This page lists the exact command lines that were tested on the Gossil file itself and found safe or
+tolerated. Treat each other command, option or argument as unsafe, because no one has tested it.</p>
+<p>A Gossil repository is a Fossil repository file with a private scope added. So stock Fossil can read
+it, clone it and write to it. Some stock commands show your private files to whoever runs them or reads
+their output. Some make each <code>gos</code> command refuse the file, and a few destroy the tables of Gossil. This
+page gives the tested command lines of each stock Fossil command, and says what a stock clone sees of
+each Gossil action.</p>
+<p>The test <code>tests/fossil_guide.rs</code> runs each command of this page on the real binaries and on the pinned
+Fossil, and works out each verdict. <code>just tutorial-fossil</code> runs it. The test fails when a verdict on
+this page differs from what the programs do.</p>
+<section id="words-on-this-page" class="level2">
+<h2 class="anchored" data-anchor-id="words-on-this-page">Words on this page</h2>
+<ul>
+<li><strong>The Gossil file</strong> is the repository file that <code>gos v init</code> makes, such as <code>~/demo/demo.gossil</code>.</li>
+<li><strong>Stock Fossil</strong> is the <code>fossil</code> program of the Fossil project. The test uses version 2.29 at
+<code>7e8ecf0ce4</code>.</li>
+<li><strong>A stock clone</strong> is a copy of the Gossil file that <code>fossil clone</code> makes. It holds only the public
+artifacts.</li>
+<li><strong>An artifact</strong> is one record of the history, such as a file version, a check-in or a tag. Fossil
+names each artifact by its hash.</li>
+<li><strong>Private data</strong> is a private file, the comment or the hash of a private check-in, the name of a
+private branch or tag, or a task.</li>
+<li><strong>A Gossil table</strong> is a table of the file whose name starts with <code>g_</code>. Gossil keeps the state of each
+checkout, the scope of each file and the receipts of public check-ins there. Stock Fossil does not read
+these tables.</li>
+</ul>
+</section>
+<section id="the-safe-pattern" class="level2">
+<h2 class="anchored" data-anchor-id="the-safe-pattern">The safe pattern</h2>
+<p>Keep the Gossil file to yourself, and give your team a stock clone:</p>
+<ol>
+<li>Before each pull, each push back and each other stock command that writes to the Gossil file, copy
+the file to a backup. Gossil has no command that removes a stock artifact, so the backup is the way
+back from each refusal on this page. A restore loses the work that you recorded after the backup, so
+keep the backup recent.</li>
+<li>Make a stock clone with <code>fossil clone</code>, and run <code>fossil remote off</code> on it. The section
+<a href="vcs.html#share-files-with-a-team">share files with a team</a> gives the commands.</li>
+<li>Serve the clone, or push it to the server of your team. Teammates clone, pull and push there.</li>
+<li>After each shared commit, run <code>fossil push CLONE -R FILE --once</code> to send the new public check-ins
+to the clone.</li>
+<li>Bring the work of your team back with <code>fossil pull CLONE -R FILE --once</code>. The table below lists
+the kinds of history that were tested and that Gossil reads after a pull. They are commits, a new
+branch, a plain tag and a merge with no rename. A pull brings every artifact of the clone, and some
+of them make Gossil refuse the file, as the refused rows of the table show. So keep each other kind of artifact out of the clone, and keep
+a backup.</li>
+</ol>
+<p>Do not serve the Gossil file, and do not let others push to it. A stock server sends each private file
+to any reader who asks for its hash. A teammate who can push, and who knows the hash of a private file,
+can push a check-in that names it. Stock Fossil then marks that private file public. Gossil refuses the
+file after such a push, and its message says <code>Do not push this file</code>. A login to a stock server on the
+Gossil file also writes a row that makes Gossil refuse the file.</p>
+<p>Do not run <code>fossil open FILE</code> or <code>fossil info FILE</code> on the Gossil file. Each puts the file in the list of
+<code>fossil all list</code>, and a later <code>fossil all rebuild</code> destroys the Gossil tables.</p>
+</section>
+<section id="why-a-clone-or-a-push-carries-no-private-data" class="level2">
+<h2 class="anchored" data-anchor-id="why-a-clone-or-a-push-carries-no-private-data">Why a clone or a push carries no private data</h2>
+<p>Fossil keeps a list of private artifacts in its table <code>private</code>. A clone, a push, a pull and a sync send
+no artifact of that list, unless the command has the option <code>--private</code>. Gossil writes each private
+check-in, private file version, private tag, private close of a branch and task as a private artifact.
+Gossil also writes no public artifact that names a private one.</p>
+<p>So <code>fossil clone</code>, <code>fossil push</code>, <code>fossil pull</code> and <code>fossil sync</code> without <code>--private</code> carry only the
+public part of the file. The test checks this after each Gossil action, and the second table below
+gives the results. The state of each checkout is in the Gossil tables, and no stock command sends a
+Gossil table.</p>
+</section>
+<section id="what-is-the-same-in-both-programs" class="level2">
+<h2 class="anchored" data-anchor-id="what-is-the-same-in-both-programs">What is the same in both programs</h2>
+<p>A shared commit writes the same bytes as <code>fossil commit</code> writes for the same files, comment, user and
+date. So the check-in has the same hash in both programs. The same holds for a shared branch from
+<code>gos v branch new --scope shared</code> and a shared tag from <code>gos v tag add --scope shared</code>. Gossil also
+stores the old version of each changed file as a delta, as Fossil does.</p>
+<p>Recipes of the source tree compare each of these with the pinned Fossil:</p>
+<ul>
+<li><code>just shared-oracle</code> compares shared commits, a rebuild, an open, both forms of clone and a push.</li>
+<li><code>just branch-oracle</code> compares private and shared branches, and tags.</li>
+<li><code>just delta-oracle</code> compares the deltas of one history.</li>
+</ul>
+</section>
+<section id="every-stock-fossil-command" class="level2">
+<h2 class="anchored" data-anchor-id="every-stock-fossil-command">Every stock Fossil command</h2>
+<p>The test builds a fresh Gossil file for each case. The file has a private file, a shared check-in, a
+private branch, a shared branch, a private and a shared tag, and a task. The test runs the stock command
+on the file with <code>-R FILE</code>, in a stock checkout that <code>fossil open FILE trunk</code> made, or in a checkout of a
+stock clone, as the row says. Then it runs <code>gos v verify</code>, the reads of Gossil, a private commit and
+<code>gos i task create</code>. The verdict is the first of these that holds:</p>
+<ul>
+<li><strong>destroys Gossil tables.</strong> <code>gos v verify</code> exits with status 78 and says that the file lost its Gossil
+tables. Each <code>gos</code> command then refuses the file, and the backup is the only way back. Stock Fossil can
+still use the file.</li>
+<li><strong>refused.</strong> Each <code>gos</code> command that writes refuses the file. Most messages name the stock artifact and
+give the recovery. Copy the backup over the file, as the section
+<a href="#recover-after-a-refusal">recover after a refusal</a> says.</li>
+<li><strong>seen only by verify.</strong> <code>gos v verify</code> refuses the file, but a <code>gos</code> command that writes still runs.
+Copy the backup over the file.</li>
+<li><strong>shows private data.</strong> The output of the command, a file that it writes, or a page that it serves
+holds private data. A private name that you typed in the command does not count.</li>
+<li><strong>tolerated.</strong> Gossil keeps working, and nothing private shows. Stock Fossil wrote rows that no read of
+Gossil shows, such as a setting or a wiki page.</li>
+<li><strong>safe.</strong> Gossil keeps working, and nothing private shows. Stock Fossil wrote nothing, or wrote history
+that Gossil reads and shows, such as a stock check-in.</li>
+</ul>
+<p>A row covers the forms of a command that it names, as tested with Fossil 2.29. A safe or tolerated row
+names exact command lines. In them, <code>FILE</code> is the Gossil file, <code>CLONE</code> is a stock clone, <code>PUBLIC</code> is a
+public check-in and <code>PRIVATE</code> is a private check-in. Another form, such as one with an option or an
+argument that the row does not name, is untested. Treat it as unsafe, and try it on a copy of the file
+first.</p>
+<p>The other four verdicts are refused, seen only by verify, shows private data and destroys Gossil
+tables. Their rows give known examples, and are not complete.</p>
+<div class="sd-table">
+<table class="caption-top table">
+<thead>
+<tr>
+<th>Commands</th>
+<th>Verdict</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fossil 3-way-merge B X Y OUT</code>, <code>fossil fdiff X Y</code>, <code>fossil xdiff X Y</code>, <code>fossil md5sum X</code>, <code>fossil sha1sum X</code>, <code>fossil sha3sum X</code>, <code>fossil pikchr - OUT</code>, <code>fossil system ls</code>, <code>fossil version</code>, <code>fossil help timeline</code>, <code>fossil fusefs DIR</code>, <code>fossil init NEW</code>, <code>fossil init FILE</code> and <code>fossil reconstruct NEW DIR</code>, where only <code>fossil init FILE</code> names the Gossil file</td>
+<td>safe</td>
+<td>They do not open the Gossil file. <code>fossil init FILE</code> refuses the Gossil file, because it exists. This build of Fossil has no FUSE.</td>
+</tr>
+<tr>
+<td><code>fossil timeline</code>, <code>fossil leaves</code>, <code>fossil descendants</code>, <code>fossil branch list</code>, <code>fossil branch info</code>, <code>fossil branch lsh</code>, <code>fossil tag list</code>, <code>fossil tag find</code>, <code>fossil unpublished</code>, <code>fossil rss</code>, <code>fossil ticket show</code>, <code>fossil ticket history</code>, and <code>fossil info</code> and <code>fossil finfo</code> of any check-in or file</td>
+<td>shows private data</td>
+<td>They print each private check-in, comment, branch, tag and task, to you on this computer. They change nothing. <code>fossil info</code> of a public check-in prints the hash of each private check-in that merges it. <code>fossil finfo</code> of a public file lists its private versions too.</td>
+</tr>
+<tr>
+<td><code>fossil artifact</code>, <code>fossil cat</code>, <code>fossil whatis</code>, <code>fossil ls</code>, <code>fossil tree</code>, <code>fossil diff</code>, <code>fossil gdiff</code>, <code>fossil grep</code>, <code>fossil annotate</code>, <code>fossil blame</code>, <code>fossil praise</code>, <code>fossil sql</code> and <code>fossil sqlite3</code> of a private check-in or file</td>
+<td>shows private data</td>
+<td>They print private files, paths, comments and hashes. They change nothing.</td>
+</tr>
+<tr>
+<td>In a stock checkout of the Gossil file: <code>fossil open FILE trunk</code>, then <code>fossil status</code>, <code>fossil info</code>, <code>fossil describe</code>, <code>fossil update trunk</code>, <code>fossil update docs</code>, <code>fossil checkout trunk</code>, <code>fossil changes</code>, <code>fossil extras</code>, <code>fossil merge-info hello.py</code>, <code>fossil merge-base PRIVATE trunk</code>, <code>fossil add NEW</code>, <code>fossil addremove</code>, <code>fossil rm README.md</code>, <code>fossil delete hello.py</code>, <code>fossil forget NEW</code>, <code>fossil mv README.md READ.md</code>, <code>fossil rename hello.py hi.py</code>, <code>fossil revert</code>, <code>fossil undo</code>, <code>fossil redo</code>, <code>fossil stash save -m wip</code>, <code>fossil stash pop</code>, <code>fossil clean --force</code>, <code>fossil touch</code>, <code>fossil bisect bad</code>, <code>fossil bisect good ROOT</code>, <code>fossil patch create OUT</code>, <code>fossil commit -m TEXT</code>, <code>fossil commit -m TEXT --branch feature</code>, <code>fossil close</code>, <code>fossil test-var-set name value</code>, <code>fossil test-move-repository FILE</code> and <code>fossil test-content-deltify PUBLICVERSION PRIVATEVERSION --force</code></td>
+<td>shows private data</td>
+<td>A command here shows private data when a private tag, branch or check-in is reachable from a check-in that the checkout opens or prints. Each command that opens, moves to or prints a check-in can print the private tags of that check-in, such as <code>tags: privtag, trunk</code>. <code>fossil info</code> also prints the hash of each private check-in that merges the check-in. These lines are tested examples. The commands that print no check-in change only the stock checkout and its file <code>.fslckout</code>, or the list of stock checkouts, and Gossil keeps working. The open also puts the file in the list of <code>fossil all list</code>. Use a checkout of a stock clone instead.</td>
+</tr>
+<tr>
+<td><code>fossil search -a WORD</code>, <code>fossil dbstat</code>, <code>fossil test-integrity</code>, <code>fossil remote</code>, <code>fossil remote-url</code>, <code>fossil settings</code>, <code>fossil user list</code>, <code>fossil hash-policy</code>, <code>fossil login-group</code>, <code>fossil fts-config</code>, <code>fossil hook list</code>, <code>fossil cache init</code>, <code>fossil cache status</code>, <code>fossil interwiki list</code>, <code>fossil wiki list</code>, <code>fossil uv list</code> and <code>fossil purge list</code>, each with <code>-R FILE</code> and no other argument, <code>fossil tls-config show</code>, <code>fossil ssl-config show</code>, and <code>version</code> typed into <code>fossil shell</code></td>
+<td>safe</td>
+<td>They print nothing private and change no row. Search is off in a new Gossil file, so <code>fossil search</code> prints that it is disabled. <code>fossil cache init</code> writes a separate file next to the Gossil file. Known unsafe variants: <code>fossil fts-config enable</code> and <code>fossil fts-config index on</code>, in the rows below.</td>
+</tr>
+<tr>
+<td><code>fossil ticket add title Bug status Open -R FILE</code>, <code>fossil ticket change TICKET status Closed -R FILE</code>, <code>fossil chat send -m hello -R FILE</code> and <code>fossil purge checkins PRIVATE -R FILE</code></td>
+<td>safe</td>
+<td>Stock Fossil 2.29 fails and writes nothing. <code>fossil ticket add</code> and <code>fossil ticket change</code> stop with a segmentation fault, as on any Fossil file. <code>fossil chat</code> needs a remote. <code>fossil purge checkins -R</code> stops at <code>no such table: vvar</code>.</td>
+</tr>
+<tr>
+<td><code>fossil settings autosync off</code>, <code>fossil settings binary-glob &#x27;*.bin&#x27;</code>, <code>fossil settings ignore-glob &#x27;*.log&#x27;</code>, <code>fossil unset autosync</code>, <code>fossil user new ann EMAIL PASSWORD</code>, <code>fossil user capabilities nobody v</code>, <code>fossil user password me PASSWORD</code>, <code>fossil user default ann</code>, <code>fossil remote add team URL</code>, <code>fossil hook add --command true --type after-receive</code>, <code>fossil interwiki edit wp --base URL</code>, <code>fossil login-group join CLONE</code>, <code>fossil hash-policy sha1</code> and <code>fossil scrub --force</code>, each with <code>-R FILE</code>, and <code>fossil backoffice FILE</code></td>
+<td>tolerated</td>
+<td>They write settings or users. Gossil reads only the settings <code>ignore-glob</code>, <code>clean-glob</code> and <code>dotfiles</code>, and <code>gos v add</code> of a folder obeys them, as <code>fossil add</code> does. <code>fossil user capabilities nobody v</code> changes what a stock server shows to a reader who has not logged in. <code>fossil scrub --force</code> removes the passwords. Known unsafe variants: <code>fossil settings manifest t</code> makes each archive name the private tags, and a login through a stock server writes a row that Gossil refuses, in the rows below.</td>
+</tr>
+<tr>
+<td><code>fossil wiki create Page TEXT</code>, <code>fossil wiki commit Page TEXT</code>, <code>fossil wiki export Page</code>, <code>fossil test-relink-wiki Page</code>, <code>fossil unversioned add NAME</code>, <code>fossil unversioned cat NAME</code>, <code>fossil unversioned export NAME OUT</code> and <code>fossil unversioned rm NAME</code>, each with <code>-R FILE</code></td>
+<td>tolerated</td>
+<td>Gossil accepts the wiki pages and the unversioned files, and does not show them. A stock clone gets them. Known unsafe variants: <code>fossil wiki create --technote</code> and <code>fossil attachment add</code>, in the refused rows.</td>
+</tr>
+<tr>
+<td><code>fossil amend PUBLIC --comment TEXT -R FILE</code> and <code>fossil amend PUBLIC --author ann -R FILE</code>, where <code>PUBLIC</code> is the tip of the shared branch <code>docs</code></td>
+<td>tolerated</td>
+<td>Gossil accepts the change, and keeps showing the first comment and user. Stock Fossil shows the new ones. Known unsafe variants: the other options of <code>fossil amend</code>, in the refused rows.</td>
+</tr>
+<tr>
+<td><code>fossil repack FILE</code></td>
+<td>tolerated</td>
+<td>It stores the file versions as other deltas. <code>gos v verify</code> proves every version again, and passes.</td>
+</tr>
+<tr>
+<td><code>fossil status</code>, <code>fossil changes</code>, <code>fossil add hello.py</code>, <code>fossil commit -m x</code>, <code>fossil revert</code>, <code>fossil update</code>, <code>fossil stash</code>, <code>fossil clean --force</code>, <code>fossil undo</code>, <code>fossil close</code> and <code>fossil open FILE trunk</code>, run in a Gossil checkout folder that holds tracked files</td>
+<td>safe</td>
+<td>Stock Fossil finds no stock checkout there, and refuses. <code>fossil open</code> refuses a folder that holds a file whose name does not start with a dot. Known unsafe variants: <code>fossil open --force</code>, and an open in a folder that holds only dotfiles, in the row below.</td>
+</tr>
+<tr>
+<td><code>fossil open --force FILE</code> in a Gossil checkout folder, and <code>fossil open FILE</code> in one that holds only dotfiles, such as <code>.gossil</code></td>
+<td>shows private data</td>
+<td>Stock Fossil does not count dotfiles when it checks that the folder is empty. The open prints the private tags and the private children of the check-in, and makes the folder a stock checkout too. Gossil keeps working. Do not do it, because each stock command in the folder then acts on the Gossil file.</td>
+</tr>
+<tr>
+<td><code>fossil open FILE</code> at a private check-in, and <code>fossil checkout</code>, <code>fossil co</code>, <code>fossil update</code>, <code>fossil merge</code> or <code>fossil cherrypick</code> of a private check-in in a stock checkout</td>
+<td>shows private data</td>
+<td>They write the private files into the stock checkout. A later <code>fossil commit</code> of those bytes is refused, as the row on private bytes says.</td>
+</tr>
+<tr>
+<td><code>fossil branch new feature PUBLIC</code>, <code>fossil branch close docs</code>, <code>fossil branch reopen docs</code>, <code>fossil tag add release PUBLIC</code>, <code>fossil tag cancel v0.1 PUBLIC</code> and <code>fossil tag add stocktag PRIVATE</code>, each with <code>-R FILE</code>, where <code>feature</code>, <code>release</code> and <code>stocktag</code> are new names of letters only, <code>docs</code> is a shared branch and <code>v0.1</code> is a shared tag</td>
+<td>safe</td>
+<td>Gossil reads each of them as public history. Stock Fossil keeps a tag of a private check-in private, and Gossil shows it. Known unsafe variants: a tag with the name of a branch, a name that starts with <code>gossil-private/</code>, a close of <code>trunk</code>, and a cancel of a private tag, in the rows below.</td>
+</tr>
+<tr>
+<td><code>fossil tag cancel</code> of a private tag</td>
+<td>shows private data</td>
+<td>Gossil accepts the public artifact of the cancel. It names the private tag, so a stock clone then gets the name.</td>
+</tr>
+<tr>
+<td><code>fossil commit --private</code>, <code>fossil branch new --private</code>, <code>fossil commit --branch gossil-private/NAME</code>, and <code>fossil amend</code>, <code>fossil branch new</code>, <code>fossil branch close</code>, <code>fossil branch reopen</code> or <code>fossil publish</code> of a private check-in or branch</td>
+<td>refused</td>
+<td>A public artifact that names a private check-in would send its hash to a clone. Gossil also refuses a private check-in that stock Fossil wrote, and a private artifact that <code>fossil publish</code> made public. Use <code>gos v branch close</code> and <code>gos v branch reopen</code> for a private branch.</td>
+</tr>
+<tr>
+<td><code>fossil tag add --propagate</code>, <code>fossil branch hide</code>, <code>fossil branch unhide</code>, <code>fossil amend --date</code>, <code>fossil amend --branch</code>, <code>fossil amend --bgcolor</code>, <code>fossil amend --branchcolor</code>, <code>fossil amend --hide</code>, <code>fossil reparent</code>, and a close of <code>trunk</code> by <code>fossil amend --close</code>, <code>fossil branch close</code> or <code>fossil commit --close</code>, <code>fossil tag add</code> or <code>fossil tag cancel</code> of a branch name such as <code>trunk</code>, and <code>fossil tag add</code> or <code>fossil branch new</code> of a name that starts with <code>gossil-private/</code></td>
+<td>refused</td>
+<td>They write tags that this build of Gossil does not read, such as <code>hidden</code>, <code>date</code>, <code>branch</code>, <code>parent</code>, <code>bgcolor</code> and <code>closed</code> on <code>trunk</code>, or a propagating tag. A tag with the name of a branch moves that branch. Gossil keeps <code>gossil-private/</code> names for its private lines.</td>
+</tr>
+<tr>
+<td><code>fossil wiki create --technote</code>, <code>fossil attachment add</code>, <code>fossil forum new</code>, <code>fossil alerts</code>, <code>fossil fts-config index on</code>, <code>fossil detach</code>, <code>fossil configuration reset</code>, <code>fossil test-content-put</code>, <code>fossil test-content-erase</code>, <code>fossil purge artifacts</code>, <code>fossil purge files</code> and <code>fossil purge checkins</code> in a stock checkout</td>
+<td>refused</td>
+<td>They write artifacts, tables or rows that this build does not read. Each <code>gos</code> command refuses the file, even a read. Some messages name no cause and no recovery, such as <code>unsupported optional native schema family: subscriberUname</code> after any <code>fossil alerts</code> command, even <code>fossil alerts settings</code>.</td>
+</tr>
+<tr>
+<td>A forum post, a technote, an attachment, a propagating tag, a hidden branch, an amend of a date or a close, a merge that renames a file, a merge with <code>--integrate</code>, a tag with the name of a branch, or a branch or tag whose name starts with <code>gossil-private/</code>, made in a stock clone and pulled, pushed or bundled into the Gossil file</td>
+<td>refused</td>
+<td>A pull brings each artifact of the clone, and this build reads none of these artifacts. Each <code>gos</code> command that writes refuses the file. The clone sends the artifact again on each later pull.</td>
+</tr>
+<tr>
+<td><code>fossil configuration import TEXT</code>, <code>fossil configuration pull all CLONE</code> and <code>fossil configuration sync all CLONE</code> of newer ticket settings, and <code>fossil test-ticket-rebuild all</code>, each with <code>-R FILE</code></td>
+<td>tolerated</td>
+<td>They write the ticket settings and the ticket rows that Gossil derives from the task artifacts again, and add no artifact. <code>gos v verify</code> accepts the new rows. Gossil stores the time of a task with more digits than stock Fossil derives, so in some runs the rows do not change.</td>
+</tr>
+<tr>
+<td><code>fossil test-crosslink PUBLIC</code> and <code>fossil test-create-clusters</code>, each with <code>-R FILE</code></td>
+<td>safe</td>
+<td>They change no row that Gossil checks. <code>fossil test-create-clusters</code> writes a cluster only when 100 or more artifacts are not in a cluster, and Gossil accepts such a cluster.</td>
+</tr>
+<tr>
+<td><code>fossil configuration export all OUT -R FILE</code>, <code>fossil configuration push all CLONE -R FILE</code>, <code>fossil deconstruct -R FILE DIR</code>, <code>fossil tarball trunk OUT -R FILE</code>, <code>fossil zip trunk OUT -R FILE</code>, <code>fossil sqlar trunk OUT -R FILE</code> and <code>fossil get FILE trunk --dest DIR</code>, while the <code>manifest</code> setting holds no <code>t</code></td>
+<td>safe</td>
+<td>They write only public files and settings. <code>fossil deconstruct</code> writes only the public artifacts. Known unsafe variants: an archive of a private check-in, or one made while <code>manifest</code> holds <code>t</code>, in the row below.</td>
+</tr>
+<tr>
+<td><code>fossil clone FILE CLONE</code>, <code>fossil push CLONE -R FILE --once</code>, and <code>fossil pull CLONE -R FILE --once</code>, <code>fossil sync CLONE -R FILE --once</code> and <code>fossil bundle import BUNDLE --publish -R FILE</code> of a clone whose new history is one commit of an edited text file</td>
+<td>safe</td>
+<td>They carry only public artifacts. Gossil reads each stock check-in that a pull brings. Known unsafe variants: <code>--private</code>, and a pull, push or bundle that brings an artifact of a refused row.</td>
+</tr>
+<tr>
+<td>In a checkout of a stock clone, <code>fossil commit -m TEXT</code> of an edited file, <code>fossil tag add team-tag trunk</code>, <code>fossil merge docs</code> of the shared branch <code>docs</code> with no rename, and <code>fossil commit --branch team --allow-empty -m TEXT</code>, then <code>fossil push FILE -R CLONE --once</code></td>
+<td>safe</td>
+<td>Gossil reads them as public history. Merge in a stock clone, because Gossil has no merge yet. Known unsafe variants are in the refused row of stock clones.</td>
+</tr>
+<tr>
+<td>A commit of a file with the bytes of a private file, in a stock clone and pushed back or bundled, or in a stock checkout of the Gossil file, and <code>fossil bundle import</code> with no option</td>
+<td>refused</td>
+<td>Stock Fossil makes the private file public, because a public check-in names it. A bundle import with no option adds the check-ins as private check-ins of stock Fossil.</td>
+</tr>
+<tr>
+<td><code>fossil clone --private</code>, <code>fossil push --private</code> and <code>fossil sync --private</code> from the Gossil file</td>
+<td>shows private data</td>
+<td>They copy each private artifact to the clone.</td>
+</tr>
+<tr>
+<td><code>fossil fts-config enable</code>, then <code>fossil search</code></td>
+<td>shows private data</td>
+<td><code>fossil fts-config enable</code> turns search on. <code>fossil search</code> then prints the comments of private check-ins.</td>
+</tr>
+<tr>
+<td><code>fossil server</code>, <code>fossil ui</code>, <code>fossil http</code> and <code>fossil cgi</code> on the Gossil file</td>
+<td>shows private data</td>
+<td>They serve each private file, check-in and task to any reader, even one who has not logged in.</td>
+</tr>
+<tr>
+<td>A login through <code>fossil http FILE</code>, and so through <code>fossil server FILE</code> or <code>fossil ui FILE</code>, after <code>fossil user password me PASSWORD -R FILE</code></td>
+<td>refused</td>
+<td>The login writes a row of the table <code>accesslog</code>, which this build does not read. Each <code>gos</code> command that writes refuses the file, and <code>gos v verify</code> names the table.</td>
+</tr>
+<tr>
+<td><code>fossil export</code>, <code>fossil git export</code>, <code>fossil bundle export</code>, <code>fossil backup</code>, and <code>fossil tarball</code>, <code>fossil zip</code>, <code>fossil sqlar</code> or <code>fossil get</code> of a private check-in, or of any check-in while the <code>manifest</code> setting holds <code>t</code></td>
+<td>shows private data</td>
+<td>The file that they write holds private data. With <code>t</code> in the <code>manifest</code> setting, or in a versioned <code>.fossil-settings/manifest</code> file, an archive holds the file <code>manifest.tags</code>, which names each private tag of the check-in. <code>fossil export --git</code> writes every private check-in. <code>fossil git export</code> writes each private tag of a public check-in as a Git tag. <code>fossil backup</code> writes a full copy, which is a good backup if you keep it private.</td>
+</tr>
+<tr>
+<td><code>fossil rebuild</code>, <code>fossil all rebuild</code> after a <code>fossil open FILE</code> or a <code>fossil info FILE</code>, <code>fossil scrub --private</code>, <code>fossil scrub --verily</code> and <code>fossil import --incremental</code></td>
+<td>destroys Gossil tables</td>
+<td>Each one rebuilds the file and drops the Gossil tables. <code>fossil import --incremental</code> runs a rebuild too. The scrubs also delete each private artifact.</td>
+</tr>
+<tr>
+<td><code>fossil all list</code> and <code>fossil all sync</code> after a <code>fossil open FILE</code> or a <code>fossil info FILE</code></td>
+<td>safe</td>
+<td>They list the file, and sync nothing, because the file has no remote. Each other <code>fossil all</code> command runs its own command on the file, with the verdict of its row.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="why-this-list-is-not-complete" class="level2">
+<h2 class="anchored" data-anchor-id="why-this-list-is-not-complete">Why this list is not complete</h2>
+<p>Stock Fossil has more than 100 commands, and most of them take many options and arguments. Each review
+of this page found more forms that change a verdict, such as a tag with the name of a branch. So the
+table gives the tested lines, and not a verdict for every form. A later design of Gossil will name
+the set of stock commands that it supports, and that set will replace this table.</p>
+</section>
+<section id="what-stock-fossil-sees-of-each-gossil-action" class="level2">
+<h2 class="anchored" data-anchor-id="what-stock-fossil-sees-of-each-gossil-action">What stock Fossil sees of each Gossil action</h2>
+<p>The test runs each Gossil action on a fresh Gossil file, at the tip of <code>trunk</code>. Then it makes a stock
+clone, pushes to an older clone and pulls into a third clone. It checks each clone for each private
+string and hash of the action. It also asks a stock server for the timeline and for each new private
+artifact. Last, it rebuilds a copy of the file with <code>fossil rebuild</code>, and clones the copy.</p>
+<p>In each row, no clone, push or pull held private data, and a clone of the rebuilt copy held none either.
+A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt file.</p>
+<div class="sd-table">
+<table class="caption-top table">
+<thead>
+<tr>
+<th>Gossil action</th>
+<th>A stock clone, pull or push gets</th>
+<th>A stock server on the Gossil file shows</th>
+<th>After <code>fossil rebuild</code></th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A private commit</td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The private check-in and its files stay in the Gossil file.</td>
+</tr>
+<tr>
+<td>A private branch, from <code>gos v branch new</code> or <code>gos v commit --branch</code></td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The name of the branch stays private too.</td>
+</tr>
+<tr>
+<td>A shared commit</td>
+<td>the public part</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the shared check-in. The private check-in that Gossil writes beside it stays out of the clone, but a stock server shows it.</td>
+</tr>
+<tr>
+<td><code>gos v scope --scope shared</code> of a private file, then a shared commit</td>
+<td>the public part</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the file, with the bytes of the shared commit. Its older private versions stay out of the clone. A stock server shows the private check-in of the commit.</td>
+</tr>
+<tr>
+<td><code>gos v scope --scope private</code> of a shared file, then a shared commit, and later private edits of it</td>
+<td>the public part</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets a check-in without the file. Older public check-ins still hold the old versions. The later edits stay private.</td>
+</tr>
+<tr>
+<td>A task from <code>gos i init</code> or <code>gos i task create</code></td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>A task is a private Fossil ticket.</td>
+</tr>
+<tr>
+<td>A private tag</td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>A stock checkout of the tagged check-in prints the name, as the first table says.</td>
+</tr>
+<tr>
+<td>A shared tag</td>
+<td>the public part</td>
+<td>nothing private</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the tag.</td>
+</tr>
+<tr>
+<td><code>gos v branch close</code> and <code>gos v branch reopen</code> of a private branch</td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>Gossil writes these as private artifacts, where stock Fossil would write public ones.</td>
+</tr>
+<tr>
+<td><code>gos v branch close</code> and <code>gos v branch reopen</code> of a shared branch</td>
+<td>the public part</td>
+<td>nothing private</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the close and the reopen.</td>
+</tr>
+<tr>
+<td>A shared branch, from <code>gos v branch new --scope shared</code></td>
+<td>the public part</td>
+<td>nothing private</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the branch.</td>
+</tr>
+<tr>
+<td>A second checkout from <code>gos v open</code>, and <code>gos v close</code> of it</td>
+<td>nothing</td>
+<td>nothing private</td>
+<td>destroys Gossil tables</td>
+<td>A checkout lives in the Gossil tables.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="recover-after-a-refusal" class="level2">
+<h2 class="anchored" data-anchor-id="recover-after-a-refusal">Recover after a refusal</h2>
+<p>When Gossil refuses the file, the message names the stock artifact, its user and its date, when it can.
+Recover in this order:</p>
+<ol>
+<li>When no command uses the file, delete <code>FILE-wal</code> and <code>FILE-shm</code> if they exist. Then copy the
+newest backup of the Gossil file over the file.</li>
+<li>A stock clone that holds the refused artifact sends it again on its next push. So purge it from the
+clone. For a check-in, run <code>fossil purge checkins HASH</code> in a checkout of the clone. For another
+artifact, run <code>fossil purge artifacts HASH -R CLONE</code>.</li>
+<li>Make the change again with a <code>gos</code> command. Use <code>gos v branch close</code> or <code>gos v branch reopen</code> for a
+private branch, <code>gos v scope</code> and a shared commit to publish a file, and <code>gos i</code> for a task.</li>
+</ol>
+<p>The section <a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a> of
+the guide gives each refusal and its message.</p>
+</section>
+<section id="use-stock-fossil-for-what-gossil-lacks" class="level2">
+<h2 class="anchored" data-anchor-id="use-stock-fossil-for-what-gossil-lacks">Use stock Fossil for what Gossil lacks</h2>
+<p>This build of Gossil has no merge, sync, wiki, forum, technotes, web interface, renames or propagating
+tags. Some artifacts make Gossil refuse the file after a pull brings them. Known examples are forum
+posts, technotes, attachments, propagating tags, hidden branches, amends of a date or a close, merges
+that rename a file and merges with <code>--integrate</code>. Keep them out of a clone that you pull from. Use a
+stock clone for the merge, the sync, the wiki and the web interface:</p>
+<ul>
+<li><strong>Merge.</strong> Run <code>fossil merge</code> and <code>fossil commit</code> in a checkout of the clone, and push the merge back to
+the Gossil file. The tested case is a merge of a shared branch that renames no file, in the row of
+history pushed back from a stock clone.</li>
+<li><strong>Sync.</strong> Run the tested lines of <code>fossil push</code>, <code>fossil pull</code> and <code>fossil sync</code> between the Gossil
+file and the clone, as the first table gives them.</li>
+<li><strong>Wiki and unversioned files.</strong> Write them in the clone, and keep them there. No test pulls them into
+the Gossil file.</li>
+<li><strong>A web interface.</strong> Run <code>fossil ui</code> or <code>fossil server</code> on the clone, never on the Gossil file.</li>
+</ul>
+<p>The section <a href="tutorial.html#not-yet-in-gossil">not yet in Gossil</a> of the tutorial lists the planned
+features.</p>
+</section>
+<nav class="page-navigation"><div class="nav-page nav-page-previous"><a href="vcs.html" class="pagination-link"><i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Keep versions of your files</span></a></div><div class="nav-page nav-page-next"><a href="issues.html" class="pagination-link"><span class="nav-page-text">Track issues beside your files</span> <i class="bi bi-arrow-right-short"></i></a></div></nav></main></div></body></html>
