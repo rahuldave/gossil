@@ -468,6 +468,14 @@ of that time as the racy stamp. It does so when it records a check-in and when i
 finds no change. An update stores a stamp too, as the section
 <a href="#update-journal">update journal</a> says. The stamp is the row <code>racy-stamp</code> of
 <code>g_vvar</code>, and its value is the decimal text of the second.</p>
+<p>A checkout can also hold the row <code>default-user</code> of <code>g_vvar</code>, which
+<a href="api/storage.html#LocalOwnerRepository.set_default_user"><code>LocalOwnerRepository::set_default_user</code></a> writes for <code>gos v user default NAME</code>. Admission
+checks that its value is nonempty text of at most 4096 bytes with no NUL. It then
+takes the row out, with the racy stamp and the undo keys, and compares the rows that are
+left with the checkout keys that it expects. <a href="api/storage.html#LocalOwnerRepository.default_user"><code>LocalOwnerRepository::default_user</code></a> reads that row,
+then the row <code>default-user</code> of <code>config</code>, then the first environment value that names a
+login of the table <code>user</code>, in the order of Fossil’s <code>user_select</code>. The
+<a href="cli.html#find-the-checkout-the-paths-and-the-user">CLI reference</a> gives the rules.</p>
 <p>A commit reads only the files of its own scope. So before it stores the stamp, it
 calls <code>forget_racy_times_of</code> for the other scope. That call sets <code>g_vfile.mtime</code>
 to 0 on each record of the other scope that is racy under the old stamp. An edit

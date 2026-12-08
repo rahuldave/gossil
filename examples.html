@@ -80,7 +80,7 @@ every remaining entry and reads the whole chain.</p>
 <p>See <a href="native-storage.html#read-recorded-checkout-ancestry">native storage</a>
 for admission, transaction and ownership limits. To read the same ancestry from
 the source CLI, use <a href="cli.html#read-recorded-ancestry">timeline or log</a>
-with explicit repository and checkout selectors and an existing matching locator.
+in a checkout, which reads the repository and the checkout from its locator.
 The CLI prints 20 entries unless <code>--limit</code> says otherwise, and <code>--limit 0</code> prints
 them all.
 The CLI preserves metadata as JSON strings; the API fields remain byte vectors.</p>

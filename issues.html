@@ -33,9 +33,12 @@ scope of one file, give its exact path, as
 <code>gos v init</code> made. Otherwise <code>gos v commit</code> exits with status 1 and prints
 a message that starts <code>private manifest date must follow all parents</code>. The dates are in UTC, and each
 check-in must also come after the one before it. So in your own run leave <code>--date-override</code> out, and
-each commit takes the time of the clock. <code>me</code> is
+each commit takes the time of the clock.</p>
+<p><code>me</code> is
 the user name that <code>gos v init</code> prints as <code>admin-user</code>, so give <code>--user</code> your
-own user name:</p>
+own user name. Without <code>--user</code>, the commit takes the default user, as the
+<a href="cli.html#find-the-checkout-the-paths-and-the-user">CLI reference</a> says. In a checkout,
+<code>--repository</code> and <code>--checkout</code> may be left out too:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo hello &gt; README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):

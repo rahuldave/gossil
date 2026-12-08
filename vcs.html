@@ -50,7 +50,11 @@ $ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
 Opened checkout work at ~/demo/work (repository 03cbe52b7d11651dee784450129e73bcd9a2637a, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v init</code> records an empty check-in, which every later check-in follows. <code>admin-user</code> is your
 user name. The repository also has a password for remote access, which Gossil does not use yet.</p>
-<p>Each later command names the repository with <code>--repository</code> and the checkout with <code>--checkout</code>.</p>
+<p><code>gos v open</code> writes the file <code>.gossil/checkout.json</code>, which names the repository and the checkout. Each
+later command that runs in the checkout folder, or in a folder below it, reads that file, as Fossil reads
+its file <code>.fslckout</code>. Each path is relative to the current folder, and <code>gos v status</code> prints each path
+from the current folder, as <code>fossil status</code> does. <code>--repository</code> and <code>--checkout</code> also work, and each
+one must name what the file names. Outside a checkout, a command stops and names <code>gos v open</code>.</p>
 </section>
 <section id="record-the-first-version" class="level2">
 <h2 class="anchored" data-anchor-id="record-the-first-version">Record the first version</h2>
@@ -61,16 +65,26 @@ private scope:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Buy milk\n&#x27; &gt; notes.txt
 $ mkdir plans
 $ printf &#x27;Paint the fence\n&#x27; &gt; plans/summer.txt
-$ gos v add --repository ~/demo/demo.gossil --checkout work --path .
+$ gos v add --path .
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	&quot;notes.txt&quot;
 A	unselected	&quot;plans/summer.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
+$ gos v scope --scope private --path .
 Selected scopes: 2
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Start the notes&quot; --date-override 2026-12-01T09:01:00
-Recorded private check-in: dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b2691c46daae6e5</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>gos v commit</code> records every tracked file, and needs <code>--all-tracked</code> to say so. <code>--user</code> gives your
-user name, and <code>--comment</code> says what the check-in changes.</p>
+$ gos v commit --scope private --comment &quot;Start the notes&quot; --date-override 2026-12-01T09:01:00
+Recorded private check-in: dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b2691c46daae6e5
+User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos v commit</code> records every tracked file of its scope, as <code>fossil commit</code> with no file name does, and
+<code>--comment</code> says what the check-in changes.</p>
+<p>Without <code>--user</code>, the commit takes the default user, in the order of Fossil:</p>
+<ol>
+<li>The default of the checkout, which <code>gos v user default NAME</code> sets.</li>
+<li>The default of the repository, which <code>fossil user default -R REPO NAME</code> sets.</li>
+<li>The first of the environment variables <code>GOSSIL_USER</code>, <code>USER</code>, <code>LOGNAME</code> and <code>USERNAME</code> that names
+a user of the repository. <code>GOSSIL_USER</code> takes the place of <code>FOSSIL_USER</code>.</li>
+</ol>
+<p>The commit then prints the user and where it came from
+on its last line, so that you see the name that the history keeps.</p>
 <p><code>--date-override</code> gives the date of the check-in, in UTC. Each check-in must have a later date than
 every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
 that its output stays the same in each run. In your own work, leave out <code>--date-override</code>, and each
@@ -85,13 +99,13 @@ as a time that ends in <code>+05:30</code>. A date more than one day after the c
 <p>Add a line to <code>notes.txt</code>. <code>gos v status</code> lists each tracked file with its state and its scope. <code>E</code>
 marks the edited file, and <code>R</code> marks a file that is the same as in the last check-in:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Buy bread\n&#x27; &gt;&gt; notes.txt
-$ gos v status --repository ~/demo/demo.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 E	private	&quot;notes.txt&quot;
 R	private	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v diff</code> shows the change as <code>fossil diff</code> does. A line that starts with <code>+</code> is new, and a line
 that starts with <code>-</code> is gone:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v diff --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v diff
 Index: notes.txt
 ==================================================================
 --- notes.txt
@@ -107,10 +121,11 @@ change time differ, and the commands read the file and see the edit. Fossil chec
 the modified time, and misses that edit. Git checks all four, as Gossil does. <code>gos v status --hash</code> and
 <code>gos v commit --hash</code> read every file.</p>
 <p>Record the edit:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Add bread&quot; --date-override 2026-12-01T09:02:00
-Recorded private check-in: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0100cb07b038</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --scope private --comment &quot;Add bread&quot; --date-override 2026-12-01T09:02:00
+Recorded private check-in: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0100cb07b038
+User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v log</code> prints one line of JSON for each check-in, the newest first:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v log --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v log
 {&quot;hash&quot;:&quot;5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0100cb07b038&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add bread&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;,&quot;tags&quot;:[&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;]}
 {&quot;hash&quot;:&quot;dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b2691c46daae6e5&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Start the notes&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;,&quot;tags&quot;:[&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;]}
 {&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -120,7 +135,7 @@ Recorded private check-in: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0
 <p><code>gos v update VERSION</code> writes the files of a check-in into the checkout. <code>prev</code> names the check-in
 before the one that the checkout is at. A hash, or its first digits, names any check-in, for example
 <code>d4f1aa79</code>. <code>UPDATE</code> marks each file that the update wrote:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update --repository ~/demo/demo.gossil --checkout work prev
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update prev
 UPDATE notes.txt
 -------------------------------------------------------------------------------
 updated-from: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d903 2026-12-01 09:02:00 UTC
@@ -136,7 +151,7 @@ says how to keep the edit. Start a private branch with <code>--branch NAME</code
 <section id="return-to-the-newest-version" class="level2">
 <h2 class="anchored" data-anchor-id="return-to-the-newest-version">Return to the newest version</h2>
 <p><code>gos v update</code> with no version goes to the tip:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update
 UPDATE notes.txt
 -------------------------------------------------------------------------------
 updated-from: dee394f1a8c28357daf887fafa6955bde8b81823 2026-12-01 09:01:00 UTC
@@ -153,18 +168,18 @@ Buy bread</code></pre></div><button title="Copy to Clipboard" class="code-copy-b
 to the checkout folder. With no <code>-r</code>, it prints the file of the check-in that the checkout is at. <code>-r</code>
 names another check-in, as <code>gos v update</code> does. A file that the check-in does not hold gives
 status 1:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat --repository ~/demo/demo.gossil --checkout work --path notes.txt -r prev
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat --path notes.txt -r prev
 Buy milk
-$ gos v cat --repository ~/demo/demo.gossil --checkout work --path notes.txt
+$ gos v cat --path notes.txt
 Buy milk
 Buy bread
-$ gos v cat --repository ~/demo/demo.gossil --checkout work --path todo.txt  # exit status 1
+$ gos v cat --path todo.txt  # exit status 1
 no such file: todo.txt</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v cat</code> prints the bytes of the file as they are, and adds no newline. Give <code>--path</code> more than once
 to print several files one after the other.</p>
 <p><code>gos v diff -r prev --to current</code> shows the changes between two check-ins, and <code>--brief</code> names each
 changed file and shows none of its lines:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v diff --repository ~/demo/demo.gossil --checkout work -r prev --to current --brief
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v diff -r prev --to current --brief
 CHANGED notes.txt</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="drop-an-edit-that-you-do-not-want" class="level2">
@@ -172,17 +187,17 @@ CHANGED notes.txt</code></pre></div><button title="Copy to Clipboard" class="cod
 <p>Replace the text of <code>notes.txt</code> by mistake. An update does not write over an edit. While the
 checkout has an edit, <code>gos v update</code> refuses to run. It names each edit and exits with status 1:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Sell the car\n&#x27; &gt; notes.txt
-$ gos v status --repository ~/demo/demo.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 E	private	&quot;notes.txt&quot;
 R	private	&quot;plans/summer.txt&quot;
-$ gos v update --repository ~/demo/demo.gossil --checkout work prev  # exit status 1
+$ gos v update prev  # exit status 1
 there are unsaved changes in the current check-out:
   EDITED   notes.txt
 Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v revert</code> drops every edit, and writes the files of the check-in that the checkout is at. With
 <code>--path PATH</code>, it drops the edits of that file or folder only. <code>REVERT</code> marks each file that it wrote:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v revert --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v revert
 REVERT   notes.txt
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ cat notes.txt
@@ -194,11 +209,11 @@ Buy bread</code></pre></div><button title="Copy to Clipboard" class="code-copy-b
 <p>Before <code>gos v revert</code> or <code>gos v update</code> changes a file, it saves the old bytes in the repository.
 <code>gos v undo</code> writes them back, and <code>gos v redo</code> takes the undo back. Gossil keeps one level of undo,
 so <code>gos v undo</code> takes back only the last revert or update. A commit clears the saved bytes:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v undo --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v undo
 UNDO   notes.txt
 $ cat notes.txt
 Sell the car
-$ gos v redo --repository ~/demo/demo.gossil --checkout work
+$ gos v redo
 REDO   notes.txt
 $ cat notes.txt
 Buy milk
@@ -248,20 +263,22 @@ with <code>--scope shared</code>. A commit without <code>--scope</code> records 
 <p>Run a shared commit with <code>--dry-run</code> first, because a public check-in cannot be taken back. The dry run
 lists each file and the comment that the check-in would make public, and records nothing:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;# Demo\n&#x27; &gt; README.md
-$ gos v add --repository ~/demo/demo.gossil --checkout work --path README.md
+$ gos v add --path README.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	&quot;README.md&quot;
 R	private	&quot;notes.txt&quot;
 R	private	&quot;plans/summer.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope shared --path README.md
+$ gos v scope --scope shared --path README.md
 Selected scopes: 1
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000 --dry-run
+$ gos v commit --scope shared --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000 --dry-run
 PUBLISH README.md
 Public comment: &quot;Publish the readme&quot;
 Dry run, nothing recorded: the commit would record the shared check-in af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4 and the private check-in fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000
+User: me (from USER)
+$ gos v commit --scope shared --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000
 Recorded shared check-in: af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4
-Recorded private check-in: fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+Recorded private check-in: fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731
+User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The shared commit records two check-ins:</p>
 <ul>
 <li>The shared check-in is on <code>trunk</code>, the same as one that <code>fossil commit</code> makes. It holds the shared
@@ -287,20 +304,22 @@ the command reference gives the rules.</p>
 directory or <code>.</code> never changes a stored scope, so a directory cannot publish a private file by mistake.
 <code>gos v status</code> then shows the scope of the version and the new scope, and the next shared commit records
 the change:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope shared --path plans/summer.txt
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v scope --scope shared --path plans/summer.txt
 Selected scopes: 1
-$ gos v status --repository ~/demo/demo.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	shared	&quot;README.md&quot;
 R	private	&quot;notes.txt&quot;
 R	private&gt;shared	&quot;plans/summer.txt&quot;
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000 --dry-run
+$ gos v commit --scope shared --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000 --dry-run
 PUBLISH plans/summer.txt
 Public comment: &quot;Publish the summer plan&quot;
 Dry run, nothing recorded: the commit would record the shared check-in eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c and the private check-in 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000
+User: me (from USER)
+$ gos v commit --scope shared --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000
 Recorded shared check-in: eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c
-Recorded private check-in: 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+Recorded private check-in: 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201
+User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The shared check-in publishes the bytes of <code>plans/summer.txt</code> on disk. Its older versions stay private.</p>
 <p>A move to the private scope works the same way. The next shared commit leaves the file out of <code>trunk</code>,
 and the private check-in keeps it. Each earlier shared check-in, and each clone of it, still holds the
@@ -320,10 +339,10 @@ this repository. The private line is a private branch, whose name is <code>gossi
 of the repository. <code>gos v branch list</code> lists both, as <code>fossil branch list</code> does. A <code>#</code> marks a private
 branch, and a <code>*</code> marks the branch of the checkout. <code>gos v branch current</code> prints the branch of the
 shared check-in of the checkout:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list --repository ~/demo/demo.gossil --checkout work
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
 #  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
  * trunk
-$ gos v branch current --repository ~/demo/demo.gossil --checkout work
+$ gos v branch current
 trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Each command that takes a version also takes a branch or tag name, such as <code>trunk</code> or the name of the
 private line. A name selects the newest check-in that has it.</p>
@@ -337,30 +356,32 @@ names the shared check-in that its shared files came from.</p>
 <p>Go back one version. The files of that version are the same, because the last commit only changed a
 scope. Edit the notes there. A commit would fork the private line, so Gossil refuses it and changes
 nothing. <code>--branch NAME</code> starts a private branch from the check-in of the checkout:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update --repository ~/demo/demo.gossil --checkout work prev
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update prev
 -------------------------------------------------------------------------------
 checkout:     fc22d93e3a1f20927c62cfcecd432d91474541ba 2026-12-01 09:03:00 UTC
 changes:      None. Already up-to-date.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;Pack for the trip\n&#x27; &gt;&gt; notes.txt
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10  # exit status 1
+$ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10  # exit status 1
 would fork: the checkout is at fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731, and the tip of its private line is 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201. Each line of work needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back and commit.
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10 --branch trip
+$ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10 --branch trip
 Recorded private check-in: 55c39cc4242ab3159e4684490955c8ce8b92b24a340c7e5f09d0b06a411bfcb3
-$ gos v branch list --repository ~/demo/demo.gossil --checkout work
+User: me (from USER)
+$ gos v branch list
 #  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
 #* trip
    trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A check-in on the branch also records an edit of a shared file, and keeps it private. <code>gos v branch current</code> prints the branch of the checkout. A later commit needs no <code>--branch</code>:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the sea\n&#x27; &gt;&gt; plans/summer.txt
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --all-tracked --user me --comment &quot;Swim on the trip&quot; --date-override 2026-12-01T09:04:20
+$ gos v commit --comment &quot;Swim on the trip&quot; --date-override 2026-12-01T09:04:20
 Recorded private check-in: 93bca739397f0cc57a9fd7c43c6cfe6e4cec3ff40f199d97c80e594ab5f11dfc
-$ gos v branch current --repository ~/demo/demo.gossil --checkout work
+User: me (from USER)
+$ gos v branch current
 trip</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v branch close</code> marks the branch closed, with a private record, and Gossil refuses a commit on a
 closed branch. <code>gos v branch reopen</code> takes the mark back. <code>gos v update</code> with no version stays on the
 branch, and <code>tip</code> goes back to the private line:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update --repository ~/demo/demo.gossil --checkout work tip
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update tip
 UPDATE notes.txt
 UPDATE plans/summer.txt
 -------------------------------------------------------------------------------
@@ -368,9 +389,10 @@ updated-from: 93bca739397f0cc57a9fd7c43c6cfe6e4cec3ff4 2026-12-01 09:04:20 UTC
 updated-to:   116dcf0cb7a27fef639738ee85e64382206cb8e1 2026-12-01 09:04:00 UTC
 changes:      2 files modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
-$ gos v branch close --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:04:30 trip
+$ gos v branch close --date-override 2026-12-01T09:04:30 trip
 Saved new control artifact 9726c6ba740825b3e55528413e74da95e2f38f1ed535c0fff90e5730c53b250c (RID 16).
-$ gos v branch list --repository ~/demo/demo.gossil --checkout work --all
+User: me (from USER)
+$ gos v branch list --all
 #  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
 #  trip
  * trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -388,31 +410,35 @@ and records nothing.</p>
 files. A shared commit on the branch records the shared check-in, and then a private check-in beside
 it, as on <code>trunk</code>. <code>gos v branch close</code> writes a public record of the close, as Fossil does.
 <code>gos v update trunk</code> then goes back to <code>trunk</code>, and keeps the private files too:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
 PUBLISH branch lake
 New branch: 0061453170b565910657083aea3c0d179eedbdb76a1c05c780c69edecad668d4
 Dry-run mode: rolling back the new branch.
-$ gos v branch new --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:06:00.000 --scope shared lake trunk
+User: me (from USER)
+$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared lake trunk
 New branch: 0061453170b565910657083aea3c0d179eedbdb76a1c05c780c69edecad668d4
-$ gos v update --repository ~/demo/demo.gossil --checkout work lake
+User: me (from USER)
+$ gos v update lake
 -------------------------------------------------------------------------------
 checkout:     0061453170b565910657083aea3c0d179eedbdb7 2026-12-01 09:06:00 UTC
 changes:      None. Already up-to-date.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;Row on the lake\n&#x27; &gt;&gt; plans/summer.txt
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Add a row&quot; --date-override 2026-12-01T09:07:00.000
+$ gos v commit --scope shared --comment &quot;Add a row&quot; --date-override 2026-12-01T09:07:00.000
 Recorded shared check-in: 145a0ca51e77b9db371e6ec30cd44f43022262e3652594e445f37bf8e26c4b0a
 Recorded private check-in: 567666f4158e58cab23a5bdf77a0e78a21276d07f4cc8fd6a2d4a0c695421d5a
-$ gos v branch close --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:08:00 lake
+User: me (from USER)
+$ gos v branch close --date-override 2026-12-01T09:08:00 lake
 Saved new control artifact b09fce36ac90035c11fab1bc266c630c26e5979b25f7f8900b9f06161d628b4a (RID 21).
-$ gos v update --repository ~/demo/demo.gossil --checkout work trunk
+User: me (from USER)
+$ gos v update trunk
 UPDATE plans/summer.txt
 -------------------------------------------------------------------------------
 updated-from: 567666f4158e58cab23a5bdf77a0e78a21276d07 2026-12-01 09:07:00 UTC
 updated-to:   eda185d3bd014f095defee857f97ce63b04895cc 2026-12-01 09:04:00 UTC
 changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
-$ gos v status --repository ~/demo/demo.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	shared	&quot;README.md&quot;
 R	private	&quot;notes.txt&quot;
@@ -430,14 +456,16 @@ check-in on <code>trunk</code> again.</p>
 private tag, and <code>--scope shared</code> writes a public one, as <code>fossil tag add</code> does. A private tag never
 leaves the repository. <code>gos v tag list</code> with a version lists the tags of that check-in, with the
 note after <code>=</code>. <code>gos v tag find</code> lists the check-ins that have a tag, in the format of <code>gos v log</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
-$ gos v tag add --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:10:00.000 my-pick trunk
-$ gos v tag list --repository ~/demo/demo.gossil --checkout work trunk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
+User: me (from USER)
+$ gos v tag add --date-override 2026-12-01T09:10:00.000 my-pick trunk
+User: me (from USER)
+$ gos v tag list trunk
 branch=trunk
 my-pick
 summer-1=first plan
 trunk
-$ gos v tag find --repository ~/demo/demo.gossil --checkout work my-pick
+$ gos v tag find my-pick
 {&quot;hash&quot;:&quot;eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the summer plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;my-pick&quot;,&quot;summer-1&quot;,&quot;trunk&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The name <code>summer-1</code> now selects that check-in in every command, such as <code>gos v update summer-1</code>.
 <code>commit --tag NAME</code> tags the new check-in as it records it. <code>gos v tag cancel NAME VERSION</code> takes a tag
@@ -450,14 +478,15 @@ gives every flag and refusal.</p>
 your private work. A plain name then selects nothing, and the refusal shows the two names that work.
 <code>private:NAME</code> names the private check-in, and <code>shared:NAME</code> the public one. Tag the tip of <code>trip</code> with
 a private <code>summer-1</code>, and read the notes of each:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --repository ~/demo/demo.gossil --checkout work --user me --date-override 2026-12-01T09:11:00.000 summer-1 trip
-$ gos v cat --repository ~/demo/demo.gossil --checkout work -r summer-1 --path notes.txt  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:11:00.000 summer-1 trip
+User: me (from USER)
+$ gos v cat -r summer-1 --path notes.txt  # exit status 1
 the name &quot;summer-1&quot; is a private name and a shared name; give private:summer-1 or shared:summer-1
-$ gos v cat --repository ~/demo/demo.gossil --checkout work -r private:summer-1 --path notes.txt
+$ gos v cat -r private:summer-1 --path notes.txt
 Buy milk
 Buy bread
 Pack for the trip
-$ gos v cat --repository ~/demo/demo.gossil --checkout work -r shared:summer-1 --path notes.txt  # exit status 1
+$ gos v cat -r shared:summer-1 --path notes.txt  # exit status 1
 file notes.txt does not exist in check-in shared:summer-1</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The shared check-in <code>shared:summer-1</code> holds no <code>notes.txt</code>, because that file is private. Gossil
 refuses to create a name with a colon, so the start of a name never reads as a prefix such as <code>private:</code>.</p>
@@ -526,9 +555,10 @@ reach your Gossil repository file.</p>
 <p>After each later shared commit, push the new shared check-ins from the Gossil repository file to the
 clone. With <code>--once</code>, the Gossil repository file does not store the clone as its remote:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the lake\n&#x27; &gt;&gt; plans/summer.txt
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope shared --all-tracked --user me --comment &quot;Add a swim&quot; --date-override 2026-12-01T09:12:00.000
+$ gos v commit --scope shared --comment &quot;Add a swim&quot; --date-override 2026-12-01T09:12:00.000
 Recorded shared check-in: 9d7b4797fda11a4bc0a0b86730ff4acc2d46c040ac33ea3baee1b97692d83d11
 Recorded private check-in: f1724e8c576487c2cc6f6d3f136943433ff62dd5f310ed7d32b029eec7e089bc
+User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
 Round-trips: 1   Artifacts sent: 11  received: 0
 Push done, wire bytes sent: 1353  received: 301  remote:

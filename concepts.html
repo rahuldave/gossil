@@ -197,9 +197,9 @@ Read <a href="native-storage.html#private-recording-library">native storage</a> 
 metadata and limits. Synchronization,
 the other issue commands and links between issues and code remain planned.</p>
 <p>The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-use these library contracts. They require the complete locator binding and explicit
-repository, checkout and scope selections. Commit also requires all-tracked consent
-and explicit actor and comment. The date is the time of the clock unless
+use these library contracts. They read the repository and the checkout from the
+locator of the current folder, and scope needs an explicit scope. Commit needs a
+comment, and takes the default user without <code>--user</code>. The date is the time of the clock unless
 <code>--date-override</code> gives one. <a href="development-plan.html#private-recording-qualification">Final CLI qualification</a>
 is still pending.</p>
 <p><code>update_checkout</code> moves the checkout to any version of the private or the shared

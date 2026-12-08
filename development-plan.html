@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.52.0:</p>
+<p>Done in 0.53.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -153,6 +153,12 @@ repository runs once more after a <code>database is locked</code> refusal. The r
 commands also read a repository file that the user may not write, and make no
 file beside it. <code>timeline --format text</code> prints the check-ins in the form of
 <code>fossil timeline</code>.</li>
+<li><strong>Checkout from the current folder.</strong> Each command that needs a checkout reads the
+repository and the checkout from the locator of the current folder, and takes each
+path relative to that folder, as Fossil and Git do. A write without <code>--user</code> takes the
+default user in the order of Fossil, and <code>gos v user default</code> sets it. A commit no
+longer needs <code>--all-tracked</code>. <code>just path-oracle</code> compares the paths of a subfolder
+with <code>fossil add</code>, <code>fossil rm</code>, <code>fossil revert</code>, <code>fossil cat</code> and <code>fossil changes</code>.</li>
 <li><strong>Backup.</strong> <code>backup</code> copies the repository with <code>VACUUM INTO</code>, as
 <code>fossil backup</code> does, so a commit of another process can run at the same time.
 <code>backup --restore</code> keeps a copy of the repository beside it, then writes the backup

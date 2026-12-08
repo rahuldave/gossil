@@ -26,8 +26,8 @@ hashes and token escaping.</p>
 <p>Gest is a task and artifact tracker. The converters in the module table use its record model for tasks, projects, authors, artifacts, iterations, tags, notes, relationships, entity tags and iteration tasks.</p>
 <p>Use <a href="cli.html#inspect-current-recorded-checkout-identity"><code>vcs info</code></a> to show the
 current recorded checkout, its shared and private heads, and whether the file is
-locked against stock Fossil. Explicit repository
-and checkout selections and a complete locator are required. The source
+locked against stock Fossil. It reads the repository and the checkout from the
+complete locator of the current folder. The source
 <a href="cli.html#read-recorded-ancestry"><code>vcs timeline</code> and <code>vcs log</code> commands</a>
 print recorded ancestry as compact NDJSON, or as text with <code>--format text</code>, one
 page at a time, with Fossil’s <code>--limit</code> and <code>--offset</code>. Historical revision selection
@@ -204,7 +204,8 @@ Add alone chooses neither shared nor private scope and stores no file bytes.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>
 requires an explicit scope for every tracked path. A commit captures the current
 bytes and executable modes of the files of its scope. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-require explicit repository, checkout, scope and recording metadata. Try the
+read the repository and the checkout from the locator of the current folder, and need
+a scope and a comment. Try the
 <a href="getting-started.html#record-private-files-from-source">private recording walkthrough</a>.
 Scope and commit were first released in <code>v0.6.0</code>.
 <a href="development-plan.html#current-scope">Development</a> lists what remains.</p>

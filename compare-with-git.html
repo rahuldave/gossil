@@ -17,7 +17,8 @@ tickets, as the <a href="issue-ticket.html">issue ticket guide</a> says.</p>
 <p><a href="cli.html#open-a-native-checkout">Native checkout open</a> registers or reopens an
 existing directory and publishes its lookup locator. The library can record
 the complete private tracked tree. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-expose that operation with explicit selections and metadata.</p>
+expose that operation. They find the repository and the checkout from the current folder, and take
+the default user when <code>--user</code> is absent.</p>
 <p>The <a href="cli.html#issue-commands"><code>issue</code> group</a> recognises the names of the Gest commands. It runs
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a>, which creates the Gest project of an
 open checkout. It also runs <a href="cli.html#create-a-task"><code>gos i task create</code></a>, which adds a private task
@@ -171,7 +172,7 @@ first released in <code>v0.6.0</code>.</p>
 through <code>recorded_timeline</code>. Its rows preserve full native hashes and exact
 metadata bytes of both lines, newest first and shared root last. The source
 <a href="cli.html#read-recorded-ancestry">timeline and log commands</a> print those
-rows as compact NDJSON with explicit selectors and an existing matching locator,
+rows as compact NDJSON, from the checkout that the current folder names,
 20 at a time unless <code>--limit</code> and <code>--offset</code> choose another page.
 This bounded reader does not establish general Fossil timeline compatibility.</p>
 </section>
