@@ -77,6 +77,8 @@ pub use update::{
 mod default_user;
 pub use default_user::UserSource;
 mod fossil_lock;
+mod path_roles;
+pub use path_roles::DEFAULT_AGENTIC_GLOB;
 mod initialization;
 pub use fossil_lock::FossilLock;
 /// Store and replay private issue tickets. The file is `src/storage/issue_ticket.rs`.

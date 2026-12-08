@@ -41,10 +41,11 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.53.0:
+Done in 0.54.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
-  settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
+  settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
+  roles in the row `gossil-agentic-glob`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again.
@@ -54,6 +55,10 @@ Done in 0.53.0:
   and finds an edited file by its size, time, inode and change time, as Git does,
   or by its hash with `--hash`.
   `scope` selects the scope of a path or of each path below a directory.
+- **Path roles.** `roles show` and `roles set` read and replace the patterns of
+  the agentic paths, such as `.agents/*`. `add` gives a new agentic path the
+  private scope, and leaves each other new path unselected. A rebuild keeps the
+  row `gossil-agentic-glob`, and a clone over the network does not get it.
 - **Private commits.** `commit` takes `--comment` or `--message-file` and records
   every tracked file of the private scope in a private check-in, beside the files
   of the shared check-in of the checkout. A commit without `--scope` is private. It stores the old version of each
@@ -523,6 +528,12 @@ They add and drop the trigger that makes stock Fossil refuse the file, through
 `LocalOwnerRepository::set_fossil_lock` in `storage::repository::fossil_lock`. `tests/fossil_lock.rs`
 holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
 locked file.
+
+The module `vcs_roles` runs [`vcs roles show` and `vcs roles set`](cli.md#choose-the-agentic-paths).
+They read and replace the path roles through `LocalOwnerRepository::agentic_roles` and
+`set_agentic_roles` in `storage::repository::path_roles`. `tests/path_roles_cli.rs` holds the
+controls of both commands. Its ignored tests check a stock rebuild and a clone over HTTP with the
+pinned Fossil.
 
 The focused CLI controls are in `tests/vcs_init_cli.rs`; parser, environment,
 password and receipt controls are in the private `vcs_init` module. Source edits

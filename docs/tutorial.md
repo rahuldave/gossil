@@ -757,6 +757,61 @@ folder of a checkout, run `gos v open` in the new place to bind the checkout to 
 is gone, run `gos v close` with `--force` from any folder. The
 [command reference](cli.md#move-a-checkout-or-a-repository) gives the rules.
 
+## Keep the traces of an agent private
+
+An agent can keep its logs, plans and transcripts in the checkout, for example under `.agents/`. Gossil
+calls such a file an agentic file. The path roles of the repository are a list of patterns that
+match the agentic files, and `gos v init` wrote the default list. `gos v roles show` prints it:
+
+```text
+$ gos v roles show
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+```
+
+When `gos v add` first tracks a file that a pattern matches, it gives the file the private scope. So the
+log of the session needs no `gos v scope`. A private commit records it:
+
+```text
+$ mkdir .agents
+$ printf 'Asked for a greeting script\nWrote hello.py\n' > .agents/session.log
+$ gos v add --path .agents/session.log
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	private	".agents/session.log"
+R	shared	"README.md"
+R	shared	"agent-notes/plan.md"
+R	shared	"hello.py"
+$ gos v commit --comment "Keep the session log" --date-override 2026-12-01T09:15:00
+Recorded private check-in: 237948bfe2026b443860a63eaa9e5515f5a72c63ce0ef4ec4b7505512eb1b208
+User: me (from USER)
+```
+
+A stock clone gets no agentic file, because no shared check-in holds one:
+
+```text
+$ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
+Repository cloned into ~/demo/check.fossil
+Rebuilding repository meta-data...
+  100.0% complete...
+Extra delta compression... none found
+Vacuuming the database...
+project-id: 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b
+server-id:  c735e2dc19bab4d37c0177aa190381455aa8c249
+admin-user: me (password is "Hq3SKdXmLe")
+$ fossil ls -R ~/demo/check.fossil -r trunk
+agent-notes/plan.md
+hello.py
+README.md
+$ rm -f ~/demo/check.fossil
+```
+
+`gos v roles set PATTERN ...` replaces the list. A new list changes no stored scope, and gives the scope
+only to a path that an add tracks for the first time. To publish one agentic file, name it in
+`gos v scope --scope shared`. The list stays in your repository file, so each person keeps a list of
+their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -765,12 +820,12 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 16 tables compared
+verified: 15 check-ins, 3 issues, 16 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
 verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
 ```
 
-The 13 check-ins are the six check-ins of the private line, the two of the private branches, the three
+The 15 check-ins are the eight check-ins of the private line, the two of the private branches, the three
 shared check-ins of `trunk` and the two of the shared branch. The count leaves out the empty check-in of
 `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are
 the project and the two tasks.
@@ -848,7 +903,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 16 tables compared
+verified: 15 check-ins, 3 issues, 16 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -916,7 +971,9 @@ A scope is new in Gossil. It is a setting of each tracked file.
   shared before stays in each earlier public check-in, and in each clone of it.
 
 A new file has no scope until `gos v scope` gives it one, and a commit refuses a tracked file with no
-scope. Gossil does not read `.gitignore`. When `gos v add` walks a folder, it skips the paths that the
+scope. An agentic file is the exception, because `gos v add` gives it the private scope.
+
+Gossil does not read `.gitignore`. When `gos v add` walks a folder, it skips the paths that the
 setting `ignore-glob` of the repository names. `gos v init` sets it to the Git folder `.git`. To change
 the setting, run `fossil settings ignore-glob LIST -R FILE`. A reader of `.gitignore` is planned, as
 an option that you turn on.

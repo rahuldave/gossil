@@ -80,6 +80,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v tag list ",
         "gos v tag find ",
         "gos v user default",
+        "gos v roles show",
         "gos i init",
         "gos i task create ",
         "gos i task list",
@@ -135,6 +136,20 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.starts_with("fossil ls ")
                 && step.output.contains("agent-notes/plan.md"))
     );
+    // The page adds an agentic file, which gets the private scope from its role, and a
+    // later stock clone does not hold it.
+    let trace = steps
+        .iter()
+        .position(|step| {
+            step.command.starts_with("gos v add ")
+                && step.output.contains("A\tprivate\t\".agents/session.log\"")
+        })
+        .expect("the tutorial adds no agentic file");
+    assert!(steps[trace..].iter().any(|step| {
+        step.command.starts_with("fossil ls ")
+            && step.output.contains("hello.py")
+            && !step.output.contains(".agents/")
+    }));
 }
 
 /// Make a fixture home, and run the steps there.

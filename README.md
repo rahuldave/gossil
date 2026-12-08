@@ -164,7 +164,11 @@ inherited-test configurations. See its [runner guide](docs/conformance.md).
 
 ## Track and record private files
 
-Add enrolls paths without staging their bytes. New paths have unselected scope.
+Add enrolls paths without staging their bytes. New paths have unselected scope,
+except agentic paths, which get the private scope. An agentic path holds the work of an
+agent, such as a file under `.agents/`, and a pattern of the repository matches it.
+[`gos v roles`](docs/cli.md#choose-the-agentic-paths) shows and sets those patterns.
+
 The library's `select_path_scopes` persists an explicit choice for each
 tracked path, and `select_scopes` gives one scope to each tracked path below a
 directory. `commit_private_tracked_files` requires every tracked path to be

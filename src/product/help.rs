@@ -152,6 +152,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["roles"],
+        usage: crate::vcs_roles::USAGE,
+        summary: "Show or set the path patterns whose new files get the private scope, such as .agents/*",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["lock"],
         usage: "Usage: gossil vcs lock [--status] --repository REPO",
         summary: "Make stock Fossil refuse the repository file, for a server or an agent host",

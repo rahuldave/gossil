@@ -3,9 +3,12 @@
 //! Additions use the currently selected native check-in, including private history.
 //! Recording checks every tracked pathname, including edits made without another add.
 //! It reads each file whose size or time differs from its checkout record.
-//! Newly enrolled paths remain explicitly unselected. Absent `g_path_scope` rows convey
-//! no shared/private classification. Recording and sync must require an explicit
-//! persisted scope decision before treating these additions as commit-ready.
+//!
+//! A newly enrolled path that the path roles of COMP-09 make agentic gets the private
+//! scope in the same transaction. Every other new path remains explicitly unselected.
+//! An absent `g_path_scope` row means neither shared nor private. Recording and sync
+//! must require an explicit stored scope for such an addition before they treat it as
+//! ready to commit.
 //!
 //! ## Recommendations
 //! Keep additions as native `g_vfile` rows with zero content RIDs. Next, qualify
@@ -168,7 +171,7 @@ impl LocalOwnerRepository {
     /// Repeated calls retain earlier paths. A batch of only tracked paths is a
     /// checked no-op. It keeps the native rows and the pending version, even after
     /// edits to working files. A batch with new paths advances the pending version
-    /// once.
+    /// once, or twice when it stores the private scope of an agentic path.
     /// An add that names a path that [`LocalOwnerRepository::remove_files`] marked
     /// clears the mark, so the path is tracked again with its scope. That also
     /// advances the pending version once.
@@ -179,7 +182,10 @@ impl LocalOwnerRepository {
     ///
     /// As `fossil add` does, the new checkout rows of one batch take the order of
     /// their paths, whatever the order of `paths`.
-    /// Add creates no frozen staging snapshot and selects no shared or private scope.
+    /// Add creates no frozen staging snapshot. A new path that a pattern of the config
+    /// row `gossil-agentic-glob` matches gets the private scope in the same
+    /// transaction, as COMP-09 says. Every other new path stays unselected, and a
+    /// path that add tracks again after `rm` keeps its scope.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AddOptions, AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
@@ -214,7 +220,8 @@ impl LocalOwnerRepository {
     /// letter case. The refusal names the path for an alias, and for a failed
     /// filesystem call in the walk, in the read of the facts of a file or in their
     /// final recheck. Refuses changed descriptors, exhausted bounds and SQL failures,
-    /// and invalid patterns when a path names a directory. Each refusal is atomic.
+    /// invalid patterns when a path names a directory, and a stored list of path roles
+    /// that is not valid. Each refusal is atomic.
     pub async fn add_paths(
         &mut self,
         checkout: &str,
@@ -380,11 +387,16 @@ impl LocalOwnerRepository {
             if let Some(step) = ADD_OBSERVED.with(|slot| slot.take()) {
                 step();
             }
+            // COMP-09: a new path that a pattern of the path roles matches is agentic,
+            // and gets the private scope in this transaction. Every other new path stays
+            // unselected.
+            let roles = tx.agentic_roles().await?;
             let rid = tx.query_bound("SELECT rid FROM blob WHERE uuid=?1",vec![Value::Text(before.combined_head.as_ref().unwrap_or(&before.shared_head).clone())]).await?;
             let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
             let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
             let mut restored = 0usize;
             let mut added = Vec::new();
+            let mut scoped = false;
             for (path, stat) in &observed {
                 let path = path.as_str();
                 // Fossil add.c add_one_file: an add of a path that rm marked keeps its row
@@ -403,10 +415,18 @@ impl LocalOwnerRepository {
                 // chnged=deleted=islink=0. No content or event row is produced.
                 let [inode, ctime] = super::signature::Identity::values(stat.identity);
                 tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL,?6,?7 FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(*rid),Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into()),inode,ctime]).await?;
+                if roles.agentic(path)? {
+                    budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(256)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
+                    require_one_row(tx.execute_bound("INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,'private')",vec![Value::Text(checkout.into()),Value::Text(path.into())]).await?)?;
+                    scoped = true;
+                }
                 added.push(path.to_owned());
             }
             if total > existing.len() || restored > 0 {
-            let pending = before.pending_version.checked_add(1).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
+            // An add that also gives a path the private scope of its role does the work
+            // of an add and of a scope command, so it advances the pending version once
+            // for each. A first check-in needs both steps before it.
+            let pending = before.pending_version.checked_add(1 + u64::from(scoped)).ok_or_else(||StorageError::state("tracking pending counter exhausted"))?;
             require_pending_update(tx.execute_bound("UPDATE g_checkout SET pending_version=?1 WHERE checkout_id=?2 AND generation=?3 AND pending_version=?4 AND availability='ready'",vec![Value::Integer(i64::try_from(pending).map_err(|_|StorageError::state("tracking pending counter exhausted"))?),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("tracking generation exhausted"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("tracking pending counter exhausted"))?)]).await?)?;
             }
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;

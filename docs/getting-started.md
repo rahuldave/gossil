@@ -168,7 +168,9 @@ files or storing file content. Status lists every tracked path with its state an
 actual scope. The state is a pending addition, a recorded path, a pending
 removal or a missing file.
 
-New paths have unselected scope. [`rm`](cli.md#stop-tracking-files)
+New paths have unselected scope. The exception is an agentic path, a path of the work of an agent
+such as `.agents/plan.md`, which gets the private scope. The section [choose the agentic paths](cli.md#choose-the-agentic-paths) gives the
+patterns. [`rm`](cli.md#stop-tracking-files)
 stops tracking a file at the next commit and leaves it on disk.
 
 The [scope and commit commands](cli.md#select-scopes-and-record-private-files)

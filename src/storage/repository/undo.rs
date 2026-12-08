@@ -1293,7 +1293,8 @@ impl WriteTransaction<'_> {
     }
 
     /// Add 1 to the pending version of a command that writes no file, as `rm` does.
-    /// Before the first check-in, a checkout that tracks nothing has version 0.
+    /// Before the first check-in, a checkout that tracks nothing has version 0, and a
+    /// checkout with a scope row has at least version 2.
     /// # Arguments
     /// * `checkout` - The checkout.
     /// * `before` - The checkout before the command.
@@ -1319,10 +1320,26 @@ impl WriteTransaction<'_> {
         )
         .await?
             == vec![vec![Value::Integer(1)]];
+        // Before the first check-in, a scope row counts as a step of its own, as in
+        // `validate_recorded_tracking`. An undo can bring back an add whose scope came
+        // with it, such as the private scope of an agentic path, so the counter must
+        // reach that minimum: 1 for the rows, and 1 more for a scope.
+        let scoped = generation == 0
+            && !empty
+            && bounded_rows(
+                self,
+                "SELECT EXISTS(SELECT 1 FROM g_path_scope WHERE checkout_id=?1)",
+                vec![Value::Text(checkout.into())],
+                1,
+                64,
+                work,
+            )
+            .await?
+                == vec![vec![Value::Integer(1)]];
         let next = if generation == 0 && empty {
             0
         } else {
-            pending + 1
+            (pending + 1).max(1 + i64::from(scoped))
         };
         let count = self
             .recording_execute(

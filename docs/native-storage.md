@@ -228,10 +228,12 @@ the current combined-head `vid`, or the initial root before recording. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
 New batches retain earlier rows and advance
-`pending_version` once. Existing-only batches recheck files but change no state.
+`pending_version` once, or twice when the batch stores the private scope of an agentic
+path. Existing-only batches recheck files but change no state.
 
-`g_pending_path` remains empty. New paths have no `g_path_scope` row, and add
-preserves earlier explicit choices. Catalog1 rules remain unchanged.
+`g_pending_path` remains empty. A new path has no `g_path_scope` row, except a new
+agentic path, which gets a private row. Add preserves earlier explicit choices.
+Catalog1 rules remain unchanged.
 
 No file bytes, canonical artifacts, receipts or file-containing check-ins are
 stored by add. Working bytes remain unchanged.
@@ -412,8 +414,10 @@ must satisfy the [CLI path contract](cli.md#add-explicit-paths-and-inspect-pendi
 The identity of the database comes from the private `FileIdentity` of the store.
 A caller cannot give another identity.
 
-New additions have unselected scope. An absent scope row means neither shared
-nor private. Add alone authorizes no recording or sync.
+New additions have unselected scope, except a new path that a pattern of the config
+row `gossil-agentic-glob` matches. Add gives such a path the private scope in the same
+transaction. An absent scope row means neither shared nor private. Add alone authorizes
+no recording or sync.
 
 ## Private recording library
 
