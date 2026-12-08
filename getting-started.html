@@ -128,7 +128,9 @@ directory, as <code>fossil add DIR</code> does. Add stores tracking metadata wit
 files or storing file content. Status lists every tracked path with its state and
 actual scope. The state is a pending addition, a recorded path, a pending
 removal or a missing file.</p>
-<p>New paths have unselected scope. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
+<p>New paths have unselected scope. The exception is an agentic path, a path of the work of an agent
+such as <code>.agents/plan.md</code>, which gets the private scope. The section <a href="cli.html#choose-the-agentic-paths">choose the agentic paths</a> gives the
+patterns. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
 stops tracking a file at the next commit and leaves it on disk.</p>
 <p>The <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
 select scopes and record the complete private tracked tree. The

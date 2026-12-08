@@ -198,9 +198,11 @@ lists each tracked path with its state and stored scope.
 The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
 <code>--hash</code> or when the size, time, inode and change time of the file do not show
-that it is unchanged.
-<a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
-Add alone chooses neither shared nor private scope and stores no file bytes.</p>
+that it is unchanged.</p>
+<p><a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
+Add stores no file bytes, and it gives the private scope to a new agentic path, such as
+a file under <code>.agents/</code>. It chooses no scope for each other new path.
+<a href="cli.html#choose-the-agentic-paths"><code>gos v roles</code></a> sets the patterns of the agentic paths.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording library</a>
 requires an explicit scope for every tracked path. A commit captures the current
 bytes and executable modes of the files of its scope. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>

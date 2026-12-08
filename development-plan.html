@@ -31,10 +31,11 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.53.0:</p>
+<p>Done in 0.54.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
-settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
+settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
+roles in the row <code>gossil-agentic-glob</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again.</li>
 <li><strong>Tracking.</strong> <code>add</code> of files and directories reads <code>ignore-glob</code>,
@@ -43,6 +44,10 @@ a path for removal. <code>status</code> prints each tracked path, its state and 
 and finds an edited file by its size, time, inode and change time, as Git does,
 or by its hash with <code>--hash</code>.
 <code>scope</code> selects the scope of a path or of each path below a directory.</li>
+<li><strong>Path roles.</strong> <code>roles show</code> and <code>roles set</code> read and replace the patterns of
+the agentic paths, such as <code>.agents/*</code>. <code>add</code> gives a new agentic path the
+private scope, and leaves each other new path unselected. A rebuild keeps the
+row <code>gossil-agentic-glob</code>, and a clone over the network does not get it.</li>
 <li><strong>Private commits.</strong> <code>commit</code> takes <code>--comment</code> or <code>--message-file</code> and records
 every tracked file of the private scope in a private check-in, beside the files
 of the shared check-in of the checkout. A commit without <code>--scope</code> is private. It stores the old version of each
@@ -461,6 +466,11 @@ They add and drop the trigger that makes stock Fossil refuse the file, through
 <a href="api/storage.html#LocalOwnerRepository.set_fossil_lock"><code>LocalOwnerRepository::set_fossil_lock</code></a> in <code>storage::repository::fossil_lock</code>. <code>tests/fossil_lock.rs</code>
 holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
 locked file.</p>
+<p>The module <code>vcs_roles</code> runs <a href="cli.html#choose-the-agentic-paths"><code>vcs roles show</code> and <code>vcs roles set</code></a>.
+They read and replace the path roles through <a href="api/storage.html#LocalOwnerRepository.agentic_roles"><code>LocalOwnerRepository::agentic_roles</code></a> and
+<code>set_agentic_roles</code> in <code>storage::repository::path_roles</code>. <code>tests/path_roles_cli.rs</code> holds the
+controls of both commands. Its ignored tests check a stock rebuild and a clone over HTTP with the
+pinned Fossil.</p>
 <p>The focused CLI controls are in <code>tests/vcs_init_cli.rs</code>; parser, environment,
 password and receipt controls are in the private <code>vcs_init</code> module. Source edits
 and authored tests do not establish a passing qualification run. Versioned

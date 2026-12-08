@@ -162,7 +162,10 @@ read the tasks. The other commands for these records remain separate work.</p>
 <h2 class="anchored" data-anchor-id="explicit-scope-and-private-recording">Explicit scope and private recording</h2>
 <p>Tracking and scope are separate choices. <code>add_files</code> enrolls paths without
 staging their bytes. An absent scope row means unselected, not shared or private.
-<code>select_path_scopes</code> persists a <code>PathScope::Shared</code> or
+<code>add_files</code> leaves each new path unselected, except a new agentic path, which a pattern of
+the config row <code>gossil-agentic-glob</code> matches. It gives an agentic path the private scope in
+the same transaction, as <a href="cli.html#choose-the-agentic-paths">choose the agentic paths</a> says.</p>
+<p><code>select_path_scopes</code> persists a <code>PathScope::Shared</code> or
 <code>PathScope::Private</code> choice for an already tracked path. Repeating an equal
 choice is a checked no-op.</p>
 <p>Only the exact path of a file changes a stored choice, and the next shared commit

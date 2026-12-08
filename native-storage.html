@@ -192,9 +192,11 @@ the current combined-head <code>vid</code>, or the initial root before recording
 <code>rid=mrid=0</code>, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
 New batches retain earlier rows and advance
-<code>pending_version</code> once. Existing-only batches recheck files but change no state.</p>
-<p><code>g_pending_path</code> remains empty. New paths have no <code>g_path_scope</code> row, and add
-preserves earlier explicit choices. Catalog1 rules remain unchanged.</p>
+<code>pending_version</code> once, or twice when the batch stores the private scope of an agentic
+path. Existing-only batches recheck files but change no state.</p>
+<p><code>g_pending_path</code> remains empty. A new path has no <code>g_path_scope</code> row, except a new
+agentic path, which gets a private row. Add preserves earlier explicit choices.
+Catalog1 rules remain unchanged.</p>
 <p>No file bytes, canonical artifacts, receipts or file-containing check-ins are
 stored by add. Working bytes remain unchanged.</p>
 <p><a href="api/storage.html#TrackingLimits"><code>TrackingLimits</code></a> bounds the complete inventory and batch count, bytes per path,
@@ -347,8 +349,10 @@ the whole command. Captured bytes exist only for transaction validation.</p>
 must satisfy the <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">CLI path contract</a>.
 The identity of the database comes from the private <code>FileIdentity</code> of the store.
 A caller cannot give another identity.</p>
-<p>New additions have unselected scope. An absent scope row means neither shared
-nor private. Add alone authorizes no recording or sync.</p>
+<p>New additions have unselected scope, except a new path that a pattern of the config
+row <code>gossil-agentic-glob</code> matches. Add gives such a path the private scope in the same
+transaction. An absent scope row means neither shared nor private. Add alone authorizes
+no recording or sync.</p>
 </section>
 <section id="private-recording-library" class="level2">
 <h2 class="anchored" data-anchor-id="private-recording-library">Private recording library</h2>

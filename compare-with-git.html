@@ -161,8 +161,10 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.</p>
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs an explicit scope choice before recording, and a commit
-records the paths of one scope.</p>
+Each path needs a stored scope before recording, and a commit
+records the paths of one scope. Add stores the private scope of a new agentic path,
+which is a path for the work of an agent, such as a file under <code>.agents/</code>.
+<code>gos v scope</code> stores the scope of each other path.</p>
 <p>A private commit creates owner-local file history. A commit with <code>--scope shared</code>
 records public check-ins on <code>trunk</code> or on a shared branch, beside the private ones, as
 <a href="native-storage.html#shared-recording">shared recording</a> says.

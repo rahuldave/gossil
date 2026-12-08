@@ -323,8 +323,10 @@ tracks named files and the files under named directories. The
 <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">status command</a> shows
 pending additions, recorded paths, pending removals and missing files with their
 actual scope. <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next
-commit. Add stores no file bytes. New paths
-remain unselected until <code>vcs scope</code> or a library caller makes an explicit scope choice.</p>
+commit. Add stores no file bytes.</p>
+<p>New paths remain unselected until <code>vcs scope</code> or a library caller makes an explicit scope choice. A new
+agentic path, which is a path that a pattern of the path roles matches, gets the private scope
+when add tracks it. <code>gos v roles show</code> prints the patterns.</p>
 <p>The <a href="native-storage.html#private-recording-library">private recording API</a> requires
 an explicit scope for every tracked path, and records the paths of the scope of
 the request. Supply the complete tracked set
