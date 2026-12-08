@@ -1,4 +1,5 @@
-//! Show the authenticated current recorded checkout identity without changing it.
+//! Show the authenticated current recorded checkout identity, and the state of the lock
+//! against stock Fossil, without changing either.
 //!
 //! ## Recommendations
 //! Use explicit repository and checkout selections from a complete opened checkout.
@@ -52,7 +53,8 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
         checkout: checkout.ok_or("info requires --checkout ID")?,
     })
 }
-/// Admit the existing checkout before writing its five current identity fields.
+/// Admit the existing checkout before writing its five current identity fields and
+/// the state of the lock against stock Fossil.
 ///
 /// The admission reads one snapshot and takes no write lock.
 /// # Arguments
@@ -69,14 +71,17 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         return Ok(());
     }
     let options = options(args)?;
-    let (_, view) = tokio::runtime::Builder::new_current_thread()
+    let (view, lock) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(
-            || {
-                crate::vcs_open::admit_existing_read(
+            || async {
+                let (mut owner, view) = crate::vcs_open::admit_existing_read(
                     PathBuf::from(&options.repository),
                     options.checkout.clone(),
                 )
+                .await?;
+                let lock = owner.fossil_lock(crate::vcs_open::limits()).await?;
+                Ok::<_, Error>((view, lock))
             },
             |error: &Error| crate::vcs_open::is_locked(&**error),
         ))?;
@@ -87,10 +92,11 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
     let effective = view.combined_head.as_deref().unwrap_or(&view.shared_head);
     let private = view.combined_head.as_deref().unwrap_or("none");
     let output = format!(
-        "repository: {}\nlocal-root: {}\ncheckout: {effective}\nshared-head: {}\nprivate-head: {private}\n",
+        "repository: {}\nlocal-root: {}\ncheckout: {effective}\nshared-head: {}\nprivate-head: {private}\nfossil-lock: {}\n",
         serde_json::to_string(&options.repository)?,
         serde_json::to_string(root)?,
         view.shared_head,
+        lock.word(),
     );
     std::io::stdout().lock().write_all(output.as_bytes())?;
     Ok(())

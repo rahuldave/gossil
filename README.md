@@ -25,7 +25,8 @@ proof are separate.
 Read the [tutorial](docs/tutorial.md). It follows one working day with the commands of
 this build, from an empty folder to a public check-in and a list of tasks.
 [Use Gossil with stock Fossil](docs/fossil.md) lists the stock Fossil command lines that were tested
-and found safe on a Gossil repository file.
+and found safe on a Gossil repository file. On a server or an agent host,
+[`gos v lock`](docs/cli.md#lock-a-repository-against-stock-fossil) makes stock Fossil refuse the file.
 
 Read the [product documentation](https://rahuldave.com/gossil/), start with
 [a file round trip](docs/getting-started.md), or browse the
@@ -173,8 +174,9 @@ It writes a private check-in and leaves the shared line as it is.
 
 Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) with explicit
 repository and checkout selections to inspect the current recorded checkout.
-It prints complete shared and private heads, preserves the supplied repository
-path spelling as a JSON string, and requires a complete existing locator.
+It prints complete shared and private heads, and whether the file is locked against
+stock Fossil. It preserves the supplied repository path spelling as a JSON string, and
+requires a complete existing locator.
 This bounded current-checkout command does not offer timeline or revision selection.
 
 The source CLI offers [add and status](docs/cli.md#add-explicit-paths-and-inspect-pending-additions).

@@ -15,6 +15,11 @@ use std::{
 const CATALOG9_FINGERPRINT: &str =
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
 
+/// The fingerprint of catalog 9 with the lock against stock Fossil, as
+/// `src/storage/schema.rs` holds it.
+const CATALOG9_LOCKED_FINGERPRINT: &str =
+    "bd5411ad34d721f6f1037917ee429e47329ead6f17103fb618d9327a88bb4279";
+
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
 /// * `binary` - Product executable to invoke.
@@ -146,6 +151,144 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
         init
     });
     (temp, repo)
+}
+
+#[test]
+/// `gos v lock` gives the registered fingerprint of a locked catalog 9, and `gos v unlock`
+/// gives back the fingerprint of a new repository.
+fn lock_and_unlock_give_the_two_registered_fingerprints() {
+    let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+    let set = |verb: &str| {
+        succeed({
+            let mut value = command(env!("CARGO_BIN_EXE_gos"), temp.path());
+            value.args(["v", verb, "--repository"]).arg(&repo);
+            value
+        });
+    };
+    set("lock");
+    assert_eq!(fingerprint(&repo), CATALOG9_LOCKED_FINGERPRINT);
+    set("unlock");
+    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+}
+
+#[test]
+/// `gos v lock` and `gos v unlock` refuse an older catalog with exit 78 and the message of
+/// CAT-07, and lost Gossil tables with exit 78 and the message of `verify`, and each
+/// refusal keeps every byte.
+fn lock_and_unlock_refuse_older_catalogs_and_lost_tables_with_exit_78() {
+    let lost = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP";
+    let mut cases: Vec<(String, String)> = (4..=8)
+        .map(|catalog| {
+            (
+                format!(
+                    "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version={catalog}"
+                ),
+                OLDER.replace("CATALOG", &catalog.to_string()),
+            )
+        })
+        .collect();
+    cases.push(("LOST".to_owned(), lost.to_owned()));
+    for (marker, message) in cases {
+        for verb in ["lock", "unlock"] {
+            let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+            if verb == "unlock" {
+                succeed({
+                    let mut lock = command(env!("CARGO_BIN_EXE_gos"), temp.path());
+                    lock.args(["v", "lock", "--repository"]).arg(&repo);
+                    lock
+                });
+            }
+            let marker = if marker == "LOST" {
+                let mut drop = String::from("PRAGMA foreign_keys=OFF;");
+                for row in rows(
+                    &repo,
+                    "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*'",
+                ) {
+                    let [libsql::Value::Text(name)] = row.as_slice() else {
+                        panic!("table name")
+                    };
+                    drop.push_str(&format!("DROP TABLE {name};"));
+                }
+                drop
+            } else {
+                marker.clone()
+            };
+            write(&repo, &marker);
+            let before = bytes(&repo);
+            let output = command(env!("CARGO_BIN_EXE_gos"), temp.path())
+                .args(["v", verb, "--repository"])
+                .arg(&repo)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(78), "{verb} {marker}: {stderr}");
+            let canonical = std::fs::canonicalize(&repo).unwrap();
+            // The older-catalog message names the file; the lost-tables one says REPO.
+            let expected = message.replace(
+                "repository REPO is",
+                &format!("repository {} is", canonical.display()),
+            );
+            assert!(stderr.contains(&expected), "{verb} {marker}: {stderr}");
+            assert!(output.stdout.is_empty(), "{verb} {marker}");
+            assert_eq!(bytes(&repo), before, "{verb} {marker}");
+        }
+    }
+}
+
+#[test]
+/// A repository that holds the SQLite statistics tables, which `ANALYZE`,
+/// `PRAGMA optimize` or a stock Fossil command writes, keeps its fingerprint, and
+/// `verify`, `status`, `lock` and `unlock` admit it.
+fn a_repository_with_sqlite_statistics_is_admitted() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let (temp, root, _second, repo) = registered_with(binary, "SELECT 1");
+    for args in [
+        &["add", "--path", "file"][..],
+        &["scope", "--scope", "private", "--path", "file"][..],
+        &[
+            "commit",
+            "--scope",
+            "private",
+            "--all-tracked",
+            "--user",
+            "CLI Owner",
+            "--comment",
+            "c",
+            "--date-override",
+            "2099-01-01T00:00:01",
+            "--allow-future",
+        ][..],
+    ] {
+        let output = invoke(binary, temp.path(), &root, &repo, args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    write(&repo, "ANALYZE");
+    assert_eq!(
+        rows(
+            &repo,
+            "SELECT count(*) FROM sqlite_schema WHERE name='sqlite_stat1'"
+        ),
+        vec![vec![libsql::Value::Integer(1)]]
+    );
+    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+    let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
+    assert!(
+        output.status.success(),
+        "status: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for verb in ["verify", "lock", "verify", "unlock", "verify"] {
+        succeed({
+            let mut value = command(binary, temp.path());
+            value.args(["v", verb, "--repository"]).arg(&repo);
+            value
+        });
+    }
+    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
 }
 
 #[test]

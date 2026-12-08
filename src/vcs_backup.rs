@@ -6,7 +6,10 @@
 //! `--overwrite` first runs the full proof of `gos v verify`, and refuses a repository that
 //! the proof refuses.
 //! `gos v backup --repository REPO --restore BACKUP` writes the backup over the
-//! repository through SQLite, so a write-ahead log beside the file stays valid.
+//! repository through SQLite, so a write-ahead log beside the file stays valid. The
+//! repository keeps its lock against stock Fossil, or takes the lock of the backup
+//! when the file was missing. The restore prints the lock state when it differs from
+//! the backup, or when the file was missing.
 //!
 //! A backup holds every private file, check-in and task of the repository. The
 //! command says so after each backup.
@@ -116,7 +119,9 @@ fn backed_up(summary: &BackupSummary) -> String {
 /// * `backup` - The backup file.
 /// # Returns
 /// The repository and the backup, the copy from before the restore, a line for each
-/// checkout that the backup lacks, and the proof to run.
+/// checkout that the backup lacks, a line on the lock against stock Fossil when the
+/// repository keeps a state that differs from the backup or the file was missing, and
+/// the proof to run.
 fn restored(
     summary: &RestoreSummary,
     repository: &std::path::Path,
@@ -138,6 +143,21 @@ fn restored(
         text.push_str(&format!(
             "Checkout {checkout} is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository {repository} --checkout {checkout} --root . there\n"
         ));
+    }
+    match (summary.kept.is_some(), summary.locked, summary.backup_locked) {
+        (false, true, _) => text.push_str(&format!(
+            "The restored repository is locked against stock Fossil, as the backup is. Run gos v unlock --repository {repository} to unlock it\n"
+        )),
+        (false, false, _) => text.push_str(&format!(
+            "The restored repository is not locked against stock Fossil, as the backup is not. On a server, run gos v lock --repository {repository} to lock it\n"
+        )),
+        (true, true, false) => text.push_str(
+            "The repository stays locked against stock Fossil, though the backup is not locked\n",
+        ),
+        (true, false, true) => text.push_str(&format!(
+            "The repository stays unlocked against stock Fossil, though the backup is locked. Run gos v lock --repository {repository} to lock it\n"
+        )),
+        _ => {}
     }
     text.push_str(&format!(
         "Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository {repository} to prove the history\n"
@@ -275,17 +295,60 @@ mod tests {
         });
         assert!(text.starts_with("Backed up repository abc to /b/r.gossil (9 bytes)\n"));
         assert!(text.contains("never push it"));
-        let text = restored(
-            &RestoreSummary {
-                repository_id: "abc".into(),
-                lost_checkouts: vec!["late".into()],
-                kept: Some("r.gossil.before-restore-20261207T101500Z".into()),
-            },
-            std::path::Path::new("r.gossil"),
-            std::path::Path::new("b.gossil"),
-        );
+        let kept = Some(std::path::PathBuf::from(
+            "r.gossil.before-restore-20261207T101500Z",
+        ));
+        let summary = |kept: Option<std::path::PathBuf>, locked: bool, backup_locked: bool| {
+            restored(
+                &RestoreSummary {
+                    repository_id: "abc".into(),
+                    lost_checkouts: vec!["late".into()],
+                    kept,
+                    locked,
+                    backup_locked,
+                },
+                std::path::Path::new("r.gossil"),
+                std::path::Path::new("b.gossil"),
+            )
+        };
+        let text = summary(kept.clone(), false, false);
         assert!(text.contains("Checkout late is not in the backup"));
         assert!(text.contains("before the restore is in r.gossil.before-restore-20261207T101500Z"));
         assert!(text.contains("gos v verify --repository r.gossil"));
+        // A restore that keeps the state of both the repository and the backup says
+        // nothing of the lock.
+        for state in [false, true] {
+            assert!(!summary(kept.clone(), state, state).contains("stock Fossil"));
+        }
+        for (kept, locked, backup_locked, line) in [
+            (
+                kept.clone(),
+                true,
+                false,
+                "The repository stays locked against stock Fossil, though the backup is not locked\n",
+            ),
+            (
+                kept,
+                false,
+                true,
+                "The repository stays unlocked against stock Fossil, though the backup is locked. Run gos v lock --repository r.gossil to lock it\n",
+            ),
+            (
+                None,
+                true,
+                true,
+                "The restored repository is locked against stock Fossil, as the backup is. Run gos v unlock --repository r.gossil to unlock it\n",
+            ),
+            (
+                None,
+                false,
+                false,
+                "The restored repository is not locked against stock Fossil, as the backup is not. On a server, run gos v lock --repository r.gossil to lock it\n",
+            ),
+        ] {
+            let text = summary(kept, locked, backup_locked);
+            assert!(text.contains(line), "{text}");
+            assert!(text.ends_with("to prove the history\n"), "{text}");
+        }
     }
 }

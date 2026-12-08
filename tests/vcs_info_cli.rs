@@ -181,7 +181,7 @@ fn initial_info_reports_exact_identity_and_preserves_state() {
                     .unwrap(),
             );
             let expected = format!(
-                "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: none\n",
+                "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: none\nfossil-lock: unlocked\n",
                 serde_json::to_string(repository.to_str().unwrap()).unwrap(),
                 serde_json::to_string(identity.registered_root.to_str().unwrap()).unwrap(),
                 identity.shared_head,
@@ -266,7 +266,7 @@ impl Fixture {
                 .unwrap(),
         );
         let expected = format!(
-            "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: {}\n",
+            "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: {}\nfossil-lock: unlocked\n",
             serde_json::to_string(selector.to_str().unwrap()).unwrap(),
             serde_json::to_string(identity.registered_root.to_str().unwrap()).unwrap(),
             identity

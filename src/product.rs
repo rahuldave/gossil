@@ -655,6 +655,15 @@ pub fn entry() -> std::process::ExitCode {
     {
         return crate::vcs_verify::run(&args[2..]);
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "lock")
+    {
+        return crate::vcs_lock::run(&args[2..], crate::storage::FossilLock::Locked);
+    }
+    if args.first().is_some_and(|arg| arg == "vcs")
+        && args.get(1).is_some_and(|arg| arg == "unlock")
+    {
+        return crate::vcs_lock::run(&args[2..], crate::storage::FossilLock::Unlocked);
+    }
     match dispatch(&args) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -835,6 +844,8 @@ mod tests {
             "log",
             "verify",
             "backup",
+            "lock",
+            "unlock",
             "cat",
             "diff",
             "branch",

@@ -10,7 +10,9 @@
 //! backup API of SQLite, in one write transaction of the repository. SQLite takes the
 //! write lock and writes through the write-ahead log of the repository, so a `-wal` or
 //! `-shm` file beside the repository stays valid, and another process sees the old
-//! file or the restored one, never a mix.
+//! file or the restored one, never a mix. The pages come from a private copy of the
+//! backup that holds the lock against stock Fossil of the repository, so a restore
+//! keeps that lock in its one write. A missing repository takes the lock of the backup.
 //!
 //! Both use the one SQLite engine of the vendored libSQL provider.
 //!
@@ -18,7 +20,10 @@
 //! Keep every write of a backup to a new file of the target folder. Keep the restore
 //! inside SQLite, and never copy bytes over a repository file that a connection may
 //! hold open.
-use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
+use super::{
+    AdmissionLimits, LocalOwnerRepository, StorageError,
+    schema::{FOSSIL_LOCK, FOSSIL_LOCKED, FOSSIL_UNLOCK},
+};
 use libsql_ffi as ffi;
 use std::{
     collections::BTreeSet,
@@ -49,6 +54,12 @@ pub struct RestoreSummary {
     /// The copy of the repository from just before the restore, or `None` when the
     /// repository file was missing.
     pub kept: Option<PathBuf>,
+    /// Whether the restored repository is locked against stock Fossil. A restore keeps
+    /// the lock state of the repository, and takes the state of the backup only when
+    /// the repository file was missing.
+    pub locked: bool,
+    /// Whether the backup is locked against stock Fossil.
+    pub backup_locked: bool,
 }
 
 /// One connection of the vendored SQLite engine, closed on drop.
@@ -253,6 +264,15 @@ impl Raw {
         }
     }
 
+    /// Say whether the file holds the lock against stock Fossil of `gos v lock`.
+    /// # Returns
+    /// True when the file holds the trigger `user`.
+    /// # Errors
+    /// Gives the failure of SQLite.
+    fn locked(&self) -> Result<bool, StorageError> {
+        Ok(self.rows(FOSSIL_LOCKED, &[])? == [Some("1".to_owned())])
+    }
+
     /// Read the IDs of the registered checkouts, or none when the file lacks the table.
     /// # Returns
     /// The checkout IDs of `g_checkout`.
@@ -260,6 +280,57 @@ impl Raw {
         self.rows("SELECT checkout_id FROM g_checkout", &[])
             .map(|rows| rows.into_iter().flatten().collect())
             .unwrap_or_default()
+    }
+}
+
+/// A copy of a backup for one restore, which holds all private data and is removed on
+/// drop, on every exit path of the restore.
+struct Scratch {
+    /// The copy, in the folder of the repository, of mode 0600.
+    path: PathBuf,
+}
+
+impl Drop for Scratch {
+    /// Remove the copy and each SQLite file beside it.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        for suffix in ["-journal", "-wal", "-shm"] {
+            let mut file = self.path.as_os_str().to_owned();
+            file.push(suffix);
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+impl Scratch {
+    /// Copy one snapshot of the backup into a new file of mode 0600 in `folder`.
+    /// # Arguments
+    /// * `source` - The backup file.
+    /// * `folder` - The folder of the repository.
+    /// # Returns
+    /// The copy, which is removed on drop.
+    /// # Errors
+    /// Gives the failure of the new file or of SQLite. Removes the file after a failure.
+    fn copy(source: &Path, folder: &Path) -> Result<Self, StorageError> {
+        let path = folder.join(format!(
+            ".restore-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.as_nanos())
+        ));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(caused(format!(
+                "unable to write a copy of the backup in {}",
+                folder.display()
+            )))?;
+        let scratch = Self { path };
+        snapshot(source, &scratch.path, &scratch.path)?;
+        Ok(scratch)
     }
 }
 
@@ -552,12 +623,21 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// wrong backup loses nothing. The lock keeps each commit of another process out of
 /// the gap between that copy and the restore. The restored repository then passes the
 /// open checks.
+///
+/// A restore keeps the lock state of the repository, whatever the state of the backup,
+/// so a locked server stays locked. For that, the pages come from a copy of the backup,
+/// of mode 0600, in the folder of the repository. Before the pages are copied, that
+/// copy gets the lock state of the repository. The state is read from the copy from
+/// before the restore, under the write lock, so the one write of the restore keeps the
+/// lock. A missing repository file takes the state of the backup.
 /// # Arguments
 /// * `source` - The backup file.
 /// * `repository` - The repository file.
 /// * `limits` - The admission limits of the open checks.
 /// # Returns
-/// The project code, and the checkouts that the backup lacks.
+/// The project code, the checkouts that the backup lacks, the copy from before the
+/// restore, and the lock against stock Fossil of the backup and of the restored
+/// repository.
 /// # Errors
 /// Refuses a backup that fails the open checks, a backup of another repository, a
 /// repository file that the process may only read, a repository file that SQLite
@@ -567,10 +647,82 @@ pub(crate) async fn restore(
     repository: &Path,
     limits: AdmissionLimits,
 ) -> Result<RestoreSummary, StorageError> {
+    // The checks of the backup file give the messages that name it.
     drop(LocalOwnerRepository::open_read_only(source, limits).await?);
-    let backup = Raw::open(source, ffi::SQLITE_OPEN_READONLY)?;
-    let repository_id = backup.project_code()?;
-    let kept = backup.checkouts();
+    let prepared = Prepared::copy(source, &folder_of(repository), limits).await?;
+    finish(prepared, source, repository, limits).await
+}
+
+/// The private copy of a backup for one restore, and what the checks of that copy read.
+///
+/// The restore reads the project code, the checkouts and the lock state from the copy,
+/// and not from the backup file again. So a backup file that another process replaces
+/// after the copy cannot reach the restore.
+struct Prepared {
+    /// The copy, removed on drop.
+    scratch: Scratch,
+    /// The project code of the copy.
+    repository_id: String,
+    /// The checkouts that the copy registers.
+    kept: BTreeSet<String>,
+    /// Whether the copy is locked against stock Fossil.
+    backup_locked: bool,
+}
+
+impl Prepared {
+    /// Copy the backup into the folder of the repository, then check the copy.
+    /// # Arguments
+    /// * `source` - The backup file.
+    /// * `folder` - The folder of the repository.
+    /// * `limits` - The admission limits of the open checks.
+    /// # Returns
+    /// The checked copy and its facts.
+    /// # Errors
+    /// Gives the failure of the copy, and refuses a copy that fails the open checks.
+    /// The copy is removed after any failure.
+    async fn copy(
+        source: &Path,
+        folder: &Path,
+        limits: AdmissionLimits,
+    ) -> Result<Self, StorageError> {
+        let scratch = Scratch::copy(source, folder)?;
+        drop(LocalOwnerRepository::open_read_only(&scratch.path, limits).await?);
+        let backup = Raw::open(&scratch.path, ffi::SQLITE_OPEN_READONLY)?;
+        let repository_id = backup.project_code()?;
+        let kept = backup.checkouts();
+        let backup_locked = backup.locked()?;
+        drop(backup);
+        Ok(Self {
+            scratch,
+            repository_id,
+            kept,
+            backup_locked,
+        })
+    }
+}
+
+/// Write a checked copy of a backup over the repository, as [`restore`] describes.
+/// # Arguments
+/// * `prepared` - The checked copy of the backup.
+/// * `source` - The backup file, which must not be the repository.
+/// * `repository` - The repository file.
+/// * `limits` - The admission limits of the open checks.
+/// # Returns
+/// What the restore wrote.
+/// # Errors
+/// As [`restore`].
+async fn finish(
+    prepared: Prepared,
+    source: &Path,
+    repository: &Path,
+    limits: AdmissionLimits,
+) -> Result<RestoreSummary, StorageError> {
+    let Prepared {
+        scratch,
+        repository_id,
+        kept,
+        backup_locked,
+    } = prepared;
     let missing = match std::fs::symlink_metadata(repository) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
         other => other
@@ -606,7 +758,7 @@ pub(crate) async fn restore(
         ffi::SQLITE_OPEN_READWRITE
     };
     let target = Raw::open(repository, flags)?;
-    let (mut lost, mut keep) = (BTreeSet::new(), None);
+    let (mut lost, mut keep, mut locked) = (BTreeSet::new(), None, backup_locked);
     if !missing {
         let found = target.project_code().map_err(|error| {
             unless_locked(error, |error| format!(
@@ -639,15 +791,27 @@ pub(crate) async fn restore(
         // lets that copy read the repository while the lock is held.
         target.rows("PRAGMA journal_mode=WAL", &[])?;
     }
+    // The copy of the backup holds all private data. Its guard removes it on every
+    // exit path.
+    let backup = Raw::open(&scratch.path, ffi::SQLITE_OPEN_READWRITE)?;
     let pages = Pages::new(&backup, &target)?;
     if !missing {
         pages.lock()?;
-        keep = Some(before_restore(repository).await.map_err(|error| {
+        let before = before_restore(repository).await.map_err(|error| {
             unless_locked(error, |error| format!(
                 "unable to keep a copy of the repository file {} before the restore ({error}); move it aside with each of its -wal, -shm and -journal files, then restore again",
                 repository.display()
             ))
-        })?);
+        })?;
+        // The copy from before the restore was made under the write lock, so its lock
+        // state is that of the repository at the restore.
+        locked = Raw::open(&before, ffi::SQLITE_OPEN_READONLY)?.locked()?;
+        keep = Some(before);
+        if locked != backup_locked {
+            // A step releases the lock of the source before it returns, and a change
+            // of the source through the connection of the copy updates the copy.
+            backup.rows(if locked { FOSSIL_LOCK } else { FOSSIL_UNLOCK }, &[])?;
+        }
     }
     pages.copy()?;
     drop(target);
@@ -657,6 +821,8 @@ pub(crate) async fn restore(
         repository_id,
         lost_checkouts: lost.difference(&kept).cloned().collect(),
         kept: keep,
+        locked,
+        backup_locked,
     })
 }
 
@@ -833,6 +999,7 @@ mod tests {
     /// Panics if one of these succeeds.
     #[test]
     fn the_raw_connection_gives_each_failure() {
+        libsql_first();
         let temp = tempfile::tempdir().unwrap();
         let nul = Raw::open(Path::new("a\0b"), ffi::SQLITE_OPEN_READONLY);
         assert_eq!(nul.err().unwrap().operation, "invalid local database path");
@@ -872,5 +1039,156 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
         let error = sync_folder(&temp.path().join("none")).unwrap_err();
         assert_eq!(error.operation, "unable to sync the backup folder");
+    }
+
+    /// Let libsql set up SQLite before a raw connection does. libsql refuses to set up
+    /// SQLite once another connection of the process has started it, so a test that
+    /// opens a raw connection first would break each later libsql test of the process.
+    fn libsql_first() {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                drop(
+                    libsql::Builder::new_local(":memory:")
+                        .build()
+                        .await
+                        .unwrap(),
+                );
+            });
+    }
+
+    /// Make a repository with no checkout.
+    /// # Arguments
+    /// * `path` - The new repository file.
+    /// * `id` - Its project code.
+    /// # Returns
+    /// The admission limits of the fixture.
+    async fn repository(path: &Path, id: &str) -> AdmissionLimits {
+        let limits = crate::vcs_open::limits();
+        drop(
+            LocalOwnerRepository::initialize(
+                path,
+                crate::storage::InitializeOptions {
+                    repository_id: id,
+                    owner_id: "owner",
+                    date: "2026-12-08 10:00:00",
+                    user: b"owner",
+                    password: "secret",
+                    sha1: false,
+                    content_limits: limits.content,
+                    parse_limits: limits.parser,
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        limits
+    }
+
+    /// Lock or unlock a repository against stock Fossil.
+    /// # Arguments
+    /// * `path` - The repository file.
+    /// * `state` - The new state.
+    async fn set(path: &Path, state: crate::storage::FossilLock) {
+        let limits = crate::vcs_open::limits();
+        let mut owner = LocalOwnerRepository::open(path, limits).await.unwrap();
+        owner.set_fossil_lock(state, limits).await.unwrap();
+    }
+
+    /// A backup file that another process replaces after the restore copied it cannot
+    /// reach the restore: neither a backup of another repository, nor an unlocked backup
+    /// in place of a locked one over a locked repository. The restore writes the checked
+    /// copy, keeps the project and the lock, and leaves no copy of the backup.
+    /// # Panics
+    /// Panics if the restore writes the replaced file, or a lock or a copy is wrong.
+    #[test]
+    fn a_backup_replaced_after_the_copy_cannot_reach_the_restore() {
+        use crate::storage::FossilLock::{Locked, Unlocked};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let (live, source) = (dir.join("live.gossil"), dir.join("source.gossil"));
+            let (ours, theirs) = (
+                "0123456789abcdef0123456789abcdef01234567",
+                "89abcdef0123456789abcdef0123456789abcdef",
+            );
+            let limits = repository(&live, ours).await;
+            repository(&dir.join("other.gossil"), theirs).await;
+            backup(&live, &dir.join("unlocked.gossil"), false, limits)
+                .await
+                .unwrap();
+            set(&live, Locked).await;
+            let files = |dir: &Path| {
+                let mut names: Vec<String> = std::fs::read_dir(dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| !name.starts_with("live.gossil"))
+                    .collect();
+                names.sort();
+                names
+            };
+            for swapped in ["other.gossil", "unlocked.gossil"] {
+                backup(&live, &source, true, limits).await.unwrap();
+                let prepared = Prepared::copy(&source, dir, limits).await.unwrap();
+                let names = files(dir);
+                std::fs::copy(dir.join(swapped), &source).unwrap();
+                let summary = finish(prepared, &source, &live, limits).await.unwrap();
+                assert_eq!(summary.repository_id, ours, "{swapped}");
+                assert!(summary.locked && summary.backup_locked, "{swapped}");
+                let file = Raw::open(&live, ffi::SQLITE_OPEN_READONLY).unwrap();
+                assert_eq!(file.project_code().unwrap(), ours, "{swapped}");
+                assert!(file.locked().unwrap(), "{swapped}");
+                drop(file);
+                let kept = summary.kept.unwrap();
+                std::fs::remove_file(&kept).unwrap();
+                let mut left = files(dir);
+                left.retain(|name| !name.starts_with(".restore-"));
+                assert_eq!(files(dir), left, "a copy of the backup stays");
+                assert_eq!(names.len() - 1, left.len(), "{swapped}");
+            }
+            set(&live, Unlocked).await;
+        });
+    }
+
+    /// The copy of a backup for a restore holds all private data, so only its owner may
+    /// read it, and its guard removes it. A copy that fails leaves no file.
+    /// # Panics
+    /// Panics if the mode differs, or a file stays.
+    #[test]
+    fn the_copy_for_a_restore_is_private_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        libsql_first();
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("b.gossil");
+        let raw = Raw::open(
+            &source,
+            ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
+        )
+        .unwrap();
+        raw.rows("CREATE TABLE config(name, value)", &[]).unwrap();
+        raw.rows("INSERT INTO config VALUES('project-code','abc')", &[])
+            .unwrap();
+        drop(raw);
+        let folder = temp.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        let scratch = Scratch::copy(&source, &folder).unwrap();
+        let mode = std::fs::metadata(&scratch.path)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let path = scratch.path.clone();
+        drop(scratch);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        // A source with no project code fails after the file is made.
+        std::fs::write(temp.path().join("empty.db"), b"").unwrap();
+        assert!(Scratch::copy(&temp.path().join("empty.db"), &folder).is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        assert!(Scratch::copy(&source, &temp.path().join("none")).is_err());
     }
 }

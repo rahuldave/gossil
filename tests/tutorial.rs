@@ -70,6 +70,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v rm ",
         "gos v verify ",
         "gos v backup ",
+        "gos v lock ",
+        "gos v unlock ",
         "gos v close ",
         "gos v branch list ",
         "gos v branch new ",

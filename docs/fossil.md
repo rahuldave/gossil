@@ -1,6 +1,8 @@
 # Use Gossil with stock Fossil
 
-Run stock Fossil on a stock clone, not on the Gossil file.
+On a server, or on an agent host where agents work, lock the Gossil file with `gos v lock`, so that
+stock Fossil refuses it. For your own use, leave the file unlocked, and run stock Fossil on a stock
+clone, not on the Gossil file.
 
 This page lists the exact command lines that were tested on the Gossil file itself and found safe or
 tolerated. Treat each other command, option or argument as unsafe, because no one has tested it.
@@ -29,6 +31,69 @@ this page differs from what the programs do.
 - **A Gossil table** is a table of the file whose name starts with `g_`. Gossil keeps the state of each
   checkout, the scope of each file and the receipts of public check-ins there. Stock Fossil does not read
   these tables.
+
+## Lock the Gossil file on a server or an agent host
+
+`gos v lock` makes every stock Fossil command that opens the Gossil file as a repository exit with
+`not a valid repository`, or `not a fossil repository` for a sync, and change nothing. `gos v unlock`
+lets stock Fossil open the file again. Both take only the repository, so they work on a server that has
+no checkout:
+
+```console
+$ gos v lock --repository ~/demo/demo.gossil
+$ gos v unlock --repository ~/demo/demo.gossil
+```
+
+A new Gossil file is unlocked. Choose the state by where the file lives:
+
+- **On a server or an agent host, lock the file.** Other people and agents work there. A stock
+  command such as `fossil ui`, `fossil server` or `fossil rebuild` would show your private data or
+  destroy the Gossil tables. The lock stops each of these commands on the file before it reads a row.
+- **In your own user account, leave the file unlocked.** Then you can use stock Fossil as the rest of
+  this page says, with its rules.
+
+While the file is locked, these stop working on it:
+
+- Each stock command that opens the file, such as `fossil timeline`, `fossil ui`, `fossil server`,
+  `fossil sql`, `fossil rebuild` and `fossil export --git`. `fossil all rebuild` names the file and
+  goes on with the other files of its list.
+- `fossil clone`, `fossil pull`, `fossil push` and `fossil sync` with the file. A teammate cannot clone
+  the file or sync a clone with it, but each clone keeps its own copy and its own history.
+- A stock checkout of the file. Its files stay, but `fossil status`, `fossil commit` and `fossil update`
+  print `not a valid repository`.
+
+The lock does not stop these:
+
+- `sqlite3`, or any other program that reads SQLite, reads every row of the file.
+- A copy of the file holds every row, also the raw copy that a refused `fossil clone` leaves. The copy
+  stays locked.
+- A stock command that takes the file as a plain path reads its bytes. For example,
+  `fossil uv add FILE` stores the whole file in another repository, and the next sync of that
+  repository sends it. `fossil test-without-rowid FILE` rewrites three tables of the file, and Gossil
+  then refuses the file until you restore a backup. In another repository,
+  `fossil login-group join FILE` writes rows of the login group into the table `config` of the file.
+  That repository then writes the changes of its users into the table `user` of the file. The setting `email-send-db`
+  of another repository, set to the path of the file, adds a table to it.
+- `fossil server` or `fossil http` on a folder that holds the file lists the file by name. The list
+  shows the project name and the age of the newest check-in, also when that check-in is private. Keep
+  a locked file out of a folder that a stock server lists.
+
+Gossil reads and writes a locked file as it does an unlocked one, and `gos v info` prints
+`fossil-lock: locked`. A copy of a locked file is locked too, and so is a backup of `gos v backup`.
+
+A restore with `gos v backup --restore` keeps the lock state of the file, so a locked server stays
+locked after a restore of an unlocked backup. The restore prints the lock state when it differs from
+the backup. A restore to a missing file takes the lock state of the backup, and prints it. Stock
+Fossil refuses a backup of a locked file, as it refuses the file.
+
+The lock is a trigger named `user` in the file. Stock Fossil counts its name beside the name of the
+table `user`, so the file has one name too many for a repository. Gossil refuses a file with any other trigger, also one that a person adds by hand.
+
+The test `stock_fossil_refuses_a_locked_file` of `tests/fossil_lock.rs` locks a file with private data
+and runs 42 stock command lines and `fossil all rebuild` on it. Each one is refused, prints no private
+data and leaves each byte of the file as it was. The test also checks three cases that the lock does
+not stop. They are `fossil test-without-rowid`, `fossil login-group join` and the list of a folder. After
+`gos v unlock`, the stock commands work again. `just tutorial-fossil` runs the test.
 
 ## The safe pattern
 

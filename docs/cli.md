@@ -63,9 +63,9 @@ Before a group or a command name, `--help`, `-h` and `help` mean the same.
 Several of them in a row count as one. So `gossil help help` prints the product help, and
 `gossil vcs --help open` and `gossil vcs help help open` print the usage of `open`.
 
-`init`, `new`, `info`, `branch`, `timeline`, `log`, `verify` and `backup` print their own help, which the
-sections below describe. So do `issue init`, `issue task create`, `issue task list` and
-`issue task show`. Every other command prints its usage line and one
+`init`, `new`, `info`, `branch`, `timeline`, `log`, `verify`, `backup`, `lock` and `unlock` print
+their own help, which the sections below describe. So do `issue init`, `issue task create`, `issue task list`
+and `issue task show`. Every other command prints its usage line and one
 sentence about what it does. When a group holds a command that runs, as `issue task`
 does, its help names each command below it that runs. It also says that every other
 command below it is not available.
@@ -2971,7 +2971,7 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open, close,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
-cat, diff, info, timeline/log, verify, backup, the three delta diagnostics and the glob diagnostic.
+cat, diff, info, timeline/log, verify, backup, lock, unlock, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm, status, revert, undo, redo, cat and diff use `gos v`, and the other command usage
 messages use `gossil vcs`.
@@ -3153,7 +3153,7 @@ Both executable names accept both `vcs` and `v`. Repository and checkout selecti
 are required exactly once. The command accepts no revision argument, hash prefix,
 tag, `--root` or `--json`. Standalone `--help` or `-h` succeeds without reading a checkout.
 
-Success prints exactly five lines in this order:
+Success prints exactly six lines in this order:
 
 ```text
 repository: "/absolute/history.gossil"
@@ -3161,6 +3161,7 @@ local-root: "/absolute/work"
 checkout: FULL_CURRENT_NATIVE_ID
 shared-head: FULL_SHARED_NATIVE_ID
 private-head: FULL_PRIVATE_NATIVE_ID_OR_none
+fossil-lock: locked_OR_unlocked
 ```
 
 Each line has one ASCII space after the colon and ends with LF, including the
@@ -3175,6 +3176,9 @@ present, otherwise the shared head. Before the first private recording,
 `private-head` is the literal `none`. A private commit leaves the shared head as
 it is, and a shared commit moves it to the new shared check-in. Uncommitted edits
 do not change these recorded identities.
+
+`fossil-lock` is `locked` after [`lock`](#lock-a-repository-against-stock-fossil), and
+`unlocked` for a new repository and after `unlock`.
 
 `checkout` names the version that the checkout is at, and so does `private-head`
 when that version is on the private line. After
@@ -3208,7 +3212,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify and backup. Rename, sync and Gest record associations remain unsupported.
+verify, backup, lock and unlock. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 
@@ -3535,8 +3539,10 @@ The command refuses these targets with exit 1, and writes no file:
   checkout uses as its repository, or one whose process crashed. SQLite would apply that log to the new backup, and
   corrupt it. Name another file.
 
-A backup has the same size as the file that `fossil backup` writes, and stock Fossil reads it.
-`just backup-oracle` checks both with the pinned Fossil. The copy holds no free pages, so it can be
+A backup has the same size as the file that `fossil backup` writes. Stock Fossil reads a backup of an
+unlocked repository, and `just backup-oracle` checks the size and the read with the pinned Fossil. A backup of a
+[locked](#lock-a-repository-against-stock-fossil) repository is locked too, so stock Fossil refuses it
+until `gos v unlock`. The copy holds no free pages, so it can be
 smaller than the repository. Its journal mode is the rollback journal. The first `gos` write to the
 copy turns on the write-ahead log, the WAL, as for every repository.
 
@@ -3549,16 +3555,17 @@ On a copy of that file, the proof took 10.2 seconds. The [capacity page](capacit
 
 `--restore BACKUP` writes the backup over the repository through SQLite:
 
-1. It checks the backup as each command that opens it does, and reads its project code, the ID of the
-   repository.
-2. It reads the project code of the repository file. The repository needs no Gossil table, so a file
+1. It checks the backup as each command that opens it does.
+2. It copies the backup to a new file of mode `0600` in the folder of the repository, and checks that
+   copy too. It reads the project code, the ID of the repository, from the copy.
+3. It reads the project code of the repository file. The repository needs no Gossil table, so a file
    that lost them to `fossil rebuild`, or that a command refuses, can be restored.
-3. It copies the repository file, as a backup does, to `REPO.before-restore-TIME` beside it.
+4. It copies the repository file, as a backup does, to `REPO.before-restore-TIME` beside it.
    `TIME` is the UTC time to the second, such as `20261207T101500Z`. So a restore of the wrong backup
    loses nothing.
-4. It writes every page of the backup into the repository with the online backup API of SQLite, in one
-   write transaction.
-5. It checks the restored repository as each command that opens it does.
+5. It writes every page of the copy of the backup into the repository with the online backup API of
+   SQLite, in one write transaction.
+6. It checks the restored repository as each command that opens it does.
 
 SQLite writes the pages through the WAL of the repository. So a `-wal` or `-shm` file beside the
 repository stays valid, and another process sees the old repository or the restored one, never a mix.
@@ -3575,6 +3582,32 @@ Restored repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b at /home/me/demo/he
 The repository from before the restore is in /home/me/demo/hello.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
 Checkout review is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository /home/me/demo/hello.gossil --checkout review --root . there
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository /home/me/demo/hello.gossil to prove the history
+```
+
+The restore takes the project code, the checkouts and the pages from the copy of the backup, and
+not from the backup file. So a backup file that another process replaces during the restore cannot
+reach the repository.
+
+The restore removes the copy of the backup on success and on every failure, because it holds all
+private data. A restore that a signal kills, such as Ctrl-C, cannot remove it. Then remove the file
+whose name starts with `.restore-` in the folder of the repository.
+
+A restore keeps the [lock against stock Fossil](#lock-a-repository-against-stock-fossil) of the
+repository, whatever the state of the backup. So a locked server stays locked after a restore of an
+unlocked backup. The restore holds the write lock of the repository. Under that lock, it reads the
+lock state of the repository from `REPO.before-restore-TIME`, and gives that state to the copy of the
+backup. So the restored file has
+its old lock state at once, in the one write of the restore. A restore to a missing repository file
+takes the lock state of the backup.
+
+The restore prints one more line before the last one when the repository keeps a state that differs
+from the backup, or when the repository file was missing:
+
+```text
+The repository stays locked against stock Fossil, though the backup is not locked
+The repository stays unlocked against stock Fossil, though the backup is locked. Run gos v lock --repository /home/me/demo/hello.gossil to lock it
+The restored repository is locked against stock Fossil, as the backup is. Run gos v unlock --repository /home/me/demo/hello.gossil to unlock it
+The restored repository is not locked against stock Fossil, as the backup is not. On a server, run gos v lock --repository /home/me/demo/hello.gossil to lock it
 ```
 
 The repository then holds the history and the checkouts of the backup:
@@ -3597,6 +3630,8 @@ The restore refuses these files with exit 1, and changes no byte of the reposito
 - **A repository file that you may only read**, such as a file with mode 444. The message starts
   `the repository file X is read-only, and this command writes to it`. The section
   [a read-only repository file](#a-read-only-repository-file) gives the rule.
+- **A folder of the repository that you may not write to.** The restore cannot make its copy of the
+  backup there. The message starts with `unable to write a copy of the backup in`.
 - **The repository file itself as the backup.**
 - **A repository file with no Gossil table and no private artifact**, such as a stock `fossil clone`
   of the repository. Such a file has the project code of the repository, and a restore would put all
@@ -3637,6 +3672,59 @@ A usage error, a refused target, a refused restore and a failure of SQLite exit 
 or a backup that lost its Gossil tables, or that is at an older Gossil catalog, exits with 78. After a
 lock that stays held for 15 seconds, the command runs once more, as the section
 [exit status and errors](#exit-status-and-errors) says.
+
+## Lock a repository against stock Fossil
+
+Make stock Fossil refuse the repository file, or let it open the file again:
+
+```sh
+gos v lock --repository REPO
+gos v unlock --repository REPO
+```
+
+Each command takes `--repository` exactly once, and no other argument. It needs no checkout, so it runs
+on a server that holds only the repository file. The four forms `gossil vcs lock`, `gossil v lock`,
+`gos vcs lock` and `gos v lock` all run `lock`, and the same four forms run `unlock`. A lone `--help`
+or `-h` prints the usage line, such as `Usage: gossil vcs lock --repository REPO`.
+
+`lock` adds one trigger named `user` to the file. The trigger has the condition `WHEN 0`, so it runs
+on no write and changes no table. `unlock` drops the trigger.
+
+Stock Fossil takes a file as a repository only when exactly seven names of its schema are among
+`blob`, `delta`, `rcvfrom`, `user`, `config`, `mlink` and `plink`. SQLite keeps the names of triggers
+apart from the names of tables, so the trigger `user` sits beside the table `user`, and the count is
+eight. Each stock command that opens the file as a repository then exits with `not a valid repository`, or `not a fossil repository` for a sync,
+and changes nothing. A few stock commands take the file as a plain path and do not check it, such as
+`fossil login-group join FILE`. The
+[guide to stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host) lists them.
+
+A new repository is unlocked. Each Gossil command accepts the file in both states. The catalog check
+compares the trigger with its exact text. So every command refuses any other trigger, also one named
+`USER` or one with another body. `verify`, `lock` and `unlock` then exit with 74, and the commands
+that need a checkout, such as `status` and `commit`, exit with 1. `gos v info` prints the state in its line
+`fossil-lock`.
+
+`lock` and `unlock` are writes. Each first runs the checks of every write, then adds or drops the
+trigger, and checks the catalog again in the same transaction. Neither writes an artifact or a receive
+record, so a lock or an unlock leaves no record that looks as if stock Fossil added artifacts.
+
+A backup of `gos v backup` keeps the lock state of the repository. A restore keeps the lock state of
+the repository, and a restore to a missing file takes the state of the backup, as the section
+[Restore a backup](#restore-a-backup) shows.
+
+`lock` prints `locked REPO against stock Fossil`, then a list of what stops working and a list of what
+the lock does not stop. `unlock` prints `unlocked REPO`, then a line that points to `docs/fossil.md`. A
+command that finds the file already in its state changes nothing and says so:
+
+```text
+REPO is already locked against stock Fossil; nothing changed
+REPO is not locked; nothing changed
+```
+
+The statuses are those of `verify`. A usage error or a failed write to stdout exits with 1. A refused
+open or write exits with 74, and a repository at an older Gossil catalog, or with lost Gossil tables,
+exits with 78. The [guide to stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host)
+says when to lock a file, and what the lock does not stop.
 
 ## Inspect a Fossil glob list
 

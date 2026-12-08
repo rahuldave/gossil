@@ -232,7 +232,9 @@ recording_gos vcs info --repository "$recording_trial/history.gossil" --checkout
 ```
 
 The command prints the supplied repository path and canonical checkout root as
-JSON strings, then the current checkout, shared head and private head.
+JSON strings, then the current checkout, shared head and private head. Its last line,
+`fossil-lock`, says whether [`gos v lock`](cli.md#lock-a-repository-against-stock-fossil)
+locked the file against stock Fossil. A new repository prints `fossil-lock: unlocked`.
 Before a private recording, the private head is `none` and checkout equals the
 shared head. After a private recording, checkout equals the private combined head.
 
