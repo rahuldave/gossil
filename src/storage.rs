@@ -13,7 +13,7 @@
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
 //!
-//! Catalog 9 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Catalog 10 supports native initialization, any number of checkout registrations and exact private recorded history.
 //! Bound catalog1 retains private writes.
 //! A marker of an older Gossil catalog (2, 4, 5, 6 or 7) is refused before any effect, without migration.
 //!
@@ -56,14 +56,15 @@ pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
     CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
-    DEFAULT_AGENTIC_GLOB, DiffRequest, FileAction, FileChange, FossilLock, InitializeOptions,
-    IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind,
-    PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome,
-    PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin, RevertAction, RevertLine,
-    RevertOutcome, RevertRequest, ScopeMove, ScopeOutcome, SharedView, SkippedPath, StockLeaf,
-    TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits, UndoAction,
-    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
-    UserSource, VerifySummary, VersionStamp,
+    DEFAULT_AGENTIC_GLOB, DefaultLocation, DiffRequest, FIXED_COMPARTMENT_NAMES, FileAction,
+    FileChange, FossilLock, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
+    LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection, PendingAdd,
+    PrivateIssueRequest, PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest,
+    ProjectInitRequest, RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome,
+    RevertRequest, ScopeMove, ScopeOutcome, SharedView, SkippedPath, SourceEntry, SourceLocation,
+    StockLeaf, TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits,
+    UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome,
+    UpdateRequest, UserSource, VerifySummary, VersionStamp, to_hex,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

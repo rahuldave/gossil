@@ -28,6 +28,7 @@ environment variable, such as `GIT_DIR`.
 | `repo.is_linked_worktree()` | True when the two directories differ. |
 | `repo.object_format()` | `ObjectFormat::Sha1` or `ObjectFormat::Sha256`. |
 | `repo.config()` | The three configuration keys, as `RepositoryConfig`. |
+| `repo.hooks_dir()` | `hooks` in the common directory. By GIT-05, a hook placed from any worktree runs in all of them, so the main and each linked worktree give the same folder. The folder can be missing. |
 
 A main worktree has `.git` as a folder, and its Git directory is the common
 directory. A linked worktree, which `git worktree add` makes, has a `.git` file.
@@ -162,6 +163,28 @@ its kind, and the error of gix keeps its type. Only the reader makes a
 `GitCommit`, because its fields are private. So a `GitCommit` is always a commit
 that the reader checked.
 
+## Anchor commits
+
+A root commit is a commit with no parent. By SRC-04, the anchors of a registry
+entry are the root commits that `HEAD` reaches.
+`repo.anchor_commits(max_commits)` returns them, sorted and with no
+duplicates, as `git --no-replace-objects rev-list --max-parents=0 HEAD` gives
+them. `source add` passes `ANCHOR_WALK_LIMIT`, which is 1,000,000.
+
+The walk reads each commit once, with `read_commit`, so it reads the raw parents
+and checks the hash of each commit. It keeps a stack
+and a set of the commits that it found, and it does not recurse. So a long
+history cannot overflow the stack, and the memory grows with the number of
+commits.
+
+| Case | Result |
+|---|---|
+| `HEAD` names a branch with no commit, as in an empty repository | `GitReadError::UnbornHead` |
+| `HEAD` resolves to a tree, a blob or a tag | `GitReadError::HeadNotACommit` |
+| The walk would read more than `max_commits` commits | `GitReadError::HistoryTooLong`, before the call returns any anchor |
+| A partial clone lacks a commit of the history | `GitReadError::ObjectMissing` |
+| A shallow clone | The open already returns `GitReadError::Shallow` |
+
 ## Replacement objects do not apply
 
 The reader opens the object store with `gix_odb::at_opts`, with no table of
@@ -193,8 +216,38 @@ reads no global or system configuration, and it follows no `include.path`.
 | `unread_includes` | True when a file has an `include` or `includeIf` section, whose target the reader did not read |
 
 GIT-05 says that `hooks install` fails when `core.hooksPath` is set at any level. The
-reader gives only the repository levels. The hooks work must also check the
-global and system levels, and treat `unread_includes` as a possible setting.
+open reads only the repository levels. `repo.hooks_path_any_level(&env)` also
+reads the system and global files, as Git does. `HookConfigEnv` holds the
+variables that name those files. `HookConfigEnv::from_process()` reads them from the
+process, and a test can fill the fields itself.
+
+The call reads the files in the order of Git:
+
+1. The system file, `GIT_CONFIG_SYSTEM` or `/etc/gitconfig`, unless
+   `GIT_CONFIG_NOSYSTEM` is true.
+2. `GIT_CONFIG_GLOBAL` when it is set, and no other global file. Otherwise
+   `$XDG_CONFIG_HOME/git/config`, or `$HOME/.config/git/config` when that
+   variable is unset or empty, and then `$HOME/.gitconfig`.
+3. `config` of the common directory, and `config.worktree` when it applies.
+
+A later file wins, as in Git. The result is a `HooksPathCheck`:
+
+| Result | Meaning |
+|---|---|
+| `Set { level, file, value }` | The last file that sets the key, with the raw value |
+| `MaybeSet { level, file }` | This file, at or after the last file that sets the key, has an `include` or `includeIf` section. The call follows no include, so the key may be set |
+| `NotSet` | None of these files sets the key or has an include |
+
+The caller refuses `hooks install` for `Set` and for `MaybeSet`. A missing file,
+or a link to a missing file, sets nothing. A file over `config_bytes` gives
+`TooLarge`, a folder or a special file gives `NotAFile`, and a file that does not
+parse gives `Config`. A file that the process may not read gives `Io`. Git skips
+such a file.
+
+`from_process` reads `GIT_CONFIG_NOSYSTEM` as Git reads a boolean. A value that is
+not a boolean counts as false, so the call reads the system file. The call does
+not read the variables `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`, which set
+keys for one run of Git.
 
 ## Limits
 
@@ -423,6 +476,13 @@ never counts as a pass.
 | `linked_loose_refs_are_read_as_git_reads_them` | A loose ref that is a link to `refs/heads/main`, and one that is a link to a file elsewhere |
 | `subfolders_of_a_worktree_are_not_worktrees` | A subfolder of a worktree, its `.git` folder and `.git/refs` |
 | `environment_and_global_configuration_are_ignored` | A child process with `GIT_DIR`, `GIT_CONFIG_COUNT` and a global `core.hooksPath` |
+| `anchor_commits_are_the_root_commits_of_head` | One root, two merged roots that two paths reach, a detached `HEAD`, and a limit under the size of the history, which it compares with `git rev-list --max-parents=0` |
+| `anchor_commits_refuse_an_empty_repository_and_a_bad_head` | An empty repository, a `HEAD` at a tree, and a missing root commit |
+| `anchor_commits_ignore_replace_refs` | A history in which `git replace --graft` makes a new root for Git |
+| `anchor_commits_in_sha256_and_linked_worktrees` | A SHA-256 repository, and a linked worktree with the anchors of the main worktree |
+| `hooks_dir_is_in_the_common_directory` | `hooks_dir` of a main and a linked worktree, which it compares with `git rev-parse --git-path hooks` |
+| `hooks_path_is_found_at_every_level` | `core.hooksPath` in each level, `GIT_CONFIG_NOSYSTEM`, and an `include` and an `includeIf` section, which it compares with `git config` |
+| `hooks_path_files_are_bounded_and_checked` | A missing global file, a dangling link, a folder, a file over the limit and a file that does not parse |
 
 The unit test `read_entry_is_bounded_and_reads_only_regular_files` checks the
 bounded read with a file, a folder, `/dev/zero`, a FIFO, a socket and links.
@@ -444,6 +504,15 @@ The reader refuses some layouts that Git reads:
 Other differences:
 
 - The reader ignores `info/grafts`, which Git still applies.
+- Without `GIT_CONFIG_SYSTEM`, `hooks_path_any_level` reads `/etc/gitconfig`. A
+  Git built with another prefix, such as the Git of Homebrew, reads
+  `etc/gitconfig` below that prefix. `git var GIT_CONFIG_SYSTEM` prints the path.
+  So `hooks install` can miss a `core.hooksPath` in the system file of such a Git.
+- `hooks_path_any_level` does not read `GIT_CONFIG_COUNT` and
+  `GIT_CONFIG_PARAMETERS`. So `hooks install` misses a `core.hooksPath` that one run
+  of Git gets from them.
+- A global file that the process may not read gives `Io`, and `hooks install`
+  refuses. Git skips such a file.
 - gix skips a pack whose `.idx` is a symbolic link.
 - The reader finds no name outside `refs/` in `packed-refs`.
 - Git binary-searches a `packed-refs` file whose header says `sorted`, even when
@@ -464,6 +533,11 @@ Follow-ups:
 
 - Add tests for behavior that is already correct, from the lists of the test
   reviewers.
+- Read the system file below the prefix of the installed Git.
+- Read `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`, and skip a global file that
+  the process may not read, as Git does.
+- Measure the anchor walk of `gos v source add` on a history near the limit of
+  1,000,000 commits, in the capacity guide.
 
 ## Recommendations
 

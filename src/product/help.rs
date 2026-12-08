@@ -158,6 +158,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["source"],
+        usage: crate::vcs_source::USAGE,
+        summary: "Register a Git repository in the source registry, or list the registered repositories",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["lock"],
         usage: "Usage: gossil vcs lock [--status] --repository REPO",
         summary: "Make stock Fossil refuse the repository file, for a server or an agent host",

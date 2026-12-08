@@ -133,6 +133,69 @@ pub fn artifact_creation_bytes(
     )
 }
 
+/// Emit the creation artifact of a Gest artifact entity that is a source-registry entry.
+///
+/// The artifact holds every card of [`artifact_creation_bytes`] and one more J card,
+/// `gossil_declaration`, whose value is the JSON string of the payload hash of the
+/// entry's `compartment` declaration (GEST-01, SRC-04). The card takes its place in
+/// the sorted J cards.
+/// # Arguments
+/// * `artifact` - A record validated by [`crate::gest_artifact_values::artifact_from_values`].
+/// * `declaration` - The SHA3-256 payload hash of the declaration, 64 lowercase hex characters.
+/// * `ticket_id` - The 40-character lowercase hexadecimal K card.
+/// * `actor` - The raw U card bytes.
+/// * `date` - The D card.
+/// * `max_output` - The largest artifact, in bytes.
+/// # Returns
+/// Complete uncompressed creation artifact bytes.
+/// # Errors
+/// Returns [`TicketError::TicketId`] for a declaration that is not 64 lowercase hex
+/// characters, and every error of [`artifact_creation_bytes`].
+/// # Examples
+/// ```
+/// use gossil::gest_artifact_values::{ArtifactValueInputs, artifact_from_values};
+/// use gossil::gest_ticket::registry_creation_bytes;
+/// use gossil::native_date::NativeDate;
+/// use serde_json::json;
+///
+/// let artifact = artifact_from_values(ArtifactValueInputs {
+///     gest_id: json!("zyxwvutsrqponmlkzyxwvutsrqponmlk"),
+///     project_id: json!("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"),
+///     title: json!("proj"),
+///     body: json!(""),
+///     metadata: json!({}),
+///     archived_at: json!(null),
+///     created_at: json!("2026-11-18T12:00:00Z"),
+///     updated_at: json!("2026-11-18T12:00:00Z"),
+/// })
+/// .unwrap();
+/// let date = NativeDate::parse(b"2026-11-18T12:00:00Z").unwrap();
+/// let hash = "0".repeat(64);
+/// let bytes = registry_creation_bytes(&artifact, &hash,
+///     b"0123456789abcdef0123456789abcdef01234567", b"actor", date, 65_536).unwrap();
+/// assert!(bytes.windows(20).any(|w| w == b"J gossil_declaration"));
+/// assert!(registry_creation_bytes(&artifact, "x",
+///     b"0123456789abcdef0123456789abcdef01234567", b"actor", date, 65_536).is_err());
+/// ```
+pub fn registry_creation_bytes(
+    artifact: &ArtifactValues,
+    declaration: &str,
+    ticket_id: &[u8],
+    actor: &[u8],
+    date: NativeDate,
+    max_output: usize,
+) -> Result<Vec<u8>, TicketError> {
+    if !crate::change_record::is_hex(declaration, &[64]) {
+        return Err(TicketError::TicketId);
+    }
+    let mut fields: Vec<_> = canonical_artifact_fields(artifact).into_iter().collect();
+    fields.push((
+        "gossil_declaration",
+        CanonicalValue::Bounded(Some(declaration.to_owned())),
+    ));
+    creation_bytes(b"artifact", &fields, ticket_id, actor, date, max_output)
+}
+
 /// Emit complete uncompressed Fossil ticket artifact bytes for a validated project creation.
 ///
 /// The four model fields are `archived_at`, `created_at`, `gest_id` and
@@ -511,6 +574,40 @@ mod tests {
         assert_eq!(
             error.source().unwrap().to_string(),
             "sentinel serialization failure"
+        );
+    }
+
+    /// A registry creation refuses a declaration that is not 64 lowercase hex digits,
+    /// and accepts one that is.
+    #[test]
+    fn a_registry_creation_needs_a_hex_declaration() {
+        use serde_json::json;
+        let artifact = crate::gest_artifact_values::artifact_from_values(
+            crate::gest_artifact_values::ArtifactValueInputs {
+                gest_id: json!("m".repeat(32)),
+                project_id: json!("k".repeat(32)),
+                title: json!("t"),
+                body: json!(""),
+                metadata: json!({}),
+                archived_at: json!(null),
+                created_at: json!("2026-11-18T12:00:00Z"),
+                updated_at: json!("2026-11-18T12:00:00Z"),
+            },
+        )
+        .unwrap();
+        let date = NativeDate::parse(b"2026-11-18T12:00:00Z").unwrap();
+        let k = b"0123456789abcdef0123456789abcdef01234567";
+        for bad in ["x", &"A".repeat(64), &"0".repeat(63)] {
+            assert!(
+                matches!(
+                    registry_creation_bytes(&artifact, bad, k, b"actor", date, 65_536),
+                    Err(TicketError::TicketId)
+                ),
+                "{bad}"
+            );
+        }
+        assert!(
+            registry_creation_bytes(&artifact, &"0".repeat(64), k, b"actor", date, 65_536).is_ok()
         );
     }
 }

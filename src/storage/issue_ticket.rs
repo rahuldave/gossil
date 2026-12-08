@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 9 repository.
+//! Store and replay private Gest task and project tickets in a catalog 10 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -47,6 +47,7 @@ use super::recorded_history::{
 };
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, PathScope, Principal, StorageError};
 use crate::artifact::{ArtifactType, ParsedArtifact};
+use crate::gest_artifact_values::{ArtifactValueInputs, ArtifactValues, artifact_from_values};
 use crate::gest_project_values::{ProjectValueInputs, ProjectValues, project_from_values};
 use crate::gest_task_values::{TaskValueInputs, TaskValues, task_from_values};
 use crate::native_date::NativeDate;
@@ -57,15 +58,41 @@ use std::collections::BTreeSet;
 /// The `scope_key` of every typed row of this build, which names the owner's combined scope.
 const SCOPE: &str = "combined";
 
+/// Give the ceiling of one row that the proof of the issues and records reads. It is twice
+/// the largest artifact, and room for the other columns. A write that checks the same
+/// rows uses the same ceiling.
+/// # Arguments
+/// * `limits` - The admission ceilings.
+/// # Returns
+/// The ceiling in bytes.
+pub(super) fn proof_row_bytes(limits: AdmissionLimits) -> usize {
+    limits
+        .parser
+        .input_bytes
+        .saturating_mul(2)
+        .saturating_add(512)
+}
+
+/// Insert the row of the implicit compartment `main`, whose ID is the project code `?1`
+/// of the host (CMP-T01). `gos v init` writes it with the repository.
+pub(super) const MAIN_COMPARTMENT: &str = "INSERT INTO g_compartment(scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload) VALUES('combined',?1,'main','code','native','native',NULL,NULL,NULL)";
+
+/// Insert the row of the implicit record compartment `issues` of the project whose Gest
+/// ID is `?1` (CMP-T01). A project creation writes it in the same transaction.
+const ISSUES_COMPARTMENT: &str = "INSERT INTO g_compartment(scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload) VALUES('combined',?1,'issues','issues','gest',NULL,NULL,NULL,NULL)";
+
+/// Read every row of `g_compartment` in key order.
+const COMPARTMENT_ROWS: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment ORDER BY scope_key,compartment_id";
+
 /// The refusal message for stored issue rows that differ from the replay of the artifacts.
 const DIFFERS: &str = "stored issue rows differ from the ticket artifact";
 
 /// Count the rows that hold the ticket ID, its tag, its artifact or its Gest ID.
 ///
 /// The count is zero only when no row holds any of them. A Gest ID names one task or
-/// one project, never both. Each count uses an index or a primary key. The typed rows
+/// one project or one artifact, never two of them. Each count uses an index or a primary key. The typed rows
 /// are counted in the `combined` scope only, which is the scope of the key.
-const HELD: &str = "SELECT (SELECT count(*) FROM ticket WHERE tkt_uuid=?1)+(SELECT count(*) FROM tag WHERE tagname=?2)+(SELECT count(*) FROM blob WHERE uuid=?3)+(SELECT count(*) FROM g_gest_tasks WHERE scope_key='combined' AND id=?4)+(SELECT count(*) FROM g_gest_projects WHERE scope_key='combined' AND id=?4)";
+const HELD: &str = "SELECT (SELECT count(*) FROM ticket WHERE tkt_uuid=?1)+(SELECT count(*) FROM tag WHERE tagname=?2)+(SELECT count(*) FROM blob WHERE uuid=?3)+(SELECT count(*) FROM g_gest_tasks WHERE scope_key='combined' AND id=?4)+(SELECT count(*) FROM g_gest_projects WHERE scope_key='combined' AND id=?4)+(SELECT count(*) FROM g_gest_artifacts WHERE scope_key='combined' AND id=?4)";
 
 /// Count the `combined` projects with an ID that are not archived. A new task needs one.
 const OPEN_PROJECT: &str = "SELECT count(*) FROM g_gest_projects WHERE scope_key='combined' AND id=?1 AND archived_at IS NULL";
@@ -85,8 +112,9 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 /// The result is 1, 1, 1 and 0 for an issue whose tag `?1` with ID `?2` has one
 /// `tagxref` row and whose artifact `?3` is private. The last count adds the rows of
 /// the `unclustered`, `leaf`, `phantom`, `orphan`, `backlink` and `cherrypick` tables
-/// that name the artifact, and the `attachment` rows whose target is the ticket ID
-/// `?4`. It leaves out a `backlink` row of a wiki page, whose source is a tag ID. It also
+/// that name the artifact. It also adds the `attachment` rows whose target is the ticket
+/// ID `?4`. It leaves out a private attachment on an artifact entity, which may be the
+/// carrier of a record that the full proof admits. It leaves out a `backlink` row of a wiki page, whose source is a tag ID. It also
 /// adds the `mlink` rows whose `mid` is the artifact, the `plink` rows whose `pid` or
 /// `cid` is the artifact, and the `g_public_receipt` rows of its hash `?5`.
 ///
@@ -102,7 +130,7 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 ///
 /// Each lookup uses an index or a primary key. No index reaches `mlink.pmid` or
 /// `plink.baseid`, so only the full proof refuses a row that names the artifact there.
-const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment WHERE target=?4)+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)+(SELECT count(*) FROM g_public_receipt WHERE native_hash=?5)";
+const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)+(SELECT count(*) FROM g_public_receipt WHERE native_hash=?5)";
 
 /// The refusal of every ticket shape other than one private task or project creation.
 const UNSUPPORTED: &str =
@@ -163,6 +191,9 @@ pub enum IssueRecord {
     Task(TaskValues),
     /// A project, with all four model fields.
     Project(ProjectValues),
+    /// A Gest artifact entity, with all eight model fields. A source-registry entry is
+    /// such an entity whose creation also holds the J card `gossil_declaration`.
+    Artifact(ArtifactValues),
 }
 
 /// One stored issue ticket, as the writer stored it or the reader derived it again.
@@ -176,14 +207,14 @@ pub struct IssueTicket {
     pub record: IssueRecord,
 }
 
-/// The fixed SQL of one Gest kind. The column lists follow the sorted J cards.
+/// The fixed SQL of one Gest kind.
+///
+/// The `ticket` and `ticketchng` rows take one column for each J card, in card order,
+/// which [`Creation::ticket_sql`] names. Only an artifact creation that re-emits to its
+/// own bytes reaches it, so each name is a field of the kind.
 struct KindSql {
     /// The typed table of the kind.
     table: &'static str,
-    /// Insert the `ticket` row from the ticket ID, the date and every J value in card order.
-    ticket: &'static str,
-    /// Insert the `ticketchng` row from the ticket ID, RID, date, actor and every J value.
-    change: &'static str,
     /// Insert the typed row from the values of [`KindSql::typed_fields`].
     typed: &'static str,
     /// Read the typed row of the kind in the combined scope whose `id` is `?1`, by its primary key.
@@ -195,8 +226,6 @@ struct KindSql {
 /// The fixed SQL of the task kind.
 const TASK: KindSql = KindSql {
     table: "g_gest_tasks",
-    ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-    change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,assigned_to,created_at,description,gest_id,gossil_deleted,gossil_kind,gossil_schema,metadata,priority,project_id,resolved_at,status,title,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_tasks(scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at) VALUES('combined',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
     typed_one: "SELECT scope_key,id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks WHERE scope_key='combined' AND id=?1",
     typed_fields: &[
@@ -217,27 +246,47 @@ const TASK: KindSql = KindSql {
 /// The fixed SQL of the project kind.
 const PROJECT: KindSql = KindSql {
     table: "g_gest_projects",
-    ticket: "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8,?9)",
-    change: "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,archived_at,created_at,gest_id,gossil_deleted,gossil_kind,gossil_schema,updated_at) SELECT tkt_id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11 FROM ticket WHERE tkt_uuid=?1",
     typed: "INSERT INTO g_gest_projects(scope_key,id,created_at,updated_at,archived_at) VALUES('combined',?1,?2,?3,?4)",
     typed_one: "SELECT scope_key,id,created_at,updated_at,archived_at FROM g_gest_projects WHERE scope_key='combined' AND id=?1",
     typed_fields: &["gest_id", "created_at", "updated_at", "archived_at"],
 };
 
+/// The fixed SQL of the artifact kind.
+const ARTIFACT: KindSql = KindSql {
+    table: "g_gest_artifacts",
+    typed: "INSERT INTO g_gest_artifacts(scope_key,id,project_id,title,body,metadata,archived_at,created_at,updated_at) VALUES('combined',?1,?2,?3,?4,?5,?6,?7,?8)",
+    typed_one: "SELECT scope_key,id,project_id,title,body,metadata,archived_at,created_at,updated_at FROM g_gest_artifacts WHERE scope_key='combined' AND id=?1",
+    typed_fields: &[
+        "gest_id",
+        "project_id",
+        "title",
+        "body",
+        "metadata",
+        "archived_at",
+        "created_at",
+        "updated_at",
+    ],
+};
+
+/// Every kind, in the order in which the proof of one issue reads their typed rows.
+const KINDS: [&KindSql; 3] = [&TASK, &PROJECT, &ARTIFACT];
+
 /// One creation artifact after it was parsed and emitted again with the same bytes.
-struct Creation {
+pub(super) struct Creation {
     /// The fixed SQL of its kind.
     kind: &'static KindSql,
     /// The K card.
-    ticket_id: String,
+    pub(super) ticket_id: String,
     /// The decoded U card.
-    user: String,
+    pub(super) user: String,
     /// The native Julian day of the D card, as Fossil stores it.
-    mtime: Value,
+    pub(super) mtime: Value,
+    /// The D card.
+    pub(super) date: NativeDate,
     /// Each J card name and decoded value, in card order.
     fields: Vec<(String, String)>,
     /// The validated record.
-    record: IssueRecord,
+    pub(super) record: IssueRecord,
 }
 impl Creation {
     /// Return the decoded value of one J card.
@@ -271,6 +320,45 @@ impl Creation {
                 }
             })
             .collect()
+    }
+    /// Return the SQL that inserts the `ticket` and the `ticketchng` row of the creation.
+    ///
+    /// The `ticket` statement binds the ticket ID as `?1`, the date as `?2` and each J
+    /// value in card order from `?3`. The `ticketchng` statement binds the ticket ID as
+    /// `?1`, the RID as `?2`, the date as `?3`, the actor as `?4` and each J value from `?5`.
+    /// # Returns
+    /// The `ticket` statement and the `ticketchng` statement.
+    fn ticket_sql(&self) -> (String, String) {
+        let names: Vec<String> = self
+            .fields
+            .iter()
+            .map(|(name, _)| format!("\"{name}\""))
+            .collect();
+        let names = names.join(",");
+        let from = |first: usize| {
+            (first..first + self.fields.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        (
+            format!(
+                "INSERT INTO ticket(tkt_uuid,tkt_mtime,tkt_ctime,{names}) VALUES(?1,?2,?2,{})",
+                from(3)
+            ),
+            format!(
+                "INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user,{names}) SELECT tkt_id,?2,?3,?4,{} FROM ticket WHERE tkt_uuid=?1",
+                from(5)
+            ),
+        )
+    }
+    /// Return the payload hash that the J card `gossil_declaration` names, for a
+    /// source-registry entry.
+    /// # Returns
+    /// The decoded JSON string, or `None` when the creation has no such card.
+    pub(super) fn declaration(&self) -> Option<String> {
+        self.field("gossil_declaration")
+            .and_then(|raw| serde_json::from_str::<String>(raw).ok())
     }
     /// Return the `comment` and `brief` of the native event, as Fossil `manifest_ticket_event` writes them for a new ticket.
     /// # Returns
@@ -410,7 +498,7 @@ fn htmlize(text: &str) -> String {
 /// Refuses a malformed artifact and every artifact that is not a complete canonical
 /// task or project creation. A J value may hold `[`. The writer keeps it as written
 /// and writes no `backlink` row for it, since backlinks are not ported.
-async fn derive_creation(
+pub(super) async fn derive_creation(
     tx: &mut WriteTransaction<'_>,
     bytes: &[u8],
     parse: &mut ParseWork,
@@ -474,6 +562,42 @@ async fn derive_creation(
             );
             (&PROJECT, IssueRecord::Project(project), emitted)
         }
+        Some(b"artifact") => {
+            let artifact = artifact_from_values(ArtifactValueInputs {
+                gest_id: json("gest_id"),
+                project_id: json("project_id"),
+                title: json("title"),
+                body: json("body"),
+                metadata: json("metadata"),
+                archived_at: json("archived_at"),
+                created_at: json("created_at"),
+                updated_at: json("updated_at"),
+            })
+            .map_err(|_| StorageError::state(UNSUPPORTED))?;
+            // Only an entity of the source registry holds `gossil_declaration`, and its
+            // value is the JSON string of a payload hash (GEST-01, SRC-04).
+            let emitted = match raw_field(&parsed, "gossil_declaration") {
+                None => crate::gest_ticket::artifact_creation_bytes(
+                    &artifact,
+                    &ticket_id,
+                    &actor,
+                    date,
+                    bytes.len(),
+                ),
+                Some(_) => match json("gossil_declaration") {
+                    serde_json::Value::String(hash) => crate::gest_ticket::registry_creation_bytes(
+                        &artifact,
+                        &hash,
+                        &ticket_id,
+                        &actor,
+                        date,
+                        bytes.len(),
+                    ),
+                    _ => return Err(StorageError::state(UNSUPPORTED)),
+                },
+            };
+            (&ARTIFACT, IssueRecord::Artifact(artifact), emitted)
+        }
         _ => return Err(StorageError::state(UNSUPPORTED)),
     };
     let user = String::from_utf8(actor).map_err(|_| StorageError::state(UNSUPPORTED))?;
@@ -495,6 +619,7 @@ async fn derive_creation(
         ticket_id: String::from_utf8_lossy(&ticket_id).into_owned(),
         user,
         mtime: super::native_stored_date(parsed.date().unwrap_or_default()),
+        date,
         fields,
         record,
     })
@@ -575,17 +700,107 @@ pub(super) struct IssueFact {
     pub(super) hash: String,
     /// The name of the `tkt-K` tag.
     pub(super) tag: String,
+    /// Whether the creation is an artifact entity, whose receipt its records may share.
+    pub(super) artifact: bool,
+}
+
+/// The facts of one admitted artifact entity, which the carriers of its records target.
+pub(super) struct ArtifactEntity {
+    /// The RID of the creation artifact. A carrier on the entity follows it in RID order.
+    pub(super) rid: i64,
+    /// The Gest ID of the entity, which is the registry ID of a registry entry.
+    pub(super) gest_id: String,
+    /// The title of the entity, which is the name of its compartment.
+    pub(super) title: String,
+    /// The payload hash that the J card `gossil_declaration` names, for a registry entry.
+    pub(super) declaration: Option<String>,
 }
 
 /// The facts of the issues that the full proof keeps.
 ///
-/// It keeps the facts of each issue, and the first difference in the `event` and
-/// `tagxref` rows of an issue, which the proof reports when it compares those tables.
+/// It keeps the facts of each issue and each record carrier, and the first difference
+/// in the `event` and `tagxref` rows of an issue, which the proof reports when it
+/// compares those tables.
 pub(super) struct AdmittedIssues {
     /// The facts of each issue, in receipt order.
     pub(super) facts: Vec<IssueFact>,
     /// The first difference in the `event` or `tagxref` row of an issue.
     pub(super) rows: Option<StorageError>,
+    /// The facts of each record carrier, in RID order.
+    pub(super) records: Vec<super::change_store::RecordFact>,
+}
+
+impl AdmittedIssues {
+    /// Give the RID of every artifact that an issue or a record owns, which is each
+    /// creation, each carrier and each payload.
+    /// # Returns
+    /// The RIDs, sorted and without duplicates.
+    pub(super) fn owned_rids(&self) -> Vec<i64> {
+        let mut rids: Vec<i64> = self
+            .facts
+            .iter()
+            .map(|issue| issue.rid)
+            .chain(
+                self.records
+                    .iter()
+                    .flat_map(|record| [record.carrier_rid, record.payload_rid]),
+            )
+            .collect();
+        rids.sort_unstable();
+        rids.dedup();
+        rids
+    }
+
+    /// Give the native name and the receipt of every artifact that an issue or a record owns.
+    /// # Returns
+    /// The name and the receipt of each RID of [`Self::owned_rids`].
+    pub(super) fn named(&self) -> std::collections::BTreeMap<i64, (&str, i64)> {
+        self.facts
+            .iter()
+            .map(|issue| (issue.rid, (issue.hash.as_str(), issue.receipt)))
+            .chain(self.records.iter().flat_map(|record| {
+                [
+                    (
+                        record.carrier_rid,
+                        (record.carrier_hash.as_str(), record.receipt),
+                    ),
+                    (
+                        record.payload_rid,
+                        (record.payload_hash.as_str(), record.payload_receipt),
+                    ),
+                ]
+            }))
+            .collect()
+    }
+
+    /// Give the receive record of each write of issues and records, once.
+    ///
+    /// One write of the private record store stores its entities, payloads and carriers
+    /// under one receive record, so a receipt that an artifact entity or a record owns
+    /// counts once. A task or a project has a receipt of its own, so its receipt counts
+    /// each time. Two of them, or one of them and a record, may share a receipt. The check
+    /// of the receipts refuses such a receipt, because it has a second owner.
+    /// # Returns
+    /// The receipts, in any order.
+    pub(super) fn receipts(&self) -> Vec<i64> {
+        let shared: BTreeSet<i64> = self
+            .facts
+            .iter()
+            .filter(|issue| issue.artifact)
+            .map(|issue| issue.receipt)
+            .chain(
+                self.records
+                    .iter()
+                    .flat_map(|record| [record.receipt, record.payload_receipt]),
+            )
+            .collect();
+        self.facts
+            .iter()
+            .filter(|issue| !issue.artifact)
+            .map(|issue| issue.receipt)
+            .chain(shared)
+            .collect()
+    }
 }
 
 /// One admitted issue creation, with the native rows that its artifact gives.
@@ -600,6 +815,29 @@ pub(super) struct AdmittedIssue {
     pub(super) tagxref: Vec<Value>,
     /// The ticket ID, the native name and the record that a replay of the artifact gives.
     pub(super) ticket: IssueTicket,
+}
+
+/// Give one expected row of `g_compartment` of an implicit compartment, in column order.
+/// # Arguments
+/// * `id` - The compartment ID.
+/// * `name` - Its fixed name.
+/// * `role` - Its role.
+/// * `store` - Its store.
+/// * `backend` - Its code backend, or NULL.
+/// # Returns
+/// The row, with the combined scope key and no registry facts.
+fn compartment_row(id: &str, name: &str, role: &str, store: &str, backend: Value) -> Vec<Value> {
+    vec![
+        Value::Text("combined".into()),
+        Value::Text(id.into()),
+        Value::Text(name.into()),
+        Value::Text(role.into()),
+        Value::Text(store.into()),
+        backend,
+        Value::Null,
+        Value::Null,
+        Value::Null,
+    ]
 }
 
 /// Give the ID of each tag above the 12 built-in tags, in the order of the receipts that created them.
@@ -672,6 +910,147 @@ pub(super) fn assign_tags(
 }
 
 impl WriteTransaction<'_> {
+    /// Check that a new creation may be stored. No row may hold its ticket ID, tag,
+    /// artifact or Gest ID, and the project of a task or an artifact must be held and not
+    /// archived.
+    ///
+    /// Each lookup uses an index or a primary key.
+    /// # Arguments
+    /// * `creation` - The admitted creation.
+    /// * `name` - The native name of its artifact.
+    /// * `budget` - The call's content ledger.
+    /// * `sql` - The call's SQL ledger.
+    /// # Returns
+    /// Success when the creation is new and its project is open.
+    /// # Errors
+    /// Refuses a held identity with [`UNSUPPORTED`], a missing or archived project
+    /// with [`TASK_PROJECT`], exhausted ceilings and SQL failures.
+    pub(super) async fn preflight_creation(
+        &mut self,
+        creation: &Creation,
+        name: &str,
+        budget: &mut Budget,
+        sql: &mut SqlWork,
+    ) -> Result<(), StorageError> {
+        let tag = format!("tkt-{}", creation.ticket_id);
+        let gest_id = creation.typed_values().remove(0);
+        let held = self
+            .query_bound_work(
+                HELD,
+                vec![
+                    Value::Text(creation.ticket_id.clone()),
+                    Value::Text(tag),
+                    Value::Text(name.into()),
+                    gest_id,
+                ],
+                1,
+                sql,
+                budget,
+            )
+            .await?;
+        if held != vec![vec![Value::Integer(0)]] {
+            return Err(StorageError::state(UNSUPPORTED));
+        }
+        if !matches!(creation.record, IssueRecord::Project(_)) {
+            let project = creation.typed_values().remove(1);
+            let open = self
+                .query_bound_work(OPEN_PROJECT, vec![project], 1, sql, budget)
+                .await?;
+            if open != vec![vec![Value::Integer(1)]] {
+                return Err(StorageError::state(TASK_PROJECT));
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the native and typed rows of one creation, under the newest receive record.
+    ///
+    /// The caller wrote that receive record, and ran [`Self::preflight_creation`]. The
+    /// call writes the private blob, the `tkt-K` tag and its `tagxref` row, the `ticket`
+    /// and `ticketchng` rows, the `event` row and the typed row, as stock Fossil 2.29
+    /// writes them when it receives the artifact as a private artifact. A project also
+    /// gets the `g_compartment` row of its `issues` compartment.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `bytes` - The complete creation artifact.
+    /// * `creation` - The admitted creation of `bytes`.
+    /// * `name` - The native name of `bytes`.
+    /// * `budget` - The call's content ledger.
+    /// * `sql` - The call's SQL ledger.
+    /// # Returns
+    /// The RID of the stored artifact.
+    /// # Errors
+    /// Refuses exhausted ceilings and SQL failures, and an injected failure in a unit test.
+    pub(super) async fn store_creation(
+        &mut self,
+        principal: &Principal,
+        bytes: &[u8],
+        creation: &Creation,
+        name: &str,
+        budget: &mut Budget,
+        sql: &mut SqlWork,
+    ) -> Result<i64, StorageError> {
+        let tag = format!("tkt-{}", creation.ticket_id);
+        let k = || Value::Text(creation.ticket_id.clone());
+        let rid = self
+            .put_private_file_content_budget_with_sql(principal, name, bytes, budget, sql)
+            .await?;
+        self.execute_bound(
+            "UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1",
+            vec![Value::Integer(rid)],
+        )
+        .await?;
+        issue_boundary(IssuePhase::Content)?;
+        self.execute_bound(
+            "INSERT INTO tag(tagname) VALUES(?1)",
+            vec![Value::Text(tag.clone())],
+        )
+        .await?;
+        self.execute_bound("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,1,?1,?1,NULL,?2,?1 FROM tag WHERE tagname=?3", vec![Value::Integer(rid), creation.mtime.clone(), Value::Text(tag.clone())]).await?;
+        issue_boundary(IssuePhase::Tag)?;
+        let values = creation
+            .fields
+            .iter()
+            .map(|(_, value)| Value::Text(value.clone()));
+        let (ticket, change) = creation.ticket_sql();
+        // The column names are the fixed field names of the kind, so the SQL
+        // holds no caller text.
+        self.query_bound(
+            &ticket,
+            [k(), creation.mtime.clone()]
+                .into_iter()
+                .chain(values.clone())
+                .collect(),
+        )
+        .await?;
+        // The column names are the fixed field names of the kind, so the SQL
+        // holds no caller text.
+        self.query_bound(
+            &change,
+            [
+                k(),
+                Value::Integer(rid),
+                creation.mtime.clone(),
+                Value::Text(creation.user.clone()),
+            ]
+            .into_iter()
+            .chain(values)
+            .collect(),
+        )
+        .await?;
+        issue_boundary(IssuePhase::Ticket)?;
+        let (comment, brief) = creation.event_text();
+        self.execute_bound("REPLACE INTO event(type,tagid,mtime,objid,user,comment,brief) SELECT 't',tagid,?1,?2,?3,?4,?5 FROM tag WHERE tagname=?6", vec![creation.mtime.clone(), Value::Integer(rid), Value::Text(creation.user.clone()), Value::Text(comment), Value::Text(brief), Value::Text(tag)]).await?;
+        issue_boundary(IssuePhase::Event)?;
+        self.execute_bound(creation.kind.typed, creation.typed_values())
+            .await?;
+        if let IssueRecord::Project(_) = creation.record {
+            self.execute_bound(ISSUES_COMPARTMENT, vec![creation.typed_values().remove(0)])
+                .await?;
+        }
+        Ok(rid)
+    }
+
     /// Admit every private issue creation that the repository holds, with each row it gives.
     ///
     /// Each `tkt-` tag names one artifact, which must be one canonical task or project
@@ -704,7 +1083,7 @@ impl WriteTransaction<'_> {
         parse: &mut ParseWork,
     ) -> Result<AdmittedIssues, StorageError> {
         let (n, width) = (limits.parser.entries, limits.parser.input_bytes);
-        let row_bytes = width.saturating_mul(2).saturating_add(512);
+        let row_bytes = proof_row_bytes(limits);
         let total = bounded_scalar(self, "SELECT count(*) FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname GLOB 'tkt-*'", vec![], work).await?;
         within_count(total, n)?;
         let ticket_columns = column_names(self, "ticket", work).await?;
@@ -717,6 +1096,9 @@ impl WriteTransaction<'_> {
         // artifact is admitted, and the first in the `event` and `tagxref` rows.
         let (mut tables, mut rows) = (None, None);
         let (mut tasks, mut projects) = (0_i64, 0_i64);
+        let mut project_ids = Vec::new();
+        // The artifact entities, by their K, for the carriers that target them.
+        let mut entities = std::collections::BTreeMap::new();
         let mut after = (i64::MIN, i64::MIN, i64::MIN);
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -738,9 +1120,22 @@ impl WriteTransaction<'_> {
                 {
                     return Err(StorageError::state(DIFFERS));
                 }
-                match creation.record {
+                match &creation.record {
                     IssueRecord::Task(_) => tasks += 1,
-                    IssueRecord::Project(_) => projects += 1,
+                    IssueRecord::Project(_) => {
+                        projects += 1;
+                        // The first typed value of a project is its Gest ID, as text.
+                        project_ids.extend(creation.typed_values().remove(0).as_text().cloned());
+                    }
+                    IssueRecord::Artifact(artifact) => {
+                        let entity = ArtifactEntity {
+                            rid: *rid,
+                            gest_id: artifact.gest_id.to_string(),
+                            title: artifact.title.clone(),
+                            declaration: creation.declaration(),
+                        };
+                        entities.insert(creation.ticket_id.clone(), entity);
+                    }
                 }
                 if tables.is_none() {
                     let result = self
@@ -770,6 +1165,7 @@ impl WriteTransaction<'_> {
                     receipt: *receipt,
                     hash: hash.clone(),
                     tag: tag.clone(),
+                    artifact: matches!(creation.record, IssueRecord::Artifact(_)),
                 });
             }
         }
@@ -792,7 +1188,89 @@ impl WriteTransaction<'_> {
             }
             work.count_comparison();
         }
-        Ok(AdmittedIssues { facts, rows })
+        // The comparisons of the record store keep the count of the summary of verify,
+        // which the guides print.
+        let artifacts = bounded_scalar(
+            self,
+            "SELECT count(*) FROM g_gest_artifacts NOT INDEXED",
+            vec![],
+            work,
+        )
+        .await?;
+        if artifacts != entities.len() as i64 {
+            return Err(StorageError::state(DIFFERS));
+        }
+        // The carriers of the records, after every entity that they may target.
+        let records = self
+            .admit_records(principal, limits, &entities, work, parse)
+            .await?;
+        self.admit_compartments(
+            &principal.repository,
+            &project_ids,
+            &records.compartments,
+            row_bytes,
+            work,
+        )
+        .await?;
+        let git: BTreeSet<String> = records
+            .compartments
+            .iter()
+            .filter(|row| row.get(5) == Some(&Value::Text("git".into())))
+            .filter_map(|row| row.get(1).and_then(Value::as_text).cloned())
+            .collect();
+        self.admit_locations(principal, &git, row_bytes, work)
+            .await?;
+        Ok(AdmittedIssues {
+            facts,
+            rows,
+            records: records.facts,
+        })
+    }
+
+    /// Admit the rows of `g_compartment`, which are the implicit `main` of the host, the
+    /// implicit `issues` of each admitted project (CMP-T01), and the row of each
+    /// declared registry entry (SRC-07).
+    /// # Arguments
+    /// * `host` - The repository ID of the host, which the proof checked against
+    ///   `g_storage` first.
+    /// * `projects` - The Gest ID of each admitted project.
+    /// * `registry` - The expected row of each declared registry entry, in column order.
+    /// * `row_bytes` - The ceiling of the bytes of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when the table holds exactly the expected rows.
+    /// # Errors
+    /// Refuses any other row with `stored compartment rows differ from the repository`,
+    /// exhausted ceilings and SQL failures.
+    async fn admit_compartments(
+        &mut self,
+        host: &str,
+        projects: &[String],
+        registry: &[Vec<Value>],
+        row_bytes: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let main = compartment_row(host, "main", "code", "native", Value::Text("native".into()));
+        let mut expected: Vec<Vec<Value>> = projects
+            .iter()
+            .map(|id| compartment_row(id, "issues", "issues", "gest", Value::Null))
+            .chain(std::iter::once(main))
+            .chain(registry.iter().cloned())
+            .collect();
+        expected.sort_by(|a, b| a[1].as_text().cmp(&b[1].as_text()));
+        let limit = expected.len().saturating_add(1);
+        let held = bounded_rows(self, COMPARTMENT_ROWS, vec![], limit, row_bytes, work).await?;
+        if held != expected {
+            return Err(StorageError::state(
+                "stored compartment rows differ from the repository",
+            ));
+        }
+        super::change_store::check_labels(
+            registry
+                .iter()
+                .filter_map(|row| row.get(2).and_then(Value::as_text))
+                .map(String::as_str),
+        )
     }
 
     /// Say whether the `ticket`, `ticketchng` and typed rows of one issue are the rows
@@ -853,12 +1331,16 @@ impl WriteTransaction<'_> {
         if held != [change] {
             return Ok(false);
         }
-        let own = match creation.record {
-            IssueRecord::Task(_) => &TASK,
-            IssueRecord::Project(_) => &PROJECT,
-        };
         let gest_id = creation.typed_values().remove(0);
-        let held = bounded_rows(self, own.typed_one, vec![gest_id], 2, row_bytes, work).await?;
+        let held = bounded_rows(
+            self,
+            creation.kind.typed_one,
+            vec![gest_id],
+            2,
+            row_bytes,
+            work,
+        )
+        .await?;
         Ok(held == [typed_row(creation)])
     }
 
@@ -1049,24 +1531,34 @@ impl WriteTransaction<'_> {
         )
         .await?;
         let gest_id = creation.typed_values().remove(0);
-        let (own, other) = match creation.record {
-            IssueRecord::Task(_) => (&TASK, &PROJECT),
-            IssueRecord::Project(_) => (&PROJECT, &TASK),
-        };
         let typed = bounded_rows(
             self,
-            own.typed_one,
+            creation.kind.typed_one,
             vec![gest_id.clone()],
             2,
             row_bytes,
             work,
         )
         .await?;
-        let others = bounded_rows(self, other.typed_one, vec![gest_id], 1, row_bytes, work).await?;
+        let mut others = false;
+        for other in KINDS {
+            if other.table != creation.kind.table {
+                let held = bounded_rows(
+                    self,
+                    other.typed_one,
+                    vec![gest_id.clone()],
+                    1,
+                    row_bytes,
+                    work,
+                )
+                .await?;
+                others |= !held.is_empty();
+            }
+        }
         if *ticket != expected_ticket
             || changes != vec![expected_change]
             || typed != vec![typed_row(&creation)]
-            || !others.is_empty()
+            || others
         {
             return Err(differs());
         }
@@ -1337,6 +1829,10 @@ impl LocalOwnerRepository {
             tx.require_recording_empty_tables().await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
             fits_rows(&creation, row_ceiling())?;
+            // A registry entity is stored with its declaration, through the record store.
+            if creation.declaration().is_some() {
+                return Err(StorageError::state("a registry entity is stored with its declaration by write_private_records"));
+            }
             if let Some(checkout) = checkout {
                 let free = tx.query_bound_work("SELECT (SELECT count(*) FROM g_checkout WHERE checkout_id=?1),(SELECT count(*) FROM g_checkout_project),(SELECT count(*) FROM g_gest_projects)", vec![Value::Text(checkout.into())], 3, &mut sql, &mut budget).await?;
                 if !matches!(creation.record, IssueRecord::Project(_)) || free != vec![vec![Value::Integer(1), Value::Integer(0), Value::Integer(0)]] {
@@ -1344,37 +1840,11 @@ impl LocalOwnerRepository {
                 }
             }
             let name = native_name(bytes, &mut budget)?;
-            let tag = format!("tkt-{}", creation.ticket_id);
-            let gest_id = creation.typed_values().remove(0);
-            let k = || Value::Text(creation.ticket_id.clone());
-            let held = tx.query_bound_work(HELD, vec![k(), Value::Text(tag.clone()), Value::Text(name.clone()), gest_id], 1, &mut sql, &mut budget).await?;
-            if held != vec![vec![Value::Integer(0)]] {
-                return Err(StorageError::state(UNSUPPORTED));
-            }
-            if let IssueRecord::Task(_) = creation.record {
-                let project = creation.typed_values().remove(1);
-                let open = tx.query_bound_work(OPEN_PROJECT, vec![project], 1, &mut sql, &mut budget).await?;
-                if open != vec![vec![Value::Integer(1)]] {
-                    return Err(StorageError::state(TASK_PROJECT));
-                }
-            }
+            tx.preflight_creation(&creation, &name, &mut budget, &mut sql).await?;
             tx.execute_bound("INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)", vec![]).await?;
             tx.execute_bound(super::GOSSIL_RECEIVE, vec![]).await?;
             issue_boundary(IssuePhase::Receipt)?;
-            let rid = tx.put_private_file_content_budget_with_sql(&self.principal, &name, bytes, &mut budget, &mut sql).await?;
-            tx.execute_bound("UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1", vec![Value::Integer(rid)]).await?;
-            issue_boundary(IssuePhase::Content)?;
-            tx.execute_bound("INSERT INTO tag(tagname) VALUES(?1)", vec![Value::Text(tag.clone())]).await?;
-            tx.execute_bound("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,1,?1,?1,NULL,?2,?1 FROM tag WHERE tagname=?3", vec![Value::Integer(rid), creation.mtime.clone(), Value::Text(tag.clone())]).await?;
-            issue_boundary(IssuePhase::Tag)?;
-            let values = creation.fields.iter().map(|(_, value)| Value::Text(value.clone()));
-            tx.execute_bound(creation.kind.ticket, [k(), creation.mtime.clone()].into_iter().chain(values.clone()).collect()).await?;
-            tx.execute_bound(creation.kind.change, [k(), Value::Integer(rid), creation.mtime.clone(), Value::Text(creation.user.clone())].into_iter().chain(values).collect()).await?;
-            issue_boundary(IssuePhase::Ticket)?;
-            let (comment, brief) = creation.event_text();
-            tx.execute_bound("REPLACE INTO event(type,tagid,mtime,objid,user,comment,brief) SELECT 't',tagid,?1,?2,?3,?4,?5 FROM tag WHERE tagname=?6", vec![creation.mtime.clone(), Value::Integer(rid), Value::Text(creation.user.clone()), Value::Text(comment), Value::Text(brief), Value::Text(tag)]).await?;
-            issue_boundary(IssuePhase::Event)?;
-            tx.execute_bound(creation.kind.typed, creation.typed_values()).await?;
+            tx.store_creation(&self.principal, bytes, &creation, &name, &mut budget, &mut sql).await?;
             issue_boundary(IssuePhase::Typed)?;
             if let Some(checkout) = checkout {
                 let project = vec![Value::Text(checkout.into()), creation.typed_values().remove(0)];

@@ -254,6 +254,7 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 | A shared branch, from `gos v branch new --scope shared` | the public part | nothing private | destroys Gossil tables | The clone gets the branch. |
 | An add of an agentic file, such as `.agents/trace.md`, then a private commit | nothing | the private part | destroys Gossil tables | The add gives the file the private scope, so the commit records it in the private check-in only. |
 | `gos v roles set` | nothing | nothing private | destroys Gossil tables | The list is the row `gossil-agentic-glob` of the table `config`. A clone over HTTP does not get it. `fossil clone FILE` keeps the table `config`, so its clone keeps the row. A rebuild keeps it too. |
+| `gos v source add` of a Git repository | nothing | the private part | destroys Gossil tables | The entry is a private Gest artifact with a private attachment, which holds the label and the root. Gossil writes nothing into Git. |
 | A second checkout from `gos v open`, and `gos v close` of it | nothing | nothing private | destroys Gossil tables | A checkout lives in the Gossil tables. |
 
 ## Recover after a refusal

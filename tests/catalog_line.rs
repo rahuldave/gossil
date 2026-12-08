@@ -1,6 +1,6 @@
 //! Check the catalog line through fresh processes.
 //!
-//! The tests check the creation at catalog 9, its fingerprint, the refusal of older
+//! The tests check the creation at catalog 10, its fingerprint, the refusal of older
 //! and unknown markers, and the native `ticket-table` setting.
 //!
 //! ## Recommendations
@@ -11,14 +11,24 @@ use std::{
     process::{Command, Output},
 };
 
-/// The registered raw schema fingerprint of catalog 9, as `src/storage/schema.rs` holds it.
+/// The registered raw schema fingerprint of catalog 10, as `src/storage/schema.rs` holds it.
+const CATALOG10_FINGERPRINT: &str =
+    "4ec63cd5576a9ef3c446146206ddeb2d756178916da7429e605d1a891a167e8f";
+
+/// The fingerprint of catalog 10 with the lock against stock Fossil, as
+/// `src/storage/schema.rs` holds it.
+const CATALOG10_LOCKED_FINGERPRINT: &str =
+    "6c37888fd046f2c6f4c8e65dd2ae8c497fa54f174759dedcdb3688876e465dd9";
+
+/// The registered fingerprint of catalog 9, of Gossil 0.46.0 to 0.54.0, which every
+/// command now refuses.
 const CATALOG9_FINGERPRINT: &str =
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
 
-/// The fingerprint of catalog 9 with the lock against stock Fossil, as
-/// `src/storage/schema.rs` holds it.
-const CATALOG9_LOCKED_FINGERPRINT: &str =
-    "bd5411ad34d721f6f1037917ee429e47329ead6f17103fb618d9327a88bb4279";
+/// SQL that turns the schema of a new catalog 10 repository back into the schema of
+/// catalog 9. It drops the objects of the compartment addressing amendment, the column
+/// `compartment` of `g_path_scope` and the Gest column `gossil_declaration`.
+const CATALOG9_FROM_10: &str = "PRAGMA writable_schema=ON; DELETE FROM sqlite_schema WHERE name IN('g_source_location','g_current_change','g_checkout_compartment','g_checkout_agentic','g_purged','g_compartment','g_change','g_change_record','g_change_record_change','g_change_supersedes','g_change_supersedes_reverse','g_change_edge','g_change_resolution','g_change_lineage','g_change_issue','g_change_issue_issue','g_change_commit','g_change_commit_record','g_change_point','g_change_point_member','g_change_done','g_change_landing') OR name GLOB 'sqlite_autoindex_g_source_location_*' OR name GLOB 'sqlite_autoindex_g_purged_*'; UPDATE sqlite_schema SET sql=replace(sql,', \"gossil_declaration\" TEXT','') WHERE name IN('ticket','ticketchng'); UPDATE sqlite_schema SET sql=replace(sql,' -- The compartment of the path: NULL for main, else the ID of an added native compartment.'||char(10)||' compartment TEXT CHECK(compartment IS NULL OR (length(compartment)=32 AND compartment NOT GLOB ''*[^k-z]*'')),'||char(10),'') WHERE name='g_path_scope'; UPDATE sqlite_schema SET sql=replace(sql,'storage_version=10','storage_version=9') WHERE name='g_storage'";
 
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
@@ -154,7 +164,7 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-/// `gos v lock` gives the registered fingerprint of a locked catalog 9, and `gos v unlock`
+/// `gos v lock` gives the registered fingerprint of a locked catalog 10, and `gos v unlock`
 /// gives back the fingerprint of a new repository.
 fn lock_and_unlock_give_the_two_registered_fingerprints() {
     let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
@@ -166,9 +176,9 @@ fn lock_and_unlock_give_the_two_registered_fingerprints() {
         });
     };
     set("lock");
-    assert_eq!(fingerprint(&repo), CATALOG9_LOCKED_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG10_LOCKED_FINGERPRINT);
     set("unlock");
-    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
 }
 
 #[test]
@@ -274,7 +284,7 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
         ),
         vec![vec![libsql::Value::Integer(1)]]
     );
-    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
     let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
     assert!(
         output.status.success(),
@@ -288,13 +298,13 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
             value
         });
     }
-    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
 }
 
 #[test]
-/// CAT-T01 and CAT-T02: every creating command makes catalog 9 with the registered
+/// CAT-T01 and CAT-T02: every creating command makes catalog 10 with the registered
 /// fingerprint, the three empty audit tables and the `ticket-table` setting.
-fn init_and_new_create_catalog9_with_the_registered_fingerprint() {
+fn init_and_new_create_catalog10_with_the_registered_fingerprint() {
     for binary in [env!("CARGO_BIN_EXE_gos"), env!("CARGO_BIN_EXE_gossil")] {
         for verb in ["init", "new"] {
             let (_temp, repo) = create(binary, verb);
@@ -303,9 +313,9 @@ fn init_and_new_create_catalog9_with_the_registered_fingerprint() {
                     &repo,
                     "SELECT storage_version,checkout_count FROM g_storage"
                 ),
-                vec![vec![libsql::Value::Integer(9), libsql::Value::Integer(0)]]
+                vec![vec![libsql::Value::Integer(10), libsql::Value::Integer(0)]]
             );
-            assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+            assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
             for table in ["transactions", "transaction_events", "g_command_audit"] {
                 assert_eq!(
                     rows(&repo, &format!("SELECT count(*) FROM {table}")),
@@ -321,10 +331,25 @@ fn init_and_new_create_catalog9_with_the_registered_fingerprint() {
                 storage[0][0]
                     .as_text()
                     .unwrap()
-                    .contains("CHECK(storage_version=9)")
+                    .contains("CHECK(storage_version=10)")
+            );
+            // CMP-T01: a new repository holds the compartment `main` only.
+            assert_eq!(
+                rows(
+                    &repo,
+                    "SELECT c.name,c.role,c.store,c.backend,c.compartment_id=s.repository_id FROM g_compartment c, g_storage s"
+                ),
+                vec![vec![
+                    libsql::Value::Text("main".into()),
+                    libsql::Value::Text("code".into()),
+                    libsql::Value::Text("native".into()),
+                    libsql::Value::Text("native".into()),
+                    libsql::Value::Integer(1)
+                ]]
             );
             let ticket = ticket_table(&repo);
             assert!(ticket.contains("\"gest_id\" TEXT"), "{ticket}");
+            assert!(ticket.contains("\"gossil_declaration\" TEXT"), "{ticket}");
         }
     }
 }
@@ -525,7 +550,7 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
 }
 
 /// The three lines of CAT-07, with REPO in place of the repository path.
-const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 9.\n\
+const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 10.\n\
 Gossil has no upgrade path before its first real release.\n\
 Create a new repository with gos v init.\n";
 
@@ -560,9 +585,11 @@ fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
 /// `closed_generation` in `g_storage`, and its `g_journal` lifts the pending version
 /// by exactly one.
 fn the_catalog_7_of_an_earlier_release_is_refused_with_exit_78() {
-    let catalog7 = "PRAGMA writable_schema=ON; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(replace(sql,'storage_version=9','storage_version=7'),','||char(10)||' closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)=''integer'' AND closed_generation>=0)','') WHERE name='g_storage'; UPDATE sqlite_schema SET sql=replace(sql,'max(expected_pending_version+1,expected_generation+3)','expected_pending_version+1') WHERE name='g_journal'";
+    let catalog7 = format!(
+        "{CATALOG9_FROM_10}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(replace(sql,'storage_version=9','storage_version=7'),','||char(10)||' closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)=''integer'' AND closed_generation>=0)','') WHERE name='g_storage'; UPDATE sqlite_schema SET sql=replace(sql,'max(expected_pending_version+1,expected_generation+3)','expected_pending_version+1') WHERE name='g_journal'"
+    );
     for marker in [
-        catalog7.to_owned(),
+        catalog7.clone(),
         format!(
             "{catalog7}; UPDATE sqlite_schema SET sql=replace(sql,', scope TEXT','') WHERE name='g_undo_vfile'"
         ),
@@ -584,11 +611,35 @@ fn the_catalog_7_of_an_earlier_release_is_refused_with_exit_78() {
 fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
     refuse_every_family(
         env!("CARGO_BIN_EXE_gos"),
-        "PRAGMA writable_schema=ON; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(sql,'storage_version=9','storage_version=8') WHERE name='g_storage'",
+        &format!(
+            "{CATALOG9_FROM_10}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(sql,'storage_version=9','storage_version=8') WHERE name='g_storage'"
+        ),
         78,
         &OLDER.replace("CATALOG", "8"),
         true,
     );
+}
+
+#[test]
+/// Check CAT-T03 at catalog 10 with the schema of catalog 9, of Gossil 0.46.0 to 0.54.0.
+/// That schema has none of the tables of the compartment addressing amendment. Every
+/// command family refuses it before any effect, with exit 78 and the message of CAT-07.
+fn the_catalog_9_of_an_earlier_release_is_refused_with_exit_78() {
+    refuse_every_family(
+        env!("CARGO_BIN_EXE_gos"),
+        CATALOG9_FROM_10,
+        78,
+        &OLDER.replace("CATALOG", "9"),
+        true,
+    );
+}
+
+#[test]
+/// The SQL of the catalog 9 refusal gives exactly the registered fingerprint of catalog 9.
+fn the_catalog_9_fixture_has_the_fingerprint_of_catalog_9() {
+    let (_temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+    write(&repo, CATALOG9_FROM_10);
+    assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
 }
 
 #[test]
@@ -597,7 +648,7 @@ fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
 fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     for marker in [
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=3",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=x'36'",
         "DELETE FROM g_storage",
     ] {
@@ -846,6 +897,106 @@ fn audit_table_rows_are_refused_with_and_without_a_registration() {
         verify_refuses(binary, temp.path(), &repo, &message);
         let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
         assert_eq!(output.status.code(), Some(0), "{table}");
+    }
+}
+
+/// The tables of catalog 10 that this build does not write yet.
+const UNWRITTEN_TABLES: [&str; 13] = [
+    "g_change",
+    "g_change_commit",
+    "g_change_done",
+    "g_change_edge",
+    "g_change_issue",
+    "g_change_landing",
+    "g_change_lineage",
+    "g_change_point",
+    "g_change_resolution",
+    "g_change_supersedes",
+    "g_checkout_compartment",
+    "g_current_change",
+    "g_purged",
+];
+
+/// Put one row into `table`, with the real owner and checkout in their columns, so that only
+/// the rule that keeps the table empty can refuse it.
+/// # Arguments
+/// * `repo` - Repository path.
+/// * `table` - A table of [`UNWRITTEN_TABLES`].
+/// # Panics
+/// Panics when the row is not written.
+fn insert_unwritten_row(repo: &Path, table: &str) {
+    let values = rows(
+        repo,
+        &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY cid"),
+    )
+    .iter()
+    .map(|row| match &row[0] {
+        libsql::Value::Text(name) if name == "owner_id" => "(SELECT owner_id FROM g_local_owner)",
+        libsql::Value::Text(name) if name == "checkout_id" => {
+            "(SELECT checkout_id FROM g_checkout)"
+        }
+        _ => "1",
+    })
+    .collect::<Vec<_>>()
+    .join(",");
+    write(
+        repo,
+        &format!(
+            "PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON; \
+             INSERT INTO {table} VALUES({values})"
+        ),
+    );
+    assert_eq!(
+        rows(repo, &format!("SELECT count(*) FROM {table}"))[0][0],
+        libsql::Value::Integer(1),
+        "{table}"
+    );
+}
+
+#[test]
+/// `gos v verify` and a write refuse a row in each table of catalog 10 that this build
+/// does not write yet, and each refusal keeps every byte.
+fn rows_of_unwritten_catalog10_tables_are_refused() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    for table in UNWRITTEN_TABLES {
+        let (temp, root, _second, repo) = registered_with(binary, "");
+        insert_unwritten_row(&repo, table);
+        let message = format!("unsupported nonempty table: {table}");
+        verify_refuses(binary, temp.path(), &repo, &message);
+        let before = bytes(&repo);
+        let output = invoke(
+            binary,
+            temp.path(),
+            &root,
+            &repo,
+            &["add", "--path", "file"],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{table}: {stderr}");
+        assert!(stderr.contains(&message), "{table}: {stderr}");
+        assert_eq!(bytes(&repo), before, "{table}");
+    }
+}
+
+#[test]
+/// On a repository with no checkout, `gos v verify` refuses a row in each table of catalog
+/// 10 that this build does not write yet, and keeps every byte. A row of
+/// `g_checkout_compartment` needs a checkout in its `NOT NULL` column `checkout_id`, so with
+/// no checkout the test cannot write that row and leaves the table out.
+fn rows_of_unwritten_catalog10_tables_are_refused_with_no_checkout() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    for table in UNWRITTEN_TABLES {
+        if table == "g_checkout_compartment" {
+            continue;
+        }
+        let (temp, repo) = create(binary, "init");
+        insert_unwritten_row(&repo, table);
+        verify_refuses(
+            binary,
+            temp.path(),
+            &repo,
+            &format!("unsupported nonempty table: {table}"),
+        );
     }
 }
 

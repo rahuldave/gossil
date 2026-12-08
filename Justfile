@@ -245,6 +245,17 @@ shared-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_matches_a_change_of_scope -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test stock_fossil_writes -- --ignored
 
+# Add a Git repository with gos v source add, then check its record rows against a stock rebuild, both stock clone forms, a stock push back and fossil test-integrity in the pinned Fossil reference; exit 5 means not-run.
+record-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_source_cli stock_fossil_reads_a_source_entry -- --ignored --exact
+
 # Add the same tree with fossil add DIR and gos v add --path DIR in the pinned Fossil reference, compare the tracked paths, their row order and the file list of each check-in, and check the gos repository with stock Fossil; exit 5 means not-run.
 add-oracle:
     #!/usr/bin/env bash

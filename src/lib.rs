@@ -782,6 +782,8 @@ pub mod token_codec;
 pub mod artifact;
 /// Compute legacy Fossil artifact checksums over bytes.
 pub mod artifact_checksum;
+/// Encode, read and carry planned-change records.
+pub mod change_record;
 
 /// Convert independently admitted Gest task fields into validated owned values.
 pub mod gest_task_values;
@@ -841,6 +843,8 @@ mod vcs_recording;
 mod vcs_revert;
 /// Show and replace the path roles with `roles show` and `roles set`.
 mod vcs_roles;
+/// Register Git repositories in the source registry with `source add` and list them with `source list`.
+mod vcs_source;
 /// Add, cancel, list and find the tags of check-ins, for `gos v tag`.
 mod vcs_tag;
 /// Print complete recorded checkout ancestry as bounded native-metadata NDJSON.

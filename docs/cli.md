@@ -54,6 +54,8 @@ writes the file again. The command first resolves each symbolic link in the path
 | `init` | The file name of the new repository |
 | `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
 | `roles` | `--repository`, or the repository that the locator names; it needs no checkout |
+| `source add` | From the locator, or from a `--repository` that agrees with it; the checkout must have a project |
+| `source list` | `--repository`, or the repository that the locator names; it needs no checkout |
 
 Each `--path` of `add`, `rm`, `scope`, `revert`, `cat` and `diff` is relative to the
 current folder, as a file name of `fossil add` is. Below the root, the command joins the
@@ -704,7 +706,7 @@ the database facts of every checkout, and reads the folder of the selected
 checkout only. So a moved or deleted folder of one checkout never blocks a
 command of another checkout, `verify` or a command that names only the
 repository. `gos v verify` checks the whole history. The command refuses a
-repository at an older Gossil catalog, 2, 4, 5, 6, 7 or 8, before any effect, with
+repository at an older Gossil catalog, 2, 4, 5, 6, 7, 8 or 9, before any effect, with
 exit 78. The [storage guide](native-storage.md) defines those catalog formats.
 
 Native admission of the selected checkout checks the repository and owner
@@ -3173,9 +3175,9 @@ and [`issue task show`](#show-one-task). An unknown group or command returns sta
 as the [help section](#get-help) says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7 or 8,
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8 or 9,
 returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 9, and say to create a new repository
+repository, the catalog found and catalog 10, and say to create a new repository
 with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message. The CAT-07 message of the specification also names `gos i init`.
@@ -3415,6 +3417,73 @@ This bounded subset does not implement Fossil's full info interface, general tim
 parent traversal or historical revision selection. Unrelated inherited suites
 are outside this qualification.
 
+## Register a Git repository
+
+```sh
+gos v source add --backend git --path PATH [--label TEXT] [--repository REPO]
+gos v source list [--repository REPO]
+```
+
+When the code of a project lives in Git, Gossil can hold the traces of the agents and the tasks.
+The source registry of the repository names each Git repository of the project. Each entry has a
+registry ID, which is 32 letters from `k` to `z`, as a Gest ID is. The entry is private, so no
+public artifact and no stock clone holds it.
+
+`source add` opens the Git worktree at `PATH` and reads it only. It writes nothing under the Git
+directory. It reads the object format, `sha1` or `sha256`, and the anchor commits, which are the
+root commits that `HEAD` reaches. In one transaction it then writes the entry and its first
+location. The location holds the root of the worktree, its common Git directory, and the device and
+inode of the root.
+
+The label of the entry is `--label`, or else the name of the root folder. So a root folder whose name
+is not UTF-8 needs `--label`.
+
+The entry is a private Gest artifact of the project of the checkout, so `source add` runs in a
+checkout that `gos i init` bound. `--repository` names the repository. Without it, the command
+reads the repository from the locator of the current checkout.
+
+`source add` prints the registry ID, then the lines to add to `.gitignore` or to
+`.git/info/exclude`. The lines are `.gossil/`, which holds the locator of the checkout, and each pattern of
+`gos v roles show`. Gossil does not write them, because it never writes into Git:
+
+```text
+$ gos v source add --backend git --path .
+pmmuppwmrxkptkovqlpuzpmnonkntxuo
+Add these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:
+.gossil/
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+```
+
+`source list` prints one line for each entry. The fields are the registry ID, the label, the
+backend, the object format and the root of each location, with a tab between each two:
+
+```text
+$ gos v source list
+pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello
+```
+
+`source add` refuses these, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error, such as a missing `--path`. A root folder whose name is not UTF-8, with no `--label`. The label `main` or `issues`, which are the fixed names of the compartments of the repository and of its tasks, whether `--label` gives it or the root folder has that name. |
+| 69 | A backend other than `git`. A Git repository that the reader does not support: a shallow clone, a bare repository, the reftable format, an extension or a format of an unknown kind, a worktree of another repository, or an object that a partial clone lacks. |
+| 74 | A path that does not exist or is not a folder, or another failure to read or write. |
+| 78 | A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run `gos i init`. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone of that repository. A label that an entry already has, because a label names one compartment. The message names the entry. |
+
+The reader follows the limits of the [Git reader](git-reader.md). It walks at most 1,000,000 commits
+to find the anchor commits. A longer history, a file over a limit and a Git file that does not parse
+also give status 78.
+
+Stock Fossil sees the entry as private artifacts. They are a ticket, the payload of the declaration
+and an attachment that carries it. A clone and a push carry none of them. `fossil rebuild`
+writes the same native rows again, and drops the Gossil tables, as for every repository.
+`gos v verify` replays each entry and compares every row. `just record-oracle` checks these facts
+with the pinned Fossil.
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
@@ -3424,7 +3493,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock, unlock and roles. Rename, sync and Gest record associations remain unsupported.
+verify, backup, lock, unlock, roles and source. Rename, sync, the binding of a Git commit to a task
+and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

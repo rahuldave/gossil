@@ -921,11 +921,64 @@ impl WriteTransaction<'_> {
             // `accesslog` and `admin_log` are left out: stock Fossil writes a row of a
             // login or of an admin change there. A row names no artifact, and a sync
             // never sends it.
-            ("attachment", "SELECT EXISTS(SELECT 1 FROM attachment)"),
+            // Each attachment must be a private carrier on an artifact entity. The full
+            // proof admits each carrier; this check scans the rows, whose count grows with
+            // the records.
+            (
+                "attachment",
+                "SELECT EXISTS(SELECT 1 FROM attachment a WHERE NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=a.target AND k.gossil_kind='artifact')))",
+            ),
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
+            // The tables of catalog 10 that this build does not write yet.
+            ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
+            (
+                "g_change_commit",
+                "SELECT EXISTS(SELECT 1 FROM g_change_commit)",
+            ),
+            (
+                "g_change_done",
+                "SELECT EXISTS(SELECT 1 FROM g_change_done)",
+            ),
+            (
+                "g_change_edge",
+                "SELECT EXISTS(SELECT 1 FROM g_change_edge)",
+            ),
+            (
+                "g_change_issue",
+                "SELECT EXISTS(SELECT 1 FROM g_change_issue)",
+            ),
+            (
+                "g_change_landing",
+                "SELECT EXISTS(SELECT 1 FROM g_change_landing)",
+            ),
+            (
+                "g_change_lineage",
+                "SELECT EXISTS(SELECT 1 FROM g_change_lineage)",
+            ),
+            (
+                "g_change_point",
+                "SELECT EXISTS(SELECT 1 FROM g_change_point)",
+            ),
+            (
+                "g_change_resolution",
+                "SELECT EXISTS(SELECT 1 FROM g_change_resolution)",
+            ),
+            (
+                "g_change_supersedes",
+                "SELECT EXISTS(SELECT 1 FROM g_change_supersedes)",
+            ),
+            (
+                "g_checkout_compartment",
+                "SELECT EXISTS(SELECT 1 FROM g_checkout_compartment)",
+            ),
+            (
+                "g_current_change",
+                "SELECT EXISTS(SELECT 1 FROM g_current_change)",
+            ),
+            ("g_purged", "SELECT EXISTS(SELECT 1 FROM g_purged)"),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",
@@ -956,10 +1009,6 @@ impl WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM g_discussion_thread)",
             ),
             (
-                "g_gest_artifacts",
-                "SELECT EXISTS(SELECT 1 FROM g_gest_artifacts)",
-            ),
-            (
                 "g_gest_authors",
                 "SELECT EXISTS(SELECT 1 FROM g_gest_authors)",
             ),
@@ -981,10 +1030,6 @@ impl WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM g_gest_relationships)",
             ),
             ("g_gest_tags", "SELECT EXISTS(SELECT 1 FROM g_gest_tags)"),
-            (
-                "g_git_checkout",
-                "SELECT EXISTS(SELECT 1 FROM g_git_checkout)",
-            ),
             ("g_identity", "SELECT EXISTS(SELECT 1 FROM g_identity)"),
             (
                 "g_inverse_chain",

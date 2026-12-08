@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 9 repository and reads it again; its guide is
+  creation in a catalog 10 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -38,6 +38,16 @@ Read and follow @.agents/instructions/prose.md
   accepts both tables empty, or one binding row in each for each bound checkout,
   all naming one project.
   `g_identity` and `g_contributor` stay required-empty.
+- Source registry: `src/change_record.rs` and `src/change_record/` encode and read
+  the records of planned changes, with their carriers (`record-encoding.md` of the
+  specification). `src/storage/change_store.rs` writes a record as a private payload
+  and a private attachment carrier on a private Gest artifact, in one transaction, and
+  `admit_records` and `admit_locations` replay them in the full proof.
+  `gos v source add` and `gos v source list`, in `src/vcs_source.rs`, register a Git
+  worktree and list the entries. `init` writes the `g_compartment` row `main`, and
+  `issue init` the row `issues`. This build writes only the kind `compartment`, and
+  each other table of catalog 10 stays required-empty. `just record-oracle` checks an
+  entry with stock Fossil.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
   and `task show` through `find_task` and `verify_issue`. The text output is
@@ -160,8 +170,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 9, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6, 7 or 8 with exit 78 and a message to create a new
+New repositories start at catalog 10, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7, 8 or 9 with exit 78 and a message to create a new
 repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -169,9 +179,10 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 9. The metered private put admits
-only catalog 9, and the issue ticket writer is its one caller. A fresh open
-admits the private ticket rows and the project binding that it writes.
+Generic private content writes refuse catalog 10. The metered private put admits
+only catalog 10, and the issue ticket writer and the record store are its two
+callers. A fresh open admits the private ticket rows and the project binding that
+the issue ticket writer writes.
 
 The private recording library requires the complete tracked set, explicit
 scopes and all seven expected checkout facts. Like Git, it does not read a
@@ -517,8 +528,11 @@ Catalog 8 adds `closed_generation` to `g_storage`, and lets the `g_journal` row
 of a first update lift the pending version to two above the new generation, in
 `next_pending` of `src/storage/repository/update.rs`. Catalog 9 adds `g_receive`,
 the receive records that Gossil wrote, with the time of each, and `g_admitted`,
-the mark of what the file admitted. Each command
-refuses every catalog 7 or 8 repository, by its schema fingerprint, with exit 78
+the mark of what the file admitted. Catalog 10 adds the tables of all five slices
+of the compartment addressing amendment of the specification, the column
+`compartment` of `g_path_scope`, and the ticket column `gossil_declaration`. A later
+change can still add a catalog. Each command
+refuses every catalog 7, 8 or 9 repository, by its schema fingerprint, with exit 78
 and a message to create a new repository.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
@@ -581,7 +595,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 9 with and without that exact trigger, by two
+catalog admits catalog 10 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -818,7 +832,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.55.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.56.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

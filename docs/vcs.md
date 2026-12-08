@@ -440,6 +440,25 @@ The list stays in your repository file. A clone over the network does not get it
 keeps a list of their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the
 patterns.
 
+## Register the Git repository of your code
+
+Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Gossil then
+keeps a source registry, with one entry for each Git repository of the project. Register the Git
+worktree from a checkout with a project from `gos i init`:
+
+```sh
+gos v source add --backend git --path .
+gos v source list
+```
+
+`source add` reads the Git repository and writes nothing into it. It prints the registry ID of the
+entry. Then it prints the lines to add to `.gitignore` or `.git/info/exclude`, so that Git does not
+see the files of Gossil. The entry is private, so a stock clone does not get it. The
+[command reference](cli.md#register-a-git-repository) gives the refusals.
+
+Gossil 0.56.0 only registers the repository. Later releases bind a Git commit to a trace check-in and
+a task.
+
 ## Work on a branch
 
 A branch is a named line of check-ins. Gossil has two kinds. A private branch keeps work in progress on

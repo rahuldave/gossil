@@ -790,6 +790,7 @@ async fn verify_refuses_a_project_that_reuses_a_task_gest_id() {
             .unwrap();
         let tag = format!("tagname='tkt-{P_K}'");
         let typed = format!("id='{}'", letter.repeat(32));
+        let compartment = format!("compartment_id='{}'", letter.repeat(32));
         for (table, filter) in [
             ("rcvfrom", "rcvid=4"),
             ("g_receive", "rcvid=4"),
@@ -801,6 +802,7 @@ async fn verify_refuses_a_project_that_reuses_a_task_gest_id() {
             ("ticketchng", "tkt_rid=4"),
             ("event", "objid=4"),
             ("g_gest_projects", typed.as_str()),
+            ("g_compartment", compartment.as_str()),
         ] {
             copy_rows(&mut donor, &mut owner, table, filter).await;
         }
