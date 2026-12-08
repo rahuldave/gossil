@@ -31,8 +31,9 @@ scope of one file, give its exact path, as
 <a href="cli.html#change-the-scope-of-a-recorded-file">change the scope of a recorded file</a> says.</p>
 <p>The date of a check-in must come after the date of the empty check-in that
 <code>gos v init</code> made. Otherwise <code>gos v commit</code> exits with status 1 and prints
-<code>private manifest date must follow all parents</code>. The dates are in UTC, and each
-check-in must also come after the one before it. So give a UTC date after the time of your own run, not the dates below. <code>me</code> is
+a message that starts <code>private manifest date must follow all parents</code>. The dates are in UTC, and each
+check-in must also come after the one before it. So in your own run leave <code>--date-override</code> out, and
+each commit takes the time of the clock. <code>me</code> is
 the user name that <code>gos v init</code> prints as <code>admin-user</code>, so give <code>--user</code> your
 own user name:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo hello &gt; README.txt
@@ -299,6 +300,11 @@ writes no <code>backlink</code> row for it. See <a href="issue-ticket.html#link-
 script.</li>
 <li><strong>Run <code>fossil rebuild</code> on a copy only.</strong> Gossil refuses a rebuilt repository,
 as the section above shows.</li>
+<li><strong>Keep stock <code>gest</code> out of the checkout.</strong> Stock <code>gest</code> keeps its tasks in a
+<code>.gest</code> folder, and <code>gos i</code> keeps them in the repository. Neither reads the
+other. So each issue command exits with status 78 in a checkout whose root
+holds a <code>.gest</code> folder. Move <code>.gest</code> out of the checkout, or run <code>gest</code> outside
+it.</li>
 </ul>
 </section>
 <nav class="page-navigation"><div class="nav-page nav-page-previous"><a href="fossil.html" class="pagination-link"><i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Use Gossil with stock Fossil</span></a></div><div class="nav-page nav-page-next"><a href="working-with-repositories.html" class="pagination-link"><span class="nav-page-text">Working with repositories</span> <i class="bi bi-arrow-right-short"></i></a></div></nav></main></div></body></html>

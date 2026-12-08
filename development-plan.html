@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.48.0:</p>
+<p>Done in 0.49.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -93,10 +93,18 @@ read tags, and <code>commit --tag</code> tags the new check-in. A tag is private
 wiki pages and unversioned files that stock Fossil adds to the file. They arrive
 by a push back, a pull or a stock command. <code>status</code> names a stock tip, and <code>update</code>
 moves to it. <code>verify</code> refuses a stock artifact that shows private data, and
-names the recovery. <code>just shared-oracle</code> runs each case with the pinned Fossil.</li>
+names the recovery. <code>just shared-oracle</code> runs each case with the pinned Fossil.
+<code>verify</code> also accepts the rows that a stock ticket rebuild or <code>fossil test-crosslink</code> writes again in place, as the section <a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that
+stock Fossil adds</a> says.</li>
 <li><strong>Revert, undo and redo.</strong> <code>revert</code> drops edits, and <code>undo</code> and <code>redo</code> take
 the last revert or update back, with one saved state, as in Fossil. They
 write through the journal of update.</li>
+<li><strong>Dates.</strong> <code>commit</code>, <code>branch</code> and <code>tag</code> take the time of the clock in UTC when
+<code>--date-override</code> is absent or <code>now</code>, and convert a date with an offset to UTC.
+A date more than one day after the clock needs <code>--allow-future</code>. Each refusal of
+a date that does not follow the newest date names that date. A commit with nothing of its scope
+to record exits with status 1, as <code>fossil commit</code> does, and its message counts
+the edited files of the other scope.</li>
 <li><strong>User guide.</strong> <a href="vcs.html">Keep versions of your files</a> walks from an empty
 folder through a commit, an update to an older version and back, a revert and
 an undo. It then records shared files beside private ones, works on private
@@ -139,7 +147,10 @@ check-in.
 <code>verify</code> replays every check-in and issue and compares each table, after
 <code>PRAGMA integrity_check</code>. With <code>--issue ID</code> it proves one issue. The read
 commands read one snapshot and write nothing, and each command that opens a
-repository runs once more after a <code>database is locked</code> refusal.</li>
+repository runs once more after a <code>database is locked</code> refusal. The read
+commands also read a repository file that the user may not write, and make no
+file beside it. <code>timeline --format text</code> prints the check-ins in the form of
+<code>fossil timeline</code>.</li>
 <li><strong>Backup.</strong> <code>backup</code> copies the repository with <code>VACUUM INTO</code>, as
 <code>fossil backup</code> does, so a commit of another process can run at the same time.
 <code>backup --restore</code> keeps a copy of the repository beside it, then writes the backup
@@ -581,7 +592,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.48.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.49.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

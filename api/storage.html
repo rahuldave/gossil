@@ -199,7 +199,7 @@ whatever they say.</p>
 </section>
 <section id="AdmissionLimits" class="level2">
 <h2 class="anchored" data-anchor-id="AdmissionLimits">struct AdmissionLimits</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L126" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L128" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> AdmissionLimits</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Finite content and parser bounds for complete supported repository admission.</p>
 <div class="sd-table">
@@ -657,7 +657,7 @@ Fields describe the admitted snapshot; callers can mutate their owned copy witho
 </section>
 <section id="CommitOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CommitOptions">struct CommitOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L1442" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L1481" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CommitOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The options of <code>fossil commit</code> that <a href="storage.html#LocalOwnerRepository.commit_with_options"><code>LocalOwnerRepository::commit_with_options</code></a>
 takes.</p>
@@ -698,7 +698,7 @@ takes.</p>
 </section>
 <section id="CreateOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CreateOptions">struct CreateOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L167" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L169" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CreateOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Explicit local identities and bounds for a new catalog1 repository with a checkout.
 Owner identity is bound to this new local file; it is not an authentication credential.</p>
@@ -1083,7 +1083,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LocalOwnerRepository" class="level2">
 <h2 class="anchored" data-anchor-id="LocalOwnerRepository">struct LocalOwnerRepository</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L191" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L193" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LocalOwnerRepository</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A sealed local-owner handle bound to the identities read from its own database.</p>
 <p>Opening the local file uses operating-system file permissions. A server must
@@ -2242,7 +2242,7 @@ command.</p>
 </section>
 <section id="LocalOwnerRepository.new_private_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_private_branch">LocalOwnerRepository::new_private_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1154" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1156" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_private_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2296,7 +2296,7 @@ the refusals of the proof of the checkout.</p>
 </section>
 <section id="LocalOwnerRepository.new_shared_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_shared_branch">LocalOwnerRepository::new_shared_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1262" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1264" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_shared_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2351,7 +2351,7 @@ does not follow every check-in. Also gives the refusals of the proof of the chec
 </section>
 <section id="LocalOwnerRepository.mark_branches" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.mark_branches">LocalOwnerRepository::mark_branches</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1370" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1372" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">mark_branches</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3080,7 +3080,7 @@ and invalid patterns when a path names a directory. Each refusal is atomic.</p>
 </section>
 <section id="LocalOwnerRepository.remove_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.remove_files">LocalOwnerRepository::remove_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L448" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L450" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb85"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">remove_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3158,7 +3158,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.removed_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.removed_paths">LocalOwnerRepository::removed_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L556" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L558" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb87"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">removed_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3213,7 +3213,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.missing_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.missing_paths">LocalOwnerRepository::missing_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L609" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L611" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb89"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">missing_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3273,7 +3273,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.path_scopes" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.path_scopes">LocalOwnerRepository::path_scopes</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L663" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L665" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb91"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">path_scopes</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3329,7 +3329,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.tracked_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tracked_paths">LocalOwnerRepository::tracked_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L709" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L711" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb93"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tracked_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3387,7 +3387,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.pending_adds" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.pending_adds">LocalOwnerRepository::pending_adds</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L752" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L754" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb95"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">pending_adds</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4344,7 +4344,7 @@ exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.shared_view" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.shared_view">LocalOwnerRepository::shared_view</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L255" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L347" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb125"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">shared_view</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; SharedView<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Select a restricted local shared view without minting a remote principal.</p>
 <section id="examples-41" class="level5">
@@ -4374,7 +4374,7 @@ exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.create" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create">LocalOwnerRepository::create</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L276" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L368" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb127"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     options: CreateOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -4425,7 +4425,7 @@ prevent concurrent pathname changes; callers must retain a stable local namespac
 </section>
 <section id="LocalOwnerRepository.initialize" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.initialize">LocalOwnerRepository::initialize</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L307" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L399" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb129"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">initialize</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     options: InitializeOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -4475,7 +4475,7 @@ retains any possibly opened engine file and reports that uncertainty separately.
 </section>
 <section id="LocalOwnerRepository.open" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.open">LocalOwnerRepository::open</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L537" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L631" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb131"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">open</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     admission_limits: AdmissionLimits,
@@ -4495,7 +4495,9 @@ Catalog 9 requires the immutable shared root and exact supported registration, t
 </section>
 <section id="errors-55" class="level5">
 <h5 class="anchored" data-anchor-id="errors-55">Errors</h5>
-<p>Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.</p>
+<p>Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.
+Refuses a file that the process may not write, with a message that names the file
+and says that the command writes to it.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -4528,7 +4530,7 @@ Catalog 9 requires the immutable shared root and exact supported registration, t
 </section>
 <section id="LocalOwnerRepository.open_read_only" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.open_read_only">LocalOwnerRepository::open_read_only</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L568" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L672" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb133"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">open_read_only</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     admission_limits: AdmissionLimits,
@@ -4540,6 +4542,13 @@ later method of the owner reads the same snapshot, also while another process
 commits. In WAL mode the snapshot waits for no writer, and no writer waits for
 it. The open changes no journal mode and writes no row. Each method that would
 write refuses with <code>a read command cannot write to the repository</code>.</p>
+<p>The open also reads a file that the process may not write, without making a
+file beside it. It opens such a file with <code>immutable=1</code> when the mode of the file
+has no write bit and its log <code>-wal</code> is missing or empty. Otherwise it opens the file
+read-only when the log and the index <code>-shm</code> of the log exist. It refuses each other
+such file, and the refusal says why and what to do. The open first resolves a path
+that is a symbolic link to the file that it names, because SQLite keeps the log
+beside that file.</p>
 <section id="examples-45" class="level5">
 <h5 class="anchored" data-anchor-id="examples-45">Examples</h5>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb134"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read</span>(path: <span class="kw">&amp;</span>std::path::Path, limits: gossil::storage::AdmissionLimits) {
@@ -4551,8 +4560,10 @@ write refuses with <code>a read command cannot write to the repository</code>.</
 </section>
 <section id="errors-56" class="level5">
 <h5 class="anchored" data-anchor-id="errors-56">Errors</h5>
-<p>Gives the refusals of <a href="storage.html#LocalOwnerRepository.open"><code>Self::open</code></a>, and <code>database is locked</code> when the snapshot
-cannot begin within the busy timeout.</p>
+<p>Gives the refusals of <a href="storage.html#LocalOwnerRepository.open"><code>Self::open</code></a>, except the refusal of a file that the process
+may not write. Gives <code>database is locked</code> when the snapshot cannot begin within the
+busy timeout. Refuses a file that the process may not write when the read would need
+to make its log or the index of the log.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -4585,7 +4596,7 @@ cannot begin within the busy timeout.</p>
 </section>
 <section id="LocalOwnerRepository.put_private_file_content" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.put_private_file_content">LocalOwnerRepository::put_private_file_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L658" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L809" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb135"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">put_private_file_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4640,7 +4651,7 @@ Private writes are unsupported for the empty-root catalog 9 scope.</p>
 </section>
 <section id="LocalOwnerRepository.read_content" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_content">LocalOwnerRepository::read_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L713" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L864" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb137"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5246,13 +5257,13 @@ file that moves to the private scope out of the shared check-in. Until then
 </section>
 <section id="SharedView" class="level2">
 <h2 class="anchored" data-anchor-id="SharedView">struct SharedView</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L201" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L203" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb155"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> SharedView<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A restricted shared view selected by a trusted local caller.
 This conveys no network authentication and has no route back to owner scope.</p>
 <section id="SharedView.read_content" class="level3">
 <h3 class="anchored" data-anchor-id="SharedView.read_content">SharedView::read_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L222" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L224" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb156"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -6065,7 +6076,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="CommitFailure" class="level2">
 <h2 class="anchored" data-anchor-id="CommitFailure">struct CommitFailure</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L346" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L388" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb178"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CommitFailure</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A checked commit failure retains separate operation and cleanup causes.
 A cleanup failure means the uncertain connection was discarded and its store poisoned.</p>
@@ -6096,13 +6107,13 @@ A cleanup failure means the uncertain connection was discarded and its store poi
 </section>
 <section id="LocalStore" class="level2">
 <h2 class="anchored" data-anchor-id="LocalStore">struct LocalStore</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L424" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L530" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb179"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LocalStore</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A configured local database with exactly one unexposed connection.</p>
 <p>Implements <a href="https://doc.rust-lang.org/nightly/core/ops/drop/trait.Drop.html"><code>Drop</code></a>.</p>
 <section id="LocalStore.open" class="level3">
 <h3 class="anchored" data-anchor-id="LocalStore.open">LocalStore::open</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L466" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L572" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb180"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">open</span>(path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="va">Self</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Open and verify a local file database; never fall back to memory.
 Nonempty paths are literal native filenames, including <code>file:</code> and URI punctuation.
@@ -6147,7 +6158,7 @@ store.begin_write().<span class="cf">await</span><span class="op">?</span>.rollb
 </section>
 <section id="LocalStore.is_poisoned" class="level3">
 <h3 class="anchored" data-anchor-id="LocalStore.is_poisoned">LocalStore::is_poisoned</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L602" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L730" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb182"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">is_poisoned</span>(<span class="op">&amp;</span><span class="va">self</span>) -&gt; <span class="dt">bool</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Report whether unexpected destruction or failed cleanup prevents reuse.</p>
 <div class="sd-table">
@@ -6171,7 +6182,7 @@ store.begin_write().<span class="cf">await</span><span class="op">?</span>.rollb
 </section>
 <section id="LocalStore.begin_write" class="level3">
 <h3 class="anchored" data-anchor-id="LocalStore.begin_write">LocalStore::begin_write</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L620" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L748" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb183"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">begin_write</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>WriteTransaction<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Begin IMMEDIATE before returning the uniquely borrowed mutation owner.</p>
 <section id="errors-61" class="level5">
@@ -6210,7 +6221,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction" class="level2">
 <h2 class="anchored" data-anchor-id="WriteTransaction">struct WriteTransaction</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L691" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L819" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb185"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> WriteTransaction<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Own an exclusive write boundary without exposing a connection, statement or lazy result.</p>
 <section id="examples-51" class="level4">
@@ -6226,7 +6237,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction.commit_checked" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit_checked">WriteTransaction::commit_checked</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L986" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1114" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb188"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_checked</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), CommitFailure<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes while preserving independent operation and cleanup causes.
 A read owner ends its read instead. It rolls back, so it keeps no change.</p>
@@ -6275,7 +6286,7 @@ and the store poisoned.</p>
 </section>
 <section id="WriteTransaction.commit" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit">WriteTransaction::commit</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1007" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1135" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb190"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes, or reject a rollback-only owner with its original error.
 Use <a href="storage.html#WriteTransaction.commit_checked"><code>Self::commit_checked</code></a> to retain an independently typed cleanup cause.</p>
@@ -6305,7 +6316,7 @@ are discarded. The original operation source remains available.</p>
 </section>
 <section id="WriteTransaction.rollback" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.rollback">WriteTransaction::rollback</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1021" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1149" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb191"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">rollback</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Explicitly roll back and restore the connection only after checked cleanup.</p>
 <section id="errors-64" class="level5">

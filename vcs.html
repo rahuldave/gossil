@@ -73,8 +73,10 @@ Recorded private check-in: dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b269
 user name, and <code>--comment</code> says what the check-in changes.</p>
 <p><code>--date-override</code> gives the date of the check-in, in UTC. Each check-in must have a later date than
 every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
-that its output stays the same in each run. In your own work, give the time of the commit, as <code>--date-override &quot;$(date -u +%Y-%m-%dT%H:%M:%S)&quot;</code>
-does. Then leave out <code>--date-override</code> from <code>gos v init</code>, which takes the time of the command.</p>
+that its output stays the same in each run. In your own work, leave out <code>--date-override</code>, and each
+command takes the time of the clock in UTC, to the millisecond. <code>--date-override</code> also takes <code>now</code>, or
+a time with an offset from UTC that Gossil converts to UTC, such as a time that ends in <code>+05:30</code>. A date
+more than one day after the clock also needs <code>--allow-future</code>.</p>
 </section>
 <section id="edit-a-file-and-record-the-second-version" class="level2">
 <h2 class="anchored" data-anchor-id="edit-a-file-and-record-the-second-version">Edit a file and record the second version</h2>
@@ -267,7 +269,9 @@ files, and stays in this repository.</li>
 </ul>
 <p>The private files of the private check-in are those of the last private check-in. An edit of a private
 file stays pending through a shared commit, and the next private commit records it. In the same way, an
-edit of a shared file stays pending through a private commit.</p>
+edit of a shared file stays pending through a private commit. If a commit has nothing of its scope to
+record, it records nothing and exits with status 1, as <code>fossil commit</code> does. Its message counts the edited
+files of the other scope, and names the commit that records them, such as <code>gos v commit --scope shared</code>.</p>
 <p><code>gos v update trunk</code> goes to the newest shared check-in, and keeps the private files. <code>gos v update</code>
 with no version stays on the branch of the checkout. It goes to the newest private check-in when that
 check-in includes the newest shared check-in of the branch. Otherwise it goes to that shared check-in,
@@ -689,7 +693,8 @@ Restore the backup of the Gossil repository file with <code>gos v backup --resto
 </section>
 <section id="features-that-gossil-lacks" class="level2">
 <h2 class="anchored" data-anchor-id="features-that-gossil-lacks">Features that Gossil lacks</h2>
-<p>Gossil has no renames or merges, and no propagating tags. It reads the renames and merges that stock
+<p>Gossil has no renames or merges, and no propagating tags. It has no command <code>ls</code>, <code>annotate</code>, <code>blame</code>,
+<code>finfo</code>, <code>extras</code> or <code>clean</code>. It reads the renames and merges that stock
 Fossil writes. It cannot sync, so it cannot send check-ins to another repository. A stock <code>fossil push</code> or
 <code>fossil clone</code> sends the shared check-ins, as the section
 <a href="#share-files-with-a-team">share files with a team</a> shows.</p>

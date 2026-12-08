@@ -162,16 +162,18 @@ recording_gos v status --repository <span class="st">&quot;</span><span class="v
 recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Check unchanged tree&#x27;</span> --date-override <span class="st">&#x27;2026-11-23T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Scope prints <code>Selected scopes: 2</code>. Each changed commit prints
 <code>Recorded private check-in: HASH</code>, where <code>HASH</code> identifies that check-in.
-The final commit prints <code>No changes</code>. Each output ends with a newline.
+The final commit prints <code>No changes</code> on standard error and exits with status 1, as
+<code>fossil commit</code> does. Each output ends with a newline.
 Status lists both paths as <code>R</code> with private scope, because no file changed after
 the last commit. It lists an edited file as <code>E</code>.</p>
 <p>The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.
-These dates follow the deterministic root and each previous parent. Use later
-valid dates for subsequent commits, including no-change checks.</p>
+These dates follow the deterministic root and each previous parent. A later
+commit, including a no-change check, needs a later date. Or leave out
+<code>--date-override</code>, and the commit takes the time of the clock.</p>
 <p>A nonzero exit after an output failure can leave a durable commit. Retry the
 same binding with unchanged files and valid later metadata. A previously recorded
-tree yields <code>No changes</code>. See the <a href="cli.html#grammar-limits-and-failures">failure contract</a>.
+tree yields <code>No changes</code>, with status 1. See the <a href="cli.html#grammar-limits-and-failures">failure contract</a>.
 This walkthrough describes current source and does not install a default executable.</p>
 </section>
 <section id="inspect-the-recorded-identity" class="level2">
@@ -221,6 +223,7 @@ preview is a separate build, and this source example does not update it.</p>
 <section id="recommendations" class="level2">
 <h2 class="anchored" data-anchor-id="recommendations">Recommendations</h2>
 <p>Use disposable copies for the source private recording walkthrough. Next,
-inspect status, edit a tracked copy and commit again with a later explicit date.</p>
+inspect status, edit a tracked copy and commit again, with no <code>--date-override</code>
+or with a later one.</p>
 </section>
 <nav class="page-navigation"><div class="nav-page nav-page-previous"><a href="tutorial.html" class="pagination-link"><i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Tutorial</span></a></div><div class="nav-page nav-page-next"><a href="cli.html" class="pagination-link"><span class="nav-page-text">CLI reference</span> <i class="bi bi-arrow-right-short"></i></a></div></nav></main></div></body></html>

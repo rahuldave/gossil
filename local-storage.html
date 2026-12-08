@@ -55,6 +55,12 @@ tool set. Its open begins one such read transaction and keeps it until the store
 is dropped, so every read of the store sees one snapshot. <code>begin_write</code> on that
 store refuses with <code>a read command cannot write to the repository</code>, and the store
 stays usable.</p>
+<p><code>FileMode</code> says how SQLite opens the file of a store. <code>ReadWrite</code> is the usual
+open. <code>ReadOnly</code> opens a file that the process may only read, and keeps the locks
+of SQLite. <code>Immutable</code> opens a file whose mode has no write bit, with <code>immutable=1</code>
+and without locks or a log. The section
+<a href="native-storage.html#check-a-repository">Check a repository</a> says when a read takes
+each mode.</p>
 <p>An internal execution error marks the owner rollback-only, which means later
 internal operations cannot issue SQL and commit must reject the operation.
 Queries materialize results by collecting rows into owned values before returning.

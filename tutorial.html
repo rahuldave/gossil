@@ -92,7 +92,10 @@ Like Fossil, Gossil has no staging area. A commit records each tracked file of i
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment &quot;Plan the greeting script&quot; --date-override 2026-12-01T09:01:00
 Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Each check-in must have a later date than every check-in of the repository, on any branch. In your
-own work, give the time of the commit, as <code>--date-override &quot;$(date -u +%Y-%m-%dT%H:%M:%S)&quot;</code> does.</p>
+own work, leave <code>--date-override</code> out, and the commit takes the time of the clock in UTC, to the
+millisecond. <code>--date-override</code> also takes <code>now</code>, and a time with an offset from UTC, such as
+<code>2026-12-01T10:01:00+01:00</code>. A date more than one day after the clock also needs <code>--allow-future</code>,
+because each later check-in would then need a later date too.</p>
 </section>
 <section id="look-at-status-and-the-timeline" class="level2">
 <h2 class="anchored" data-anchor-id="look-at-status-and-the-timeline">Look at status and the timeline</h2>
@@ -118,13 +121,20 @@ Index: agent-notes/plan.md
 <p>Commit the edit:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment &quot;Plan the argument&quot; --date-override 2026-12-01T09:02:00
 Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>gos v timeline</code>, or <code>gos v log</code>, prints one line of JSON for each check-in, the newest first. The field
-<code>private</code> tells whether the check-in stays in your repository. <code>gos v info</code> prints the check-in of the checkout and
-the heads of both lines:</p>
+<p><code>gos v timeline</code>, or <code>gos v log</code>, prints one line of JSON for each check-in, the newest first, for a
+program to read. <code>--format text</code> prints the same check-ins for a person, as <code>fossil timeline</code> does.
+The field <code>private</code> of the JSON tells whether the check-in stays in your repository, and the text marks
+such a check-in <code>*PRIVATE*</code>. <code>gos v info</code> prints the check-in of the checkout and the heads of both
+lines:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v timeline --repository ~/demo/hello.gossil --checkout work
 {&quot;hash&quot;:&quot;dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}
 {&quot;hash&quot;:&quot;e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the greeting script&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;,&quot;tags&quot;:[&quot;gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249&quot;]}
 {&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
+$ gos v timeline --repository ~/demo/hello.gossil --checkout work --format text
+=== 2026-12-01 ===
+09:02:00 [dc798bd792] *PRIVATE* Plan the argument (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:01:00 [e2cc946612] *PRIVATE* Plan the greeting script (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
 $ gos v info --repository ~/demo/hello.gossil --checkout work
 repository: &quot;~/demo/hello.gossil&quot;
 local-root: &quot;~/demo/hello&quot;
@@ -370,6 +380,9 @@ so it needs no <code>--repository</code>:</p>
   ✓  initialized project  qykszkwv
 
   root  ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Do not run stock <code>gest</code> in the checkout too. It keeps its tasks in a <code>.gest</code> folder, which <code>gos i</code> does
+not read. <code>gos i</code> keeps them in the repository, which <code>gest</code> does not read. So <code>gos i</code> refuses to run in
+a checkout whose root holds a <code>.gest</code> folder.</p>
 <p><code>gos i task create TITLE</code> stores one private task. The short ID in the output is the first 8 letters of
 the ID of the task. <code>gos i task list</code> lists the open tasks, the newest first, and <code>--all</code> adds the tasks
 that are <code>done</code> or <code>cancelled</code>:</p>
@@ -386,6 +399,10 @@ tnmyvmzx  open         P1    Greet a list of names
 $ gos i task list --all
 klyunnqw  done         --    Plan the greeting script
 tnmyvmzx  open         P1    Greet a list of names</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Without <code>--description</code>, <code>gos i task create</code> reads the description from standard input when the input
+is not a terminal, as Gest does. So when an agent runs the command with an input that stays open, the
+command waits until the agent closes the input. Give <code>--description</code>, or run the command with
+<code>&lt; /dev/null</code>.</p>
 <p><code>gos i task show ID</code> prints one task. Use the short ID of your own run. The <code>ticket</code> line names the
 Fossil ticket that holds the task:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task show tnmyvmzx
@@ -616,7 +633,7 @@ only <code>.gossil/checkout.json</code> into the checkout, which names the repos
 <p>Git and Fossil find the repository from the current folder. Each <code>gos v</code> command, except <code>init</code> and
 <code>verify</code>, must run inside the checkout, and it also needs <code>--repository</code> and <code>--checkout</code>. <code>gos i</code>
 finds both through the checkout. Git reads your name from its settings, and takes the date from the
-clock. <code>gos v commit</code> needs <code>--user</code> and <code>--date-override</code>.</p>
+clock. <code>gos v commit</code> needs <code>--user</code>, and takes the date from the clock too.</p>
 </section>
 <section id="a-commit-with-no-staging-area" class="level3">
 <h3 class="anchored" data-anchor-id="a-commit-with-no-staging-area">A commit with no staging area</h3>
@@ -1042,6 +1059,8 @@ It cannot merge a branch.</li>
 <li><strong>The other issue commands.</strong> Gossil runs <code>init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code>. It
 refuses each other <code>gos i</code> command, such as <code>task update</code> or <code>task complete</code>, with status 69.</li>
 <li><strong>A web interface and a server.</strong> The groups <code>ui</code> and <code>serve</code> are planned.</li>
+<li><strong>More commands for files.</strong> Gossil has no command <code>ls</code>, <code>annotate</code>, <code>blame</code>, <code>finfo</code>, <code>extras</code> or <code>clean</code>.
+<code>gos v status</code> lists the tracked files, and <code>gos v cat</code> prints a file of any version.</li>
 </ul>
 </section>
 <nav class="page-navigation"><div class="nav-page nav-page-previous"><a href="index.html" class="pagination-link"><i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">Gossil</span></a></div><div class="nav-page nav-page-next"><a href="getting-started.html" class="pagination-link"><span class="nav-page-text">Get started</span> <i class="bi bi-arrow-right-short"></i></a></div></nav></main></div></body></html>
