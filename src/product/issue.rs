@@ -215,11 +215,14 @@ pub(crate) fn creation(command: &str) -> Result<Creation, IssueFailure> {
 /// `gos v open` published. The locator pins the repository and the checkout, and
 /// [`crate::vcs_open::admit_existing`] then checks them with the same rules as the
 /// `vcs` commands, configuration included. Open runs its checks,
-/// and the call reads the project bound to the checkout. It writes nothing.
+/// and the call reads the project bound to the checkout. It writes nothing. A
+/// checkout whose root also holds the `.gest` folder of stock `gest` is refused,
+/// because the two stores of tasks are separate.
 /// # Returns
 /// The admitted owner, the checkout view and the bound project, if any.
 /// # Errors
-/// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`].
+/// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`], and
+/// a checkout beside a `.gest` folder with status 78.
 /// Maps every other failure with [`IssueFailure::from_error`].
 pub(crate) async fn open_issue_repository() -> Result<IssueRepository, IssueFailure> {
     open_issue(false).await
@@ -245,16 +248,18 @@ pub(crate) async fn open_issue_repository_read() -> Result<IssueRepository, Issu
 /// # Returns
 /// The admitted owner, the checkout view and the bound project, if any.
 /// # Errors
-/// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`].
-/// Maps every other failure with [`IssueFailure::from_error`].
+/// Refuses a directory outside an open checkout with status 78 and [`NOT_OPEN`], and
+/// a checkout whose root holds the `.gest` folder of stock `gest` with status 78, as
+/// [`beside_gest`] says. Maps every other failure with [`IssueFailure::from_error`].
 async fn open_issue(read: bool) -> Result<IssueRepository, IssueFailure> {
     let fail = |error: Box<dyn std::error::Error>| IssueFailure::from_error(&*error);
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)
         .map_err(|error| fail(error.into()))?;
-    let Some((_, Some(locator))) = crate::vcs_open::marker(&cwd).map_err(fail)? else {
+    let Some((root, Some(locator))) = crate::vcs_open::marker(&cwd).map_err(fail)? else {
         return Err(IssueFailure::new(78, NOT_OPEN));
     };
+    beside_gest(&root)?;
     let repository = locator.path().map_err(|error| fail(error.into()))?;
     let checkout = locator.checkout_id.clone();
     let admitted = if read {
@@ -272,6 +277,33 @@ async fn open_issue(read: bool) -> Result<IssueRepository, IssueFailure> {
         view,
         project,
     })
+}
+
+/// Refuse an issue command in a checkout that also holds the `.gest` folder of stock
+/// `gest`.
+///
+/// Stock `gest` keeps its tasks in `.gest`, and `gos i` keeps them in the repository.
+/// Neither reads the other, so a task that one writes is lost to the other. The rule
+/// looks at the root of the checkout, and not at the current folder, so a folder above
+/// the checkout may hold a `.gest` folder.
+/// # Arguments
+/// * `root` - The root of the checkout.
+/// # Returns
+/// Nothing, when the root holds no `.gest`.
+/// # Errors
+/// Refuses a root that holds `.gest`, of any kind, with status 78.
+fn beside_gest(root: &std::path::Path) -> Result<(), IssueFailure> {
+    let gest = root.join(".gest");
+    if std::fs::symlink_metadata(&gest).is_err() {
+        return Ok(());
+    }
+    Err(IssueFailure::new(
+        78,
+        format!(
+            "gossil: this checkout also holds {}, the folder of stock gest. gos i keeps its tasks in the repository and gest keeps its own in .gest; the two stores are separate, and neither reads the other. Move .gest out of the checkout to use gos i here, or run gest outside this checkout",
+            gest.display()
+        ),
+    ))
 }
 
 /// Holds the decision of the issue parser.
@@ -450,6 +482,31 @@ fn refuse(path: &str) -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `.gest` at the root of the checkout refuses with 78 and says the stores are
+    /// separate. A `.gest` in a folder below the root does not count.
+    #[test]
+    fn beside_gest_refuses_only_at_the_root() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(beside_gest(root.path()).is_ok());
+        std::fs::create_dir_all(root.path().join("sub/.gest")).unwrap();
+        assert!(beside_gest(root.path()).is_ok());
+        std::fs::create_dir(root.path().join(".gest")).unwrap();
+        let refused = beside_gest(root.path()).unwrap_err();
+        assert_eq!(refused.status, 78);
+        assert!(
+            refused.message.contains("the two stores are separate"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused
+                .message
+                .contains(&root.path().join(".gest").display().to_string()),
+            "{}",
+            refused.message
+        );
+    }
 
     /// Turn string slices into the argument vector that `route` receives.
     fn os(args: &[&str]) -> Vec<OsString> {

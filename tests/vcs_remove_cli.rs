@@ -378,7 +378,10 @@ fn missing_added_file_and_add_after_rm() {
     assert_eq!(c.states(), pairs(&[("R", "a"), ("D", "b")]));
     let listed = ok(c.paths("add", &["b"]));
     assert!(listed.ends_with("R\tprivate\t\"b\"\n"), "{listed}");
-    assert_eq!(ok(c.commit(2)), "No changes\n");
+    assert_eq!(
+        refused(c.commit(2)),
+        "No changes: no tracked file of the commit has changed, so it records nothing\n"
+    );
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
 }
 

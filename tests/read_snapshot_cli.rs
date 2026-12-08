@@ -102,6 +102,7 @@ fn commit_args(home: &Path, n: u32) -> Vec<String> {
         &format!("check-in {n}"),
         "--date-override",
         &format!("2099-01-01T00:00:{n:02}"),
+        "--allow-future",
     ]
     .map(String::from)
     .to_vec()
@@ -681,4 +682,125 @@ fn a_write_waits_for_a_read_in_a_rollback_journal_file() {
     reader.execute("COMMIT");
     checked(child.wait_with_output().unwrap(), &["i", "task", "create"]);
     assert_eq!(reader.integer("SELECT count(*) FROM event"), before + 1);
+}
+
+#[test]
+/// Each read command reads a repository file with no write bit, and again when its
+/// folder also forbids the file of shared memory, which needs an immutable open. A
+/// commit refuses the file and says that it is read-only.
+/// # Panics
+/// Panics if a read fails or the commit does not give the plain refusal.
+fn read_commands_read_a_read_only_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let ids = fixture(home);
+    let commands = reads(home, &ids);
+    let file = repo(home);
+    let set = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(&file, 0o444);
+    // A user who writes any file, such as root, cannot run this check.
+    if std::fs::OpenOptions::new().write(true).open(&file).is_ok() {
+        set(&file, 0o644);
+        return;
+    }
+    let all_read = |case: &str| {
+        for (args, expected) in &commands {
+            let words: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = ok(home, &words);
+            assert!(out.contains(expected.as_str()), "{case} {words:?}: {out}");
+        }
+    };
+    all_read("file 444");
+    let args = commit_args(home, 2);
+    let out = command(home, &args.iter().map(String::as_str).collect::<Vec<_>>())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "the repository file {} is read-only, and this command writes to it",
+            file.display()
+        )),
+        "{stderr}"
+    );
+    // The refused commit wrote a new content into the file; put the recorded one back.
+    std::fs::write(home.join("root").join("file"), "content 1\n").unwrap();
+    // The folder of the repository is the home, which also holds the checkout.
+    set(home, 0o555);
+    all_read("folder 555");
+    set(home, 0o755);
+    set(&file, 0o644);
+    // The reads left no file beside the repository, so a commit writes again.
+    assert_eq!(on_disk(home).1, ["repo"]);
+    let args = commit_args(home, 2);
+    ok(home, &args.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+#[test]
+/// A read through a link to a read-only file finds the log beside the file that the
+/// link names, as SQLite does, so it reads the check-ins that only the log holds.
+/// # Panics
+/// Panics if the read through the link misses a check-in of the log.
+fn a_read_through_a_link_reads_the_log_of_its_target() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fixture(home);
+    // A plain connection stays open, so the commit leaves its frames in the log.
+    let holder = Holder::open(&repo(home));
+    holder.execute("PRAGMA wal_autocheckpoint=0");
+    assert!(holder.integer("SELECT count(*) FROM event") > 0);
+    let args = commit_args(home, 2);
+    ok(home, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    // A copy of the file, its log and the index of its log, with no live connection.
+    // A space in the folder must reach SQLite as `%20` in the URI of an immutable open.
+    let copies = home.join("copies dir");
+    std::fs::create_dir(&copies).unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        let name = format!("repo{suffix}");
+        std::fs::copy(home.join(&name), copies.join(&name)).unwrap();
+    }
+    drop(holder);
+    assert!(std::fs::metadata(copies.join("repo-wal")).unwrap().len() > 0);
+    let file = copies.join("repo");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new().write(true).open(&file).is_ok() {
+        return;
+    }
+    let link = home.join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    for path in [&file, &link] {
+        let out = ok(
+            home,
+            &["v", "verify", "--repository", path.to_str().unwrap()],
+        );
+        assert!(out.contains("verified: 2 check-ins"), "{path:?}: {out}");
+    }
+    // Without the index of the log, the read refuses and says how to move the log in.
+    std::fs::remove_file(copies.join("repo-shm")).unwrap();
+    let out = command(
+        home,
+        &["v", "verify", "--repository", link.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("holds changes that are not yet in the file"),
+        "{stderr}"
+    );
+    assert!(!copies.join("repo-shm").exists());
+    // Without the log, the file alone is read immutable, through a path with a space,
+    // and it holds the first check-in.
+    std::fs::remove_file(copies.join("repo-wal")).unwrap();
+    let out = ok(
+        home,
+        &["v", "verify", "--repository", link.to_str().unwrap()],
+    );
+    assert!(out.contains("verified: 1 check-ins"), "{out}");
 }

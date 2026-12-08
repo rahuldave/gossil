@@ -492,12 +492,17 @@ impl Fixture {
             .unwrap()
     }
 
-    /// Run a `gos v` command with the repository and the checkout.
+    /// Run a `gos v` command with the repository and the checkout. A fixed date of the
+    /// fixtures may be after the clock, so a command with a date also takes
+    /// `--allow-future`.
     fn v(&self, args: &[&str]) -> Output {
         let (verb, rest) = args.split_first().unwrap();
         let repo = self.repo.to_str().unwrap();
         let mut all = vec!["v", verb, "--repository", repo, "--checkout", "work"];
         all.extend_from_slice(rest);
+        if let Some(at) = all.iter().position(|arg| *arg == "--date-override") {
+            all.insert(at + 2, "--allow-future");
+        }
         self.gos(&all)
     }
 

@@ -968,6 +968,7 @@ async fn run_order(home: &Path, steps: &[Step]) -> (Vec<IssueTicket>, usize, Vec
                         &format!("commit {commits}"),
                         "--date-override",
                         &date,
+                        "--allow-future",
                     ],
                 );
             }
@@ -1160,6 +1161,7 @@ async fn the_fingerprint_must_name_the_selected_receipt() {
                 "c",
                 "--date-override",
                 "2099-01-01T00:00:01",
+                "--allow-future",
             ],
         );
         let database = libsql::Builder::new_local(&repo).build().await.unwrap();

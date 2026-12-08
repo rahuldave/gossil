@@ -233,7 +233,8 @@ the other issue commands and links between issues and code remain planned.
 The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
 use these library contracts. They require the complete locator binding and explicit
 repository, checkout and scope selections. Commit also requires all-tracked consent
-and explicit actor, comment and date. [Final CLI qualification](development-plan.md#private-recording-qualification)
+and explicit actor and comment. The date is the time of the clock unless
+`--date-override` gives one. [Final CLI qualification](development-plan.md#private-recording-qualification)
 is still pending.
 
 `update_checkout` moves the checkout to any version of the private or the shared

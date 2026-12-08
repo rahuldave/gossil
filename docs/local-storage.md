@@ -70,6 +70,13 @@ is dropped, so every read of the store sees one snapshot. `begin_write` on that
 store refuses with `a read command cannot write to the repository`, and the store
 stays usable.
 
+`FileMode` says how SQLite opens the file of a store. `ReadWrite` is the usual
+open. `ReadOnly` opens a file that the process may only read, and keeps the locks
+of SQLite. `Immutable` opens a file whose mode has no write bit, with `immutable=1`
+and without locks or a log. The section
+[Check a repository](native-storage.md#check-a-repository) says when a read takes
+each mode.
+
 An internal execution error marks the owner rollback-only, which means later
 internal operations cannot issue SQL and commit must reject the operation.
 Queries materialize results by collecting rows into owned values before returning.

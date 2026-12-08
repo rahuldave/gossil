@@ -450,7 +450,7 @@ impl LocalOwnerRepository {
             // a parent of the new S. A date that does not parse is refused with the
             // manifest.
             if public && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
-                return Err(StorageError::state(before_private_tip(&tip.hash, &tip.date)));
+                return Err(StorageError::date_order(before_private_tip(&tip.hash, &tip.date)));
             }
             // The tracked rows hold the tree of the checkout.
             tx.validate_recorded_tracking(checkout, (&view.tree, view.part.as_ref()), walk.generation, walk.pending, limits, &mut work).await?;
@@ -509,7 +509,8 @@ impl LocalOwnerRepository {
             let chosen: std::collections::BTreeMap<&str, PathScope> = scopes.iter().map(|s|(s.path.as_str(), s.scope)).collect();
             let wanted = request.scope.token();
             if scopes.len() != kept.len() + marked.len() || kept.iter().chain(&marked).any(|path|!chosen.contains_key(path.as_str())) {
-                return Err(StorageError::state(format!("recording requires explicit {wanted} scope for every tracked path")));
+                let unscoped: Vec<&str> = kept.iter().chain(&marked).filter(|path| !chosen.contains_key(path.as_str())).map(String::as_str).collect();
+                return Err(StorageError::state(unscoped_paths(wanted, &unscoped)));
             }
             // The commit records the paths of its scope. An edit, an addition or a
             // removal of a path of the other scope stays pending. A private commit does
@@ -624,7 +625,7 @@ impl LocalOwnerRepository {
                 if let Some((old, row)) = prior.filter(|(old, row)| row.rid == old.rid && row.rid > 0) {
                     let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, row.identity, stamp, signature::Signature { size: stat.size, mtime: stat.mtime, identity: stat.identity }));
                     let wanted = |stat: &capture::Stat| row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && !trusted(stat);
-                    let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted)?;
+                    let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted).map_err(|error| capture::at_tracked(error, path))?;
                     let denied = matches!(read, capture::Read::Denied);
                     let same = match read {
                         capture::Read::Skipped => trusted(&stat),
@@ -655,7 +656,7 @@ impl LocalOwnerRepository {
                 }
                 // Each other file is read whole, with every check of a file that the
                 // commit may store.
-                let mut captured = pass.capture(path,&protected,tracking,largest,&mut work)?;
+                let mut captured = pass.capture(path,&protected,tracking,largest,&mut work).map_err(|error| capture::at_tracked(error, path))?;
                 #[cfg(test)]
                 RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
                 #[cfg(test)]
@@ -1237,16 +1238,19 @@ async fn parse_check_in(
         .date()
         .ok_or_else(|| StorageError::state("recording native date unavailable"))?;
     if !julian.is_finite() || julian <= floors.0 {
-        return Err(StorageError::state(
-            "recording SQL date must follow every parent",
-        ));
+        return Err(StorageError::date_order(format!(
+            "recording SQL date must follow every parent; the root check-in is at {}; {}",
+            julian_text(floors.0),
+            crate::storage::later_date(&julian_text(floors.0))
+        )));
     }
     // The second floor is the newest of the parents and of every check-in, also those
     // of the private branches, so that the dates keep the order of the receipts.
     if julian <= floors.1 {
-        return Err(StorageError::state(format!(
-            "the date of a new check-in must follow every check-in of the repository, private branches included; the newest is at {}; give a later --date-override",
-            julian_text(floors.1)
+        let newest = julian_text(floors.1);
+        return Err(StorageError::date_order(format!(
+            "the date of a new check-in must follow every check-in of the repository, private branches included; the newest is at {newest}; {}",
+            crate::storage::later_date(&newest)
         )));
     }
     Ok(artifact)
@@ -1258,7 +1262,7 @@ async fn parse_check_in(
 /// # Returns
 /// The text, such as `2026-12-01 09:00:00.000`, or the number of the day when
 /// it is out of range.
-fn julian_text(julian: f64) -> String {
+pub(super) fn julian_text(julian: f64) -> String {
     let millis = ((julian - 2_440_587.5) * 86_400_000.0).round() as i64;
     chrono::DateTime::from_timestamp_millis(millis).map_or_else(
         || julian.to_string(),
@@ -1327,6 +1331,41 @@ pub(super) fn behind_private_tip(current: &str, tip: &str) -> String {
     )
 }
 
+/// Refuse a commit while a tracked path has no scope, and name the paths.
+/// # Arguments
+/// * `wanted` - The scope of the commit.
+/// * `unscoped` - The tracked paths with no scope, in pathname order.
+/// # Returns
+/// The refusal, which names up to five paths and the command that gives each a scope.
+fn unscoped_paths(wanted: &str, unscoped: &[&str]) -> String {
+    let mut message = format!("recording requires explicit {wanted} scope for every tracked path");
+    let Some(first) = unscoped.first() else {
+        return message;
+    };
+    let shown: Vec<String> = unscoped
+        .iter()
+        .take(5)
+        .map(|path| format!("{path:?}"))
+        .collect();
+    let noun = if unscoped.len() == 1 {
+        "path has"
+    } else {
+        "paths have"
+    };
+    message.push_str(&format!(
+        ": {} tracked {noun} no scope: {}",
+        unscoped.len(),
+        shown.join(", ")
+    ));
+    if unscoped.len() > 5 {
+        message.push_str(&format!(" and {} more", unscoped.len() - 5));
+    }
+    message.push_str(&format!(
+        ". Give each a scope with gos v scope --scope private --path {first:?}, or --scope shared to publish it; gos v status lists each path with no scope as unselected"
+    ));
+    message
+}
+
 /// Tell whether a native date is later than another. A date that does not parse
 /// counts as later, so that the check of the manifest refuses it with its own message.
 /// # Arguments
@@ -1353,7 +1392,7 @@ pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
     format!(
         "shared manifest date must follow the tip of the private line, {tip}, of {date}. \
          A shared commit also writes the private check-in that includes it, after that tip. \
-         Commit again with a --date-override later than {date}."
+         Commit again with a --date-override later than {date}, or leave it out to use the clock."
     )
 }
 
@@ -4639,6 +4678,29 @@ mod edit_checks;
 mod julian_text_tests {
     //! Check the text of a Julian day in the date refusal.
     use super::julian_text;
+
+    /// The refusal of a path with no scope names up to five paths and the command to run.
+    #[test]
+    fn unscoped_paths_names_the_paths_and_the_command() {
+        use super::unscoped_paths;
+        assert_eq!(
+            unscoped_paths("private", &[]),
+            "recording requires explicit private scope for every tracked path"
+        );
+        assert_eq!(
+            unscoped_paths("private", &["a"]),
+            "recording requires explicit private scope for every tracked path: 1 tracked path has no scope: \"a\". Give each a scope with gos v scope --scope private --path \"a\", or --scope shared to publish it; gos v status lists each path with no scope as unselected"
+        );
+        let many = ["a", "b", "c", "d", "e", "f", "g"];
+        let message = unscoped_paths("shared", &many);
+        assert!(
+            message.contains(
+                ": 7 tracked paths have no scope: \"a\", \"b\", \"c\", \"d\", \"e\" and 2 more. "
+            ),
+            "{message}"
+        );
+        assert!(!message.contains("\"f\""), "{message}");
+    }
 
     /// A Julian day gives its UTC time, and a day out of range gives its number.
     #[test]

@@ -176,7 +176,8 @@ or `forget`, stops tracking a file at the next commit and leaves it on disk.
 
 Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)
 with explicit repository, checkout and scope choices. Commit also requires
-`--all-tracked`, `--user`, `--comment` or `--message-file`, and `--date-override`.
+`--all-tracked`, `--user`, and `--comment` or `--message-file`. Without
+`--date-override`, the commit takes the time of the clock in UTC.
 The [source walkthrough](docs/getting-started.md#record-private-files-from-source)
 records an edit without adding the file again.
 See [native storage](docs/native-storage.md#private-recording-library) for the
@@ -189,7 +190,8 @@ It returns full native identities and exact metadata bytes of both lines, newest
 first from their tips and shared root last, within explicit operation limits. The source
 [`vcs timeline` and `vcs log` commands](docs/cli.md#read-recorded-ancestry)
 print that ancestry as compact NDJSON with explicit repository and checkout selections,
-20 check-ins at a time unless `--limit` and `--offset` choose another page.
+20 check-ins at a time unless `--limit` and `--offset` choose another page. With
+`--format text`, they print the same page in the form of `fossil timeline`, for a person to read.
 Timeline and log were first released in `v0.8.0`.
 
 ## Recommendations

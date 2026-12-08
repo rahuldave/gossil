@@ -682,7 +682,10 @@ fn refusals_name_the_cause_and_change_nothing() {
     std::fs::write(c.root.join("x"), b"later\n").unwrap();
     let before = snapshot(&c.repo);
     let error = refused(c.commit("shared", 1, &[]), 1);
-    assert_eq!(error, "shared manifest date must follow all parents\n");
+    assert!(
+        error.starts_with("shared manifest date must follow all parents: the parent "),
+        "{error}"
+    );
     assert_eq!(snapshot(&c.repo), before);
     // So does the refusal of a shared commit with no tracked file.
     let empty = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
@@ -1013,7 +1016,10 @@ fn the_first_private_check_in_follows_a_shared_one() {
     // A private commit with the date of the shared tip is refused before it reads a file.
     let before = snapshot(&c.repo);
     let error = refused(c.commit("private", 1, &[]), 1);
-    assert_eq!(error, "private manifest date must follow all parents\n");
+    assert!(
+        error.starts_with("private manifest date must follow all parents: the parent "),
+        "{error}"
+    );
     assert_eq!(snapshot(&c.repo), before);
     let out = ok(c.commit("private", 3, &[]));
     assert_eq!(out.lines().count(), 1, "{out}");
@@ -1044,7 +1050,7 @@ fn the_first_private_check_in_follows_a_shared_one() {
             format!(
                 "shared manifest date must follow the tip of the private line, {l1}, of 2026-11-20T00:00:03.000. \
                  A shared commit also writes the private check-in that includes it, after that tip. \
-                 Commit again with a --date-override later than 2026-11-20T00:00:03.000.\n"
+                 Commit again with a --date-override later than 2026-11-20T00:00:03.000, or leave it out to use the clock.\n"
             )
         );
         assert_eq!(snapshot(&c.repo), before);
@@ -2988,8 +2994,13 @@ fn a_private_commit_keeps_a_racy_edit_of_a_withdrawn_file_pending() {
         if record {
             std::fs::write(c.root.join("p"), b"edited\n").unwrap();
         }
-        let out = ok(c.commit("private", 3, &[]));
-        assert_eq!(out == "No changes\n", !record, "{out}");
+        let out = c.commit("private", 3, &[]);
+        if record {
+            ok(out);
+        } else {
+            let refusal = refused(out, 1);
+            assert!(refusal.starts_with("No private changes"), "{refusal}");
+        }
         let status = ok(c.verb("status", &[]));
         assert!(status.contains("E\tshared>private\t\"s\""), "{status}");
         ok(c.commit("shared", 4, &[]));

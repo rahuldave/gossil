@@ -1374,17 +1374,44 @@ thread_local! {
 /// The refusal of a failed filesystem call, which [`at_path`] completes with a path.
 const SYSCALL_FAILED: &str = "checkout filesystem syscall failed";
 
+/// The refusal of a path that is not a regular file, which [`at_path`] completes.
+pub(super) const NOT_REGULAR: &str = "expected regular checkout leaf";
+
 /// Name the path in the refusal of a failed filesystem call, such as an unreadable
-/// directory or file, and keep every other refusal as it is.
+/// directory or file, and in the refusal [`NOT_REGULAR`] of a path that is not a
+/// regular file. Keep every other refusal as it is.
 /// # Arguments
 /// * `error` - The refusal.
 /// * `path` - The path relative to the root, or `""` for the root.
 /// # Returns
-/// The refusal, with the path when the call failed.
+/// The refusal, with the path when the call failed or the path is not a regular file.
 pub(in crate::storage::repository) fn at_path(mut error: StorageError, path: &str) -> StorageError {
+    let shown = if path.is_empty() { "." } else { path };
     if error.operation == SYSCALL_FAILED {
-        let shown = if path.is_empty() { "." } else { path };
         error.operation = format!("{SYSCALL_FAILED} at {shown:?}");
+    } else if error.operation == NOT_REGULAR {
+        error.operation = format!(
+            "{NOT_REGULAR} at {shown:?}: it is a directory, a symlink or another kind of file, not a regular file"
+        );
+    }
+    error
+}
+
+/// Name the path in the refusal of a tracked file that a commit reads, as [`at_path`]
+/// does, and give the way out when the path is no longer a regular file.
+/// # Arguments
+/// * `error` - The refusal.
+/// * `path` - The tracked path.
+/// # Returns
+/// The refusal, with the path, and for a path that is not a regular file the two ways
+/// out: put the file back, or stop tracking it.
+pub(in crate::storage::repository) fn at_tracked(error: StorageError, path: &str) -> StorageError {
+    let leaf = error.operation == NOT_REGULAR;
+    let mut error = at_path(error, path);
+    if leaf {
+        error.operation.push_str(&format!(
+            ". Put the file back, or stop tracking it with gos v rm --path {path:?}"
+        ));
     }
     error
 }
@@ -1548,6 +1575,19 @@ mod tests {
         },
         path::PathBuf,
     };
+
+    /// A tracked path that is no longer a regular file names the path and both ways
+    /// out; another refusal only gains the path.
+    #[test]
+    fn at_tracked_names_the_path_and_the_way_out() {
+        let leaf = at_tracked(StorageError::state(NOT_REGULAR), "docs/a");
+        assert_eq!(
+            leaf.operation,
+            "expected regular checkout leaf at \"docs/a\": it is a directory, a symlink or another kind of file, not a regular file. Put the file back, or stop tracking it with gos v rm --path \"docs/a\""
+        );
+        let other = at_tracked(StorageError::state("other refusal"), "docs/a");
+        assert_eq!(other.operation, "other refusal");
+    }
 
     /// Explicit finite bounds for deterministic descriptor controls.
     fn limits() -> TrackingLimits {

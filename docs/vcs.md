@@ -90,8 +90,10 @@ user name, and `--comment` says what the check-in changes.
 
 `--date-override` gives the date of the check-in, in UTC. Each check-in must have a later date than
 every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
-that its output stays the same in each run. In your own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"`
-does. Then leave out `--date-override` from `gos v init`, which takes the time of the command.
+that its output stays the same in each run. In your own work, leave out `--date-override`, and each
+command takes the time of the clock in UTC, to the millisecond. `--date-override` also takes `now`, or
+a time with an offset from UTC that Gossil converts to UTC, such as a time that ends in `+05:30`. A date
+more than one day after the clock also needs `--allow-future`.
 
 ## Edit a file and record the second version
 
@@ -308,7 +310,9 @@ The shared commit records two check-ins:
 
 The private files of the private check-in are those of the last private check-in. An edit of a private
 file stays pending through a shared commit, and the next private commit records it. In the same way, an
-edit of a shared file stays pending through a private commit.
+edit of a shared file stays pending through a private commit. If a commit has nothing of its scope to
+record, it records nothing and exits with status 1, as `fossil commit` does. Its message counts the edited
+files of the other scope, and names the commit that records them, such as `gos v commit --scope shared`.
 
 `gos v update trunk` goes to the newest shared check-in, and keeps the private files. `gos v update`
 with no version stays on the branch of the checkout. It goes to the newest private check-in when that
@@ -799,7 +803,8 @@ Copy the backup of the Gossil repository file over the file.
 
 ## Features that Gossil lacks
 
-Gossil has no renames or merges, and no propagating tags. It reads the renames and merges that stock
+Gossil has no renames or merges, and no propagating tags. It has no command `ls`, `annotate`, `blame`,
+`finfo`, `extras` or `clean`. It reads the renames and merges that stock
 Fossil writes. It cannot sync, so it cannot send check-ins to another repository. A stock `fossil push` or
 `fossil clone` sends the shared check-ins, as the section
 [share files with a team](#share-files-with-a-team) shows.

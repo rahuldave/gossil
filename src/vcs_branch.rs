@@ -16,6 +16,10 @@
 //! subcommands `hide`, `unhide` and `lsh` exit 69, as does a Fossil flag that this build
 //! lacks.
 //!
+//! `new`, `close` and `reopen` take the clock in UTC as their date without
+//! `--date-override`, or with `now`. A date more than one day after the clock needs
+//! `--allow-future`.
+//!
 //! ## Recommendations
 //! Keep the output lines of Fossil, so that a person who knows Fossil reads them.
 use crate::storage::{
@@ -27,7 +31,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...";
+const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [-v|--verbose] NAME ...";
 
 /// The flags of `fossil branch list` that this build refuses with status 69.
 const REFUSED: &[&str] = &[
@@ -104,8 +108,10 @@ enum Subcommand {
 struct WriteOptions {
     /// The user of the new artifact.
     user: Option<String>,
-    /// Its date.
+    /// Its date as given, or `None` for the clock.
     date: Option<String>,
+    /// `--allow-future`: let a date more than one day after the clock pass.
+    allow_future: bool,
     /// Roll back at the end.
     dry_run: bool,
 }
@@ -263,6 +269,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 if value.is_empty() || value.len() > 64 || value.contains('\0') {
                     return Err("branch date limit".into());
                 }
+                crate::date_option::resolve(Some(value), true, crate::date_option::clock())?;
                 write.date = Some(value.to_owned());
             }
             "--scope" if name == "new" => {
@@ -277,6 +284,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
             // Gossil has no autosync, so --nosync changes nothing.
             "--nosync" if name == "new" => once(&mut nosync)?,
             "-n" | "--dry-run" if writes => once(&mut write.dry_run)?,
+            "--allow-future" if writes => once(&mut write.allow_future)?,
             "-v" | "--verbose" if mark => once(&mut verbose)?,
             "-a" | "--all" if list => {
                 once(&mut all)?;
@@ -303,10 +311,8 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
     if closed {
         state = BranchState::Closed;
     }
-    if writes && (write.user.is_none() || write.date.is_none()) {
-        return Err(
-            format!("branch {name} requires --user USER --date-override DATE\n{USAGE}").into(),
-        );
+    if writes && write.user.is_none() {
+        return Err(format!("branch {name} requires --user USER\n{USAGE}").into());
     }
     let subcommand = match name {
         "current" if positional.is_empty() => Subcommand::Current,
@@ -396,6 +402,13 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         writeln!(std::io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     };
+    // A date from the clock is read again when another command recorded a later date
+    // between the read and the write lock.
+    let clock_date = options
+        .write
+        .date
+        .as_deref()
+        .is_none_or(|date| date == "now");
     let (output, warnings) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(
@@ -403,7 +416,10 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 let options = options.clone();
                 async move { run_once(options).await }
             },
-            |error: &Error| crate::vcs_open::is_locked(&**error),
+            |error: &Error| {
+                crate::vcs_open::is_locked(&**error)
+                    || (clock_date && crate::storage::date_order(&**error))
+            },
         ))?;
     for warning in warnings {
         eprintln!("{warning}");
@@ -423,10 +439,12 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
     let limits = crate::vcs_open::limits();
     let mut output = String::new();
     let mut warnings = Vec::new();
-    let (user, date) = (
-        options.write.user.as_deref().unwrap_or_default(),
-        options.write.date.as_deref().unwrap_or_default(),
-    );
+    let user = options.write.user.as_deref().unwrap_or_default();
+    let date = crate::date_option::resolve(
+        options.write.date.as_deref(),
+        options.write.allow_future,
+        crate::date_option::clock(),
+    )?;
     match &options.subcommand {
         Subcommand::New {
             name,

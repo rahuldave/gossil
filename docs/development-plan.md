@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.46.0:
+Done in 0.48.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -106,9 +106,18 @@ Done in 0.46.0:
   by a push back, a pull or a stock command. `status` names a stock tip, and `update`
   moves to it. `verify` refuses a stock artifact that shows private data, and
   names the recovery. `just shared-oracle` runs each case with the pinned Fossil.
+  `verify` also accepts the rows that a stock ticket rebuild or `fossil
+  test-crosslink` writes again in place, as the section [public artifacts that
+  stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) says.
 - **Revert, undo and redo.** `revert` drops edits, and `undo` and `redo` take
   the last revert or update back, with one saved state, as in Fossil. They
   write through the journal of update.
+- **Dates.** `commit`, `branch` and `tag` take the time of the clock in UTC when
+  `--date-override` is absent or `now`, and convert a date with an offset to UTC.
+  A date more than one day after the clock needs `--allow-future`. Each refusal of
+  a date that does not follow the newest date names that date. A commit with nothing of its scope
+  to record exits with status 1, as `fossil commit` does, and its message counts
+  the edited files of the other scope.
 - **User guide.** [Keep versions of your files](vcs.md) walks from an empty
   folder through a commit, an update to an older version and back, a revert and
   an undo. It then records shared files beside private ones, works on private
@@ -145,7 +154,10 @@ Done in 0.46.0:
   `verify` replays every check-in and issue and compares each table, after
   `PRAGMA integrity_check`. With `--issue ID` it proves one issue. The read
   commands read one snapshot and write nothing, and each command that opens a
-  repository runs once more after a `database is locked` refusal.
+  repository runs once more after a `database is locked` refusal. The read
+  commands also read a repository file that the user may not write, and make no
+  file beside it. `timeline --format text` prints the check-ins in the form of
+  `fossil timeline`.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
 - **Library only.** The check-in graph paths and common ancestors, and the
@@ -650,7 +662,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.46.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.48.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

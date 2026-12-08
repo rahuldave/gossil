@@ -1,5 +1,8 @@
 //! Print one page of authenticated checkout ancestry as bounded compact NDJSON.
 //!
+//! With `--format text`, the page is the text of `fossil timeline` for a person, from
+//! `text_page`. That text may change between versions, and the NDJSON does not.
+//!
 //! Opening admission is a separate operation. The history API completes its own
 //! transaction before this adapter preflights, reserves and serializes output.
 //! The page holds the newest 20 entries unless `-n`/`--limit` and `--offset` say
@@ -14,8 +17,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 /// Preserve original grammar, UTF-8, storage, allocation, serialization and I/O causes.
 type Error = Box<dyn std::error::Error>;
 /// Exact supported grammar, shared by standalone help and option failures.
-const USAGE: &str =
-    "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P]";
+const USAGE: &str = "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]";
 /// The entries of a page when no limit is given, as `fossil timeline` prints 20 lines.
 const DEFAULT_LIMIT: usize = 20;
 /// The refusal of a limit that is not a decimal integer.
@@ -37,6 +39,8 @@ enum Request {
         offset: usize,
         /// The most entries to print, or 0 for every remaining entry.
         limit: usize,
+        /// Print text for a person, and not NDJSON.
+        text: bool,
     },
 }
 
@@ -74,14 +78,23 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         return Ok(Request::Help);
     }
-    if args.len() > 8 {
+    if args.len() > 10 {
         return Err(USAGE.into());
     }
     let (mut repository, mut checkout, mut offset, mut limit) = (None, None, None, None);
+    let mut text_format = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let Some(name) = arg.to_str().filter(|name| {
-            ["--repository", "--checkout", "-n", "--limit", "--offset"].contains(name)
+            [
+                "--repository",
+                "--checkout",
+                "-n",
+                "--limit",
+                "--offset",
+                "--format",
+            ]
+            .contains(name)
         }) else {
             return Err(USAGE.into());
         };
@@ -100,6 +113,18 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
             "-n" | "--limit" if limit.is_none() => {
                 limit = Some(count(text, true).ok_or(BAD_LIMIT)?)
             }
+            "--format" if text_format.is_none() => {
+                text_format = Some(match text {
+                    "json" => false,
+                    "text" => true,
+                    _ => {
+                        return Err(format!(
+                            "timeline --format takes json or text, not {text:?}\n{USAGE}"
+                        )
+                        .into());
+                    }
+                });
+            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -108,7 +133,46 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
         checkout: checkout.ok_or("timeline requires --checkout ID")?,
         offset: offset.unwrap_or(0),
         limit: limit.unwrap_or(DEFAULT_LIMIT),
+        text: text_format.unwrap_or(false),
     })
+}
+
+/// Print one page of check-ins as text for a person, in the form of `fossil timeline`.
+///
+/// A line that starts `===` gives the day, and each check-in has one line: the time,
+/// the first 10 letters of the hash, `*PRIVATE*` for a private check-in, the comment on
+/// one line, and the user and the tags. Unlike the NDJSON, the text may change.
+/// # Arguments
+/// * `rows` - The page, newest first.
+/// # Returns
+/// The text.
+/// # Errors
+/// Refuses a date, actor or comment that is not UTF-8.
+pub(crate) fn text_page(rows: &[RecordedCheckin]) -> Result<Vec<u8>, Error> {
+    let mut output = String::new();
+    let mut day: Option<&str> = None;
+    for row in rows {
+        let row = JsonRow::borrow(row)?;
+        // A native date always has a day and a time; a shorter one prints as it is.
+        let date_part = row.date.get(..10).unwrap_or(row.date);
+        let (date, time) = (date_part, row.date.get(11..19).unwrap_or(""));
+        if day != Some(date) {
+            output.push_str(&format!("=== {date} ===\n"));
+            day = Some(date);
+        }
+        let short = row.hash.get(..10).unwrap_or(row.hash);
+        let private = if row.private { "*PRIVATE* " } else { "" };
+        let comment: String = row.comment.split_whitespace().collect::<Vec<_>>().join(" ");
+        output.push_str(&format!(
+            "{time} [{short}] {private}{comment} (user: {}",
+            row.actor
+        ));
+        if !row.tags.is_empty() {
+            output.push_str(&format!(" tags: {}", row.tags.join(", ")));
+        }
+        output.push_str(")\n");
+    }
+    Ok(output.into_bytes())
 }
 
 /// Borrow a row in the exact public output key order without cloning strings.
@@ -259,6 +323,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         checkout,
         offset,
         limit,
+        text,
     } = request(args)?
     else {
         return write_output(std::io::stdout().lock(), format!("{USAGE}\n").as_bytes());
@@ -285,7 +350,13 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             |error: &Error| crate::vcs_open::is_locked(&**error),
         ))?;
     let capacity = usize::try_from(crate::vcs_open::limits().content.max_total_decoded_bytes)?;
-    let output = serialize(&rows, capacity)?;
+    // The bound of the JSON also bounds the text, which escapes nothing.
+    let output = if text {
+        output_bound(&rows, capacity)?;
+        text_page(&rows)?
+    } else {
+        serialize(&rows, capacity)?
+    };
     write_output(std::io::stdout().lock(), &output)
 }
 
@@ -293,6 +364,73 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
 /// Check bounded wire encoding independently of admitted storage fixtures.
 mod tests {
     use super::*;
+
+    /// The text form groups the check-ins by day, as `fossil timeline` does.
+    #[test]
+    fn text_page_follows_fossil() {
+        let checkin =
+            |hash: &str, date: &[u8], comment: &[u8], private, tags: &[&str]| RecordedCheckin {
+                hash: hash.into(),
+                date: date.to_vec(),
+                actor: b"me".to_vec(),
+                comment: comment.to_vec(),
+                private,
+                branch: None,
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            };
+        let rows = [
+            checkin(
+                "0123456789abcdef",
+                b"2026-12-02T09:00:00.000",
+                b"two\nlines",
+                true,
+                &[],
+            ),
+            checkin(
+                "fedcba9876543210",
+                b"2026-12-01T10:00:00",
+                b"one",
+                false,
+                &["trunk", "v1"],
+            ),
+            checkin(
+                "aaaaaaaaaaaaaaaa",
+                b"2026-12-01T09:00:00",
+                b"root",
+                false,
+                &["trunk"],
+            ),
+        ];
+        assert_eq!(
+            String::from_utf8(text_page(&rows).unwrap()).unwrap(),
+            "=== 2026-12-02 ===\n09:00:00 [0123456789] *PRIVATE* two lines (user: me)\n=== 2026-12-01 ===\n10:00:00 [fedcba9876] one (user: me tags: trunk, v1)\n09:00:00 [aaaaaaaaaa] root (user: me tags: trunk)\n"
+        );
+        let format = |value: &str| {
+            request(&arguments(&[
+                "--repository",
+                "r",
+                "--checkout",
+                "c",
+                "--format",
+                value,
+            ]))
+        };
+        assert!(matches!(
+            format("text").unwrap(),
+            Request::Read { text: true, .. }
+        ));
+        assert!(matches!(
+            format("json").unwrap(),
+            Request::Read { text: false, .. }
+        ));
+        assert!(
+            format("html")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("--format takes json or text")
+        );
+    }
 
     /// Build a small wire-only row whose four source fields each have known byte length.
     /// # Arguments
@@ -336,7 +474,7 @@ mod tests {
             vec!["--checkout", "work", "--repository", "../repo"],
         ] {
             assert!(
-                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20 } if repository == std::path::Path::new("../repo") && checkout == "work")
+                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false } if repository == std::path::Path::new("../repo") && checkout == "work")
             );
         }
         for (values, expected) in [

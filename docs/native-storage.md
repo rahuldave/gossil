@@ -1131,8 +1131,25 @@ that one snapshot, and each write method refuses with
 mode. In WAL mode the snapshot waits for no writer and no writer waits for it.
 The read commands of the CLI use such an owner.
 
-The CLI retries a command once, and only after `database is locked` or the
-`locking protocol` error of the WAL. It does not
+A read can open a repository file that the user may not write. SQLite would make
+the log `-wal` and its index `-shm` beside such a file, and could not remove them.
+So the open makes no file. It opens the file with `immutable=1` when the mode of the
+file has no write bit and its log is missing or empty. Otherwise it opens the file
+read-only when the log and its index both exist. In each other case it refuses, and
+the message says why and what to do.
+
+`read_mode` in `src/storage/repository/read_only.rs` holds the rule. For such a
+file the open first resolves a symbolic link with `canonicalize`, because SQLite
+keeps the log beside the file that the link names. It then looks for the log and
+its index at the resolved path, and opens the file there.
+
+A command that writes refuses such a file by name.
+
+The CLI retries a command once, after `database is locked` or the
+`locking protocol` error of the WAL. A `commit`, `branch` or `tag` command whose date comes
+from the clock also runs once more after a refusal of its date, and reads the clock
+again. Another command may record a later date between the read of the clock and the
+write lock. The CLI does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
 before it waits. `update_checkout` writes the full hash of the target into the
 `planned` field of `UpdateRequest` once the transaction of the plan commits. A retry of
@@ -1545,6 +1562,8 @@ not change its recorded result.
 
 The source [timeline and log commands](cli.md#read-recorded-ancestry)
 expose this reader as compact NDJSON, 20 entries unless `--limit` says otherwise.
+With `--format text`, they print the same page in the form of `fossil timeline`.
+
 Existing-locator opening admission is separate from the API operation.
 Serialization has a third allowance, for one row. That allowance is the total
 decoded ceiling of the CLI, 2^60 bytes, which no row reaches. No

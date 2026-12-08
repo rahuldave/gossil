@@ -140,6 +140,7 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
             comment,
             "--date-override",
             date,
+            "--allow-future",
         ],
     );
     let hash = committed
@@ -178,9 +179,14 @@ fn early_commit_is_refused(home: &Path) {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        "private manifest date must follow all parents\n"
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("private manifest date must follow all parents: the parent "),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("give --date-override with a date after "),
+        "{stderr}"
     );
 }
 

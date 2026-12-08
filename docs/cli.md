@@ -125,6 +125,12 @@ writes no file, and it does not open or create a database. The parser checks
 the command names only. Arguments after the last name, such as `lkpunroy`,
 are not checked.
 
+A `gos i` command refuses with status 78 in a checkout whose root holds a
+`.gest` folder, the store of stock `gest`. `gos i` keeps its tasks in the
+repository, and `gest` keeps its tasks in `.gest`. Neither reads the other.
+To use `gos i` there, move `.gest` out of the checkout, or run `gest` outside it.
+A `.gest` folder below the root does not count.
+
 A `--help` or `-h` among the arguments prints the help of the command. So
 does a cluster of short flags that reaches `h`, such as `-ah` after `task list`. Each letter
 before `h` must be a flag of the command that takes no value, and no letter can come twice.
@@ -698,7 +704,9 @@ not revive a value from an earlier configuration layer.
 Malformed TOML, unreadable configuration files and invalid table or value types
 fail before marker or database mutation. A configured `database.url` or
 `database.host` is unsupported and also fails, including with explicit CLI
-flags. These errors do not print the configured provider value. Typed I/O, TOML
+flags. These errors do not print the configured provider value. The refusal of
+either setting names the file or the `GEST_` variable that sets it, and says to
+remove the setting or to run `gos` outside the folder that it covers. Typed I/O, TOML
 and JSON causes remain inspectable through the retained error chain. Configuration
 supplies no implicit database creation or fallback through an incomplete marker.
 
@@ -1912,7 +1920,7 @@ gos v commit --repository R --checkout W --all-tracked --user me -m "Try it" --d
 ```
 
 It prints `Recorded private check-in: HASH`. A commit with no change prints
-`No changes` and records nothing. A commit from a check-in of a branch has no
+`No changes`, records nothing and exits with status 1. A commit from a check-in of a branch has no
 change when each file and each scope matches that check-in. Fossil records a
 check-in with no change of a file when it starts a branch.
 
@@ -1949,12 +1957,13 @@ the only propagating tag that Gossil writes is a branch. The cards of `branch ne
 tagged basis differ from Fossil, so that the first check-in of a shared branch
 never names a private tag.
 
-`new`, `close` and `reopen` need `--user USER` and `--date-override DATE`. The
-date of the check-in of `new` must follow each check-in of the repository, as for
-a commit. The date of a control artifact must use the [native date
-grammar](task-ticket.md#date-domain), as the date of a commit does, so `now`
-exits 1. It must also follow each check-in and control artifact of the
-repository.
+`new`, `close` and `reopen` need `--user USER`. `--date-override DATE` and
+`--allow-future` work as for a commit. Without a date, or with `now`, the command
+takes the time of the clock in UTC. The date of the check-in of `new` must follow each
+check-in of the repository, as for a commit. The command converts each date to the
+[native date grammar](task-ticket.md#date-domain) before it writes the control
+artifact, so the artifact never holds `now`. The date of a control artifact must
+also follow each check-in and control artifact of the repository.
 
 `-n` or `--dry-run` runs the command, prints its usual line and then a
 line that starts `Dry-run mode: rolling back`, and records nothing. With `-v`,
@@ -1991,9 +2000,9 @@ check-in of a private branch has.
 | `commit --scope shared` at a check-in of a private branch | 69 |
 | A commit at a check-in of a branch that is not its tip | 1 |
 | A close of `trunk`, of the private line, or of a check-in of either | 1 |
-| A control date that is not a native date, such as `now`, or that does not follow each check-in and control artifact | 1 |
+| A control date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, or a date that does not follow each check-in and control artifact | 1 |
 | A commit at a closed tip | 1 |
-| `new`, `close` or `reopen` with no `--user` or no `--date-override` | 1 |
+| `new`, `close` or `reopen` with no `--user` | 1 |
 | `--bgcolor`, `--nosign` or `--user-override`, and `new -c` | 69 |
 | `--allow-fork` of `commit` | 69 |
 
@@ -2126,9 +2135,9 @@ or `-h` before `--` prints the usage.
 
 ### Add and cancel a tag
 
-`add` and `cancel` need `--user USER` and `--date-override DATE`. The date must
-be a native date and follow each check-in and control artifact of the
-repository, as for `branch close`. They print nothing, as Fossil does. With `-n` or `--dry-run`, they print
+`add` and `cancel` need `--user USER`, and take `--date-override DATE` and
+`--allow-future` as `branch close` does. The date must follow each check-in and
+control artifact of the repository, as for `branch close`. They print nothing, as Fossil does. With `-n` or `--dry-run`, they print
 the control artifact and write nothing. A dry run of a public artifact prints the
 line `PUBLISH tag NAME` first.
 
@@ -2185,7 +2194,7 @@ The `tags` field of each line of `timeline` lists the tag names of the check-in.
 | `cancel` of a tag that the check-in does not hold | 1 |
 | A prefix of the other scope, such as `private:v1` for a shared tag | 1 |
 | `cancel` of a branch name, which would end the branch | 69 |
-| A date that is not a native date, such as `now`, or that does not follow each check-in and control artifact | 1 |
+| A date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, or a date that does not follow each check-in and control artifact | 1 |
 | `commit --tag` of one name twice, or of the branch of the new check-in or of a branch that it ends | 1 |
 | `add` or `cancel` with `--raw`, `--root` or `--user-override`, and `add --propagate` | 69 |
 | `list --raw`, `--prefix`, `-t`/`--tagtype`, `--values`, `--sep`, `-v`/`--inverse` or `--root` | 69 |
@@ -2316,10 +2325,11 @@ included, and so later than the root date. These examples assume a repository ma
 | `--all-tracked` | Include the complete tracked set; no path subset is accepted |
 | `--user ACTOR` | Explicit nonempty actor text, at most 4096 UTF-8 bytes |
 | `-m`/`--comment TEXT` or `-M`/`--message-file FILE` | Explicit nonempty comment, at most 999,994,880 UTF-8 bytes; give one of the two |
-| `--date-override DATE` | Explicit native date text, at most 64 UTF-8 bytes |
 
 | Optional option | Meaning |
 |---|---|
+| `--date-override DATE` | The date of the check-in, at most 64 UTF-8 bytes. Without it, or with `now`, the date is the time of the clock in UTC, to the millisecond. A date with a space for the `T`, or with an offset such as `+05:30`, `-0800` or `+05`, is converted to UTC |
+| `--allow-future` | Let a date pass that is more than one day after the clock. Without it, such a date exits 1, because each later check-in would need a later date too |
 | `--scope private` | Record the files of the private scope. This is the default |
 | `--scope shared` | Record the files of the shared scope on trunk, or on the shared branch of the checkout, as the next sections say |
 | `-b`, `--branch NAME` | Start a new branch at the check-in of the checkout: a private branch, as the section [make a private branch](#make-a-private-branch) says, or a shared one with `--scope shared`, as the section [make a shared branch](#make-a-shared-branch) says |
@@ -2487,9 +2497,21 @@ tip of the private line, under native SQL date conversion. It must also be later
 than every other check-in of the repository, those of the private branches
 included, so that the order of the dates is the order of the commits. A commit
 with an earlier or equal date exits 1, and the message gives the date of the
-newest check-in. A private commit with
+newest check-in. It also says to give a later `--date-override`, or to leave the
+option out so that the commit takes the time of the clock. A private commit with
 the date of the shared tip exits with status 1, before it reads a file, and gives
-the message `private manifest date must follow all parents`.
+a message that starts `private manifest date must follow all parents` and names the
+date of the parent.
+
+When the date comes from the clock, another command can record a later date
+between the read of the clock and the write lock. Then the commit runs once more
+and reads the clock again.
+
+A repository that holds a date in the future, from an earlier commit with
+`--allow-future` or from a clock that was wrong, needs a later date for each later
+check-in. Give that date with `--date-override` and `--allow-future`, until the
+clock passes it. Gossil does not take `fossil commit --allow-older`, because an
+older date would break the order of the receipts that `verify` proves.
 
 A shared commit beside a private line also writes a private check-in, with the
 date of the new shared check-in. So the date of the shared commit must be later
@@ -2498,7 +2520,7 @@ though that tip is not a parent of the shared check-in. The commit refuses an
 earlier or equal date with status 1, before it reads a file, and names the tip:
 
 ```text
-shared manifest date must follow the tip of the private line, HASH, of DATE. A shared commit also writes the private check-in that includes it, after that tip. Commit again with a --date-override later than DATE.
+shared manifest date must follow the tip of the private line, HASH, of DATE. A shared commit also writes the private check-in that includes it, after that tip. Commit again with a --date-override later than DATE, or leave it out to use the clock.
 ```
 
 Only the private check-in that a shared commit writes has the date and the receipt
@@ -2508,19 +2530,27 @@ and date text must be UTF-8 without NUL. A comment may hold `[`, and the
 command stores it as written, as Fossil does. Gossil builds no backlinks yet,
 so the command writes no `backlink` row for a link in the comment.
 
-The command prints one of these lines, followed by a newline:
+On success the command prints this line, followed by a newline:
 
 ```text
 Recorded private check-in: HASH
-No changes
 ```
 
-`HASH` is the new native check-in hash. A private commit with no change of a
-private file returns `No changes`, even when a shared file has an edit. An
-unchanged tree returns `No changes`
-without a new receipt or any changed head, counter, content or classification.
-It changes only the times of the files that it read and the racy stamp. Fossil
-refuses a commit with no change, with status 1. Gossil exits with status 0.
+`HASH` is the new native check-in hash. A commit with nothing of its scope to
+record prints one line on standard error and exits with status 1, as `fossil commit`
+does. The line starts `No changes`, or `No private changes` or `No shared changes`
+when the other scope has edits. For example:
+
+```text
+No private changes: 1 shared file is edited, which only a shared commit records; record it with gos v commit --scope shared, which publishes it
+```
+
+The line also counts the files whose stored scope differs from the scope of their
+version, which only the next shared commit records. Such a commit writes no
+receipt and changes no head, counter, content or classification. It changes only
+the times of the files that it read and the racy stamp. Before 0.48.0 it printed
+`No changes` on standard output and exited with status 0, so a script that read
+that line as a success now sees status 1.
 
 A later add creates unselected paths again. Select their private scope before
 recording the expanded tree.
@@ -2740,8 +2770,8 @@ the pinned Fossil:
 
 Each refusal of a manifest that a commit can meet says whether the manifest is
 shared or private. For example, a shared commit gives
-`shared manifest date must follow all parents`, and a private one gives
-`private manifest date must follow all parents`. A commit with
+a message that starts `shared manifest date must follow all parents`, and a private
+one gives one that starts `private manifest date must follow all parents`. A commit with
 no tracked file exits with status 1 and names its scope too, as in
 `unsupported shared recording request`.
 
@@ -2925,7 +2955,7 @@ An output failure returns status 1 and can occur after a durable scope change
 or private commit. A failed exit does not prove rollback. Reopen the
 same explicit binding and retry with unchanged files, valid metadata and a date
 later than every check-in of the repository. After a durable commit, that retry prints
-`No changes`. Scope retries with the same choices preserve them unchanged.
+`No changes` and exits with status 1. Scope retries with the same choices preserve them unchanged.
 
 ## Short names
 
@@ -3048,6 +3078,34 @@ write lock. In a repository made by 0.28.8 or earlier, the first Fossil command
 writes that setting, so it waits for a held write lock.
 Git reads its objects and references with no lock.
 
+### A read-only repository file
+
+The read commands also read a repository file that the user cannot write, such as
+a file with mode 444, or a file on a read-only mount. A command that writes refuses such a file with status 1, and
+the message starts `the repository file X is read-only, and this command writes to it`.
+
+A read of such a file makes no file beside it. In WAL mode SQLite keeps a log,
+`-wal`, and an index of the log, `-shm`, beside the repository. A read-only open of SQLite
+makes them when they are missing, and cannot remove them again. They would then
+block the next writer. So a read opens the file in one of two ways:
+
+- When the log is empty or missing, and the mode of the file has no write bit,
+  the read opens the file as immutable, with no lock, and without the log or its index. A
+  read-only mount alone is not enough, because another mount may write the file.
+- When the first case does not hold, and the log and its index both exist, the read opens
+  the file read-only. It takes the locks of SQLite, so it reads one state beside a writer.
+
+In each other case the command refuses, and the message says why. For example, a file
+that another user may write needs a read by that user. A file on a read-only
+mount whose mode has a write bit needs a read of a copy, or `chmod a-w` where the
+file is writable. A log that holds changes
+needs one command by a user who may write the file, such as `gos v verify`,
+which moves the log into the file.
+
+When `--repository` names a symbolic link, the read follows the link to the
+file that it names, and looks for the log and its index beside that file, as
+SQLite does. A refusal then names that file.
+
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
 drops each `g_` table. A repository that holds Fossil tables but no Gossil
 tables returns status 78 before any effect, with this message:
@@ -3162,8 +3220,22 @@ Both selectors are required, each once, with separate values in any order.
 Repository text is bounded to 4096 UTF-8 bytes and checkout text to 1024 bytes.
 Empty values, NUL, invalid UTF-8, duplicate or unknown options, positional
 arguments and `--name=value` forms fail. There are no filters, revision selectors
-or `--json` options. Output is always newline-delimited JSON (NDJSON), with one
-object per line.
+or `--json` options. By default the output is newline-delimited JSON (NDJSON), with
+one object per line, for a program to read.
+
+`--format text` prints the same page for a person, in the form of
+`fossil timeline`. A line `=== YYYY-MM-DD ===` starts each day, and each check-in
+gives its time, the first 10 letters of its hash, `*PRIVATE*` for a private
+check-in, its comment, its user and its tags:
+
+```text
+=== 2026-12-01 ===
+09:01:00 [e2cc946612] *PRIVATE* Plan the greeting script (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
+```
+
+`--format json` gives the default. The text form may change in a later release, so
+read the JSON in a script.
 
 The output is one page of the ancestry, newest first. These options choose the
 page, as they do in `fossil timeline`:

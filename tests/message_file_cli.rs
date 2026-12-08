@@ -137,6 +137,7 @@ fn commit(home: &Path, file: &OsStr, date: &str, stdin: Option<&[u8]>) -> Output
         "tester",
         "--date-override",
         date,
+        "--allow-future",
         "--message-file",
     ];
     let mut verb: Vec<&OsStr> = flags.iter().map(OsStr::new).collect();
@@ -328,6 +329,7 @@ fn a_bad_message_file_is_refused_and_changes_nothing() {
             "tester",
             "--date-override",
             FIRST,
+            "--allow-future",
             "--comment",
             "text",
             "--message-file",

@@ -205,7 +205,7 @@ fn assert_recorded_metadata(path: &Path, actor: &str, comment: &str, date: &str)
 /// Supply complete explicit recording metadata with a deterministic future date.
 /// # Returns
 /// Private all-tracked recording flags independent of the invocation clock.
-fn commit_flags() -> [&'static str; 9] {
+fn commit_flags() -> [&'static str; 10] {
     [
         "--scope",
         "private",
@@ -216,6 +216,7 @@ fn commit_flags() -> [&'static str; 9] {
         "private child",
         "--date-override",
         "2099-01-01T00:00:01",
+        "--allow-future",
     ]
 }
 #[test]
@@ -332,12 +333,9 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         let mut noop_flags = commit_flags();
         noop_flags[8] = "2099-01-01T00:00:02";
         let noop = invoke(binary, home, &root, &repo, "commit", &noop_flags);
-        assert!(
-            noop.status.success(),
-            "{}",
-            String::from_utf8_lossy(&noop.stderr)
-        );
-        assert_eq!(noop.stdout, b"No changes\n");
+        assert_eq!(noop.status.code(), Some(1), "{noop:?}");
+        assert!(noop.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&noop.stderr), NO_CHANGE);
         assert_eq!(state(&repo), recorded);
         std::fs::write(root.join("first"), b"edited without re-add").unwrap();
         let mut repeated_flags = commit_flags();
@@ -387,12 +385,8 @@ fn fresh_process_scope_and_private_recording_lifecycle() {
         let mut repeated_noop = commit_flags();
         repeated_noop[8] = "2099-01-02T00:00:00";
         let nochange = invoke(binary, home, &root, &repo, "commit", &repeated_noop);
-        assert!(
-            nochange.status.success(),
-            "{}",
-            String::from_utf8_lossy(&nochange.stderr)
-        );
-        assert_eq!(nochange.stdout, b"No changes\n");
+        assert_eq!(nochange.status.code(), Some(1), "{nochange:?}");
+        assert_eq!(String::from_utf8_lossy(&nochange.stderr), NO_CHANGE);
         assert_eq!(state(&repo), repeated);
         assert_eq!(
             std::fs::read(root.join("first")).unwrap(),
@@ -620,8 +614,11 @@ fn explicit_grammar_and_shared_recording_refuse_without_writes() {
     // A private commit records the private files only, so a new shared file stays a
     // pending addition and the commit has nothing to record.
     let private = invoke(binary, home, &root, &repo, "commit", &complete);
-    assert!(private.status.success());
-    assert_eq!(String::from_utf8_lossy(&private.stdout), "No changes\n");
+    assert_eq!(private.status.code(), Some(1), "{private:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&private.stderr),
+        "No private changes: 1 shared file is edited, which only a shared commit records; record it with gos v commit --scope shared, which publishes it\n"
+    );
     assert_eq!(state(&repo), shared_state);
     // `.` does not change the stored scope; the named file does.
     let refused = invoke(
@@ -753,12 +750,7 @@ fn commit_skips_files_by_size_and_time() {
         flags[8] = &date;
         flags.extend(extra);
         let output = invoke(binary, home, &root, &repo, "commit", &flags);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+        committed(output)
     };
     let verify = || {
         let output = command(binary, home)
@@ -781,7 +773,7 @@ fn commit_skips_files_by_size_and_time() {
     verify();
     // A touch alone: the time differs, the file is hashed and found equal.
     set_mtime(&root.join("same"), old + Duration::from_secs(30));
-    assert_eq!(commit(&[]), "No changes\n");
+    assert_eq!(commit(&[]), NO_CHANGE);
     // An edit of the same size with a new time is hashed and recorded.
     std::fs::write(root.join("same"), b"9876543210").unwrap();
     set_mtime(&root.join("same"), old + Duration::from_secs(40));
@@ -797,7 +789,7 @@ fn commit_skips_files_by_size_and_time() {
     assert!(stores(&repo, b"ABCDEFGHIJ"));
     verify();
     // `--hash` reads every file, and a file with equal bytes is no change.
-    assert_eq!(commit(&["--hash"]), "No changes\n");
+    assert_eq!(commit(&["--hash"]), NO_CHANGE);
     verify();
     // The racy file: its recorded time is not two seconds before its commit. An edit
     // of the same size that keeps that time is still found at the next commit.
@@ -933,12 +925,7 @@ fn a_file_renamed_into_place_is_edited_without_hash() {
         let mut flags = commit_flags().to_vec();
         flags[8] = &date;
         let output = invoke(binary, home, &root, &repo, "commit", &flags);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+        committed(output)
     };
     assert!(commit().starts_with("Recorded private check-in: "));
     assert_eq!(
@@ -959,7 +946,7 @@ fn a_file_renamed_into_place_is_edited_without_hash() {
     );
     // After a commit with no change, which stores the new time of a touched file.
     set_mtime(&root.join("a"), old + Duration::from_secs(10));
-    assert_eq!(commit(), "No changes\n");
+    assert_eq!(commit(), NO_CHANGE);
     rename_into_place(&root, "a", b"ABCDEFGHIJ");
     assert_eq!(
         status_of(binary, home, &root, &repo).lines().nth(1),
@@ -1092,7 +1079,8 @@ fn a_file_with_the_same_bytes_is_not_edited() {
         let mut flags = commit_flags().to_vec();
         flags[8] = &date;
         let output = invoke(binary, home, &root, &repo, "commit", &flags);
-        assert_eq!(output.stdout, b"No changes\n", "{step}");
+        assert_eq!(output.status.code(), Some(1), "{step}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), NO_CHANGE, "{step}");
         assert_eq!(record_of_a(&repo), now, "{step}");
     }
 }
@@ -1482,5 +1470,23 @@ fn commit_refuses_a_bad_manifest_before_a_missing_file() {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(stderr.contains(message), "{date}: {stderr}");
         assert_eq!(state(&repo), before, "{date} changed the repository");
+    }
+}
+
+/// The refusal of a commit that has nothing to record, as `fossil commit` refuses it.
+const NO_CHANGE: &str =
+    "No changes: no tracked file of the commit has changed, so it records nothing\n";
+
+/// Give the output of a commit: its standard output on success, or its standard error
+/// when it exits with status 1, as a commit with no change does.
+/// # Panics
+/// Panics on any other status.
+fn committed(output: std::process::Output) -> String {
+    if output.status.success() {
+        String::from_utf8(output.stdout).unwrap()
+    } else {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
     }
 }

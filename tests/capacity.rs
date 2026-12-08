@@ -175,6 +175,12 @@ impl Run {
     fn out(&self) -> String {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
+    /// Give standard error as text.
+    /// # Returns
+    /// The error output, with each invalid byte replaced.
+    fn err(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
     /// Say how a command that failed ended.
     /// # Returns
     /// The signal, the error of the start, or the exit code.
@@ -1569,6 +1575,23 @@ fn gos_commit(case: &mut Case, place: &Place, name: &str, seconds: u32) -> Run {
     case.step("gos", name, &mut command, Expect::Success)
 }
 
+/// The refusal of a commit that has nothing to record, as `fossil commit` refuses it.
+const NO_CHANGE: &str =
+    "No changes: no tracked file of the commit has changed, so it records nothing\n";
+
+/// Run a `gos` commit with no change as one step, which exits with status 1.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of `gos`.
+/// * `name` - The name of the step.
+/// * `seconds` - The date, in seconds after 2026-11-21T00:00:00.
+/// # Returns
+/// The measured command.
+fn gos_no_change(case: &mut Case, place: &Place, name: &str, seconds: u32) -> Run {
+    let mut command = gos_commit_command(place, seconds);
+    case.step("gos", name, &mut command, Expect::Exit(1))
+}
+
 /// Run a `gos` commit of one scope as one step.
 /// # Arguments
 /// * `case` - The case.
@@ -1963,19 +1986,19 @@ fn tree_case(
         second = (times.len() == EDITS as usize)
             .then(|| median(&times))
             .flatten();
-        let run = gos_commit(case, &g, "commit with no change", 2 + EDITS);
+        let run = gos_no_change(case, &g, "commit with no change", 2 + EDITS);
         case.check(
             "no-change-commit-records-nothing",
-            "a commit with no change prints No changes",
-            run.out() == "No changes\n",
-            json!({"stdout": run.out()}),
+            "a commit with no change exits 1 and prints No changes",
+            run.err() == NO_CHANGE,
+            json!({"stderr": run.err()}),
         );
         // Touch every file, then commit with no change: the commit reads each file once
         // and stores its new time, so the second commit reads none.
         touch(&g.root, &names);
-        let run = gos_commit(case, &g, "commit with no change after a touch", 3 + EDITS);
-        gos_touched = run.ok().then_some(run.time.as_secs_f64());
-        let again = gos_commit(
+        let run = gos_no_change(case, &g, "commit with no change after a touch", 3 + EDITS);
+        gos_touched = (run.code == Some(1)).then_some(run.time.as_secs_f64());
+        let again = gos_no_change(
             case,
             &g,
             "second commit with no change after a touch",
@@ -1983,9 +2006,9 @@ fn tree_case(
         );
         case.check(
             "touched-no-change-commit-records-nothing",
-            "both commits with no change after a touch print No changes",
-            run.out() == "No changes\n" && again.out() == "No changes\n",
-            json!({"stdout": run.out(), "again": again.out()}),
+            "both commits with no change after a touch exit 1 and print No changes",
+            run.err() == NO_CHANGE && again.err() == NO_CHANGE,
+            json!({"stderr": run.err(), "again": again.err()}),
         );
         let mut command = gos_v(&g, &["status"]);
         let run = case.step("gos", "status", &mut command, Expect::Success);

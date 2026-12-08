@@ -105,6 +105,7 @@ fn fixture(home: &Path, tasks: usize, commit: bool) {
             "one",
             "--date-override",
             "2099-01-01T00:00:01",
+            "--allow-future",
         ],
     );
 }

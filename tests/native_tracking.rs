@@ -573,7 +573,9 @@ async fn add_refuses_folded_aliases_of_tracked_paths() {
                 .await
                 .unwrap_err()
                 .operation,
-            format!("aliased tracked path {alias:?}"),
+            format!(
+                "aliased tracked path {alias:?}: it differs from \"a/b\" only in letter case, or one names a directory of the other, and a checkout on macOS or Windows holds one file for both. Add tracks neither: rename one of them, or leave one out with --ignore"
+            ),
             "{alias}"
         );
     }
@@ -882,37 +884,37 @@ async fn a_walk_refuses_an_oversized_file_and_a_case_alias_atomically() {
         ),
         ("case", "aliased tracked path \"case/Readme\""),
     ] {
-        assert_eq!(
-            owner
-                .add_paths(
-                    "work",
-                    &["named", dir],
-                    &AddOptions::default(),
-                    &before,
-                    limits(),
-                    tracking()
-                )
-                .await
-                .unwrap_err()
-                .operation,
-            refusal
-        );
-    }
-    // A named file that aliases a file of a walk is refused too.
-    assert_eq!(
-        owner
+        let refused = owner
             .add_paths(
                 "work",
-                &["CASE/readme", "case"],
+                &["named", dir],
                 &AddOptions::default(),
                 &before,
                 limits(),
-                tracking()
+                tracking(),
             )
             .await
             .unwrap_err()
-            .operation,
-        "aliased tracked path \"case/README\""
+            .operation;
+        assert!(refused.starts_with(refusal), "{refused}");
+    }
+    // A named file that aliases a file of a walk is refused too.
+    let refused = owner
+        .add_paths(
+            "work",
+            &["CASE/readme", "case"],
+            &AddOptions::default(),
+            &before,
+            limits(),
+            tracking(),
+        )
+        .await
+        .unwrap_err()
+        .operation;
+    assert!(
+        refused
+            .starts_with("aliased tracked path \"case/README\": it differs from \"CASE/readme\""),
+        "{refused}"
     );
     // A walk that finds more files than one checkout may track is refused too.
     let one = TrackingLimits {

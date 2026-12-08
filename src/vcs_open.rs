@@ -281,13 +281,19 @@ pub(crate) fn retry_unprinted(printed: bool, error: &(dyn std::error::Error + 's
 /// function, except `vcs open`. A first registration of `vcs open` that waits past the
 /// timeout has already made the `.gossil` directory, so a second attempt would fail on
 /// the incomplete marker. `vcs init` makes a new file, which no other process holds.
+///
+/// A commit, a branch or a tag whose date is the clock also runs once more after a
+/// refusal that carries [`crate::storage::DateOrder`]. Another command may record a
+/// later date between the read of the clock and the write lock, and the second attempt
+/// reads the clock again.
 /// # Arguments
 /// * `attempt` - Opens the repository and runs the command, each time it is called.
-/// * `retryable` - Says whether a failure is a lock timeout.
+/// * `retryable` - Says whether a failure lets the command run once more: a lock
+///   timeout, or a date refusal of a command whose date is the clock.
 /// # Returns
-/// The result of the first attempt, or of the second one after a lock timeout.
+/// The result of the first attempt, or of the second one after a retryable failure.
 /// # Errors
-/// Gives the failure of the first attempt when it is not a lock timeout, and the
+/// Gives the failure of the first attempt when it is not retryable, and the
 /// failure of the second attempt otherwise.
 pub(crate) async fn retry_locked<T, E, F, A>(
     mut attempt: A,
@@ -346,7 +352,9 @@ struct Selection {
 /// # Returns
 /// Canonical selections and the nearest observed marker.
 /// # Errors
-/// Propagates typed config/locator causes and refuses conflicting selections.
+/// Propagates typed config/locator causes and refuses conflicting selections. The
+/// refusal of a Gest `storage.data_dir` that names other storage names the file or
+/// the environment variable of the setting.
 fn selection(options: &Options) -> Result<Selection, Error> {
     let registration_requested = options.root.is_some();
     let invocation_cwd = std::fs::canonicalize(std::env::current_dir()?)?;
@@ -392,7 +400,13 @@ fn selection(options: &Options) -> Result<Selection, Error> {
         // A configured directory without that database names other storage, so it conflicts too.
         let configured = std::fs::canonicalize(directory.join("gossil.db")).ok();
         if configured.as_ref() != Some(&repository) {
-            return Err("configured storage conflicts with explicit repository".into());
+            return Err(format!(
+                "configured storage conflicts with explicit repository: the Gest setting storage.data_dir in {} selects {}, which is not {}; remove the setting, or run gos outside the folder that it covers",
+                config.source.as_deref().unwrap_or("a Gest setting"),
+                directory.display(),
+                repository.display()
+            )
+            .into());
         }
     }
     let mut moved_repository = false;
@@ -503,6 +517,8 @@ pub(crate) async fn admit_existing_read(
 /// Admitted owner and lean snapshot after complete locator/native binding checks.
 /// # Errors
 /// Reject conflicting selections, malformed locators, missing markers and native admission errors.
+/// The refusal of a missing locator names the current folder and the `vcs open` that
+/// makes a checkout there.
 async fn admit(
     repository: PathBuf,
     checkout: String,
@@ -523,9 +539,13 @@ async fn admit(
         ..
     } = selection(&options)?;
     let Some((_, Some(existing))) = found else {
-        return Err(
-            "checkout operation requires a complete checkout locator; run vcs open first".into(),
-        );
+        // The folder of the process; a folder that is gone prints as an empty name.
+        let here = std::env::current_dir().unwrap_or_default();
+        let here = here.display();
+        return Err(format!(
+            "checkout operation requires a complete checkout locator: no checkout holds {here}, because neither it nor a folder above it holds .gossil/checkout.json. Run the command in the folder of the checkout, or open a checkout here with gos v open --repository REPO --checkout ID --root ."
+        )
+        .into());
     };
     let mut owner = if read {
         LocalOwnerRepository::open_read_only(&repository, limits()).await?

@@ -366,6 +366,7 @@ fn recording_reopen_alias_paths_and_output_failure(part: usize) {
                         "identity control",
                         "--date-override",
                         date,
+                        "--allow-future",
                     ])
                     .output()
                     .unwrap(),

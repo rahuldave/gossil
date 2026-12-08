@@ -118,7 +118,10 @@ Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771
 ```
 
 Each check-in must have a later date than every check-in of the repository, on any branch. In your
-own work, give the time of the commit, as `--date-override "$(date -u +%Y-%m-%dT%H:%M:%S)"` does.
+own work, leave `--date-override` out, and the commit takes the time of the clock in UTC, to the
+millisecond. `--date-override` also takes `now`, and a time with an offset from UTC, such as
+`2026-12-01T10:01:00+01:00`. A date more than one day after the clock also needs `--allow-future`,
+because each later check-in would then need a later date too.
 
 ## Look at status and the timeline
 
@@ -157,15 +160,22 @@ $ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --
 Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
 ```
 
-`gos v timeline`, or `gos v log`, prints one line of JSON for each check-in, the newest first. The field
-`private` tells whether the check-in stays in your repository. `gos v info` prints the check-in of the checkout and
-the heads of both lines:
+`gos v timeline`, or `gos v log`, prints one line of JSON for each check-in, the newest first, for a
+program to read. `--format text` prints the same check-ins for a person, as `fossil timeline` does.
+The field `private` of the JSON tells whether the check-in stays in your repository, and the text marks
+such a check-in `*PRIVATE*`. `gos v info` prints the check-in of the checkout and the heads of both
+lines:
 
 ```text
 $ gos v timeline --repository ~/demo/hello.gossil --checkout work
 {"hash":"dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
+$ gos v timeline --repository ~/demo/hello.gossil --checkout work --format text
+=== 2026-12-01 ===
+09:02:00 [dc798bd792] *PRIVATE* Plan the argument (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:01:00 [e2cc946612] *PRIVATE* Plan the greeting script (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
 $ gos v info --repository ~/demo/hello.gossil --checkout work
 repository: "~/demo/hello.gossil"
 local-root: "~/demo/hello"
@@ -468,6 +478,10 @@ $ gos i init
   root  ~/demo/hello
 ```
 
+Do not run stock `gest` in the checkout too. It keeps its tasks in a `.gest` folder, which `gos i` does
+not read. `gos i` keeps them in the repository, which `gest` does not read. So `gos i` refuses to run in
+a checkout whose root holds a `.gest` folder.
+
 `gos i task create TITLE` stores one private task. The short ID in the output is the first 8 letters of
 the ID of the task. `gos i task list` lists the open tasks, the newest first, and `--all` adds the tasks
 that are `done` or `cancelled`:
@@ -487,6 +501,11 @@ $ gos i task list --all
 klyunnqw  done         --    Plan the greeting script
 tnmyvmzx  open         P1    Greet a list of names
 ```
+
+Without `--description`, `gos i task create` reads the description from standard input when the input
+is not a terminal, as Gest does. So when an agent runs the command with an input that stays open, the
+command waits until the agent closes the input. Give `--description`, or run the command with
+`< /dev/null`.
 
 `gos i task show ID` prints one task. Use the short ID of your own run. The `ticket` line names the
 Fossil ticket that holds the task:
@@ -733,7 +752,7 @@ commands follows the parts.
 Git and Fossil find the repository from the current folder. Each `gos v` command, except `init` and
 `verify`, must run inside the checkout, and it also needs `--repository` and `--checkout`. `gos i`
 finds both through the checkout. Git reads your name from its settings, and takes the date from the
-clock. `gos v commit` needs `--user` and `--date-override`.
+clock. `gos v commit` needs `--user`, and takes the date from the clock too.
 
 ### A commit with no staging area
 
@@ -1012,3 +1031,5 @@ The features below are planned, and this build does not have them. Look for them
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
+- **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
+  `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

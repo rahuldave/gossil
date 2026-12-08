@@ -585,7 +585,8 @@ fn diff_names_files_over_the_limits() {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        ok(c.verb(
+        // A commit with no change stores the new time, and exits 1 as Fossil does.
+        let stored = c.verb(
             "commit",
             &[
                 "--all-tracked",
@@ -596,7 +597,11 @@ fn diff_names_files_over_the_limits() {
                 "--date-override",
                 "2026-11-20T00:01:00.000",
             ],
-        ));
+        );
+        assert_eq!(
+            refused(stored, 1),
+            "No changes: no tracked file of the commit has changed, so it records nothing\n"
+        );
         mode(0o100);
         assert_eq!(text(c.diff(&["--path", "x"])), "");
         assert_eq!(text(c.diff(&["--brief"])), "");
