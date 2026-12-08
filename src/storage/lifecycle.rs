@@ -30,6 +30,13 @@ pub(super) struct FileIdentity {
     directory: (u64, u64),
 }
 impl FileIdentity {
+    /// Give the resolved path of the database, as SQLite opened it, with no observation.
+    /// # Returns
+    /// The retained resolved path.
+    pub(super) fn database(&self) -> &Path {
+        &self.resolved_provider
+    }
+
     /// Return the retained resolved provider namespace and its SQLite sidecars.
     /// These cooperative observations do not establish atomic SQLite-handle binding.
     /// # Returns

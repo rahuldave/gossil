@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.54.0:
+Done in 0.55.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -177,6 +177,13 @@ Done in 0.54.0:
   default user in the order of Fossil, and `gos v user default` sets it. A commit no
   longer needs `--all-tracked`. `just path-oracle` compares the paths of a subfolder
   with `fossil add`, `fossil rm`, `fossil revert`, `fossil cat` and `fossil changes`.
+- **Short hold of the write lock.** A commit reads, hashes and compresses its
+  files, and makes the deltas of their old versions, before it takes the write
+  lock. A commit of one file of 500 MB then holds the lock for about 6 seconds and
+  not 38. When a command gives up on the lock, its message names the process that
+  holds the lock. On Linux, the message also gives the command and the start time
+  of that process. The section [work before the
+  write lock](native-storage.md#work-before-the-write-lock) gives the rule.
 - **Backup.** `backup` copies the repository with `VACUUM INTO`, as
   `fossil backup` does, so a commit of another process can run at the same time.
   `backup --restore` keeps a copy of the repository beside it, then writes the backup

@@ -182,6 +182,21 @@ leaves the shared line as it is, and admits exact
 private history projections. Working files remain unchanged. CLI status
 prints A, R, E (edited), D (pending removal) or ! (missing) and the actual scope.
 
+A commit reads, hashes and compresses its files, and makes the deltas of their old
+versions, before it takes the write lock. `prepare_commit` in
+`src/storage/repository/recording/prepare.rs` does this work in a read transaction,
+and keeps the compressed bytes in a spool file with no name. The write transaction
+makes every decision from its own rows, and takes a prepared result in place of a
+read. Its final recheck proves that each prepared file kept the facts of its read.
+When one did not, the commit rolls back and runs once more without the preparation.
+A test that controls the reads inside the transaction turns the preparation off with
+`Unprepared`.
+
+When a write gives up on the write lock, `describe` in `src/storage/lock_holder.rs`
+names the process that holds it, with its command and start time. It asks the kernel
+with `fcntl(F_GETLK)` on byte 120 of `REPO-shm`. The kernel drops the lock of a
+process that ends, so a crashed holder is never named.
+
 `checkout_changes` in `src/storage/repository/edits.rs` is the one check for
 edits, and it writes nothing. It reads a file only when its size, time, inode and
 change time do not show whether it changed, when the record is racy, or with
@@ -803,7 +818,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.54.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.55.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -111,6 +111,63 @@ fn name(rows: &[Vec<Value>]) -> Result<String, StorageError> {
     }
 }
 
+/// Deltas that a commit made before its write transaction, keyed by the names of the
+/// target and the source.
+///
+/// [`WriteTransaction::deltify_with`] takes a ready delta in place of the reads of the
+/// target and the source, the encoder and the compressor. It still makes every check
+/// of `content_deltify` that reads the tables, in the same order, so the outcome is
+/// the one of [`WriteTransaction::deltify`].
+pub(in crate::storage) trait ReadyDeltas {
+    /// Give the sizes of the target and the source of a ready delta.
+    /// # Arguments
+    /// * `target` - The name of the older artifact.
+    /// * `source` - The name of the newer artifact.
+    /// # Returns
+    /// The sizes in bytes, or `None` when no delta of the pair is ready.
+    fn sizes(&self, target: &str, source: &str) -> Option<(usize, usize)>;
+
+    /// Give the envelope of a ready delta.
+    /// # Arguments
+    /// * `target` - The name of the older artifact.
+    /// * `source` - The name of the newer artifact.
+    /// # Returns
+    /// The envelope, or `None` when the delta holds 75 percent of the target or more,
+    /// or its envelope is over the stored ceiling of one artifact.
+    /// # Errors
+    /// Refuses a ready delta that cannot be read back whole.
+    fn envelope(&self, target: &str, source: &str) -> Result<Option<Vec<u8>>, StorageError>;
+}
+
+/// Make the delta that [`WriteTransaction::deltify`] stores for a target and its
+/// source, with the same rules on the sizes.
+/// # Arguments
+/// * `source` - The bytes of the newer artifact.
+/// * `target` - The bytes of the older artifact.
+/// * `budget` - The operation's content budget, which gives the stored ceiling and is
+///   charged for the tables of the encoder and the delta.
+/// # Returns
+/// The envelope, or `None` when the delta holds 75 percent of the target or more, or
+/// its envelope is over the stored ceiling of one artifact.
+/// # Errors
+/// Refuses a failure of the encoder or of the compressor, and exhausted work.
+pub(in crate::storage) fn delta_envelope(
+    source: &[u8],
+    target: &[u8],
+    budget: &mut Budget,
+) -> Result<Option<Vec<u8>>, StorageError> {
+    // The two tables of the encoder hold half the source.
+    budget.charge_decoded(source.len() / 2)?;
+    let delta = crate::delta::create(source, target).map_err(delta_failure)?;
+    budget.charge_decoded(delta.len())?;
+    // Fossil keeps a delta smaller than 75 percent of the target, on the sizes
+    // before compression; the sizes fit i32, so the products are exact.
+    if delta.len() as u64 * 4 >= target.len() as u64 * 3 {
+        return Ok(None);
+    }
+    pack(&delta, budget)
+}
+
 /// Pack bytes for a write within the stored ceiling of one artifact.
 /// # Arguments
 /// * `bytes` - The bytes to pack.
@@ -119,7 +176,10 @@ fn name(rows: &[Vec<Value>]) -> Result<String, StorageError> {
 /// The envelope, or `None` when it is over the stored ceiling.
 /// # Errors
 /// Refuses every other compression failure.
-fn pack(bytes: &[u8], budget: &Budget) -> Result<Option<Vec<u8>>, StorageError> {
+pub(in crate::storage) fn pack(
+    bytes: &[u8],
+    budget: &Budget,
+) -> Result<Option<Vec<u8>>, StorageError> {
     match compression::pack_bounded(bytes, -1, budget.packed_output_ceiling()) {
         Err(BlobError::Limit) => Ok(None),
         other => other.map(Some).map_err(compression_failure),
@@ -263,6 +323,36 @@ impl WriteTransaction<'_> {
         budget: &mut Budget,
         rewritten: &mut BTreeSet<i64>,
     ) -> Result<Deltified, StorageError> {
+        self.deltify_with(rid, source, budget, rewritten, None)
+            .await
+    }
+
+    /// Store `rid` as a delta against `source`, as [`Self::deltify`] does, and take a
+    /// delta that the commit made before its transaction when one is ready for the pair.
+    ///
+    /// A ready delta is keyed by the names of the target and the source. Each name
+    /// fixes the bytes, so the delta is the one that [`delta_envelope`] makes from them
+    /// now. The call makes every check that reads the tables, in the same order, and
+    /// reads neither artifact. [`Self::prove_rewritten`] then reads the target back
+    /// through the new delta.
+    /// # Arguments
+    /// * `rid` - The target, the older artifact.
+    /// * `source` - The source, the newer artifact.
+    /// * `budget` - The operation's content budget, which bounds each artifact.
+    /// * `rewritten` - The artifacts whose storage this commit changed.
+    /// * `ready` - The deltas that the commit made before its transaction.
+    /// # Returns
+    /// What the call did.
+    /// # Errors
+    /// The errors of [`Self::deltify`], and a ready delta that cannot be read back.
+    pub(in crate::storage) async fn deltify_with(
+        &mut self,
+        rid: i64,
+        source: i64,
+        budget: &mut Budget,
+        rewritten: &mut BTreeSet<i64>,
+        ready: Option<&dyn ReadyDeltas>,
+    ) -> Result<Deltified, StorageError> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
@@ -273,59 +363,162 @@ impl WriteTransaction<'_> {
             if !self.content_available(rid).await? {
                 return Ok(Deltified::Unavailable);
             }
+            let ready = match ready {
+                Some(ready) if source != rid => {
+                    let target = self.query_bound(NAME_ROW, vec![Value::Integer(rid)]);
+                    let target = name(&target.await?)?;
+                    let newer = self.query_bound(NAME_ROW, vec![Value::Integer(source)]);
+                    let newer = name(&newer.await?)?;
+                    ready
+                        .sizes(&target, &newer)
+                        .map(|sizes| (ready, target, newer, sizes))
+                }
+                _ => None,
+            };
+            if let Some((ready, target, newer, (target_size, source_size))) = ready {
+                return self
+                    .deltify_ready(
+                        rid,
+                        source,
+                        (target_size, source_size),
+                        budget,
+                        rewritten,
+                        || ready.envelope(&target, &newer),
+                    )
+                    .await;
+            }
             let data = self.read_rid(rid, budget).await?;
             if data.len() < DELTA_FLOOR {
                 return Ok(Deltified::TooSmall);
             }
-            if source == rid {
-                return Ok(Deltified::SameArtifact);
-            }
-            if self.is_private(source).await? && !self.is_private(rid).await? {
-                return Ok(Deltified::PrivateSource);
-            }
-            let mut seen = BTreeSet::new();
-            let mut ancestor = source;
-            while let Some(next) = self.delta_source(ancestor).await? {
-                super::visit_availability(&mut seen, next)?;
-                if next == rid {
-                    self.undelta(source, budget, rewritten).await?;
-                    return Ok(Deltified::Loop);
-                }
-                ancestor = next;
+            if let Some(refused) = self.source_refusal(rid, source, budget, rewritten).await? {
+                return Ok(refused);
             }
             let base = self.read_rid(source, budget).await?;
             if base.len() < DELTA_FLOOR {
                 return Ok(Deltified::SmallSource);
             }
-            // The two tables of the encoder hold half the source.
-            budget.charge_decoded(base.len() / 2)?;
-            let delta = crate::delta::create(&base, &data).map_err(delta_failure)?;
+            let packed = delta_envelope(&base, &data, budget)?;
             drop(base);
-            budget.charge_decoded(delta.len())?;
-            // Fossil keeps a delta smaller than 75 percent of the target, on the sizes
-            // before compression; the sizes fit i32, so the products are exact.
-            if delta.len() as u64 * 4 >= data.len() as u64 * 3 {
-                return Ok(Deltified::NotSmaller);
-            }
-            let Some(packed) = pack(&delta, budget)? else {
-                return Ok(Deltified::NotSmaller);
-            };
-            budget.charge_stored(packed.len())?;
-            self.execute_bound(
-                "UPDATE blob SET content=?1 WHERE rid=?2",
-                vec![Value::Blob(packed), Value::Integer(rid)],
-            )
-            .await?;
-            self.execute_bound(
-                "REPLACE INTO delta(rid,srcid) VALUES(?1,?2)",
-                vec![Value::Integer(rid), Value::Integer(source)],
-            )
-            .await?;
-            rewritten.insert(rid);
-            Ok(Deltified::Made)
+            self.store_delta(rid, source, packed, budget, rewritten)
+                .await
         }
         .await;
         self.record(result)
+    }
+
+    /// Make the checks of [`Self::deltify`] that follow the read of the target, with
+    /// the sizes of a ready delta, and store that delta.
+    /// # Arguments
+    /// * `rid` - The target.
+    /// * `source` - The source, which is not the target.
+    /// * `sizes` - The sizes of the target and the source, which their names fix.
+    /// * `budget` - The operation's content budget.
+    /// * `rewritten` - The artifacts whose storage this commit changed.
+    /// * `envelope` - Gives the envelope of the ready delta.
+    /// # Returns
+    /// What the call did.
+    /// # Errors
+    /// The errors of [`Self::deltify`], and those of `envelope`.
+    async fn deltify_ready(
+        &mut self,
+        rid: i64,
+        source: i64,
+        sizes: (usize, usize),
+        budget: &mut Budget,
+        rewritten: &mut BTreeSet<i64>,
+        envelope: impl FnOnce() -> Result<Option<Vec<u8>>, StorageError>,
+    ) -> Result<Deltified, StorageError> {
+        let (target_size, source_size) = sizes;
+        if target_size < DELTA_FLOOR {
+            return Ok(Deltified::TooSmall);
+        }
+        if let Some(refused) = self.source_refusal(rid, source, budget, rewritten).await? {
+            return Ok(refused);
+        }
+        if source_size < DELTA_FLOOR {
+            return Ok(Deltified::SmallSource);
+        }
+        // The delta was made before the transaction, so the call holds neither
+        // artifact nor the tables of the encoder.
+        self.store_delta(rid, source, envelope()?, budget, rewritten)
+            .await
+    }
+
+    /// Make the checks of `content_deltify` between the size of the target and the read
+    /// of the source: the same artifact, a private source of a public target, and a loop
+    /// in the delta graph, which stores the source in full.
+    /// # Arguments
+    /// * `rid` - The target.
+    /// * `source` - The source.
+    /// * `budget` - The operation's content budget.
+    /// * `rewritten` - The artifacts whose storage this commit changed.
+    /// # Returns
+    /// The outcome of a refusal, or `None` when the delta may be made.
+    /// # Errors
+    /// Refuses unreadable content, a loop of the walk, exhausted work and SQL failures.
+    async fn source_refusal(
+        &mut self,
+        rid: i64,
+        source: i64,
+        budget: &mut Budget,
+        rewritten: &mut BTreeSet<i64>,
+    ) -> Result<Option<Deltified>, StorageError> {
+        if source == rid {
+            return Ok(Some(Deltified::SameArtifact));
+        }
+        if self.is_private(source).await? && !self.is_private(rid).await? {
+            return Ok(Some(Deltified::PrivateSource));
+        }
+        let mut seen = BTreeSet::new();
+        let mut ancestor = source;
+        while let Some(next) = self.delta_source(ancestor).await? {
+            super::visit_availability(&mut seen, next)?;
+            if next == rid {
+                self.undelta(source, budget, rewritten).await?;
+                return Ok(Some(Deltified::Loop));
+            }
+            ancestor = next;
+        }
+        Ok(None)
+    }
+
+    /// Store a target as a delta of its source, or leave it full when there is no
+    /// envelope.
+    /// # Arguments
+    /// * `rid` - The target.
+    /// * `source` - The source.
+    /// * `packed` - The envelope of the delta, or `None` when it is not smaller.
+    /// * `budget` - The operation's content budget.
+    /// * `rewritten` - The artifacts whose storage this commit changed.
+    /// # Returns
+    /// [`Deltified::Made`], or [`Deltified::NotSmaller`] with no envelope.
+    /// # Errors
+    /// Refuses an envelope over the stored ceiling and SQL failures.
+    async fn store_delta(
+        &mut self,
+        rid: i64,
+        source: i64,
+        packed: Option<Vec<u8>>,
+        budget: &mut Budget,
+        rewritten: &mut BTreeSet<i64>,
+    ) -> Result<Deltified, StorageError> {
+        let Some(packed) = packed else {
+            return Ok(Deltified::NotSmaller);
+        };
+        budget.charge_stored(packed.len())?;
+        self.execute_bound(
+            "UPDATE blob SET content=?1 WHERE rid=?2",
+            vec![Value::Blob(packed), Value::Integer(rid)],
+        )
+        .await?;
+        self.execute_bound(
+            "REPLACE INTO delta(rid,srcid) VALUES(?1,?2)",
+            vec![Value::Integer(rid), Value::Integer(source)],
+        )
+        .await?;
+        rewritten.insert(rid);
+        Ok(Deltified::Made)
     }
 
     /// Make one private artifact public, as `content_make_public` of Fossil does, and

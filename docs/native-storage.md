@@ -1382,6 +1382,35 @@ times in all.
 deltifies a ticket only for a ticket column that names a "baseline" for
 another, and the Gest schema has none.
 
+### Work before the write lock
+
+Only one process at a time holds the write lock of SQLite. A command that waits for
+it gives up after 15 seconds, and tries once more. So a commit reads, hashes and
+compresses its files before it takes the lock. Before the lock, it also makes the
+delta of the old version of each changed file. A commit of one file of 500 MB then holds the lock
+for about 6 seconds and not 38. The section "Results of the lock steps of version
+0.55.0" of [the capacity guide](capacity.md) gives the times.
+
+The work before the lock runs in a read transaction, which takes no lock. It keeps each result
+with the facts of the read that gave it. These facts are the size, the times, the
+inode and the mode of the file, and the identity of each folder on its path. The commit keeps a delta under the
+names of its two versions, and a name fixes the bytes. The compressed bytes wait in a
+spool file with no name, in the folder of the repository. So the memory that the
+commit uses still grows with its largest file.
+
+The write transaction then makes every decision of the commit from its own rows,
+as a commit with no preparation does. It takes a prepared result in place of a read only where its own rule
+needs that read. The final recheck of the commit proves that each prepared file
+kept its facts to the end of the transaction. When a file did not, the commit rolls
+back and runs once more, and reads each file inside the transaction. The stored
+artifacts and deltas are the same bytes as those of a commit that reads inside the
+transaction.
+
+The proof of the deltas, the check of the recorded state and the admission of new
+artifacts stay under the lock. In a tree of 10,000 files, a commit of one changed
+file holds the lock for about 0.44 seconds. A commit of all 10,000 files holds it for
+about 1.7 seconds.
+
 ### One chain reader
 
 Every read of stored content goes through one chain reader. It serves file

@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 /// Give finite ceilings for one fixture.
 /// # Returns
 /// Admission ceilings.
-fn bounds() -> AdmissionLimits {
+pub(super) fn bounds() -> AdmissionLimits {
     AdmissionLimits {
         content: Limits {
             max_stored_bytes: 1 << 20,
@@ -49,7 +49,7 @@ fn tracking() -> TrackingLimits {
 /// # Arguments
 /// * `path` - The file.
 /// * `time` - The new time.
-fn set_mtime(path: &Path, time: SystemTime) {
+pub(super) fn set_mtime(path: &Path, time: SystemTime) {
     std::fs::File::options()
         .write(true)
         .open(path)
@@ -71,24 +71,24 @@ fn second(time: SystemTime) -> i64 {
 
 /// `Work` holds a repository with one check-in of the files `a`, `b` and `c`, each
 /// written 100 seconds ago, so that no record is racy.
-struct Work {
+pub(super) struct Work {
     /// Keeps the folder of the fixture.
-    temp: tempfile::TempDir,
+    pub(super) temp: tempfile::TempDir,
     /// The checkout root.
-    root: PathBuf,
+    pub(super) root: PathBuf,
     /// The open repository.
-    owner: LocalOwnerRepository,
+    pub(super) owner: LocalOwnerRepository,
     /// The time of the files of the first check-in.
-    old: SystemTime,
+    pub(super) old: SystemTime,
     /// The second of the date of the next check-in.
-    date: u32,
+    pub(super) date: u32,
 }
 
 impl Work {
     /// Make the repository and its first check-in.
     /// # Returns
     /// The fixture.
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");
         std::fs::create_dir(&root).unwrap();
@@ -146,7 +146,7 @@ impl Work {
     /// * `hash` - Read every file, as `--hash`.
     /// # Returns
     /// Whether the commit recorded a check-in, and the paths whose bytes it read.
-    async fn commit(&mut self, hash: bool) -> (bool, Vec<String>) {
+    pub(super) async fn commit(&mut self, hash: bool) -> (bool, Vec<String>) {
         let (outcome, read) = self.try_commit(hash).await;
         (
             matches!(outcome.unwrap(), PrivateRecordingOutcome::Recorded { .. }),
@@ -159,7 +159,7 @@ impl Work {
     /// * `hash` - Read every file, as `--hash`.
     /// # Returns
     /// The outcome of the commit, and the paths whose bytes it read.
-    async fn try_commit(
+    pub(super) async fn try_commit(
         &mut self,
         hash: bool,
     ) -> (Result<PrivateRecordingOutcome, StorageError>, Vec<String>) {
@@ -402,6 +402,8 @@ async fn a_commit_with_no_change_stores_the_time_of_a_touched_file() {
 /// # Panics
 /// Panics if the commit passes, or if the next status or commit misses the edit.
 async fn an_edit_during_a_commit_with_no_change_refuses_it() {
+    // The control is of a read inside the transaction, so the commit prepares nothing.
+    let _unprepared = Unprepared::new();
     let mut w = Work::new().await;
     let touched = w.old + Duration::from_secs(30);
     set_mtime(&w.root.join("a"), touched);
@@ -432,6 +434,8 @@ async fn an_edit_during_a_commit_with_no_change_refuses_it() {
 /// # Panics
 /// Panics if the commit passes, or if the next status or commit misses the edit.
 async fn a_rename_during_a_commit_with_no_change_refuses_it() {
+    // The control is of a read inside the transaction, so the commit prepares nothing.
+    let _unprepared = Unprepared::new();
     let mut w = Work::new().await;
     let touched = w.old + Duration::from_secs(30);
     set_mtime(&w.root.join("a"), touched);

@@ -10,6 +10,7 @@
 //! ## Recommendations
 //! Keep the order of the calls of Fossil. Only the second call for the same pair
 //! resolves a loop between a returning version and its successor.
+use crate::storage::content::deltify::ReadyDeltas;
 use crate::storage::{StorageError, WriteTransaction, content::Budget};
 use std::collections::BTreeSet;
 
@@ -63,6 +64,7 @@ impl DeltaPlan {
 /// * `manifest` - The RID of the new manifest.
 /// * `primary` - The RID of the primary parent manifest.
 /// * `merge` - The RID of the merge parent, if any.
+/// * `ready` - The deltas of the files that the commit made before its transaction.
 /// * `work` - The operation's content budget.
 /// # Returns
 /// Success after every delta is made and proven.
@@ -75,13 +77,16 @@ pub(super) async fn deltify_check_in(
     manifest: i64,
     primary: i64,
     merge: Option<i64>,
+    ready: Option<&dyn ReadyDeltas>,
     work: &mut Budget,
 ) -> Result<(), StorageError> {
     let mut rewritten = BTreeSet::new();
     let mut settled = BTreeSet::new();
     plan.rows.sort_unstable();
     for (_, old, new) in plan.rows {
-        let outcome = tx.deltify(old, new, work, &mut rewritten).await?;
+        let outcome = tx
+            .deltify_with(old, new, work, &mut rewritten, ready)
+            .await?;
         if outcome.repeats() {
             settled.insert((old, new));
         }
@@ -89,7 +94,8 @@ pub(super) async fn deltify_check_in(
     tx.deltify(primary, manifest, work, &mut rewritten).await?;
     for pair in plan.files {
         if !settled.contains(&pair) {
-            tx.deltify(pair.0, pair.1, work, &mut rewritten).await?;
+            tx.deltify_with(pair.0, pair.1, work, &mut rewritten, ready)
+                .await?;
         }
     }
     if let Some(merge) = merge {

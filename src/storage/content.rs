@@ -12,7 +12,7 @@ use crate::compression::{self, Unpacked};
 use libsql::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-mod deltify;
+pub(super) mod deltify;
 
 /// Turn a failure of the delta codec into the refusal of a content operation.
 /// # Arguments

@@ -923,6 +923,15 @@ impl WriteTransaction<'_> {
             .ok_or_else(|| StorageError::state("tracking requires disk provider"))
     }
 
+    /// Give the path of the database of the store, as SQLite opened it.
+    /// # Returns
+    /// The resolved path of the database.
+    /// # Errors
+    /// Refuses a store with no database file, and a file whose identity changed.
+    pub(super) fn tracking_database(&self) -> Result<PathBuf, StorageError> {
+        Ok(self.tracking_identity()?.provider()?.0.to_path_buf())
+    }
+
     /// Build the guard that identifies the repository's own files by device and inode.
     ///
     /// The database identity is the one that the store kept when it opened the

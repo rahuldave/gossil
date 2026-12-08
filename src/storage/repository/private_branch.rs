@@ -1229,7 +1229,7 @@ impl LocalOwnerRepository {
                     }),
                 },
                 after,
-                receipt,
+                receipt, ready: None,
             };
             let (_, hash, _) = tx
                 .write_check_in(&self.principal, commit, None, DeltaPlan::default(), limits, &mut work, &mut parse, PHASES)
@@ -1340,7 +1340,7 @@ impl LocalOwnerRepository {
                     }),
                 },
                 after,
-                receipt,
+                receipt, ready: None,
             };
             let mut published = Vec::new();
             let (_, hash, _) = tx
