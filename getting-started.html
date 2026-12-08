@@ -181,7 +181,9 @@ This walkthrough describes current source and does not install a default executa
 <p>From the source walkthrough checkout above, use its <code>recording_gos</code> helper:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">recording_gos vcs info --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command prints the supplied repository path and canonical checkout root as
-JSON strings, then the current checkout, shared head and private head.
+JSON strings, then the current checkout, shared head and private head. Its last line,
+<code>fossil-lock</code>, says whether <a href="cli.html#lock-a-repository-against-stock-fossil"><code>gos v lock</code></a>
+locked the file against stock Fossil. A new repository prints <code>fossil-lock: unlocked</code>.
 Before a private recording, the private head is <code>none</code> and checkout equals the
 shared head. After a private recording, checkout equals the private combined head.</p>
 <p>After <code>gos v update</code> to an older private version, checkout and the private head both name

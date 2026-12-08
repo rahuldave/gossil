@@ -1910,7 +1910,15 @@ keeps only the newest check-in. The same section gives what else the proof keeps
 <p>The required object
 inventory and complete stored definitions are
 checked before mutation. Known optional schema families return an unsupported
-configuration error. Unregistered persistent triggers receive a separate error.</p>
+configuration error. Unregistered persistent triggers receive a separate error.
+The one trigger that the check admits is the lock against stock Fossil, which
+<code>gos v lock</code> adds and <code>gos v unlock</code> drops. The catalog has one fingerprint
+with it and one without it, so a trigger with another name, table or body
+is refused.</p>
+<p>The inventory leaves out only the objects of SQLite itself. They are the tables
+<code>sqlite_sequence</code> and <code>sqlite_stat1</code> to <code>sqlite_stat4</code>, and the indexes of
+<code>UNIQUE</code> and <code>PRIMARY KEY</code> constraints, which have no SQL. Each other object
+counts, also one whose name starts with <code>sqlite_</code>.</p>
 <p>Dynamic ticket templates, extension schemas and their registry transitions
 remain unimplemented. A shared commit writes the public receipts of the artifacts
 that it publishes. Other public receipts, a publication outside a shared commit,

@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.49.0:</p>
+<p>Done in 0.50.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -156,6 +156,10 @@ file beside it. <code>timeline --format text</code> prints the check-ins in the 
 <code>backup --restore</code> keeps a copy of the repository beside it, then writes the backup
 over it through SQLite. Each message that asks for a restore names this
 command. <code>just backup-oracle</code> reads a backup with the pinned Fossil.</li>
+<li><strong>Lock against stock Fossil.</strong> For a server or an agent host, <code>lock</code> adds a
+trigger that makes each stock command that opens the file as a repository
+refuse it. <code>unlock</code> drops the trigger, and <code>info</code> prints the state. A backup keeps the lock,
+and a restore keeps the lock state of the repository.</li>
 <li><strong>Issues.</strong> <code>gos i init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code> store and
 read private Gest tasks beside the check-ins, as Fossil tickets.</li>
 <li><strong>Library only.</strong> The check-in graph paths and common ancestors, and the
@@ -440,7 +444,12 @@ repository, or the proof of one issue, and changes nothing. The proofs are
 <code>tests/vcs_verify_cli.rs</code> holds the controls of the command.</p>
 <p>The module <code>vcs_backup</code> runs <a href="cli.html#back-up-and-restore-a-repository"><code>vcs backup</code></a>. It parses
 the options, and <code>storage::backup</code> makes the copy and the restore. <code>tests/backup_cli.rs</code> holds the
-controls of the command.</p>
+controls of the command.
+The module <code>vcs_lock</code> runs <a href="cli.html#lock-a-repository-against-stock-fossil"><code>vcs lock</code> and <code>vcs unlock</code></a>.
+They add and drop the trigger that makes stock Fossil refuse the file, through
+<a href="api/storage.html#LocalOwnerRepository.set_fossil_lock"><code>LocalOwnerRepository::set_fossil_lock</code></a> in <code>storage::repository::fossil_lock</code>. <code>tests/fossil_lock.rs</code>
+holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
+locked file.</p>
 <p>The focused CLI controls are in <code>tests/vcs_init_cli.rs</code>; parser, environment,
 password and receipt controls are in the private <code>vcs_init</code> module. Source edits
 and authored tests do not establish a passing qualification run. Versioned
@@ -592,7 +601,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.49.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.50.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

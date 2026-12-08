@@ -25,7 +25,8 @@ The <a href="examples.html">examples</a> show library calls for deltas, compress
 hashes and token escaping.</p>
 <p>Gest is a task and artifact tracker. The converters in the module table use its record model for tasks, projects, authors, artifacts, iterations, tags, notes, relationships, entity tags and iteration tasks.</p>
 <p>Use <a href="cli.html#inspect-current-recorded-checkout-identity"><code>vcs info</code></a> to show the
-current recorded checkout and its shared and private heads. Explicit repository
+current recorded checkout, its shared and private heads, and whether the file is
+locked against stock Fossil. Explicit repository
 and checkout selections and a complete locator are required. The source
 <a href="cli.html#read-recorded-ancestry"><code>vcs timeline</code> and <code>vcs log</code> commands</a>
 print recorded ancestry as compact NDJSON, or as text with <code>--format text</code>, one
@@ -184,6 +185,8 @@ other Gest commands, a server and a user interface remain planned.</p>
 <p><a href="vcs.html">Keep versions of your files</a> walks through the <code>vcs</code> commands from an empty folder.
 <a href="fossil.html">Use Gossil with stock Fossil</a> lists the stock Fossil command lines that were tested
 and found safe on a Gossil repository file. It also says what a stock clone gets.
+On a server or an agent host, <a href="cli.html#lock-a-repository-against-stock-fossil"><code>gos v lock</code></a> makes
+stock Fossil refuse the file.
 See <a href="development-plan.html">development</a> for current limits and contribution steps.</p>
 </section>
 <section id="tracking-and-private-recording" class="level2">
