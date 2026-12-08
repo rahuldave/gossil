@@ -2010,6 +2010,19 @@ bits. The proof takes a date of a stock row as equal when it is within `1e-8` of
 day. A date at noon UTC is a whole Julian day, which SQLite stores as an integer.
 The proof compares that integer with the same tolerance.
 
+A stock check-in dated less than two seconds after its parent, or at or before it,
+makes Fossil write the `mtime` of the parent again. Fossil does this in
+`time_fudge`, at the end of a crosslink, for example in a push or a pull. The new
+value is Fossil's own sum of the date of the D card. When the child is dated at or
+before the parent, Fossil moves the date of the parent down to 25 ms before the
+child. A clock that runs behind can date a child so. Fossil repeats these steps in
+at most 30 rounds, so that the parent comes first, and it leaves `omtime` as it was.
+
+So the check of a check-in event, the root included, takes an `mtime` within
+`1e-8` of a day of the D card. It also takes an `mtime` below the D card by no more
+than those 30 rounds, through `fudged_date` in `recorded_history.rs`. The check of
+the root still requires `omtime` to equal the D card exactly.
+
 Three kinds of stock artifact would show private data, and one would break the
 private line. `refuse_exposed` in `recorded_history.rs` holds the one rule for the
 first three, and `verify` and each write run that same function. The rule refuses:
@@ -2127,7 +2140,8 @@ again from the artifacts:
   into SQL with 17 digits, and SQLite keeps 16. So the stored date can differ from
   Gossil's in its last digit. The proof admits the date of the event of a ticket,
   a control or a check-in that differs from the D card by up to 1e-8 of a day,
-  which is under a millisecond.
+  which is under a millisecond. The `mtime` of a check-in may also be lower, by
+  the rounds of `time_fudge` that the section "Stock artifacts" describes.
   Fossil binds the dates of `tagxref` as SQL values, so those dates stay exact.
 
 The proof accepts a rebuild with the ticket settings that Gossil wrote.

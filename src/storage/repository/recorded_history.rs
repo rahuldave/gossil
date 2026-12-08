@@ -975,6 +975,32 @@ pub(super) fn check_foreign_manifest(
     Ok(())
 }
 
+/// Tell whether a stored `mtime` of a check-in event is one that Fossil's `time_fudge`
+/// may write.
+///
+/// A crosslink of stock Fossil, such as that of a push or a pull, notes each child
+/// dated less than two seconds after its parent. At its end it writes the `mtime` of
+/// each such parent again, while it still equals `omtime`. The new value is Fossil's
+/// own sum of the date of the D card. When the child is dated at or before the
+/// parent, the new value is 25 ms before the child. Fossil repeats this in at most 30
+/// rounds, each of the window of two seconds and the step of 25 ms. It never changes
+/// `omtime`.
+/// # Arguments
+/// * `stored` - The stored `mtime`.
+/// * `julian` - The Julian day of the D card of the check-in.
+/// # Returns
+/// True for a date near the D card, or below it by at most 30 rounds.
+pub(super) fn fudged_date(stored: &Value, julian: f64) -> bool {
+    /// `AGE_FUDGE_WINDOW` of Fossil's `manifest.c`, two seconds.
+    const WINDOW: f64 = 2.0 / 86_400.0;
+    /// `AGE_ADJUST_INCREMENT` of Fossil's `manifest.c`, 25 ms.
+    const INCREMENT: f64 = 25.0 / 86_400_000.0;
+    /// The most rounds of the loop of `manifest_crosslink_end`.
+    const ROUNDS: f64 = 30.0;
+    near_date(stored, julian)
+        || matches!(stored, Value::Real(day) if *day < julian && julian - day <= ROUNDS * (WINDOW + INCREMENT))
+}
+
 /// Tell whether a stored date of stock Fossil is the Julian day of a D card.
 ///
 /// Fossil sums the parts of a date in its own order, so its stored value can differ

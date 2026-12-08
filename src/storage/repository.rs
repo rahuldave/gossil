@@ -1489,7 +1489,9 @@ impl super::WriteTransaction<'_> {
             let user = std::str::from_utf8(&user.bytes[..user.c_string_len]).map_err(|e| StorageError::caused("root user UTF-8",e))?;
             let date = parsed.date().unwrap();
             let stored_date = native_stored_date(date);
-            if row != &vec![Value::Integer(*rid),Value::Text("ci".into()),stored_date.clone(),Value::Text(user.into()),Value::Text("initial empty check-in".into()),stored_date.clone(),Value::Null,Value::Null,Value::Null,Value::Null,Value::Null,Value::Null] { return Err(StorageError::state("root event differs from canonical bytes")); }
+            // Fossil's `time_fudge` may rewrite the `mtime` of the root, and not its `omtime`.
+            let mtime = row.get(2).filter(|mtime| recorded_history::fudged_date(mtime, date)).cloned().unwrap_or_else(|| stored_date.clone());
+            if row != &vec![Value::Integer(*rid),Value::Text("ci".into()),mtime,Value::Text(user.into()),Value::Text("initial empty check-in".into()),stored_date.clone(),Value::Null,Value::Null,Value::Null,Value::Null,Value::Null,Value::Null] { return Err(StorageError::state("root event differs from canonical bytes")); }
             if self.query_bound(ROOT_PROJECTION_CONFLICTS,vec![Value::Integer(*rid),Value::Text(root.clone())]).await? != vec![vec![Value::Integer(0);ROOT_PROJECTION_FLAGS]] {
                 return Err(StorageError::state("root projection contradicts canonical bytes"));
             }

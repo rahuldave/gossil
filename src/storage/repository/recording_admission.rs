@@ -798,11 +798,14 @@ impl WriteTransaction<'_> {
             let parsed=parse_recording_budgeted(self,&bytes,parse,budget).await?;
             validate_empty_root(&parsed)?;
             let date=parsed.date().ok_or_else(||StorageError::state("shared root date unavailable"))?;
+            let julian=date;
             let date=super::native_stored_date(date);
             let user=parsed.user().ok_or_else(||StorageError::state("shared root user unavailable"))?;
             let user=std::str::from_utf8(&user.bytes[..user.c_string_len]).map_err(|e|StorageError::caused("shared root user UTF-8",e))?;
             let event=self.query_bound("SELECT objid,type,mtime,user,comment,omtime,tagid,uid,bgcolor,euser,ecomment,brief FROM event WHERE objid=1",vec![]).await?;
-            if event!=vec![vec![Value::Integer(1),Value::Text("ci".into()),date.clone(),Value::Text(user.into()),Value::Text("initial empty check-in".into()),date.clone(),Value::Null,Value::Null,Value::Null,Value::Null,Value::Null,Value::Null]] {return Err(StorageError::state("root event differs from canonical bytes"));}
+            // Fossil's `time_fudge` may rewrite the `mtime` of the root, and not its `omtime`.
+            let mtime=event.first().and_then(|row|row.get(2)).filter(|mtime|super::recorded_history::fudged_date(mtime,julian)).cloned().unwrap_or_else(||date.clone());
+            if event!=vec![vec![Value::Integer(1),Value::Text("ci".into()),mtime,Value::Text(user.into()),Value::Text("initial empty check-in".into()),date.clone(),Value::Null,Value::Null,Value::Null,Value::Null,Value::Null,Value::Null]] {return Err(StorageError::state("root event differs from canonical bytes"));}
             let root_tags=self.query_bound("SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=1 AND tagid IN(8,12) ORDER BY tagid",vec![]).await?;
             if root_tags!=vec![vec![Value::Integer(8),Value::Integer(2),Value::Integer(1),Value::Integer(1),Value::Text("trunk".into()),date.clone(),Value::Integer(1)],vec![Value::Integer(12),Value::Integer(2),Value::Integer(1),Value::Integer(1),Value::Null,date.clone(),Value::Integer(1)]] {return Err(StorageError::state("root branch crosslinks differ from canonical bytes"));}
             let receive=self.query_bound("SELECT rcvid,uid,mtime,nonce,ipaddr FROM rcvfrom WHERE rcvid=1",vec![]).await?;
