@@ -781,6 +781,7 @@ impl LocalStore {
             failure: None,
             kind,
             lenient: false,
+            exposure_mark: None,
             #[cfg(test)]
             fail_control: None,
         })
@@ -836,6 +837,10 @@ pub struct WriteTransaction<'a> {
     /// on a `gossil-private/` name. The read refuses neither, and a write and `verify`
     /// refuse both.
     pub(crate) lenient: bool,
+    /// Holds the count of writes to the watched tables when the rule of the public
+    /// artifacts last passed in this transaction, or `None` before it passed. See
+    /// `check_recording_state` in `recording_admission.rs`.
+    pub(crate) exposure_mark: Option<i64>,
     #[cfg(test)]
     /// Narrow control-result failure seam; it does not simulate disk failure.
     fail_control: Option<&'static str>,

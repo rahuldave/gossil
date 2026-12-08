@@ -3048,6 +3048,8 @@ fn a_stock_delta_manifest_and_a_technote_are_refused() {
 /// The checks of the delta manifest or of the technote.
 fn refused_check(f: &Fixture, name: &str) {
     if name == "delta" {
+        // `tag list` with no version walks no line, so it lists the names.
+        ok(f.v(&["tag", "list"]), "tag list");
         refused_artifact_checks(f, true, "is a delta manifest with a B card");
     } else {
         refused_artifact_checks(f, false, "is a technote");
@@ -3126,6 +3128,9 @@ fn names_private_checks(f: &Fixture, name: &str) {
     if name == "names-private-q" {
         let timeline = refused(f.v(&["timeline"]), 1, "timeline");
         assert!(timeline.contains("in a cherry-pick Q card"), "{timeline}");
+        // `tag list` with no version walks no line, and still refuses the Q card.
+        let tags = refused(f.v(&["tag", "list"]), 1, "tag list");
+        assert!(tags.contains("in a cherry-pick Q card"), "{tags}");
         rule_refuses(f, "in a cherry-pick Q card");
     } else {
         f.vcs_reads("work", &f.ck);

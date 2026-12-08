@@ -1311,3 +1311,87 @@ fn stock_fossil_orders_one_add_of_two_paths_the_same_way() {
     let theirs = one_add_of_two_paths(home, Some(&reference));
     assert_eq!(file_storage(&ours), file_storage(&theirs));
 }
+
+/// Make a repository with 30 shared and 30 private files, a shared and a private commit
+/// of every file, then shared commits of one changed shared file each.
+/// # Arguments
+/// * `home` - An empty fixture home.
+/// * `edits` - The count of shared commits after the first two.
+/// # Returns
+/// The repository file.
+fn two_lines(home: &Path, edits: u32) -> PathBuf {
+    let root = home.join("root");
+    let repo = home.join("repo");
+    for folder in ["shared", "private"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        for n in 0..30 {
+            std::fs::write(
+                root.join(folder).join(format!("f{n:02}.txt")),
+                lines(&format!("{folder} {n}"), 40, None),
+            )
+            .unwrap();
+        }
+    }
+    ok(home, &["v", "init", repo.to_str().unwrap()]);
+    let root = root.canonicalize().unwrap();
+    verb(home, "open", &["--root", root.to_str().unwrap()]);
+    verb(home, "add", &["--path", "."]);
+    verb(home, "scope", &["--scope", "shared", "--path", "shared"]);
+    verb(home, "scope", &["--scope", "private", "--path", "private"]);
+    let commit_in = |second: u32, scope: &str| {
+        let date = format!("2099-01-01T00:{:02}:{:02}", second / 60, second % 60);
+        verb(
+            home,
+            "commit",
+            &[
+                "--scope",
+                scope,
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                "change",
+                "--date-override",
+                &date,
+                "--allow-future",
+            ],
+        )
+    };
+    commit_in(1, "shared");
+    commit_in(2, "private");
+    for k in 0..edits {
+        let path = root.join("shared").join(format!("f{:02}.txt", k % 30));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(format!("change {k}\n").as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        commit_in(k + 3, "shared");
+    }
+    repo
+}
+
+#[test]
+/// Each shared commit beside a private line stores two manifests in full, and the next
+/// commit makes both small deltas. The pages of the `blob` table stay at least half
+/// full, so the file grows with the bytes that it holds, and not by one mostly empty
+/// page for each commit. Every version still reads back, and `verify` passes.
+fn the_pages_of_the_blob_table_stay_dense() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let repo = two_lines(home, 40);
+    // Each of the 40 commits made the two manifests of the commit before it deltas.
+    assert!(integer(&repo, "SELECT count(*) FROM delta") >= 80);
+    let used = integer(
+        &repo,
+        "SELECT CAST(100*sum(pgsize-unused)/sum(pgsize) AS INTEGER) FROM dbstat WHERE name='blob'",
+    );
+    assert!(used >= 50, "the blob pages are {used} percent full");
+    // The library reads every chain and checks the hash of each version. The model
+    // applies each delta in plain SQL.
+    let model = deltify::contents(&repo);
+    let names: Vec<String> = model.keys().cloned().collect();
+    assert_eq!(library_contents(&repo, &names), model);
+    ok(
+        home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+}

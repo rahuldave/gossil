@@ -483,6 +483,44 @@ impl WriteTransaction<'_> {
         Ok(None)
     }
 
+    /// Put smaller stored bytes in the row of one artifact, by a delete of the row and
+    /// then an insert of it with the same RID, receive ID, size and name.
+    ///
+    /// An `UPDATE` that makes a row smaller leaves its page of the table as it is. So a
+    /// page that held a full manifest stays mostly empty after the next commit makes
+    /// that manifest a small delta, and the file grows by about one page for each
+    /// commit. A `DELETE` lets SQLite merge a page that is less than a third full with
+    /// the pages beside it, and the `INSERT` puts the row back at the same RID. The row
+    /// holds the same values as after an `UPDATE`, so Fossil reads it the same way.
+    /// # Arguments
+    /// * `rid` - The artifact.
+    /// * `packed` - Its new stored bytes.
+    /// # Returns
+    /// Success after the row holds the new bytes.
+    /// # Errors
+    /// Refuses a missing row and SQL failures.
+    async fn shrink_content(&mut self, rid: i64, packed: Vec<u8>) -> Result<(), StorageError> {
+        let rows = self
+            .query_bound(
+                "DELETE FROM blob WHERE rid=?1 RETURNING rcvid,size,uuid",
+                vec![Value::Integer(rid)],
+            )
+            .await?;
+        // One row of three values, or the transaction fails and rolls the delete back.
+        (rows.len() == 1 && rows.iter().all(|row| row.len() == 3))
+            .then_some(())
+            .ok_or(StorageError::state("deltify target row unavailable"))?;
+        let mut values = rows.into_iter().flatten();
+        let mut next = || values.next().unwrap_or(Value::Null);
+        let (rcvid, size, uuid) = (next(), next(), next());
+        self.execute_bound(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(?1,?2,?3,?4,?5)",
+            vec![Value::Integer(rid), rcvid, size, uuid, Value::Blob(packed)],
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Store a target as a delta of its source, or leave it full when there is no
     /// envelope.
     /// # Arguments
@@ -507,11 +545,7 @@ impl WriteTransaction<'_> {
             return Ok(Deltified::NotSmaller);
         };
         budget.charge_stored(packed.len())?;
-        self.execute_bound(
-            "UPDATE blob SET content=?1 WHERE rid=?2",
-            vec![Value::Blob(packed), Value::Integer(rid)],
-        )
-        .await?;
+        self.shrink_content(rid, packed).await?;
         self.execute_bound(
             "REPLACE INTO delta(rid,srcid) VALUES(?1,?2)",
             vec![Value::Integer(rid), Value::Integer(source)],

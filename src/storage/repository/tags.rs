@@ -416,15 +416,17 @@ impl LocalOwnerRepository {
     /// Fossil's `uintnocase`.
     ///
     /// A name of both scopes comes once. The list holds the branch names too, because a
-    /// branch is a propagating tag.
+    /// branch is a propagating tag. The read walks no line, so it reads no tip of a
+    /// branch.
     /// # Arguments
     /// * `checkout` - The admitted checkout.
     /// * `limits` - The ceilings of one row and of the count of names.
     /// # Returns
     /// The names, without `sym-`.
     /// # Errors
-    /// Refuses more names than the ceiling of entries, the checks of each command, SQL
-    /// failures and exhausted work.
+    /// Refuses more names than the ceiling of entries, the checks of each command, a
+    /// public check-in whose Q card names a private check-in, SQL failures and exhausted
+    /// work.
     /// # Examples
     /// ```no_run
     /// async fn names(owner: &mut gossil::storage::LocalOwnerRepository, limits: gossil::storage::AdmissionLimits) {
@@ -440,7 +442,10 @@ impl LocalOwnerRepository {
         const SHAPE: &str = "tag list shape";
         let width = limits.parser.input_bytes;
         let count = limits.parser.entries.max(1);
-        self.tag_read(checkout, limits, async |tx, _, _, _, work| {
+        self.tag_snapshot(checkout, limits, async |tx, _, _, work, _| {
+            // The walk of a line would refuse a public check-in whose Q card names a
+            // private check-in, so this read refuses it too.
+            super::recorded_history::refuse_private_cherrypick(tx, work).await?;
             let rows = bounded_rows(
                 tx,
                 "SELECT CAST(substr(tagname,5) AS BLOB) FROM tag WHERE tagname GLOB 'sym-*' AND EXISTS(SELECT 1 FROM tagxref x WHERE x.tagid=tag.tagid AND x.tagtype>0)",
@@ -592,7 +597,7 @@ impl LocalOwnerRepository {
     }
 
     /// Run one read of the tag commands in one snapshot, after the checks of each
-    /// command and the admission of the checkout.
+    /// command and the admission of the checkout, with the lines of the checkout.
     /// # Arguments
     /// * `checkout` - The admitted checkout.
     /// * `limits` - The ceilings of one artifact and one row.
@@ -601,7 +606,7 @@ impl LocalOwnerRepository {
     /// # Returns
     /// What the read gives.
     /// # Errors
-    /// The refusals of the checks and of the read.
+    /// The refusals of the checks, of the walk of the lines and of the read.
     async fn tag_read<T>(
         &mut self,
         checkout: &str,
@@ -612,6 +617,41 @@ impl LocalOwnerRepository {
             &crate::storage::policy::Principal,
             &mut super::ParseWork,
             &mut Budget,
+        ) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        self.tag_snapshot(
+            checkout,
+            limits,
+            async |tx, principal, parse, work, limits| {
+                let line = Line::read(tx, principal, checkout, limits, work, parse).await?;
+                read(tx, &line, principal, parse, work).await
+            },
+        )
+        .await
+    }
+
+    /// Run one read of the tag commands in one snapshot, after the checks of each
+    /// command and the admission of the checkout. It walks no line, so `tag list` with
+    /// no version reads only the names, as `fossil tag list` does.
+    /// # Arguments
+    /// * `checkout` - The admitted checkout.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `read` - The read, which takes the transaction, the owner, the parser ledger,
+    ///   the operation ledger and the ceilings with the content ceilings of the proof.
+    /// # Returns
+    /// What the read gives.
+    /// # Errors
+    /// The refusals of the checks and of the read.
+    async fn tag_snapshot<T>(
+        &mut self,
+        checkout: &str,
+        limits: AdmissionLimits,
+        read: impl AsyncFnOnce(
+            &mut WriteTransaction<'_>,
+            &crate::storage::policy::Principal,
+            &mut super::ParseWork,
+            &mut Budget,
+            AdmissionLimits,
         ) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
@@ -628,16 +668,7 @@ impl LocalOwnerRepository {
                 .await?;
             tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
-            let line = Line::read(
-                &mut tx,
-                &self.principal,
-                checkout,
-                limits,
-                &mut work,
-                &mut parse,
-            )
-            .await?;
-            read(&mut tx, &line, &self.principal, &mut parse, &mut work).await
+            read(&mut tx, &self.principal, &mut parse, &mut work, limits).await
         }
         .await;
         let result = tx.record(result);

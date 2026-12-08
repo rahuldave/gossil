@@ -77,16 +77,23 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 ///
 /// In long-history-shared, 1,999 shared commits beside a private line gave a repository
 /// of 12.17 MB on 2026-12-05, and Fossil, with the same 2,000 edits, 2.83 MB: 4.3 times.
-/// Each shared commit writes two manifests, where Fossil writes one. Each manifest is
-/// stored in full, fills most of a page, and the next commit rewrites it as a small delta,
-/// which leaves the page mostly empty.
+/// Each manifest was stored in full and then shrunk in place to a small delta, which left
+/// its page mostly empty. Since 0.56.1 a delta replaces its row, and SQLite merges the page.
+/// On 2026-12-08 the case gave 6.03 MB against 2.77 MB, 2.2 times. The rest is rows. Each
+/// shared commit writes two check-ins, S and L, where Fossil writes one, and two rows of
+/// `g_public_receipt`, which held 0.77 MB. A smaller receipt and no L for each shared
+/// commit need a new catalog.
 ///
 /// In many-branches on 2026-12-07, with 1,000 branches and 1,000 tags, `tag list` took
 /// 0.042 s against 0.003 s, and an update to a branch by its name 0.57 s against
-/// 0.048 s. `tag list` reads the tip of every branch before it starts. A plain update,
-/// which reads the same tips, took 0.068 s, so the cost of the update is in the move to
-/// another branch. In branch-large-tree, the update from the branch to
-/// `trunk` and back took 3.2 s against 0.70 s, as the update of many-files does.
+/// 0.048 s. Each write check parsed every control artifact, and an update ran it four
+/// times. Since 0.56.1 a second check in one transaction runs only after a write, and
+/// `tag list` reads no tip. On 2026-12-08, under a load of 18, `tag list` took 0.011 s,
+/// most of it the open and the checks of a read. The update took 0.7 s to 2.4 s, of which
+/// 0.4 s to 1.2 s was the sync of each written file. The first check of a write still
+/// parses every control artifact. In branch-large-tree, the
+/// update from the branch to `trunk` and back took 3.2 s against 0.70 s, as the update
+/// of many-files does.
 const EXPECTED_FAILURES: &[(&str, &str)] = &[
     (
         "branch-large-tree/updates-between-branches-within-2x-fossil",
@@ -94,15 +101,15 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[
     ),
     (
         "long-history-shared/repository-within-1.5x-fossil",
-        "storage of the two manifests of a shared commit that does not leave a mostly empty page for each",
+        "a shared commit that writes one check-in and a small receipt, as a new catalog would allow",
     ),
     (
         "many-branches/tag-list-within-2x-fossil",
-        "a tag list that does not read the tip of every branch first",
+        "an open and the checks of a read that cost as little as the open of Fossil",
     ),
     (
         "many-branches/update-to-a-branch-within-2x-fossil",
-        "an update by name whose cost does not grow with the count of branches and the length of the history",
+        "an update that syncs once for the command, and a write check that does not parse every control artifact",
     ),
     (
         "many-files/touched-no-change-commit-within-2x-fossil",
