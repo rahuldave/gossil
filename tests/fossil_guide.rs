@@ -367,7 +367,9 @@ fn rows() -> Vec<Row> {
                 home(r#"fossil ls -r "$P" -R "$R""#),
                 home(r#"fossil tree -r "$P" -R "$R""#),
                 home(r#"fossil diff --from "$S" --to "$P" -R "$R""#),
-                home(r#"fossil gdiff --command diff --from "$S" --to "$P" -R "$R""#),
+                home(
+                    r#"PATH="$(dirname "$(command -v fossil)")" fossil gdiff --command /usr/bin/diff --from "$S" --to "$P" -R "$R""#,
+                ),
                 home(r#"fossil grep IDEA notes/plan.md -R "$R""#),
                 stock(r#"fossil finfo -p -r "$P" notes/plan.md"#),
                 stock(r#"fossil annotate -r "$P" notes/plan.md"#),
