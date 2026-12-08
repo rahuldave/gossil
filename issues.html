@@ -274,9 +274,9 @@ tasks. Only the row numbers of the tickets can change. <code>gos v open</code> a
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/other
 $ cd ~/demo/other
 $ gos v open --repository ~/demo/copy.gossil --checkout work --root ~/demo/other
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP
 $ gos v verify --repository ~/demo/copy.gossil
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both commands exit with status 78, and <code>gos v open</code> writes no file in
 <code>~/demo/other</code>.</p>
 <p>Run <code>just issue-demo</code> in the source checkout to repeat these checks with the

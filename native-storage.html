@@ -912,7 +912,7 @@ other fact was never detectable by open, by a command or by <code>verify</code>.
 <p>A stock <code>fossil rebuild</code> drops every table that Fossil does not know, so it
 drops each <code>g_</code> table. Open then refuses the repository, and the CLI exits 78
 with this message:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A stock <code>fossil push</code> or <code>fossil sync</code> sends no private artifact and empties
 <code>unsent</code>. A push, sync or pull adds the config row <code>last-sync-url</code>, and
 <code>hash-policy</code> in a repository made by 0.28.8 or earlier. The push is safe. <code>verify</code> admits an <code>unsent</code> table that holds any subset of the rows that
@@ -1698,7 +1698,7 @@ bytes. It refuses each other file by any route. Fossil makes public each file
 that a public check-in names, even when the sender held only its hash. So a
 crafted check-in that names the hash of a private file or of a private task
 makes it public on a push, and no fact of the file tells that apart from a
-sender that held the bytes. The message says to copy the backup, and to publish
+sender that held the bytes. The message says to restore the backup with <code>gos v backup --restore</code>, and to publish
 the file with <code>gos v scope</code> and a shared commit if the bytes are meant to be
 public. The crosslink leaves the empty file out of <code>unclustered</code>, and the walk
 accepts it with no row there.</p>
@@ -1780,8 +1780,8 @@ history, and it misses a row that changes in place. The full proof finds each
 change, but took 5.2 s on that file. So a write runs neither.</p>
 <p>Do not change the ticket settings of the Gossil file, and do not run
 <code>fossil test-content-erase</code> on it. If <code>verify</code> refuses
-the file, copy over it a backup that <code>verify</code> accepts, and make again each <code>gos</code>
-change made after that backup.</p>
+the file, restore a backup that <code>verify</code> accepts with <code>gos v backup --restore</code>. Then
+make again each <code>gos</code> change that you made after that backup.</p>
 <p>The table <code>g_admitted</code> of catalog 9 holds the mark of what the file admitted. It
 has one row, with the largest RID of <code>blob</code> and the largest ID of <code>rcvfrom</code> at the
 last write. Stock Fossil writes each artifact under a receive record of its own,
@@ -1805,9 +1805,9 @@ new.</p>
 <p>The proof is the same for every write, so a refusal names the same fault that
 <code>verify</code> names. When new artifacts have arrived, a refusal of the proof also names
 up to three of them, with the kind, the user and the date of each.</p>
-<p>The message then says that no gos write has run since they arrived. It names a backup that
-<code>gos v verify</code> accepts, such as the one from before their arrival, which loses no
-gos work. If <code>verify</code> refuses that backup too, a stock command such as <code>fossil test-content-erase</code> changed the file in place before they arrived. The message
+<p>The message then says that no gos write has run since they arrived. It says to restore a
+backup that <code>gos v verify</code> accepts with <code>gos v backup --restore</code>, such as the one from
+before their arrival, which loses no gos work. If <code>verify</code> refuses that backup too, a stock command such as <code>fossil test-content-erase</code> changed the file in place before they arrived. The message
 then says to take an older backup, and to make again each gos change made after
 it. A refusal for an artifact that shows
 private data keeps its own recovery, which starts with <code>Do not push this file</code>.</p>

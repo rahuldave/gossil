@@ -312,6 +312,9 @@ revert or update, with one level, as in Fossil. Gossil’s intended undo for Ges
 command history is separate from undo for operations on checkout files, and is
 not available yet. For today’s delta diagnostics, preserve the inputs and write to a new
 output path. Compare the restored bytes before replacing a file.</p>
+<p>To keep a copy of the whole repository, run <code>gos v backup</code>, which makes the same copy as <code>fossil backup</code>.
+<code>gos v backup --restore</code> writes such a copy back over the repository, as the
+<a href="cli.html#back-up-and-restore-a-repository">CLI guide</a> says.</p>
 </section>
 <section id="current-source-recording" class="level2">
 <h2 class="anchored" data-anchor-id="current-source-recording">Current source recording</h2>
