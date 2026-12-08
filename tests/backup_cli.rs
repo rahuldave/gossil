@@ -1,0 +1,1106 @@
+//! Check `vcs backup` and its `--restore` through fresh processes.
+//!
+//! A backup beside a writer of another process must pass `verify`. A restore must
+//! give back the repository of the backup with one and with several checkouts, keep
+//! the file from before the restore, name each checkout that the backup lacks, and
+//! stay valid while another connection holds the write-ahead log. The refusals name
+//! the way out. Stock Fossil reads a backup in the ignored test of `just backup-oracle`.
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// A repository with checkouts in folders under one fixture home.
+struct Repo {
+    /// Keeps the folder of the fixture until the test ends.
+    _temp: tempfile::TempDir,
+    /// The fixture home.
+    home: PathBuf,
+    /// The repository file.
+    repo: PathBuf,
+    /// The next second of a commit date, so that each date follows the last.
+    second: std::sync::atomic::AtomicU32,
+}
+
+impl Repo {
+    /// Make an empty repository.
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let repo = home.join("repo.gossil");
+        let made = Self {
+            _temp: temp,
+            home,
+            repo,
+            second: std::sync::atomic::AtomicU32::new(0),
+        };
+        let path = made.path();
+        ok(made.run(
+            &made.home,
+            &["v", "init", "--date-override", "2026-11-20 00:00:00", &path],
+        ));
+        made
+    }
+
+    /// The repository path as text.
+    fn path(&self) -> String {
+        self.repo.to_str().unwrap().to_owned()
+    }
+
+    /// The folder of a checkout.
+    fn root(&self, id: &str) -> PathBuf {
+        self.home.join(id)
+    }
+
+    /// Run `gos` in a folder, with a clean environment.
+    fn run(&self, dir: &Path, args: &[&str]) -> Output {
+        self.run_with(env!("CARGO_BIN_EXE_gos"), dir, args)
+    }
+
+    /// Run one executable in a folder, with a clean environment.
+    fn run_with(&self, binary: &str, dir: &Path, args: &[&str]) -> Output {
+        let mut command = Command::new(binary);
+        for (key, _) in std::env::vars_os() {
+            if key.to_str().is_some_and(|key| key.starts_with("GEST_")) {
+                command.env_remove(key);
+            }
+        }
+        command
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", &self.home)
+            .env("XDG_DATA_HOME", &self.home)
+            .env("GOSSIL_USER", "tester")
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// Open a new checkout `id` in its own folder.
+    fn open(&self, id: &str) -> Output {
+        let root = self.root(id);
+        std::fs::create_dir_all(&root).unwrap();
+        let repo = self.path();
+        self.run(
+            &root,
+            &[
+                "v",
+                "open",
+                "--repository",
+                &repo,
+                "--checkout",
+                id,
+                "--root",
+                ".",
+            ],
+        )
+    }
+
+    /// Run one `vcs` verb in the folder of checkout `id`.
+    fn v(&self, id: &str, verb: &[&str]) -> Output {
+        let repo = self.path();
+        let mut args = vec!["v"];
+        args.extend_from_slice(verb);
+        args.extend_from_slice(&["--repository", &repo, "--checkout", id]);
+        self.run(&self.root(id), &args)
+    }
+
+    /// Back up the repository into a file of the fixture home.
+    fn backup(&self, name: &str, extra: &[&str]) -> Output {
+        let (repo, target) = (self.path(), self.home.join(name));
+        let mut args = vec!["v", "backup", "--repository", &repo];
+        args.extend_from_slice(extra);
+        args.push(target.to_str().unwrap());
+        self.run(&self.home, &args)
+    }
+
+    /// Restore a backup of the fixture home over the repository.
+    fn restore(&self, name: &str) -> Output {
+        let (repo, backup) = (self.path(), self.home.join(name));
+        self.run(
+            &self.home,
+            &[
+                "v",
+                "backup",
+                "--repository",
+                &repo,
+                "--restore",
+                backup.to_str().unwrap(),
+            ],
+        )
+    }
+
+    /// Run the full proof of a file, and give its summary.
+    fn verify(&self, file: &Path) -> String {
+        ok(self.run(
+            &self.home,
+            &["v", "verify", "--repository", file.to_str().unwrap()],
+        ))
+    }
+
+    /// Commit the tracked files of checkout `id`.
+    fn commit(&self, id: &str) -> Output {
+        self.commit_as(id, "work")
+    }
+
+    /// Commit the tracked files of checkout `id` with `comment`.
+    fn commit_as(&self, id: &str, comment: &str) -> Output {
+        let second = self
+            .second
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let date = format!("2026-12-08T10:{:02}:{:02}", second / 60, second % 60);
+        self.v(
+            id,
+            &[
+                "commit",
+                "--all-tracked",
+                "--user",
+                "me",
+                "--comment",
+                comment,
+                "--date-override",
+                &date,
+            ],
+        )
+    }
+
+    /// Add a private file in checkout `id`.
+    fn add(&self, id: &str, path: &str, bytes: &[u8]) {
+        std::fs::write(self.root(id).join(path), bytes).unwrap();
+        ok(self.v(id, &["add", "--path", path]));
+        ok(self.v(id, &["scope", "--scope", "private", "--path", path]));
+    }
+
+    /// Give the status lines of checkout `id`, without the legend.
+    fn status(&self, id: &str) -> String {
+        ok(self.v(id, &["status"]))
+            .lines()
+            .skip(1)
+            .map(|line| format!("{line}\n"))
+            .collect()
+    }
+
+    /// Give the hash of the version of checkout `id`.
+    fn version(&self, id: &str) -> String {
+        ok(self.v(id, &["info"]))
+            .lines()
+            .find_map(|line| line.strip_prefix("checkout: "))
+            .expect("a checkout line")
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+/// Require success, and give standard output.
+fn ok(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "status {:?}: {}{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Require a failure with this status and no output, and give standard error.
+fn fails(output: Output, status: i32) -> String {
+    assert_eq!(
+        output.status.code(),
+        Some(status),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// Give the one file of the fixture home whose name starts with `prefix`.
+fn one_named(home: &Path, prefix: &str) -> PathBuf {
+    let found: Vec<PathBuf> = std::fs::read_dir(home)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(prefix)
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0].clone()
+}
+
+/// Make a repository with checkout `a` and one private commit.
+fn one_commit() -> Repo {
+    let r = Repo::new();
+    ok(r.open("a"));
+    r.add("a", "notes.txt", b"one\n");
+    ok(r.commit("a"));
+    r
+}
+
+#[test]
+/// Each executable and group makes a backup that only the owner may read, that
+/// verifies, and whose output warns about private data. With a folder as the target,
+/// the backup gets the name of the repository file.
+fn each_form_backs_up_a_copy_that_verifies() {
+    let r = one_commit();
+    let repo = r.path();
+    for (index, (binary, group)) in [
+        (env!("CARGO_BIN_EXE_gossil"), "vcs"),
+        (env!("CARGO_BIN_EXE_gossil"), "v"),
+        (env!("CARGO_BIN_EXE_gos"), "vcs"),
+        (env!("CARGO_BIN_EXE_gos"), "v"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let target = r.home.join(format!("b{index}.gossil"));
+        let text = ok(r.run_with(
+            binary,
+            &r.home,
+            &[
+                group,
+                "backup",
+                "--repository",
+                &repo,
+                target.to_str().unwrap(),
+            ],
+        ));
+        let size = std::fs::metadata(&target).unwrap().len();
+        let id = text.split_whitespace().nth(3).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "Backed up repository {id} to {} ({size} bytes)\nThe backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.\n",
+                target.display()
+            )
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(r.verify(&target), r.verify(&r.repo));
+    }
+    let folder = r.home.join("saved");
+    std::fs::create_dir(&folder).unwrap();
+    ok(r.run(
+        &r.home,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            &repo,
+            folder.to_str().unwrap(),
+        ],
+    ));
+    r.verify(&folder.join("repo.gossil"));
+    let help = ok(r.run(&r.home, &["v", "backup", "--help"]));
+    assert!(help.starts_with("Usage: gossil vcs backup --repository REPO"));
+}
+
+#[test]
+/// A backup that exists is kept without `--overwrite`, and replaced with it. A target
+/// that names the repository or its log is refused, and so is a folder that cannot be
+/// written, which then holds no new file.
+fn a_backup_refuses_to_replace_without_overwrite() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let first = std::fs::read(r.home.join("b.gossil")).unwrap();
+    ok(r.commit("a"));
+    std::fs::write(r.root("a").join("notes.txt"), b"two\n").unwrap();
+    ok(r.commit("a"));
+    let target = r.home.join("b.gossil");
+    assert_eq!(
+        fails(r.backup("b.gossil", &[]), 1),
+        format!(
+            "backup \"{}\" already exists; add --overwrite to replace it\n",
+            target.display()
+        )
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), first);
+    ok(r.backup("b.gossil", &["--overwrite"]));
+    assert_ne!(std::fs::read(&target).unwrap(), first);
+    assert_eq!(r.verify(&target), r.verify(&r.repo));
+    for name in ["repo.gossil", "repo.gossil-wal", "repo.gossil-shm"] {
+        let refused = fails(r.backup(name, &["--overwrite"]), 1);
+        assert!(
+            refused.contains("would replace the repository file"),
+            "{refused}"
+        );
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let locked = r.home.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = fails(r.backup("locked/b.gossil", &[]), 1);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(refused.starts_with("unable to write backup "), "{refused}");
+    assert_eq!(std::fs::read_dir(&locked).unwrap().count(), 0);
+    let usage = fails(
+        r.run(&r.home, &["v", "backup", "--repository", &r.path()]),
+        1,
+    );
+    assert!(usage.starts_with("Usage: gossil vcs backup"), "{usage}");
+}
+
+#[test]
+/// Backups taken while another process commits again and again each verify, and each
+/// holds a whole number of the commits.
+fn a_backup_beside_a_running_writer_verifies() {
+    let r = one_commit();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for round in 0..12 {
+                std::fs::write(r.root("a").join("notes.txt"), format!("round {round}\n")).unwrap();
+                ok(r.commit("a"));
+            }
+        });
+        for index in 0..6 {
+            ok(r.backup(&format!("live{index}.gossil"), &[]));
+        }
+        writer.join().unwrap();
+    });
+    for index in 0..6 {
+        let summary = r.verify(&r.home.join(format!("live{index}.gossil")));
+        let count: u32 = summary.split_whitespace().nth(1).unwrap().parse().unwrap();
+        assert!((1..=13).contains(&count), "{summary}");
+    }
+    assert_eq!(
+        r.verify(&r.repo),
+        "verified: 13 check-ins, 0 issues, 16 tables compared\n"
+    );
+}
+
+#[test]
+/// A restore gives back the repository of the backup in each of three checkouts. A
+/// checkout keeps its files, and a commit after the backup shows as an edit. A checkout
+/// that the backup lacks is named, and opens again after its `.gossil` folder is
+/// removed, and a checkout closed after the backup opens and closes again. The file
+/// from before the restore keeps the lost commit, and verifies.
+fn a_restore_with_several_checkouts() {
+    let r = one_commit();
+    ok(r.open("b"));
+    ok(r.open("d"));
+    let before = r.version("a");
+    ok(r.backup("b.gossil", &[]));
+    ok(r.v("d", &["close"]));
+    std::fs::write(r.root("a").join("notes.txt"), b"later\n").unwrap();
+    ok(r.commit("a"));
+    ok(r.open("c"));
+    let after = r.verify(&r.repo);
+    let text = ok(r.restore("b.gossil"));
+    let kept = one_named(&r.home, "repo.gossil.before-restore-");
+    let id = text.split_whitespace().nth(2).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "Restored repository {id} at {repo} from {backup}\n\
+             The repository from before the restore is in {kept}; it holds all private data, so remove it once the restore is right\n\
+             Checkout c is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository {repo} --checkout c --root . there\n\
+             Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository {repo} to prove the history\n",
+            repo = r.repo.display(),
+            backup = r.home.join("b.gossil").display(),
+            kept = kept.display(),
+        )
+    );
+    assert_eq!(r.verify(&kept), after);
+    assert_eq!(
+        r.verify(&r.repo),
+        "verified: 1 check-ins, 0 issues, 16 tables compared\n"
+    );
+    assert_eq!(r.version("a"), before);
+    assert_eq!(r.status("a"), "E\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("b"), "");
+    let refused = fails(r.v("c", &["status"]), 1);
+    assert!(
+        refused.starts_with("no checkout is registered at"),
+        "{refused}"
+    );
+    std::fs::remove_dir_all(r.root("c").join(".gossil")).unwrap();
+    ok(r.open("c"));
+    // A checkout closed after the backup is registered again: open it in its folder
+    // without --root, then close it there.
+    let repo = r.path();
+    ok(r.run(
+        &r.root("d"),
+        &["v", "open", "--repository", &repo, "--checkout", "d"],
+    ));
+    ok(r.v("d", &["close"]));
+    ok(r.commit("a"));
+    r.verify(&r.repo);
+}
+
+#[test]
+/// A restore runs while another connection holds a read of the write-ahead log, and
+/// the log stays valid. The reader ends, and the next command sees the restored file.
+fn a_restore_beside_an_open_log_keeps_the_file_whole() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    std::fs::write(r.root("a").join("notes.txt"), b"later\n").unwrap();
+    ok(r.commit("a"));
+    let repo = r.repo.clone();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let held = runtime.block_on(async {
+        let database = libsql::Builder::new_local(&repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection.execute("BEGIN", ()).await.unwrap();
+        let mut rows = connection
+            .query("SELECT count(*) FROM blob", ())
+            .await
+            .unwrap();
+        rows.next().await.unwrap().unwrap();
+        (database, connection)
+    });
+    let mut wal = repo.as_os_str().to_owned();
+    wal.push("-wal");
+    assert!(Path::new(&wal).exists());
+    ok(r.restore("b.gossil"));
+    runtime.block_on(async {
+        held.1.execute("COMMIT", ()).await.unwrap();
+    });
+    drop(held);
+    assert_eq!(
+        r.verify(&r.repo),
+        "verified: 1 check-ins, 0 issues, 16 tables compared\n"
+    );
+    assert_eq!(r.status("a"), "E\tprivate\t\"notes.txt\"\n");
+}
+
+#[test]
+/// A restore shows each file of a lost commit as the restore output says.
+///
+/// A file that the lost commit changed shows as an edit, and a file that it removed and
+/// deleted shows as missing. A file that it added is not tracked. The edits commit again
+/// once each file is added and removed again.
+fn a_restore_shows_how_to_record_lost_work_again() {
+    let r = one_commit();
+    r.add("a", "gone.txt", b"gone\n");
+    ok(r.commit("a"));
+    ok(r.backup("b.gossil", &[]));
+    std::fs::write(r.root("a").join("notes.txt"), b"two\n").unwrap();
+    r.add("a", "new.txt", b"new\n");
+    ok(r.v("a", &["rm", "--path", "gone.txt"]));
+    std::fs::remove_file(r.root("a").join("gone.txt")).unwrap();
+    ok(r.commit("a"));
+    let text = ok(r.restore("b.gossil"));
+    assert!(text.contains("Run gos v rm again for each file removed after the backup, and gos v add for each file added after it."));
+    assert_eq!(
+        r.status("a"),
+        "!\tprivate\t\"gone.txt\"\nE\tprivate\t\"notes.txt\"\n"
+    );
+    ok(r.v("a", &["rm", "--path", "gone.txt"]));
+    r.add("a", "new.txt", b"new\n");
+    ok(r.commit("a"));
+    assert_eq!(
+        r.status("a"),
+        "R\tprivate\t\"new.txt\"\nR\tprivate\t\"notes.txt\"\n"
+    );
+    assert!(
+        r.verify(&r.repo).contains("3 check-ins"),
+        "{}",
+        r.verify(&r.repo)
+    );
+}
+
+#[test]
+/// A file that lost its Gossil tables, as after `fossil rebuild`, is refused with the
+/// restore command, and the restore makes it usable again. A file that SQLite cannot
+/// read, a backup of another repository and the repository itself as the backup are
+/// refused, and a missing repository file is made again.
+fn a_restore_recovers_lost_tables_and_refuses_the_wrong_file() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        let mut rows = connection
+            .query(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*'",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut drop_all = String::from("PRAGMA foreign_keys=OFF;");
+        while let Some(row) = rows.next().await.unwrap() {
+            drop_all.push_str(&format!("DROP TABLE {};", row.get::<String>(0).unwrap()));
+        }
+        connection.execute_batch(&drop_all).await.unwrap();
+    });
+    assert_eq!(
+        fails(r.v("a", &["status"]), 78),
+        "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP\n"
+    );
+    assert_eq!(fails(r.backup("lost.gossil", &[]), 78).lines().count(), 1);
+    std::fs::copy(&r.repo, r.home.join("lost-copy.gossil")).unwrap();
+    ok(r.restore("b.gossil"));
+    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+
+    // Each refusal changes no byte of the repository and keeps no copy of it.
+    let kept = |home: &Path| {
+        std::fs::read_dir(home)
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("repo.gossil.before-restore-")
+            })
+            .count()
+    };
+    let (image, copies) = (std::fs::read(&r.repo).unwrap(), kept(&r.home));
+    let unchanged = |r: &Repo| {
+        assert_eq!(std::fs::read(&r.repo).unwrap(), image);
+        assert_eq!(kept(&r.home), copies);
+    };
+    assert_eq!(
+        fails(r.restore("lost-copy.gossil"), 78),
+        "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP\n"
+    );
+    unchanged(&r);
+    let refused = fails(r.restore("repo.gossil"), 1);
+    assert!(
+        refused.starts_with("the backup is the repository file"),
+        "{refused}"
+    );
+    unchanged(&r);
+    let other = r.home.join("other.gossil");
+    ok(r.run(&r.home, &["v", "init", other.to_str().unwrap()]));
+    let refused = fails(r.restore("other.gossil"), 1);
+    assert!(
+        refused.starts_with("the backup is of repository"),
+        "{refused}"
+    );
+    unchanged(&r);
+
+    std::fs::rename(&r.repo, r.home.join("aside.gossil")).unwrap();
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut leftover = r.repo.as_os_str().to_owned();
+        leftover.push(suffix);
+        std::fs::write(&leftover, b"stale").unwrap();
+        let refused = fails(r.restore("b.gossil"), 1);
+        assert!(
+            refused.contains(&format!("{suffix} of the old file is still there")),
+            "{refused}"
+        );
+        assert!(!r.repo.exists());
+        std::fs::remove_file(&leftover).unwrap();
+    }
+    std::fs::write(&r.repo, b"not a database").unwrap();
+    let refused = fails(r.restore("b.gossil"), 1);
+    assert!(
+        refused.starts_with("SQLite cannot read the repository file"),
+        "{refused}"
+    );
+    std::fs::remove_file(&r.repo).unwrap();
+    let text = ok(r.restore("b.gossil"));
+    assert!(!text.contains("before the restore"), "{text}");
+    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+    r.verify(&r.repo);
+}
+
+#[test]
+/// A backup refuses a target with the log of an old SQLite file beside it, which
+/// SQLite would apply to the new file. A restore over a corrupt repository changes no
+/// byte, and refuses with the advice to move the file aside. After the move, the
+/// restore works.
+fn a_backup_and_a_restore_refuse_a_damaged_file() {
+    let r = one_commit();
+    for (suffix, overwrite) in [
+        ("-wal", false),
+        ("-wal", true),
+        ("-journal", false),
+        ("-journal", true),
+    ] {
+        let target = r.home.join("t.gossil");
+        let log = r.home.join(format!("t.gossil{suffix}"));
+        std::fs::write(&log, b"old frames").unwrap();
+        if overwrite {
+            std::fs::write(&target, b"old backup").unwrap();
+        }
+        let extra: &[&str] = if overwrite { &["--overwrite"] } else { &[] };
+        let refused = fails(r.backup("t.gossil", extra), 1);
+        assert_eq!(
+            refused,
+            format!(
+                "backup \"{}\" has the log {} of a SQLite file beside it, which SQLite would apply to the backup; name another file\n",
+                target.display(),
+                log.display()
+            )
+        );
+        assert_eq!(std::fs::read(&log).unwrap(), b"old frames");
+        if overwrite {
+            assert_eq!(std::fs::read(&target).unwrap(), b"old backup");
+        } else {
+            assert!(!target.exists());
+        }
+        std::fs::remove_file(&log).unwrap();
+        let _ = std::fs::remove_file(&target);
+    }
+
+    ok(r.backup("b.gossil", &[]));
+    let mut image = std::fs::read(&r.repo).unwrap();
+    let page = usize::from(u16::from_be_bytes([image[16], image[17]]));
+    image[page..page + 64].fill(0xa5);
+    std::fs::write(&r.repo, &image).unwrap();
+    let refused = fails(r.restore("b.gossil"), 1);
+    assert!(
+        refused.starts_with(&format!(
+            "unable to keep a copy of the repository file {} before the restore (",
+            r.repo.display()
+        )) && refused.ends_with(
+            "); move it aside with each of its -wal, -shm and -journal files, then restore again\n"
+        ),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(&r.repo).unwrap(), image);
+    let left: Vec<_> = std::fs::read_dir(&r.home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("before-restore"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    std::fs::rename(&r.repo, r.home.join("damaged.gossil")).unwrap();
+
+    // A restore refuses a file that has the project code but no Gossil table and no
+    // private artifact, as a stock clone has, so the file never takes the private data.
+    let clone = r.home.join("clone.gossil");
+    std::fs::copy(r.home.join("b.gossil"), &clone).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let database = libsql::Builder::new_local(&clone).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        let mut rows = connection
+            .query(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*'",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut drop_all = String::from("PRAGMA foreign_keys=OFF;DELETE FROM private;");
+        while let Some(row) = rows.next().await.unwrap() {
+            drop_all.push_str(&format!("DROP TABLE {};", row.get::<String>(0).unwrap()));
+        }
+        connection.execute_batch(&drop_all).await.unwrap();
+    });
+    let image = std::fs::read(&clone).unwrap();
+    let out = r.run(
+        &r.home,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            clone.to_str().unwrap(),
+            "--restore",
+            r.home.join("b.gossil").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        fails(out, 1),
+        format!(
+            "{} has no Gossil table and no private artifact, so it may be a stock Fossil clone, which must not receive private data; if it is the repository, move it aside with each of its -wal, -shm and -journal files, then restore again\n",
+            clone.canonicalize().unwrap().display()
+        )
+    );
+    assert_eq!(std::fs::read(&clone).unwrap(), image);
+    ok(r.restore("b.gossil"));
+    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+}
+
+#[test]
+/// A commit of another process during a restore is never lost. The copy from before
+/// the restore and the restore hold one write lock, so each commit that succeeds is in
+/// that copy, or comes after the restore and is in the repository.
+fn a_commit_beside_a_restore_is_kept() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let committed = std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let mut committed = Vec::new();
+            let mut round = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) && round < 40 {
+                round += 1;
+                std::fs::write(r.root("a").join("notes.txt"), format!("round {round}\n")).unwrap();
+                let comment = format!("round {round}");
+                if r.commit_as("a", &comment).status.success() {
+                    committed.push(comment);
+                }
+            }
+            committed
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ok(r.restore("b.gossil"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        writer.join().unwrap()
+    });
+    assert!(!committed.is_empty());
+    let comments = |file: &Path| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let database = libsql::Builder::new_local(file).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query("SELECT comment FROM event WHERE type='ci'", ())
+                .await
+                .unwrap();
+            let mut found = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                found.push(row.get::<String>(0).unwrap());
+            }
+            found
+        })
+    };
+    let kept = comments(&one_named(&r.home, "repo.gossil.before-restore-"));
+    let restored = comments(&r.repo);
+    for comment in &committed {
+        assert!(
+            kept.contains(comment) || restored.contains(comment),
+            "{comment} is lost: {committed:?} {kept:?} {restored:?}"
+        );
+    }
+}
+
+#[test]
+/// A restore waits for the write transaction of another process, and then restores.
+/// A restore into a repository of another page size refuses, keeps no copy, and
+/// changes nothing.
+fn a_restore_waits_for_a_writer_and_refuses_another_page_size() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let (held, release) = std::sync::mpsc::channel();
+    let repo = r.repo.clone();
+    let holder = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let database = libsql::Builder::new_local(&repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            connection.execute_batch("BEGIN IMMEDIATE").await.unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            connection.execute_batch("COMMIT").await.unwrap();
+        });
+    });
+    release.recv().unwrap();
+    let text = ok(r.restore("b.gossil"));
+    holder.join().unwrap();
+    assert!(text.starts_with("Restored repository "), "{text}");
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection
+            .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA page_size=8192; VACUUM;")
+            .await
+            .unwrap();
+    });
+    let image = std::fs::read(&r.repo).unwrap();
+    let copies = std::fs::read_dir(&r.home).unwrap().count();
+    assert_eq!(r.restore("b.gossil").status.code(), Some(1));
+    assert_eq!(std::fs::read(&r.repo).unwrap().len(), image.len());
+    assert_eq!(std::fs::read_dir(&r.home).unwrap().count(), copies);
+    r.verify(&r.repo);
+}
+
+#[test]
+/// A commit that is still only in the WAL file is in the backup and in the copy that a
+/// restore keeps. Another connection keeps the log open, so the commit stays in the WAL file.
+fn a_commit_in_the_log_reaches_the_backup_and_the_kept_copy() {
+    let r = one_commit();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let comments = |file: &Path| {
+        runtime.block_on(async {
+            let database = libsql::Builder::new_local(file).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection
+                .query("SELECT comment FROM event WHERE type='ci'", ())
+                .await
+                .unwrap();
+            let mut found = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                found.push(row.get::<String>(0).unwrap());
+            }
+            found
+        })
+    };
+    let reader = runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection
+            .query("SELECT count(*) FROM blob", ())
+            .await
+            .unwrap();
+        (database, connection)
+    });
+    let mut log = r.repo.as_os_str().to_owned();
+    log.push("-wal");
+    std::fs::write(r.root("a").join("notes.txt"), b"logged\n").unwrap();
+    ok(r.commit_as("a", "logged"));
+    assert!(std::fs::metadata(&log).unwrap().len() > 0);
+    ok(r.backup("b.gossil", &[]));
+    assert!(comments(&r.home.join("b.gossil")).contains(&"logged".to_owned()));
+    std::fs::write(r.root("a").join("notes.txt"), b"later\n").unwrap();
+    ok(r.commit_as("a", "later"));
+    assert!(std::fs::metadata(&log).unwrap().len() > 0);
+    ok(r.restore("b.gossil"));
+    drop(reader);
+    let kept = comments(&one_named(&r.home, "repo.gossil.before-restore-"));
+    assert!(kept.contains(&"later".to_owned()), "{kept:?}");
+    assert!(!comments(&r.repo).contains(&"later".to_owned()));
+}
+
+#[test]
+/// A backup with `--overwrite` refuses a repository that holds stock artifacts that
+/// `gos v verify` refuses, so it keeps the last good backup. A backup to a new file
+/// still works.
+fn an_overwrite_keeps_the_good_backup_after_a_refused_arrival() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let good = std::fs::read(r.home.join("b.gossil")).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(1,julianday('now'),NULL,'x');
+                 INSERT INTO blob(rcvid,size,uuid,content) VALUES((SELECT max(rcvid) FROM rcvfrom),5,'3a8fbf1c616bb9aa9877624476b4469a704a226e8ecaf919f92d15ed8c311375',x'6a756e6b0a');",
+            )
+            .await
+            .unwrap();
+    });
+    let refused = fails(r.backup("b.gossil", &["--overwrite"]), 1);
+    assert!(
+        refused.starts_with("gos v verify refuses the repository ("),
+        "{refused}"
+    );
+    assert!(
+        refused
+            .ends_with("--overwrite would replace a backup with this file, so name another file\n")
+    );
+    assert_eq!(std::fs::read(r.home.join("b.gossil")).unwrap(), good);
+    r.verify(&r.home.join("b.gossil"));
+    ok(r.backup("later.gossil", &[]));
+}
+
+#[test]
+/// A backup with `--overwrite` keeps the good backup when an edit of a row adds no
+/// artifact, such as a new comment of a check-in, and `gos v verify` refuses the edit.
+fn an_overwrite_keeps_the_good_backup_after_an_edit_with_no_artifact() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let good = std::fs::read(r.home.join("b.gossil")).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection
+            .execute_batch("UPDATE event SET comment='edited' WHERE type='ci';")
+            .await
+            .unwrap();
+    });
+    let refused = fails(r.backup("b.gossil", &["--overwrite"]), 1);
+    assert!(
+        refused.starts_with("gos v verify refuses the repository ("),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(r.home.join("b.gossil")).unwrap(), good);
+    ok(r.backup("later.gossil", &[]));
+}
+
+#[test]
+/// A restore that meets a lock on the repository for longer than the busy timeout
+/// runs once more, as each command does, and never tells the user to move the live
+/// repository aside.
+fn a_restore_runs_again_after_a_held_lock() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let (held, release) = std::sync::mpsc::channel();
+    let repo = r.repo.clone();
+    let holder = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let database = libsql::Builder::new_local(&repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            connection
+                .execute_batch(
+                    "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; SELECT count(*) FROM config;",
+                )
+                .await
+                .unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(17));
+            connection.execute_batch("COMMIT").await.unwrap();
+        });
+    });
+    release.recv().unwrap();
+    let out = r.restore("b.gossil");
+    holder.join().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!stderr.contains("move it aside"), "{stderr}");
+    let text = ok(out);
+    assert!(text.starts_with("Restored repository "), "{text}");
+    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+}
+
+#[test]
+/// A checkout refuses a backup at another path while its repository file is there.
+/// When the repository file is gone, `gos v open` without `--root` binds the checkout
+/// to the backup, as it binds a moved repository file.
+fn a_checkout_binds_to_a_backup_only_after_its_file_is_gone() {
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let backup = r.home.join("b.gossil");
+    let open = |path: &Path| {
+        r.run(
+            &r.root("a"),
+            &[
+                "v",
+                "open",
+                "--repository",
+                path.to_str().unwrap(),
+                "--checkout",
+                "a",
+            ],
+        )
+    };
+    let refused = fails(open(&backup), 1);
+    assert!(
+        refused.starts_with("explicit repository conflicts with checkout locator"),
+        "{refused}"
+    );
+    std::fs::rename(&r.repo, r.home.join("lost.gossil")).unwrap();
+    let bound = ok(open(&backup));
+    assert!(
+        bound.starts_with("Bound the moved repository of checkout a again"),
+        "{bound}"
+    );
+    let status = ok(r.run(
+        &r.root("a"),
+        &[
+            "v",
+            "status",
+            "--repository",
+            backup.to_str().unwrap(),
+            "--checkout",
+            "a",
+        ],
+    ));
+    assert!(status.ends_with("R\tprivate\t\"notes.txt\"\n"), "{status}");
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just backup-oracle"]
+/// Stock Fossil reads a backup of a repository with shared and private check-ins, and
+/// a backup of `gos` has the same size as the `fossil backup` of the same file.
+fn stock_fossil_reads_a_backup() {
+    let r = one_commit();
+    std::fs::write(r.root("a").join("pub.txt"), b"public\n").unwrap();
+    ok(r.v("a", &["add", "--path", "pub.txt"]));
+    ok(r.v("a", &["scope", "--scope", "shared", "--path", "pub.txt"]));
+    let second = r.second.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let date = format!("2026-12-08T10:00:{second:02}");
+    ok(r.v(
+        "a",
+        &[
+            "commit",
+            "--all-tracked",
+            "--scope",
+            "shared",
+            "--user",
+            "me",
+            "--comment",
+            "public",
+            "--date-override",
+            &date,
+        ],
+    ));
+    ok(r.backup("b.gossil", &[]));
+    let fossil = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let stock = |args: &[&str]| {
+        let out = Command::new("jlog")
+            .arg("run")
+            .arg(&fossil)
+            .args(args)
+            .current_dir(&r.home)
+            .env("HOME", &r.home)
+            .env("FOSSIL_HOME", &r.home)
+            .env("USER", "tester")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let backup = r.home.join("b.gossil");
+    let backup = backup.to_str().unwrap();
+    let stock_copy = r.home.join("f.gossil");
+    stock(&["backup", "-R", &r.path(), stock_copy.to_str().unwrap()]);
+    assert_eq!(
+        std::fs::metadata(&stock_copy).unwrap().len(),
+        std::fs::metadata(backup).unwrap().len()
+    );
+    r.verify(&stock_copy);
+    let integrity = stock(&["test-integrity", "--parse", "-R", backup]);
+    assert!(integrity.contains("0 errors"), "{integrity}");
+    let files = stock(&["ls", "-r", "trunk", "-R", backup]);
+    assert_eq!(files, "pub.txt\n");
+
+    // A stock clone has the project code of the repository, and a restore refuses it.
+    let clone = r.home.join("clone.fossil");
+    stock(&[
+        "clone",
+        &format!("file://{}", r.path()),
+        clone.to_str().unwrap(),
+    ]);
+    let image = std::fs::read(&clone).unwrap();
+    let out = r.run(
+        &r.home,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            clone.to_str().unwrap(),
+            "--restore",
+            backup,
+        ],
+    );
+    let refused = fails(out, 1);
+    assert!(refused.contains("may be a stock Fossil clone"), "{refused}");
+    assert_eq!(std::fs::read(&clone).unwrap(), image);
+}

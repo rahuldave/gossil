@@ -712,7 +712,7 @@ fn stock_fossil_reads_the_demo_repository() {
         ],
     );
     let lost = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); \
-                restore it from a backup\n";
+                restore a backup with gos v backup --repository REPO --restore BACKUP\n";
     assert_eq!(refused.status.code(), Some(78));
     assert!(refused.stdout.is_empty());
     assert_eq!(String::from_utf8(refused.stderr).unwrap(), lost);

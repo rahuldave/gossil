@@ -315,6 +315,10 @@ command history is separate from undo for operations on checkout files, and is
 not available yet. For today's delta diagnostics, preserve the inputs and write to a new
 output path. Compare the restored bytes before replacing a file.
 
+To keep a copy of the whole repository, run `gos v backup`, which makes the same copy as `fossil backup`.
+`gos v backup --restore` writes such a copy back over the repository, as the
+[CLI guide](cli.md#back-up-and-restore-a-repository) says.
+
 ## Current source recording
 
 The [add command](cli.md#add-explicit-paths-and-inspect-pending-additions)

@@ -485,7 +485,7 @@ fn stock_fossil_reads_bracket_text() {
     assert_eq!(refused.status.code(), Some(78));
     assert_eq!(
         String::from_utf8(refused.stderr).unwrap(),
-        "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup\n"
+        "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP\n"
     );
 
     // A ticket configuration import rebuilds the ticket tables and fills `backlink` from

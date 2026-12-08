@@ -20,6 +20,7 @@
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
 //! Use LocalOwnerRepository for admitted native content and explicit finite limits.
+mod backup;
 #[cfg_attr(
     not(test),
     expect(
@@ -48,6 +49,8 @@ mod operation_limits;
 mod policy;
 mod repository;
 mod schema;
+pub use backup::{BackupSummary, RestoreSummary};
+pub(crate) use backup::{backup, restore};
 pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
@@ -264,7 +267,7 @@ impl fmt::Display for LostTables {
     /// Say what happened and what to do.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup",
+            "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP",
         )
     }
 }

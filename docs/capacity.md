@@ -489,3 +489,23 @@ failed:
 - `verify` took 2.20 times the `verify` of the one line.
 
 The third run ran alone, and all three passed in it. Run the suite on a machine with no other load.
+
+## Results of `gos v backup` of version 0.48.0 on 7 December 2026
+
+The suite has no case for a backup yet. These times come from one run by hand on 7 December 2026, on
+Linux with 16 cores and a btrfs disk, with the release build. The repository held one private
+check-in of 300,000 files of 1 KB, so it held 300,000 file blobs. The file was 166 MB. The operating
+system held the file in its cache, so the times leave out the reads from the disk.
+
+| Step | gos | Fossil 2.29 |
+|---|---|---|
+| Backup to a new file, three runs | 0.49 s, 0.66 s and 0.50 s | 0.44 s in each run, with `fossil backup` |
+| Size of the backup | 156 MB | 156 MB |
+| Peak memory of the backup | 12 MB | 70 MB |
+| Restore of the backup over the repository, two runs | 0.76 s in each run | No command |
+| `gos v verify` of the backup | 10.2 s | Not run |
+
+A backup reads the whole file and writes a copy of about the same size, less the free pages, so its time and its disk space grow
+with the file. At these rates, a repository of 1 GB takes about 3 seconds when the operating system holds the file in its cache.
+A backup with `--overwrite` runs the full proof of `gos v verify` before the copy, so it also takes the time of the proof. On
+the backup of this file, the proof took 10.2 s.

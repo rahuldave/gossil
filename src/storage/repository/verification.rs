@@ -49,7 +49,7 @@ fn name_arrivals(mut error: StorageError, arrived: &[Vec<Value>]) -> StorageErro
         return error;
     }
     let recovered = error.operation.contains("Do not push this file")
-        || error.operation.contains("Copy the backup");
+        || error.operation.contains("Restore the backup");
     let text = |value: Option<&Value>| match value {
         Some(Value::Blob(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
         Some(Value::Text(text)) => text.clone(),
@@ -80,7 +80,7 @@ fn name_arrivals(mut error: StorageError, arrived: &[Vec<Value>]) -> StorageErro
     let recovery = if recovered {
         String::new()
     } else {
-        " No gos write has run since they arrived. Copy over the repository file a backup that gos v verify accepts, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos.".to_owned()
+        " No gos write has run since they arrived. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos.".to_owned()
     };
     error.operation = format!(
         "{}. Stock Fossil added artifacts since the last write of Gossil: {}{more}.{recovery}",
@@ -415,7 +415,7 @@ mod tests {
         let error = name_arrivals(StorageError::state("refused"), &arrived);
         assert_eq!(
             error.operation,
-            "refused. Stock Fossil added artifacts since the last write of Gossil: abc (a ticket change),  (a file or another artifact). No gos write has run since they arrived. Copy over the repository file a backup that gos v verify accepts, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos."
+            "refused. Stock Fossil added artifacts since the last write of Gossil: abc (a ticket change),  (a file or another artifact). No gos write has run since they arrived. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos."
         );
     }
 }
