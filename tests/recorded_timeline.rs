@@ -172,6 +172,7 @@ impl Fixture {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths,
@@ -507,6 +508,7 @@ async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reop
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],

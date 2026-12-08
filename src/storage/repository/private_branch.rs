@@ -322,8 +322,11 @@ pub struct BranchNewRequest<'a> {
     pub basis: &'a str,
     /// The user of the new check-in.
     pub actor: &'a [u8],
-    /// Its native date token.
+    /// Its native date token. The command does not read it when `clock` is set.
     pub date: &'a [u8],
+    /// Date the command by the clock in its write transaction, as
+    /// [`super::ClockDate`] says, in place of `date`. `None` keeps `date`.
+    pub clock: Option<super::ClockDate>,
     /// Roll the transaction back at the end.
     pub dry_run: bool,
 }
@@ -346,8 +349,11 @@ pub struct BranchMarkRequest<'a> {
     pub close: bool,
     /// The user of the control artifact.
     pub actor: &'a [u8],
-    /// Its native date token.
+    /// Its native date token. The command does not read it when `clock` is set.
     pub date: &'a [u8],
+    /// Date the command by the clock in its write transaction, as
+    /// [`super::ClockDate`] says, in place of `date`. `None` keeps `date`.
+    pub clock: Option<super::ClockDate>,
     /// Roll the transaction back at the end.
     pub dry_run: bool,
 }
@@ -806,7 +812,7 @@ impl WriteTransaction<'_> {
         drop(parsed);
         if julian <= latest {
             let newest = super::recording::julian_text(latest);
-            return Err(StorageError::date_order(format!(
+            return Err(StorageError::state(format!(
                 "the date of the control artifact must follow every check-in and control artifact; the newest is at {newest}; {}",
                 crate::storage::later_date(&newest)
             )));
@@ -1183,6 +1189,11 @@ impl LocalOwnerRepository {
             let cancel = start.cancel.as_deref();
             let latest = latest_checkin(&mut tx, &mut work).await?;
             let after = latest.max(start.first.julian).max(start.base.julian);
+            // A branch dated by the clock takes its date after the newest check-in and
+            // control artifact.
+            let newest = if request.clock.is_some() { tx.latest_event_date(&mut work).await? } else { latest };
+            let chosen = super::recording::clock_date(request.clock, newest)?;
+            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let receipt = tx.recording_receipt(began, &mut work).await?;
             let commit = NewCheckIn {
@@ -1196,7 +1207,7 @@ impl LocalOwnerRepository {
                     files: &[],
                     actor: request.actor,
                     comment: comment.as_bytes(),
-                    date: request.date,
+                    date,
                     branch: request.name,
                     tags: &[],
                 },
@@ -1290,6 +1301,11 @@ impl LocalOwnerRepository {
             let cancel = start.cancel.as_deref();
             let latest = latest_checkin(&mut tx, &mut work).await?;
             let after = latest.max(start.parent.julian);
+            // A branch dated by the clock takes its date after the newest check-in and
+            // control artifact.
+            let newest = if request.clock.is_some() { tx.latest_event_date(&mut work).await? } else { latest };
+            let chosen = super::recording::clock_date(request.clock, newest)?;
+            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
             let receipt = tx.recording_receipt(began, &mut work).await?;
             let commit = NewCheckIn {
@@ -1302,7 +1318,7 @@ impl LocalOwnerRepository {
                     files: &[],
                     actor: request.actor,
                     comment: comment.as_bytes(),
-                    date: request.date,
+                    date,
                     branch: request.name,
                     tags: &[],
                 },
@@ -1460,8 +1476,12 @@ impl LocalOwnerRepository {
                 }
             }
             let latest = tx.latest_event_date(&mut work).await?;
+            // Both control artifacts take one date, which a command dated by the clock
+            // chooses after the newest check-in and control artifact.
+            let chosen = super::recording::clock_date(request.clock, latest)?;
+            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             for (private, group) in groups {
-                let (name, rid, artifact) = tx.save_control(&self.principal, &group, private, (request.date, request.actor), latest, limits, &mut work, &mut parse).await?;
+                let (name, rid, artifact) = tx.save_control(&self.principal, &group, private, (date, request.actor), latest, limits, &mut work, &mut parse).await?;
                 outcome.saved.push((name, rid));
                 outcome.artifacts.push(artifact);
             }

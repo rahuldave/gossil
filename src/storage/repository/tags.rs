@@ -39,8 +39,11 @@ pub struct TagRequest<'a> {
     pub shared: bool,
     /// The user of the control artifact.
     pub actor: &'a [u8],
-    /// Its native date token.
+    /// Its native date token. The command does not read it when `clock` is set.
     pub date: &'a [u8],
+    /// Date the command by the clock in its write transaction, as
+    /// [`super::ClockDate`] says, in place of `date`. `None` keeps `date`.
+    pub clock: Option<super::ClockDate>,
     /// Roll the transaction back at the end.
     pub dry_run: bool,
 }
@@ -316,7 +319,8 @@ impl LocalOwnerRepository {
     /// async fn tag(owner: &mut gossil::storage::LocalOwnerRepository, view: &gossil::storage::CheckoutView, limits: gossil::storage::AdmissionLimits) {
     ///     let request = gossil::storage::TagRequest {
     ///         expected: view, name: "v1", version: "trunk", value: None, cancel: false,
-    ///         shared: true, actor: b"alice", date: b"2026-12-06T10:00:00", dry_run: false,
+    ///         shared: true, actor: b"alice", date: b"2026-12-06T10:00:00", clock: None,
+    ///         dry_run: false,
     ///     };
     ///     let outcome = owner.tag_checkin("work", request, limits).await.unwrap();
     ///     assert!(outcome.shared);
@@ -373,12 +377,14 @@ impl LocalOwnerRepository {
             };
             let (card, private) = plan_card(wish, (&target, target_private), row.as_ref())?;
             let latest = tx.latest_event_date(&mut work).await?;
+            let chosen = super::recording::clock_date(request.clock, latest)?;
+            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             let (hash, rid, artifact) = tx
                 .save_control(
                     &self.principal,
                     std::slice::from_ref(&card),
                     private,
-                    (request.date, request.actor),
+                    (date, request.actor),
                     latest,
                     limits,
                     &mut work,

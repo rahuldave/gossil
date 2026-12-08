@@ -19,6 +19,47 @@ use crate::storage::{WriteTransaction, content::Budget};
 use libsql::Value;
 use std::{collections::BTreeSet, path::Path};
 
+/// Asks the write transaction of a command that gives no date to choose its date.
+///
+/// The date is the clock, or one millisecond after the newest check-in or control
+/// artifact of the repository, when the clock does not pass that date. The date
+/// follows each date that a check-in or a control artifact must follow, and no two
+/// commands dated by the clock take the same date.
+/// The transaction holds the write lock, so no other command can record a later date
+/// before it commits, and a command dated this way never fails the check of the order
+/// of the dates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockDate {
+    /// Let the date pass when the newest date is more than one day after the clock.
+    /// Without it the command refuses such a repository, and names the newest date.
+    pub allow_future: bool,
+}
+
+/// Choose the date of a command dated by the clock, from the newest date of the
+/// repository.
+/// # Arguments
+/// * `clock` - The clock date of the request, or `None` for a given date.
+/// * `newest` - The Julian day of the newest check-in or control artifact, or 0.
+/// # Returns
+/// The chosen native date, or `None` when the request gives its own date.
+/// # Errors
+/// Refuses a newest date more than one day after the clock without `allow_future`.
+pub(super) fn clock_date(
+    clock: Option<ClockDate>,
+    newest: f64,
+) -> Result<Option<String>, StorageError> {
+    clock
+        .map(|clock| {
+            crate::date_option::after_newest(
+                crate::date_option::clock(),
+                newest,
+                clock.allow_future,
+            )
+            .map_err(StorageError::state)
+        })
+        .transpose()
+}
+
 /// Request an explicit recording of the complete tree. No field grants owner authority.
 pub struct PrivateRecordingRequest<'a> {
     /// All seven expected checkout facts from the admitted owner.
@@ -45,8 +86,12 @@ pub struct PrivateRecordingRequest<'a> {
     /// Decoded UTF-8 comment without NUL. A `[` is stored as written. The actor and
     /// the comment together have at most 999,998,976 bytes.
     pub comment: &'a [u8],
-    /// Native date token strictly later than every manifest parent.
+    /// Native date token strictly later than every manifest parent. The commit does
+    /// not read it when `clock` is set.
     pub date: &'a [u8],
+    /// Date the commit by the clock in its write transaction, as [`ClockDate`] says,
+    /// in place of `date`. `None` keeps `date` and its refusals.
+    pub clock: Option<ClockDate>,
     /// Read and hash every tracked file, as Fossil's `commit --hash` does. When it is
     /// `false`, a file whose size, modification time, inode and change time equal its
     /// checkout record is not read, unless that record is racy. See `docs/native-storage.md`.
@@ -146,7 +191,7 @@ impl LocalOwnerRepository {
     ///     admission: AdmissionLimits, tracking: TrackingLimits)
     ///     -> Result<PrivateRecordingOutcome, StorageError> {
     ///     owner.commit_private_tracked_files(&view.checkout_id,
-    ///         PrivateRecordingRequest { expected: view, paths: &["notes.txt"],
+    ///         PrivateRecordingRequest { clock: None, expected: view, paths: &["notes.txt"],
     ///             scope: PathScope::Private, actor: b"Owner", comment: b"save notes",
     ///             date: b"2026-11-20T00:00:01", hash_every_file: false },
     ///         admission, tracking).await
@@ -321,6 +366,14 @@ impl LocalOwnerRepository {
         }
         let mut tx = self.store.begin_write().await?;
         let result = async {
+            // A commit dated by the clock takes its date under the write lock, after the
+            // newest check-in and control artifact, so that no other command can take a
+            // later date first, and no two dates of the clock are equal.
+            let chosen = match request.clock {
+                Some(_) => clock_date(request.clock, tx.latest_event_date(&mut work).await?)?,
+                None => None,
+            };
+            let request = PrivateRecordingRequest { date: chosen.as_deref().map_or(request.date, str::as_bytes), ..request };
             tx.check_admission_budgeted(&self.principal, &mut work).await?;
             tx.require_native_checkout().await?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
@@ -450,7 +503,7 @@ impl LocalOwnerRepository {
             // a parent of the new S. A date that does not parse is refused with the
             // manifest.
             if public && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
-                return Err(StorageError::date_order(before_private_tip(&tip.hash, &tip.date)));
+                return Err(StorageError::state(before_private_tip(&tip.hash, &tip.date)));
             }
             // The tracked rows hold the tree of the checkout.
             tx.validate_recorded_tracking(checkout, (&view.tree, view.part.as_ref()), walk.generation, walk.pending, limits, &mut work).await?;
@@ -1238,7 +1291,7 @@ async fn parse_check_in(
         .date()
         .ok_or_else(|| StorageError::state("recording native date unavailable"))?;
     if !julian.is_finite() || julian <= floors.0 {
-        return Err(StorageError::date_order(format!(
+        return Err(StorageError::state(format!(
             "recording SQL date must follow every parent; the root check-in is at {}; {}",
             julian_text(floors.0),
             crate::storage::later_date(&julian_text(floors.0))
@@ -1248,7 +1301,7 @@ async fn parse_check_in(
     // of the private branches, so that the dates keep the order of the receipts.
     if julian <= floors.1 {
         let newest = julian_text(floors.1);
-        return Err(StorageError::date_order(format!(
+        return Err(StorageError::state(format!(
             "the date of a new check-in must follow every check-in of the repository, private branches included; the newest is at {newest}; {}",
             crate::storage::later_date(&newest)
         )));
@@ -2405,6 +2458,7 @@ mod rollback_controls {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &view,
                         paths: &["a"],
@@ -2500,6 +2554,7 @@ mod rollback_controls {
         ) -> (PrivateRecordingRequest<'a>, AdmissionLimits, TrackingLimits) {
             (
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: view,
                     paths: &["p", "s"],
@@ -2642,6 +2697,7 @@ mod rollback_controls {
                 date: &'a [u8],
             ) -> PrivateRecordingRequest<'a> {
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: view,
                     paths,
@@ -2847,6 +2903,7 @@ mod rollback_controls {
                 .await
                 .unwrap();
             let request = |view, date: &'static [u8]| PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: true,
                 expected: view,
                 paths: &["a"],
@@ -2982,6 +3039,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
@@ -3072,6 +3130,7 @@ mod rollback_controls {
                 .await
                 .unwrap();
             let request = |view, date| PrivateRecordingRequest {
+                clock: None,
                 hash_every_file,
                 expected: view,
                 paths: &["b", "z"],
@@ -3172,6 +3231,7 @@ mod rollback_controls {
             .await
             .unwrap();
         let request = || PrivateRecordingRequest {
+            clock: None,
             hash_every_file: false,
             expected: &view,
             paths: &["a", "b"],
@@ -3309,6 +3369,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &layout.view,
                     paths: &["a", "b"],
@@ -3789,6 +3850,7 @@ mod rollback_controls {
             .await
             .unwrap();
         let request = |view, date| PrivateRecordingRequest {
+            clock: None,
             hash_every_file: false,
             expected: view,
             paths: &["a", "b"],
@@ -3904,6 +3966,7 @@ mod rollback_controls {
             .await
             .unwrap();
         let request = |view, date| PrivateRecordingRequest {
+            clock: None,
             hash_every_file: false,
             expected: view,
             paths: &["a", "b", "c"],
@@ -4519,6 +4582,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: view,
                     paths: &["a", "b"],
@@ -4598,6 +4662,7 @@ mod rollback_controls {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],

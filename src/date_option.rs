@@ -1,10 +1,13 @@
 //! Read the `--date-override` of a command that writes a check-in or a control artifact.
 //!
 //! A command may leave the option out. Without it, or with `now`, the date is the time
-//! of the clock in UTC, to the millisecond. A date in the native grammar, `YYYY-MM-DDTHH:MM:SS[.fraction][Z]`,
-//! passes unchanged. A space in place of the `T`, and an offset such as `+05:30`,
-//! `-0800` or `+05`, are converted to the native grammar in UTC. A date more than one
-//! day after the clock is refused unless the command gives `--allow-future`.
+//! of the clock in UTC, to the millisecond. When the clock does not pass the newest date
+//! of the repository, the write transaction of the command moves the date to one
+//! millisecond after that date, through [`crate::date_option::after_newest`]. A date in
+//! the native grammar, `YYYY-MM-DDTHH:MM:SS[.fraction][Z]`, passes unchanged. A space
+//! in place of the `T`, and an offset such as `+05:30`, `-0800` or `+05`, are converted
+//! to the native grammar in UTC. A date more than one day after the clock is refused
+//! unless the command gives `--allow-future`.
 //!
 //! The storage never sees `now`. Each date that reaches a D card is a native date, so
 //! a rebuild reads one fixed date, as the branch and tag amendment requires.
@@ -146,6 +149,48 @@ pub(crate) fn resolve(
     Ok(date)
 }
 
+/// The Julian day of the Unix epoch, in milliseconds, as SQLite counts them.
+const EPOCH_JULIAN_MILLIS: i128 = 210_866_760_000_000;
+
+/// Give the date of a command that takes its date from the clock, in its write
+/// transaction.
+///
+/// The date is the clock, or one millisecond after the newest date that the new one must
+/// follow when the clock does not pass that date. SQLite and Fossil keep a date to the
+/// millisecond, in the D card and in the Julian day of `event.mtime`, so one millisecond
+/// is the smallest step that keeps two dates apart. When SQLite rounded the newest
+/// date down, it lost less than half a millisecond, so the new date still follows the
+/// text of that date.
+/// # Arguments
+/// * `now` - The clock, in nanoseconds since the Unix epoch.
+/// * `newest` - The Julian day of the newest date, or 0 when there is none.
+/// * `allow_future` - Whether the date may be more than one day after the clock.
+/// # Returns
+/// The native date, to the millisecond, such as `2026-12-01T09:00:00.001`.
+/// # Errors
+/// Refuses a newest date that is more than one day after the clock, without
+/// `allow_future`, because each later command would then take a date in the future
+/// too. The refusal names the newest date, the clock and the way out.
+pub(crate) fn after_newest(now: i128, newest: f64, allow_future: bool) -> Result<String, String> {
+    let clock = now - now.rem_euclid(1_000_000);
+    // A Julian day of the years 0001 through 9999 fits an i128 of milliseconds.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the Julian day of a stored date is below 5.4 million days"
+    )]
+    let floor = (newest > 0.0 && newest.is_finite())
+        .then(|| ((newest * 86_400_000.0).round() as i128 - EPOCH_JULIAN_MILLIS + 1) * 1_000_000);
+    let date = floor.map_or(clock, |floor| floor.max(clock));
+    if !allow_future && date > now.saturating_add(ONE_DAY) {
+        let newest = format(date - 1_000_000, 3)?;
+        return Err(format!(
+            "the newest date of the repository, {newest} UTC, is more than one day after the clock, which reads {} UTC; check the clock, or give --allow-future to date this command one millisecond after the newest date",
+            format(clock, 3)?
+        ));
+    }
+    format(date, 3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +275,75 @@ mod tests {
         assert_eq!(resolve(Some(far), true, NOW).unwrap(), far);
         // An offset counts too: 11:00 at -12:00 is 23:00 UTC of the next day.
         assert!(resolve(Some("2026-12-08T11:00:00-12:00"), false, NOW).is_err());
+    }
+
+    /// The Julian day of a date, as SQLite's `julianday` gives it, in whole
+    /// milliseconds, rounded.
+    fn julian(nanos: i128) -> f64 {
+        let millis = (nanos + 500_000).div_euclid(1_000_000) + EPOCH_JULIAN_MILLIS;
+        millis as f64 / 86_400_000.0
+    }
+
+    /// The clock wins when it passes the newest date; otherwise the date is one
+    /// millisecond after it, and a run of such dates keeps a strict order.
+    #[test]
+    fn the_clock_or_one_millisecond_after_the_newest() {
+        assert_eq!(
+            after_newest(NOW, 0.0, false).unwrap(),
+            "2026-12-07T10:00:00.123"
+        );
+        let earlier = julian(NOW - 5_000_000_000);
+        assert_eq!(
+            after_newest(NOW, earlier, false).unwrap(),
+            "2026-12-07T10:00:00.123"
+        );
+        let same = julian(NOW);
+        assert_eq!(
+            after_newest(NOW, same, false).unwrap(),
+            "2026-12-07T10:00:00.124"
+        );
+        // A newest date with more digits, which SQLite rounds up or down.
+        for (given, want) in [
+            ("2026-12-07T10:00:05.1234", "2026-12-07T10:00:05.124"),
+            ("2026-12-07T10:00:05.1236", "2026-12-07T10:00:05.125"),
+            ("2026-12-07T10:00:05.9996", "2026-12-07T10:00:06.001"),
+        ] {
+            let nanos = NativeDate::parse(given.as_bytes()).unwrap().epoch_nanos();
+            let next = after_newest(NOW, julian(nanos), false).unwrap();
+            assert_eq!(next, want, "{given}");
+            assert!(next.as_str() > given, "{given}");
+        }
+        // A thousand dates chained one after the other each follow the last.
+        let mut newest = julian(NOW + 60_000_000_000);
+        let mut last = String::new();
+        for _ in 0..1000 {
+            let next = after_newest(NOW, newest, false).unwrap();
+            assert!(next > last, "{next} after {last}");
+            let nanos = NativeDate::parse(next.as_bytes()).unwrap().epoch_nanos();
+            let julian = julian(nanos);
+            assert!(julian > newest, "{next}");
+            newest = julian;
+            last = next;
+        }
+    }
+
+    /// A newest date more than one day after the clock needs `--allow-future`, and the
+    /// refusal names that date and the clock.
+    #[test]
+    fn a_newest_date_far_ahead_needs_the_flag() {
+        let ahead = julian(NOW + ONE_DAY - 1_000_000);
+        assert_eq!(
+            after_newest(NOW, ahead, false).unwrap(),
+            "2026-12-08T10:00:00.123"
+        );
+        let far = julian(NOW + ONE_DAY);
+        let error = after_newest(NOW, far, false).unwrap_err();
+        assert!(error.contains("2026-12-08T10:00:00.123 UTC"), "{error}");
+        assert!(error.contains("2026-12-07T10:00:00.123 UTC"), "{error}");
+        assert!(error.contains("--allow-future"), "{error}");
+        assert_eq!(
+            after_newest(NOW, far, true).unwrap(),
+            "2026-12-08T10:00:00.124"
+        );
     }
 }

@@ -187,7 +187,10 @@ or `forget`, stops tracking a file at the next commit and leaves it on disk.
 Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)
 with explicit repository, checkout and scope choices. Commit also requires
 `--all-tracked`, `--user`, and `--comment` or `--message-file`. Without
-`--date-override`, the commit takes the time of the clock in UTC.
+`--date-override`, the commit takes the time of the clock in UTC. When the
+clock does not pass the date of the newest check-in or control artifact, the
+commit takes one millisecond after that date.
+
 The [source walkthrough](docs/getting-started.md#record-private-files-from-source)
 records an edit without adding the file again.
 See [native storage](docs/native-storage.md#private-recording-library) for the

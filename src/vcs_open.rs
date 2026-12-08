@@ -281,15 +281,10 @@ pub(crate) fn retry_unprinted(printed: bool, error: &(dyn std::error::Error + 's
 /// function, except `vcs open`. A first registration of `vcs open` that waits past the
 /// timeout has already made the `.gossil` directory, so a second attempt would fail on
 /// the incomplete marker. `vcs init` makes a new file, which no other process holds.
-///
-/// A commit, a branch or a tag whose date is the clock also runs once more after a
-/// refusal that carries [`crate::storage::DateOrder`]. Another command may record a
-/// later date between the read of the clock and the write lock, and the second attempt
-/// reads the clock again.
 /// # Arguments
 /// * `attempt` - Opens the repository and runs the command, each time it is called.
 /// * `retryable` - Says whether a failure lets the command run once more: a lock
-///   timeout, or a date refusal of a command whose date is the clock.
+///   timeout.
 /// # Returns
 /// The result of the first attempt, or of the second one after a retryable failure.
 /// # Errors

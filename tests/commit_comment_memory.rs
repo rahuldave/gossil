@@ -87,6 +87,7 @@ fn the_commit_holds_few_copies_of_a_long_comment() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &view,
                         paths: &["file"],

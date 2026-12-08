@@ -185,12 +185,20 @@ marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file.
 
 Commit requires a scope for each tracked path, and explicit actor and comment.
-The date of a commit, a branch or a tag is the clock in UTC without
-`--date-override` or with `now`, through `resolve` in `src/date_option.rs`, and a
-date more than one day after the clock needs `--allow-future`. It must follow every
-check-in of the repository, private branches included (`latest_checkin` in
-`recording.rs`), and each such refusal carries the marker `DateOrder` of
-`src/storage.rs`, so that a command with the date of the clock runs once more.
+Without `--date-override`, or with `now`, a commit, a branch or a tag takes its
+date in its write transaction, through `clock_date` in `recording.rs` and
+`after_newest` in `src/date_option.rs`. The date is the clock in UTC, or one
+millisecond after the newest check-in or control artifact when the clock does not
+pass it, so such a command never fails the order of the dates. When that newest date
+is more than one day after the clock, the command needs `--allow-future`. A given
+date more than one day after the clock needs `--allow-future` too. A given date must
+follow every check-in of the repository, private branches included (`latest_checkin`
+in `recording.rs`), and the refusal names the newest date.
+
+`fifty_commands_dated_by_the_clock_all_pass` in `tests/multi_checkout.rs` runs 50
+such commands at once in 50 checkouts of a repository locked by `gos v lock`.
+`just clock-oracle` unlocks a copy, and checks with the pinned Fossil that a rebuild
+of the copy keeps their dates and their order.
 
 A commit records the paths of one scope, private without `--scope`. An edit of a
 path of the other scope stays pending, and a commit with nothing of its scope to
@@ -533,10 +541,12 @@ The section "Decision" of `fossil-boundary-amendment.md` of the specification
 holds the owner decision of 2026-12-08. It builds no public Fossil file,
 `docs/fossil.md` is the boundary, and the lock is an option for servers.
 `tests/fossil_lock.rs` sweeps stock commands over a locked file in
-`just tutorial-fossil`. A backup keeps the trigger. A
-restore keeps the lock state of the repository: it writes the pages from a copy
-of the backup of mode 0600, `Scratch` in `src/storage/backup.rs`, that gets the
-state read under the write lock, so the state holds in the one write. A
+`just tutorial-fossil`.
+
+A backup keeps the trigger. A restore keeps the lock state of the repository. It
+writes the pages from a copy of the backup of mode 0600, `Scratch` in
+`src/storage/backup.rs`. That copy gets the state read under the write lock, so
+the state holds in the one write. A
 restore to a missing file takes the state of the backup. `restored` in
 `src/vcs_backup.rs` prints the state when it differs from the backup or the
 file was missing.
@@ -745,7 +755,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.50.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.51.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

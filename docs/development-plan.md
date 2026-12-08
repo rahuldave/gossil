@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.50.0:
+Done in 0.51.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -115,8 +115,10 @@ Done in 0.50.0:
 - **Dates.** `commit`, `branch` and `tag` take the time of the clock in UTC when
   `--date-override` is absent or `now`, and convert a date with an offset to UTC.
   A date more than one day after the clock needs `--allow-future`. Each refusal of
-  a date that does not follow the newest date names that date. A commit with nothing of its scope
-  to record exits with status 1, as `fossil commit` does, and its message counts
+  a date that does not follow the newest date names that date. A command with no
+  date takes the time of the clock, or one millisecond after the newest date, in its
+  write transaction. So when several commands run at once, none of them fails on its date.
+  A commit with nothing of its scope to record exits with status 1, as `fossil commit` does, and its message counts
   the edited files of the other scope.
 - **User guide.** [Keep versions of your files](vcs.md) walks from an empty
   folder through a commit, an update to an older version and back, a revert and
@@ -686,7 +688,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.50.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.51.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

@@ -5529,6 +5529,150 @@ fn tag_reads_and_dry_runs_follow_fossil() {
     verified(&c);
 }
 
+/// Give the D card of an artifact.
+fn d_card(c: &Checkout, hash: &str) -> String {
+    let text = artifact(c, hash);
+    cards(&text, 'D')
+        .pop()
+        .unwrap_or_else(|| panic!("no D card: {text}"))
+}
+
+/// Give the hash of the control artifact that holds the newest row of a tag.
+fn tag_source(c: &Checkout, tag: &str) -> String {
+    c.value(&format!(
+        "SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.srcid WHERE t.tagname='{tag}' ORDER BY x.mtime DESC LIMIT 1"
+    ))
+}
+
+#[test]
+/// A command with no `--date-override` takes its date in its write transaction: the
+/// clock, or one millisecond after the newest check-in or control artifact when the
+/// clock does not pass it. A given date keeps its refusal, which names the newest date.
+/// A newest date more than one day after the clock is refused without
+/// `--allow-future`, and with it each command takes the next millisecond.
+/// # Panics
+/// Panics if a date differs, a given date passes, or a refusal writes.
+fn a_date_of_the_clock_follows_the_newest_date() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let later = |date: &str, millis: u32| {
+        c.value(&format!(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%f', '{date}', '+0.{millis:03} seconds')"
+        ))
+    };
+    // A check-in one hour ahead of the clock, which the clock does not pass in this test.
+    let ahead = c.value("SELECT strftime('%Y-%m-%dT%H:%M:%f', 'now', '+1 hour')");
+    std::fs::write(c.root.join("a"), b"ahead\n").unwrap();
+    let flags = ["--all-tracked", "--user", "tester", "--comment", "ahead"];
+    ok(c.verb(
+        "commit",
+        &[&flags[..], &["--date-override", &ahead]].concat(),
+    ));
+    // A given date equal to the newest is refused by each command, and writes nothing.
+    let before = snapshot(&c);
+    std::fs::write(c.root.join("a"), b"edit\n").unwrap();
+    let newest = format!("the newest is at {}", ahead.replace('T', " "));
+    let given = ["--user", "tester", "--date-override", ahead.as_str()];
+    for (what, output) in [
+        (
+            "commit",
+            c.verb(
+                "commit",
+                &[&flags[..], &["--date-override", &ahead]].concat(),
+            ),
+        ),
+        (
+            "tag",
+            c.verb("tag", &[&["add", "g", "trunk"][..], &given].concat()),
+        ),
+        (
+            "branch new",
+            c.branch(&[&["new", "g", "trunk"][..], &given].concat()),
+        ),
+    ] {
+        // A commit names its parent, which is the newest check-in.
+        let error = refused(output, 1);
+        assert!(
+            error.contains(&newest)
+                || error.contains(&format!("is at {ahead}; give --date-override")),
+            "{what}: {error}"
+        );
+    }
+    assert_eq!(snapshot(&c), before);
+    // With no date, each command takes the next millisecond after the newest date.
+    let user = ["--user", "tester"];
+    ok(c.verb("commit", &flags));
+    assert_eq!(d_card(&c, &c.private_tip()), later(&ahead, 1));
+    ok(c.verb("tag", &[&["add", "t1", "trunk"][..], &user].concat()));
+    assert_eq!(d_card(&c, &tag_source(&c, "sym-t1")), later(&ahead, 2));
+    let out = ok(c.branch(&[&["new", "nb", "trunk"][..], &user].concat()));
+    let nb = named(&out, "New branch: ");
+    assert_eq!(d_card(&c, &nb), later(&ahead, 3));
+    ok(c.branch(&[&["close", "nb"][..], &user].concat()));
+    assert_eq!(d_card(&c, &tag_source(&c, "closed")), later(&ahead, 4));
+    let out = ok(c.branch(&[&["new", "--scope", "shared", "sb", "trunk"][..], &user].concat()));
+    assert_eq!(d_card(&c, &named(&out, "New branch: ")), later(&ahead, 5));
+    // `--date-override now` takes the next millisecond too, in each command.
+    let now = ["--date-override", "now"];
+    std::fs::write(c.root.join("a"), b"now\n").unwrap();
+    ok(c.verb("commit", &[&flags[..], &now].concat()));
+    assert_eq!(d_card(&c, &c.private_tip()), later(&ahead, 6));
+    ok(c.verb(
+        "tag",
+        &[&["add", "t-now", "trunk"][..], &user, &now].concat(),
+    ));
+    assert_eq!(d_card(&c, &tag_source(&c, "sym-t-now")), later(&ahead, 7));
+    let out = ok(c.branch(&[&["new", "nb-now", "trunk"][..], &user, &now].concat()));
+    assert_eq!(d_card(&c, &named(&out, "New branch: ")), later(&ahead, 8));
+    // A tag more than one day ahead: a command with no date is then refused without
+    // --allow-future, and writes nothing.
+    let far = c.value("SELECT strftime('%Y-%m-%dT%H:%M:%f', 'now', '+2 days')");
+    ok(c.verb(
+        "tag",
+        &[
+            &[
+                "add",
+                "far",
+                "trunk",
+                "--date-override",
+                &far,
+                "--allow-future",
+            ][..],
+            &user,
+        ]
+        .concat(),
+    ));
+    let before = snapshot(&c);
+    std::fs::write(c.root.join("a"), b"far\n").unwrap();
+    for (what, output) in [
+        ("commit", c.verb("commit", &flags)),
+        (
+            "tag",
+            c.verb("tag", &[&["add", "t2", "trunk"][..], &user].concat()),
+        ),
+        (
+            "branch new",
+            c.branch(&[&["new", "nb2", "trunk"][..], &user].concat()),
+        ),
+    ] {
+        let error = refused(output, 1);
+        assert!(
+            error.contains(&format!("the newest date of the repository, {far} UTC"))
+                && error.contains("more than one day after the clock")
+                && error.contains("--allow-future"),
+            "{what}: {error}"
+        );
+    }
+    assert_eq!(snapshot(&c), before);
+    ok(c.verb("commit", &[&flags[..], &["--allow-future"]].concat()));
+    assert_eq!(d_card(&c, &c.private_tip()), later(&far, 1));
+    ok(c.verb(
+        "tag",
+        &[&["add", "t2", "trunk", "--allow-future"][..], &user].concat(),
+    ));
+    assert_eq!(d_card(&c, &tag_source(&c, "sym-t2")), later(&far, 2));
+    verified(&c);
+}
+
 #[test]
 /// Without `--date-override`, or with `now`, a commit, a branch and a tag take the time
 /// of the clock in UTC to the millisecond, and each artifact holds a native date, never
