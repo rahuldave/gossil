@@ -944,7 +944,7 @@ fn empty_comment_is_a_producer_refusal_without_mutation() {
     assert!(output.stdout.is_empty());
     let diagnostic = String::from_utf8(output.stderr).unwrap();
     assert!(
-        diagnostic.contains("recording comment limit"),
+        diagnostic.contains("the comment is empty, and a commit needs a comment"),
         "{diagnostic}"
     );
     assert_eq!(sql(snapshot(&f.repo)), before);

@@ -287,6 +287,7 @@ const FAMILIES: [&[&str]; 9] = [
         "c",
         "--date-override",
         "2099-01-01T00:00:01",
+        "--allow-future",
     ],
     &["timeline"],
     &["log"],

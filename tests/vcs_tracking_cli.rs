@@ -145,7 +145,11 @@ fn fresh_process_tracking_is_persistent_and_requires_complete_binding() {
         std::fs::remove_file(&locator).unwrap();
         let result = invoke(binary, home, &root, &repo, "status", &[]);
         assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("run vcs open"));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("no checkout holds") && stderr.contains("gos v open --repository REPO"),
+            "{stderr}"
+        );
         assert!(!locator.exists());
         assert!(
             invoke(binary, home, &root, &repo, "open", &[])

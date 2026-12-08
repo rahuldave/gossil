@@ -540,17 +540,17 @@ fn name_refusals_name_the_cause() {
         (
             &["new", "x", "trunk"][..],
             1,
-            "branch new requires --user USER --date-override DATE",
+            "branch new requires --user USER\n",
         ),
         (
             &["close", "x"][..],
             1,
-            "branch close requires --user USER --date-override DATE",
+            "branch close requires --user USER\n",
         ),
         (
             &["reopen", "x"][..],
             1,
-            "branch reopen requires --user USER --date-override DATE",
+            "branch reopen requires --user USER\n",
         ),
         (&["hide", "x"][..], 69, "branch hide is not supported"),
         (&["unhide", "x"][..], 69, "branch unhide is not supported"),
@@ -572,7 +572,15 @@ fn name_refusals_name_the_cause() {
         (&["list", "a", "b"][..], 1, "at most one GLOB"),
         (&["current", "x"][..], 1, "takes no name"),
         (
-            &["new", "x", "trunk", "--user", "", "--date-override", "d"][..],
+            &[
+                "new",
+                "x",
+                "trunk",
+                "--user",
+                "",
+                "--date-override",
+                "2026-12-01T09:00:00",
+            ][..],
             1,
             "branch user limit",
         ),
@@ -589,7 +597,7 @@ fn name_refusals_name_the_cause() {
                 "--user",
                 "u",
                 "--date-override",
-                "d",
+                "2026-12-01T09:00:00",
                 "--scope",
                 "both",
             ][..],
@@ -597,12 +605,25 @@ fn name_refusals_name_the_cause() {
             "--scope requires private or shared",
         ),
         (
-            &["new", "x", "--user", "u", "--date-override", "d"][..],
+            &[
+                "new",
+                "x",
+                "--user",
+                "u",
+                "--date-override",
+                "2026-12-01T09:00:00",
+            ][..],
             1,
             "branch new takes NAME BASIS",
         ),
         (
-            &["close", "--user", "u", "--date-override", "d"][..],
+            &[
+                "close",
+                "--user",
+                "u",
+                "--date-override",
+                "2026-12-01T09:00:00",
+            ][..],
             1,
             "branch close takes at least one NAME",
         ),
@@ -614,7 +635,7 @@ fn name_refusals_name_the_cause() {
                 "--user",
                 "u",
                 "--date-override",
-                "d",
+                "2026-12-01T09:00:00",
                 "--nosync",
                 "--nosync",
             ][..],
@@ -1547,7 +1568,14 @@ fn branch_new_makes_a_private_branch() {
     let error = refused(new("other", "trunk", 1, &[]), 1);
     assert!(error.contains("date"), "{error}");
     let error = refused(
-        c.branch(&["new", "x", "--user", "u", "--date-override", "d"]),
+        c.branch(&[
+            "new",
+            "x",
+            "--user",
+            "u",
+            "--date-override",
+            "2026-12-01T09:00:00",
+        ]),
         1,
     );
     assert!(error.contains("branch new takes NAME BASIS"), "{error}");
@@ -2341,8 +2369,11 @@ fn a_branch_from_a_shared_check_in_and_its_refusals() {
     );
     verified(&c);
     // A commit with no change reads each file with --hash, and records nothing.
-    let out = ok(commit_with(&c, &["--hash"], 5));
-    assert!(out.contains("No changes"), "{out}");
+    let out = refused(commit_with(&c, &["--hash"], 5), 1);
+    assert_eq!(
+        out,
+        "No changes: no tracked file of the commit has changed, so it records nothing\n"
+    );
     assert_eq!(c.private_tip(), w);
     // The read commands walk the history beside the branch.
     for (verb, flags) in [
@@ -2638,8 +2669,8 @@ fn a_new_branch_with_no_change_records_nothing() {
         .map(|query| c.value(query))
     };
     let before = history();
-    let out = ok(commit_with(&c, &["--branch", "y"], 4));
-    assert!(out.contains("No changes"), "{out}");
+    let out = refused(commit_with(&c, &["--branch", "y"], 4), 1);
+    assert!(out.starts_with("No changes"), "{out}");
     assert_eq!(history(), before);
     verified(&c);
 }
@@ -3216,8 +3247,8 @@ fn a_shared_fork_takes_a_name_and_may_close() {
     // change it records nothing. A commit with no change may store new file times, so
     // the snapshot follows it.
     assert_eq!(
-        ok(shared_with(&c, &["--branch", "fork"], 3)),
-        "No changes\n"
+        refused(shared_with(&c, &["--branch", "fork"], 3), 1),
+        "No changes: no tracked file of the commit has changed, so it records nothing\n"
     );
     let before = snapshot(&c);
     // --close of trunk and of the private line.
@@ -3638,8 +3669,8 @@ fn close_on_a_private_commit() {
     // count of check-ins and tags shows that it recorded nothing.
     let counts = "SELECT (SELECT count(*) FROM event)||'/'||(SELECT count(*) FROM tagxref)";
     let before = c.value(counts);
-    let out = ok(commit_with(&c, &["--close"], 4));
-    assert!(out.contains("No changes"), "{out}");
+    let out = refused(commit_with(&c, &["--close"], 4), 1);
+    assert!(out.starts_with("No changes"), "{out}");
     assert_eq!(c.value(counts), before);
     std::fs::write(c.root.join("a"), b"two\n").unwrap();
     let before = snapshot(&c);
@@ -4801,18 +4832,18 @@ fn tag_refusals_name_the_cause_and_change_nothing() {
         assert!(error.contains(cause), "{flags:?}: {error}");
         assert_eq!(snapshot(&c), before, "{flags:?}");
     }
-    // A date that is not a native date, such as `now`, which SQLite would read, for a
-    // tag and for a close.
+    // A date in no form that Gossil reads, for a tag and for a close. `now` is the clock,
+    // which the command reads, so the artifact never holds `now`, which SQLite would read.
     for flags in [
         vec!["tag", "add", "x", "trunk"],
         vec!["tag", "cancel", "v1", "trunk"],
         vec!["branch", "close", "rel"],
     ] {
         let mut all = flags[1..].to_vec();
-        all.extend_from_slice(&["--user", "tester", "--date-override", "now"]);
+        all.extend_from_slice(&["--user", "tester", "--date-override", "tomorrow"]);
         let error = refused(c.verb(flags[0], &all), 1);
         assert!(
-            error.contains("control artifact native date"),
+            error.contains("the date \"tomorrow\" is not a date that Gossil reads"),
             "{flags:?}: {error}"
         );
         assert_eq!(snapshot(&c), before, "{flags:?}");
@@ -5495,5 +5526,145 @@ fn tag_reads_and_dry_runs_follow_fossil() {
     let names = ok(c.verb("tag", &["list"]));
     assert!(!names.lines().any(|name| name == "x"), "{names}");
     assert!(names.lines().any(|name| name == "-dash"), "{names}");
+    verified(&c);
+}
+
+#[test]
+/// Without `--date-override`, or with `now`, a commit, a branch and a tag take the time
+/// of the clock in UTC to the millisecond, and each artifact holds a native date, never
+/// `now`. A date more than one day after the clock is refused without `--allow-future`,
+/// and the refusal writes nothing.
+/// # Panics
+/// Panics if a date is not the clock, an artifact holds `now`, or a refusal writes.
+fn the_date_defaults_to_the_clock_and_refuses_a_far_future() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let far = "2099-01-01T00:00:00";
+    std::fs::write(c.root.join("a"), b"private two\n").unwrap();
+    let before = snapshot(&c);
+    let commit_far = c.verb(
+        "commit",
+        &[
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "far",
+            "--date-override",
+            far,
+        ],
+    );
+    let tag_far = c.verb(
+        "tag",
+        &[
+            "add",
+            "--user",
+            "tester",
+            "--date-override",
+            far,
+            "t0",
+            "trunk",
+        ],
+    );
+    let branch_far = c.branch(&[
+        "new",
+        "far",
+        "trunk",
+        "--user",
+        "tester",
+        "--date-override",
+        far,
+    ]);
+    for (what, output) in [
+        ("commit", commit_far),
+        ("tag", tag_far),
+        ("branch", branch_far),
+    ] {
+        let error = refused(output, 1);
+        assert!(
+            error.contains("is more than one day after the clock")
+                && error.contains("--allow-future"),
+            "{what}: {error}"
+        );
+    }
+    assert_eq!(snapshot(&c), before);
+    // The D card of an artifact holds a native date of the clock, to the millisecond.
+    let clock_date = |hash: &str| {
+        let text = artifact(&c, hash);
+        let date = text
+            .lines()
+            .find_map(|line| line.strip_prefix("D "))
+            .unwrap_or_else(|| panic!("no D card: {text}"))
+            .to_owned();
+        assert_eq!(date.len(), 23, "{date}");
+        assert_eq!(&date[10..11], "T", "{date}");
+        assert_eq!(&date[19..20], ".", "{date}");
+        let age = c.value(&format!(
+            "SELECT abs(julianday('now') - julianday('{date}')) * 86400.0 < 60"
+        ));
+        assert_eq!(age, "1", "{date} is not the clock");
+    };
+    let out = ok(c.verb(
+        "commit",
+        &["--all-tracked", "--user", "tester", "--comment", "clock"],
+    ));
+    assert!(out.starts_with("Recorded private check-in: "), "{out}");
+    clock_date(&c.private_tip());
+    ok(c.verb(
+        "tag",
+        &[
+            "add",
+            "--user",
+            "tester",
+            "--date-override",
+            "now",
+            "t1",
+            "trunk",
+        ],
+    ));
+    let control = c.value(
+        "SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.srcid WHERE t.tagname='sym-t1'",
+    );
+    clock_date(&control);
+    std::fs::write(c.root.join("a"), b"private three\n").unwrap();
+    let out = ok(c.verb(
+        "commit",
+        &[
+            "--all-tracked",
+            "--user",
+            "tester",
+            "--comment",
+            "idea",
+            "--branch",
+            "idea",
+        ],
+    ));
+    let idea = named(&out, "Recorded private check-in: ");
+    clock_date(&idea);
+    ok(c.branch(&[
+        "close",
+        "--user",
+        "tester",
+        "--date-override",
+        "now",
+        "idea",
+    ]));
+    let closed = c.value(&format!(
+        "SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.srcid WHERE t.tagname='closed' AND x.rid=(SELECT rid FROM blob WHERE uuid='{idea}')"
+    ));
+    clock_date(&closed);
+    // A date more than one day ahead passes with --allow-future.
+    ok(c.verb(
+        "tag",
+        &[
+            "add",
+            "--user",
+            "tester",
+            "--date-override",
+            far,
+            "--allow-future",
+            "t2",
+            "trunk",
+        ],
+    ));
     verified(&c);
 }

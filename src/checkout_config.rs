@@ -42,6 +42,8 @@ use toml::{Value, value::Table};
 pub(crate) struct Config {
     /// Usable explicit absolute data directory.
     pub explicit: Option<PathBuf>,
+    /// Where the setting of `explicit` comes from: the file or the environment variable.
+    pub source: Option<String>,
 }
 /// Merge source layers recursively, as the pinned Gest loader does.
 /// # Arguments
@@ -65,20 +67,43 @@ fn merge(base: &mut Table, overlay: Table) {
 /// * `path` - Optional existing TOML configuration filename.
 /// * `base` - Effective table that receives the parsed layer.
 /// # Returns
-/// Success after merging an existing file, or without changes when the path is not a file.
+/// The parsed layer after it is merged, so that the caller can note which settings it
+/// gives, or `None`, with no change, when the path is not a file.
 /// # Errors
 /// Return typed I/O or TOML causes under safe configuration diagnostics when an existing layer cannot be read or parsed.
-fn read(path: &Path, base: &mut Table) -> Result<(), Error> {
+fn read(path: &Path, base: &mut Table) -> Result<Option<Table>, Error> {
     if path.is_file() {
         let text = std::fs::read_to_string(path)
             .map_err(|error| Error::config_source("cannot read Gest configuration", error))?;
-        merge(
-            base,
-            toml::from_str(&text)
-                .map_err(|error| Error::config_source("invalid Gest configuration TOML", error))?,
-        );
+        let layer: Table = toml::from_str(&text)
+            .map_err(|error| Error::config_source("invalid Gest configuration TOML", error))?;
+        merge(base, layer.clone());
+        return Ok(Some(layer));
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Say whether a layer sets a key of a table, such as `storage.data_dir`.
+/// # Arguments
+/// * `layer` - The table of one layer.
+/// * `table` - The name of the table, such as `storage`.
+/// * `key` - The key.
+/// # Returns
+/// True when the layer sets the key.
+fn sets(layer: &Table, table: &str, key: &str) -> bool {
+    layer
+        .get(table)
+        .and_then(Value::as_table)
+        .is_some_and(|table| table.contains_key(key))
+}
+
+/// Name where a setting comes from, for a refusal.
+/// # Arguments
+/// * `path` - The file of the setting.
+/// # Returns
+/// The words `the file PATH`.
+fn file(path: &Path) -> String {
+    format!("the file {}", path.display())
 }
 /// Apply inherited double-underscore environment nesting, returning errors instead of panics.
 /// # Arguments
@@ -117,12 +142,27 @@ pub(crate) fn load(cwd: &Path) -> Result<Config, Error> {
         .map(PathBuf::from)
         .or_else(|| dir_spec::config_home().map(|p| p.join("gest/config.toml")))
         .ok_or_else(|| Error::config("cannot resolve config directory"))?;
-    read(&global, &mut table)?;
+    // The source of the last layer that set each setting, for a refusal.
+    let (mut data_dir_source, mut route_source) = (None, None);
+    let mut note = |layer: Option<Table>, source: &Path| {
+        if let Some(layer) = layer {
+            if sets(&layer, "storage", "data_dir") {
+                data_dir_source = Some(file(source));
+            }
+            for key in ["url", "host"] {
+                if sets(&layer, "database", key) {
+                    route_source = Some((file(source), key));
+                }
+            }
+        }
+    };
+    note(read(&global, &mut table)?, &global);
     let mut ancestors = cwd.ancestors().collect::<Vec<_>>();
     ancestors.reverse();
     for path in ancestors {
         for name in [".config/gest.toml", ".gest.toml"] {
-            read(&path.join(name), &mut table)?;
+            let layer = path.join(name);
+            note(read(&layer, &mut table)?, &layer);
         }
     }
     // A usable exact-uppercase native absolute path has explicit priority without UTF-8 loss.
@@ -149,6 +189,15 @@ pub(crate) fn load(cwd: &Path) -> Result<Config, Error> {
         let value = value
             .into_string()
             .map_err(|_| Error::config("configuration environment value is not UTF-8"))?;
+        let lower = key.to_ascii_lowercase();
+        if lower == "gest_storage__data_dir" {
+            data_dir_source = Some(format!("the environment variable {key}"));
+        }
+        for route in ["url", "host"] {
+            if lower == format!("gest_database__{route}") {
+                route_source = Some((format!("the environment variable {key}"), route));
+            }
+        }
         environment(&mut table, &key[5..], value)?;
     }
     if table.get("storage").is_some_and(|value| !value.is_table()) {
@@ -175,14 +224,24 @@ pub(crate) fn load(cwd: &Path) -> Result<Config, Error> {
                 if !value.is_str() {
                     return Err(Error::config("database route must be a string"));
                 }
-                return Err(Error::config(
-                    "configured database URL/host provider is unsupported",
-                ));
+                let fallback = ("a Gest setting".to_owned(), key);
+                let (source, named) = route_source.clone().unwrap_or(fallback);
+                return Err(Error::config(format!(
+                    "configured database URL/host provider is unsupported: the Gest setting database.{named} in {source} names a database server, and Gossil keeps its tasks in the repository file; remove the setting, or run gos outside the folder that it covers"
+                )));
             }
         }
     }
+    let source = if native.is_some() {
+        Some("the environment variable GEST_STORAGE__DATA_DIR".to_owned())
+    } else {
+        data_dir_source
+    };
     let explicit = native.or_else(|| configured.filter(|p| p.is_absolute()));
-    Ok(Config { explicit })
+    Ok(Config {
+        source: explicit.as_ref().and(source),
+        explicit,
+    })
 }
 /// Test pure merge/environment contracts without changing process environment.
 #[cfg(test)]

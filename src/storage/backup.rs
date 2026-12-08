@@ -112,7 +112,8 @@ fn folder_of(file: &Path) -> PathBuf {
 }
 
 impl Raw {
-    /// Open a database file by its bytes, with no URI meaning.
+    /// Open a database file by its bytes, with no URI meaning unless `flags` hold
+    /// `SQLITE_OPEN_URI`.
     /// # Arguments
     /// * `path` - The database file.
     /// * `flags` - The open flags of SQLite.
@@ -139,6 +140,10 @@ impl Raw {
     }
 
     /// Make the error of a failed call, with the message and extended code of SQLite.
+    ///
+    /// A step of a backup object leaves its failure out of the connection, so the error
+    /// code of the connection can differ from `code`. Then the error takes `code`, and
+    /// the text of `code` from `sqlite3_errstr`, such as `database is locked`.
     /// # Arguments
     /// * `code` - The result code of the call.
     /// # Returns
@@ -154,8 +159,15 @@ impl Raw {
                     .into_owned(),
             )
         };
-        let e = extended;
-        let code = if (e ^ code) & 0xff == 0 { e } else { code };
+        // A step of a backup object gives its failure only as the result code, and
+        // leaves the connection without it, so take the text of the code itself.
+        let (code, message) = if (extended ^ code) & 0xff == 0 {
+            (extended, message)
+        } else {
+            // SAFETY: SQLite owns the static text of each result code.
+            let text = unsafe { CStr::from_ptr(ffi::sqlite3_errstr(code)) };
+            (code, text.to_string_lossy().into_owned())
+        };
         StorageError::from(libsql::Error::SqliteFailure(code, message))
     }
 
@@ -331,7 +343,8 @@ fn sync_folder(folder: &Path) -> Result<(), StorageError> {
 ///
 /// The repository passes the open checks of every command first. SQLite then copies
 /// one snapshot with `VACUUM INTO` into a new file, which only the owner may read,
-/// beside the target. The file is synced and passes the open checks too. Only then does
+/// beside the target. If the process may only read the repository file, SQLite reads
+/// it as a read command does. The new file is synced and passes the open checks too. Only then does
 /// a hard link publish it under the target name, or a rename with `overwrite`, so the
 /// target name never holds a partial or refused backup. With `overwrite`, the full proof
 /// of `gos v verify` checks the repository first. So the backup never replaces the last
@@ -452,6 +465,9 @@ async fn copy_to(
 }
 
 /// Copy one snapshot of the repository into the new empty file, and sync it.
+///
+/// If the process may only read the repository file, the file opens as a read command
+/// opens it, through [`super::repository::read_open`], so SQLite makes no log beside it.
 /// # Arguments
 /// * `repository` - The repository file.
 /// * `temporary` - The new empty file beside the target.
@@ -459,13 +475,24 @@ async fn copy_to(
 /// # Returns
 /// The project code of the copy.
 /// # Errors
-/// Gives the failure of SQLite or of the sync, and refuses a path that is not UTF-8.
+/// Gives the failure of SQLite or of the sync, and refuses a path that is not UTF-8
+/// and a repository file that no mode reads safely.
 fn snapshot(repository: &Path, temporary: &Path, file: &Path) -> Result<String, StorageError> {
     let into = temporary.to_str().ok_or(StorageError::state(format!(
         "backup path {} must be UTF-8",
         file.display()
     )))?;
-    let source = Raw::open(repository, ffi::SQLITE_OPEN_READWRITE)?;
+    // A file that the process may only read opens as a read command opens it, so
+    // SQLite makes no log beside it that would block the next writer.
+    let (path, mode) = super::repository::read_open(repository)?;
+    let source = match mode {
+        super::FileMode::ReadWrite => Raw::open(&path, ffi::SQLITE_OPEN_READWRITE)?,
+        super::FileMode::ReadOnly => Raw::open(&path, ffi::SQLITE_OPEN_READONLY)?,
+        super::FileMode::Immutable => Raw::open(
+            Path::new(&super::immutable_uri(&path)),
+            ffi::SQLITE_OPEN_READONLY | ffi::SQLITE_OPEN_URI,
+        )?,
+    };
     source.rows("VACUUM INTO ?1", &[into])?;
     drop(source);
     let copy = Raw::open(temporary, ffi::SQLITE_OPEN_READONLY)?;
@@ -533,8 +560,8 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// The project code, and the checkouts that the backup lacks.
 /// # Errors
 /// Refuses a backup that fails the open checks, a backup of another repository, a
-/// repository file that SQLite cannot read and a leftover SQLite file beside a missing
-/// repository. Gives the failure of SQLite, such as a lock held past the busy timeout.
+/// repository file that the process may only read, a repository file that SQLite
+/// cannot read and a leftover SQLite file beside a missing repository. Gives the failure of SQLite, such as a lock held past the busy timeout.
 pub(crate) async fn restore(
     source: &Path,
     repository: &Path,
@@ -554,6 +581,11 @@ pub(crate) async fn restore(
         return Err(StorageError::state(
             "the backup is the repository file; name the backup that gos v backup wrote",
         ));
+    }
+    if !missing {
+        // SQLite would open a file that the process may only read in read-only mode,
+        // and make a log beside it that blocks the next writer.
+        super::repository::write_open(repository)?;
     }
     if missing {
         for suffix in ["-wal", "-shm", "-journal"] {
@@ -704,8 +736,8 @@ impl<'a> Pages<'a> {
     /// # Returns
     /// Success once the lock is held.
     /// # Errors
-    /// Gives the failure of SQLite. A lock that stays held for the busy timeout gives
-    /// `database is locked`.
+    /// Gives the failure of SQLite, named by the result code of the step. A lock that
+    /// stays held for the busy timeout gives `database is locked`.
     fn lock(&self) -> Result<(), StorageError> {
         let code = self.step(0);
         (code == ffi::SQLITE_OK)
@@ -717,8 +749,10 @@ impl<'a> Pages<'a> {
     /// # Returns
     /// Success once every page is in the target.
     /// # Errors
-    /// Gives the failure of SQLite. A lock that stays held for the busy timeout gives
-    /// `database is locked`.
+    /// Gives the failure of SQLite, named by the result code of the step or of the
+    /// finish. A lock that stays held for the busy timeout gives `database is locked`,
+    /// and a log that the process may only read gives
+    /// `attempt to write a readonly database`.
     fn copy(self) -> Result<(), StorageError> {
         let code = self.step(-1);
         let backup = self.backup;

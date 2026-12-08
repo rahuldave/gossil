@@ -185,7 +185,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "log",
-            "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P]\n",
+            "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]\n",
         ),
         (
             "open",
@@ -209,7 +209,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "commit",
-            "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
+            "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
         ),
         (
             "test-delta-apply",

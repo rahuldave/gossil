@@ -121,6 +121,7 @@ fn commit(home: &Path, second: u32) -> String {
             "change",
             "--date-override",
             &date,
+            "--allow-future",
         ],
     )
 }

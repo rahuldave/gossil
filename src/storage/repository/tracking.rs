@@ -250,7 +250,9 @@ impl LocalOwnerRepository {
             }
             // A repeated path and two spellings that differ only in ASCII case are refused.
             if !unique.insert(*path) || !folded.insert(path.to_ascii_lowercase()) {
-                return Err(StorageError::state("duplicate or aliased tracking path"));
+                return Err(StorageError::state(format!(
+                    "duplicate or aliased tracking path {path:?}: the command names it twice, or names another path that differs from it only in letter case"
+                )));
             }
         }
         let mut tx = self.store.begin_write().await?;
@@ -276,7 +278,7 @@ impl LocalOwnerRepository {
             let removed: BTreeSet<&str> = existing.iter().filter(|entry|entry.removed).map(|entry|entry.path.as_str()).collect();
             // A path that `rm` marked leaves at the next commit, so a new path may alias
             // it, as in Fossil. Only the paths that stay tracked count.
-            let tracked_folded: BTreeSet<String> = existing.iter().filter(|entry|!entry.removed).map(|entry|entry.path.to_ascii_lowercase()).collect();
+            let tracked_folded: std::collections::BTreeMap<String, String> = existing.iter().filter(|entry|!entry.removed).map(|entry|(entry.path.to_ascii_lowercase(), entry.path.clone())).collect();
             // The settings of the walk are read only when a path names a directory, so
             // an add of named files reads no setting.
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
@@ -341,10 +343,10 @@ impl LocalOwnerRepository {
             let mut folded = tracked_folded;
             for path in chosen.iter().filter(|path| !known.contains(path.as_str()) || removed.contains(path.as_str())) {
                 let lower = path.to_ascii_lowercase();
-                if folded_alias(&folded, &lower) {
-                    return Err(StorageError::state(format!("aliased tracked path {path:?}")));
+                if let Some(other) = alias_of(&folded, &lower) {
+                    return Err(StorageError::state(aliased(path, other)));
                 }
-                folded.insert(lower);
+                folded.insert(lower, path.clone());
             }
             let total = existing.len().checked_add(chosen.iter().filter(|path|!known.contains(path.as_str())).count()).ok_or_else(||StorageError::state("tracking inventory overflow"))?;
             if total>tracking.paths { return Err(StorageError::state(format!("the checkout would track {total} files, more than the {} files that one checkout may track", tracking.paths))); }
@@ -1122,6 +1124,46 @@ pub(super) fn folded_alias(names: &BTreeSet<String>, folded: &str) -> bool {
             .any(|(end, _)| names.contains(&folded[..end]))
 }
 
+/// Find the path that a new path aliases, as [`folded_alias`] says.
+/// # Arguments
+/// * `names` - The folded paths seen so far, each with its spelling.
+/// * `folded` - The folded path to check.
+/// # Returns
+/// The spelling of a seen path that `folded` equals, is a directory of, or lies below.
+fn alias_of<'a>(
+    names: &'a std::collections::BTreeMap<String, String>,
+    folded: &str,
+) -> Option<&'a str> {
+    let below = format!("{folded}/");
+    names
+        .get(folded)
+        .or_else(|| {
+            names
+                .range(below.clone()..)
+                .next()
+                .filter(|(next, _)| next.starts_with(&below))
+                .map(|(_, path)| path)
+        })
+        .or_else(|| {
+            folded
+                .match_indices('/')
+                .find_map(|(end, _)| names.get(&folded[..end]))
+        })
+        .map(String::as_str)
+}
+
+/// Refuse a new path that aliases another.
+/// # Arguments
+/// * `path` - The new path.
+/// * `other` - The path that it aliases.
+/// # Returns
+/// The refusal, which names both paths and the ways out.
+fn aliased(path: &str, other: &str) -> String {
+    format!(
+        "aliased tracked path {path:?}: it differs from {other:?} only in letter case, or one names a directory of the other, and a checkout on macOS or Windows holds one file for both. Add tracks neither: rename one of them, or leave one out with --ignore"
+    )
+}
+
 /// Read a boolean setting as Fossil's `is_truth` does.
 ///
 /// `on`, `yes` and `true`, in any case, are true. Any other value is true when its
@@ -1286,12 +1328,22 @@ mod boundary_controls {
     #[test]
     fn folded_alias_finds_equal_directory_and_below() {
         let names: BTreeSet<String> = ["a/b", "c"].map(String::from).into();
-        for alias in ["a/b", "a", "c/d", "c/d/e"] {
+        let spelled: std::collections::BTreeMap<String, String> = [("a/b", "A/b"), ("c", "C")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        for (alias, other) in [("a/b", "A/b"), ("a", "A/b"), ("c/d", "C"), ("c/d/e", "C")] {
             assert!(folded_alias(&names, alias), "{alias}");
+            assert_eq!(alias_of(&spelled, alias), Some(other), "{alias}");
         }
         for other in ["a.b", "a/bc", "a/c", "ab", "cd", "b"] {
             assert!(!folded_alias(&names, other), "{other}");
+            assert_eq!(alias_of(&spelled, other), None, "{other}");
         }
+        let message = aliased("case.txt", "Case.txt");
+        assert!(
+            message.contains("\"case.txt\"") && message.contains("\"Case.txt\""),
+            "{message}"
+        );
     }
     /// A named `.gossil` directory, and a path in one, count in any letter case; a
     /// file named `.gossil` does not.

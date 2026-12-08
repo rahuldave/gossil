@@ -198,6 +198,14 @@ fn configuration_preflight_applies_to_explicit_repository_flags() {
         provider_stderr.contains("configured database URL/host provider is unsupported"),
         "expected configured-provider preflight refusal, got: {provider_stderr}"
     );
+    // The refusal names the setting and the file that sets it.
+    assert!(
+        provider_stderr.contains(&format!(
+            "the Gest setting database.url in the file {}",
+            config.display()
+        )),
+        "{provider_stderr}"
+    );
     assert!(!root.join(".gossil").exists());
     let other = temp.path().join("other");
     std::fs::create_dir(&other).unwrap();
@@ -229,6 +237,13 @@ fn configuration_preflight_applies_to_explicit_repository_flags() {
     assert!(
         storage_stderr.contains("configured storage conflicts with explicit repository"),
         "expected configured-storage preflight refusal, got: {storage_stderr}"
+    );
+    assert!(
+        storage_stderr.contains(&format!(
+            "the Gest setting storage.data_dir in the file {}",
+            config.display()
+        )),
+        "{storage_stderr}"
     );
     assert!(!root.join(".gossil").exists());
 }

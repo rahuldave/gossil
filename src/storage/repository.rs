@@ -46,6 +46,8 @@ pub use file_diff::DiffRequest;
 /// Read the recorded bytes of files of one version, for `cat`.
 mod file_read;
 pub use file_read::CatRequest;
+/// Read a repository file that the process may not write.
+mod read_only;
 /// Encode canonical full-tree private manifests within borrowed budgets.
 mod recording_manifest;
 /// Decide from size, modification time, inode and change time whether a tracked file needs a read.
@@ -239,6 +241,96 @@ impl SharedView<'_> {
         let result = tx.record(result);
         tx.commit().await?;
         result
+    }
+}
+
+/// Name a failure to find, resolve or open the repository file.
+/// # Arguments
+/// * `error` - The failure of the file system.
+/// # Returns
+/// The refusal, with the failure as its cause.
+fn unavailable(error: std::io::Error) -> StorageError {
+    StorageError::caused("local repository file unavailable", error)
+}
+
+/// Open a repository file to read and write, or say why the process may not write it.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The open file, or why the process may only read the file.
+/// # Errors
+/// Gives each other failure of the open, such as a missing file.
+fn open_to_write(path: &Path) -> Result<Result<std::fs::File, read_only::Denied>, StorageError> {
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path);
+    match opened {
+        Ok(file) => Ok(Ok(file)),
+        Err(error) => match read_only::denied(&error) {
+            Some(denied) => Ok(Err(denied)),
+            None => Err(unavailable(error)),
+        },
+    }
+}
+
+/// Choose how SQLite opens a file that the process may only read, by the rule of
+/// [`read_only::read_mode`].
+///
+/// The mode holds for the resolved path of the file, because SQLite keeps the log
+/// beside the file that a link names.
+/// # Arguments
+/// * `path` - The repository file.
+/// * `denied` - Why the process may not write it.
+/// # Returns
+/// The resolved file and its mode.
+/// # Errors
+/// Refuses a file that no mode reads safely, and gives the failure of the file system.
+fn denied_mode(
+    path: &Path,
+    denied: read_only::Denied,
+) -> Result<(std::path::PathBuf, super::FileMode), StorageError> {
+    let resolved = std::fs::canonicalize(path).map_err(unavailable)?;
+    match read_only::read_mode(&resolved, denied)? {
+        Ok(mode) => Ok((resolved, mode)),
+        Err(reason) => Err(StorageError::state(reason)),
+    }
+}
+
+/// Choose how SQLite opens a repository file for a command that only reads it, as a
+/// read command does.
+///
+/// `gos v backup` opens its source this way.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The file to open and its mode. When the process may write the file, they are the
+/// file as named and [`super::FileMode::ReadWrite`].
+/// # Errors
+/// Refuses a file that no mode reads safely, and gives the failure of the file system.
+pub(crate) fn read_open(
+    path: &Path,
+) -> Result<(std::path::PathBuf, super::FileMode), StorageError> {
+    match open_to_write(path)? {
+        Ok(_) => Ok((path.to_path_buf(), super::FileMode::ReadWrite)),
+        Err(denied) => denied_mode(path, denied),
+    }
+}
+
+/// Refuse a command that writes to a repository file that the process may only read,
+/// before SQLite opens the file.
+///
+/// One such command is `gos v backup --restore`.
+/// # Arguments
+/// * `path` - The repository file, which exists.
+/// # Returns
+/// Success when the process may write the file.
+/// # Errors
+/// Refuses a file that the process may only read, and gives the failure of the open.
+pub(crate) fn write_open(path: &Path) -> Result<(), StorageError> {
+    match open_to_write(path)? {
+        Ok(_) => Ok(()),
+        Err(_) => Err(read_only::refuse_write(path)),
     }
 }
 
@@ -534,6 +626,8 @@ impl LocalOwnerRepository {
     /// ```
     /// # Errors
     /// Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.
+    /// Refuses a file that the process may not write, with a message that names the file
+    /// and says that the command writes to it.
     pub async fn open(
         path: impl AsRef<Path>,
         admission_limits: AdmissionLimits,
@@ -548,6 +642,14 @@ impl LocalOwnerRepository {
     /// commits. In WAL mode the snapshot waits for no writer, and no writer waits for
     /// it. The open changes no journal mode and writes no row. Each method that would
     /// write refuses with `a read command cannot write to the repository`.
+    ///
+    /// The open also reads a file that the process may not write, without making a
+    /// file beside it. It opens such a file with `immutable=1` when the mode of the file
+    /// has no write bit and its log `-wal` is missing or empty. Otherwise it opens the file
+    /// read-only when the log and the index `-shm` of the log exist. It refuses each other
+    /// such file, and the refusal says why and what to do. The open first resolves a path
+    /// that is a symbolic link to the file that it names, because SQLite keeps the log
+    /// beside that file.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.
     /// * `admission_limits` - Explicit finite root decode and parser budgets.
@@ -563,8 +665,10 @@ impl LocalOwnerRepository {
     /// }
     /// ```
     /// # Errors
-    /// Gives the refusals of [`Self::open`], and `database is locked` when the snapshot
-    /// cannot begin within the busy timeout.
+    /// Gives the refusals of [`Self::open`], except the refusal of a file that the process
+    /// may not write. Gives `database is locked` when the snapshot cannot begin within the
+    /// busy timeout. Refuses a file that the process may not write when the read would need
+    /// to make its log or the index of the log.
     pub async fn open_read_only(
         path: impl AsRef<Path>,
         admission_limits: AdmissionLimits,
@@ -572,6 +676,11 @@ impl LocalOwnerRepository {
         Self::open_with(path.as_ref(), admission_limits, super::Access::Read).await
     }
     /// Open an existing repository for writes or for one read snapshot.
+    ///
+    /// The method refuses writes to a file that the process may not write. For a read, it
+    /// opens such a file in the mode that [`read_only::read_mode`] chooses. It first
+    /// resolves the path of such a read with [`std::fs::canonicalize`], so that a symbolic
+    /// link finds the log of the file that it names, where SQLite keeps it.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.
     /// * `admission_limits` - Explicit finite root decode and parser budgets.
@@ -580,16 +689,57 @@ impl LocalOwnerRepository {
     /// An admitted owner bound to this file, its repository and its stored local owner.
     /// # Errors
     /// Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.
+    /// Refuses a file that the process may not write when `access` writes, or when the
+    /// read would need to make a file beside it.
     async fn open_with(
         path: &Path,
         admission_limits: AdmissionLimits,
         access: super::Access,
     ) -> Result<Self, StorageError> {
+        let denied = match open_to_write(path)? {
+            Err(denied) => denied,
+            Ok(file) => {
+                return Self::open_file(
+                    path,
+                    file,
+                    admission_limits,
+                    access,
+                    super::FileMode::ReadWrite,
+                )
+                .await;
+            }
+        };
+        // The process may only read the file. A command that writes says so, and a read
+        // opens it read-only, as `read_only` says.
+        if access == super::Access::Write {
+            return Err(read_only::refuse_write(path));
+        }
+        let (resolved, mode) = denied_mode(path, denied)?;
+        let path = resolved.as_path();
         let file = std::fs::OpenOptions::new()
             .read(true)
-            .write(true)
             .open(path)
-            .map_err(|error| StorageError::caused("local repository file unavailable", error))?;
+            .map_err(unavailable)?;
+        Self::open_file(path, file, admission_limits, access, mode).await
+    }
+    /// Open an existing repository through an open file, in a [`super::FileMode`].
+    /// # Arguments
+    /// * `path` - Existing local database under operating-system owner authority.
+    /// * `file` - The file, open to read, and to write unless the mode is read-only.
+    /// * `admission_limits` - Explicit finite root decode and parser budgets.
+    /// * `access` - Whether the owner may write, or reads one snapshot.
+    /// * `mode` - How SQLite opens the file.
+    /// # Returns
+    /// An admitted owner bound to this file, its repository and its stored local owner.
+    /// # Errors
+    /// As for [`Self::open_with`].
+    async fn open_file(
+        path: &Path,
+        file: std::fs::File,
+        admission_limits: AdmissionLimits,
+        access: super::Access,
+        mode: super::FileMode,
+    ) -> Result<Self, StorageError> {
         let metadata = repository_metadata(file.metadata())?;
         if !metadata.is_file() {
             return Err(StorageError::state(
@@ -599,11 +749,12 @@ impl LocalOwnerRepository {
         let identity = super::FileIdentity::from_metadata(path, true, &metadata)?;
         drop(file);
         identity.observe()?;
-        precheck_catalog(path)
+        precheck_catalog(path, mode)
             .await
             .map_err(|error| error.naming_repository(path))?;
         let mut store =
-            LocalStore::open_observed(path, true, Some(identity.clone()), access).await?;
+            LocalStore::open_observed_mode(path, true, Some(identity.clone()), access, mode)
+                .await?;
         let mut tx = store.begin_read().await?;
         let result = async {
             // A stock `fossil rebuild` keeps the Fossil tables and drops every `g_` table.
@@ -762,15 +913,16 @@ const CATALOG_MARKER: &str = "SELECT count(*),coalesce(sum(CASE WHEN typeof(sing
 ///
 /// # Arguments
 /// * `path` - The existing repository file.
+/// * `mode` - How SQLite opens the file.
 /// # Returns
 /// Nothing, when the marker names catalog 1 or the newest catalog.
 /// # Errors
 /// Refuses lost tables with [`StorageError::lost_tables`], and an older catalog with
 /// [`StorageError::older_catalog`]. It refuses each other marker, a missing table and
 /// an engine failure as the open transaction does.
-async fn precheck_catalog(path: &Path) -> Result<(), StorageError> {
+async fn precheck_catalog(path: &Path, mode: super::FileMode) -> Result<(), StorageError> {
     let database =
-        super::open_native_database(path, libsql::OpenFlags::SQLITE_OPEN_READ_WRITE).await?;
+        super::open_file_database(path, mode, libsql::OpenFlags::SQLITE_OPEN_READ_WRITE).await?;
     let connection = database.connect()?;
     connection.busy_timeout(std::time::Duration::from_millis(super::BUSY_TIMEOUT_MS))?;
     if super::materialize(&connection, LOST_TABLES).await?

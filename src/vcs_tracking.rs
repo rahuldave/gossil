@@ -79,7 +79,15 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
             walk.dotfiles = true;
             continue;
         }
-        let value = args.next().ok_or("tracking option requires a value")?;
+        let valued = matches!(arg.to_str(), Some("--repository" | "--checkout"))
+            || (add && arg == "--path")
+            || (verb == Verb::Add && (arg == "--ignore" || arg == "--clean"));
+        if !valued {
+            return Err(unknown_option(verb, arg).into());
+        }
+        let value = args
+            .next()
+            .ok_or_else(|| format!("{} requires a value", arg.to_string_lossy()))?;
         let list = |value: &OsString| -> Result<String, Error> {
             let text = value
                 .to_str()
@@ -111,11 +119,12 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
             }
             paths.push(text.to_owned());
         } else {
-            return Err(match verb {
-                Verb::Add => "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
-                Verb::Remove => "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]",
-                Verb::Status => "Usage: gos v status --repository REPO --checkout ID [--hash]",
-            }
+            return Err(format!(
+                "{} {} is given twice\n{}",
+                verb.name(),
+                arg.to_string_lossy(),
+                usage(verb)
+            )
             .into());
         }
     }
@@ -130,6 +139,52 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
         hash,
     })
 }
+/// Give the usage line of a command.
+/// # Arguments
+/// * `verb` - The command.
+/// # Returns
+/// The usage line.
+fn usage(verb: Verb) -> &'static str {
+    match verb {
+        Verb::Add => {
+            "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
+        }
+        Verb::Remove => {
+            "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
+        }
+        Verb::Status => "Usage: gos v status --repository REPO --checkout ID [--hash]",
+    }
+}
+
+/// Refuse an argument that the command does not take, and say what it takes.
+/// # Arguments
+/// * `verb` - The command.
+/// * `arg` - The argument.
+/// # Returns
+/// The refusal. For a positional file of add or rm it names `--path`, and for an
+/// unknown option it names the option. Each refusal ends with the usage line.
+fn unknown_option(verb: Verb, arg: &std::ffi::OsStr) -> String {
+    let shown = arg.to_string_lossy();
+    if !arg.as_encoded_bytes().starts_with(b"-") {
+        return match verb {
+            Verb::Status => format!(
+                "status takes no file, but was given {shown:?}\n{}",
+                usage(verb)
+            ),
+            _ => format!(
+                "{} takes each file with --path, as in --path {shown:?}\n{}",
+                verb.name(),
+                usage(verb)
+            ),
+        };
+    }
+    format!(
+        "{} does not know the option {shown}\n{}",
+        verb.name(),
+        usage(verb)
+    )
+}
+
 /// Refuse a command that names more paths than one command may name.
 /// # Arguments
 /// * `command` - The verb, such as `add`.
@@ -632,7 +687,33 @@ mod tests {
         extra.extend(["--path", "a"]);
         assert_eq!(
             options(&args(&extra), false).err().unwrap().to_string(),
-            "Usage: gos v status --repository REPO --checkout ID [--hash]"
+            "status does not know the option --path\nUsage: gos v status --repository REPO --checkout ID [--hash]"
+        );
+        // A positional file of status, add and rm names what the command takes.
+        let mut file = base.to_vec();
+        file.push("a.txt");
+        assert!(
+            options(&args(&file), false)
+                .err()
+                .unwrap()
+                .to_string()
+                .starts_with("status takes no file, but was given \"a.txt\"")
+        );
+        assert!(
+            options(&args(&file), true)
+                .err()
+                .unwrap()
+                .to_string()
+                .starts_with("add takes each file with --path, as in --path \"a.txt\"")
+        );
+        let mut twice = base.to_vec();
+        twice.extend(["--checkout", "again"]);
+        assert!(
+            options(&args(&twice), false)
+                .err()
+                .unwrap()
+                .to_string()
+                .starts_with("status --checkout is given twice")
         );
         let valid = args(&[
             "--repository",
@@ -668,7 +749,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string(),
-            "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
+            "rm does not know the option --root\nUsage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
         );
         assert_eq!(
             [Verb::Add, Verb::Remove, Verb::Status].map(Verb::name),
@@ -764,7 +845,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string(),
-            "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
+            "add does not know the option --bad\nUsage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
         );
     }
     /// A command names as many paths as the ceiling, and one more is refused with a

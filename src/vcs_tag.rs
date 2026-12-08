@@ -13,8 +13,8 @@
 //! lacks exits 69.
 //!
 //! ## Recommendations
-//! Give each write an explicit user and a date later than every check-in and control
-//! artifact.
+//! Give each write an explicit user. Leave out `--date-override` to take the clock in
+//! UTC, or give a date later than every check-in and control artifact.
 use crate::storage::TagRequest;
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
@@ -22,7 +22,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME";
+const USAGE: &str = "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME";
 
 /// The flags of each subcommand of `fossil tag` that this build refuses with status 69.
 const ADD_REFUSED: &[&str] = &["--propagate", "--raw", "--root", "--user-override"];
@@ -74,8 +74,10 @@ enum Subcommand {
         shared: bool,
         /// The user.
         user: String,
-        /// The date.
-        date: String,
+        /// The date as given, or `None` for the clock.
+        date: Option<String>,
+        /// `--allow-future`: let a date more than one day after the clock pass.
+        allow_future: bool,
         /// Roll back at the end.
         dry_run: bool,
     },
@@ -214,6 +216,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
     let (mut repository, mut checkout) = (None, None);
     let (mut user, mut date) = (None, None);
     let (mut dry_run, mut scope, mut shared) = (false, false, false);
+    let mut allow_future = false;
     let (mut limit, mut kind) = (None, false);
     let mut positional = Vec::new();
     let mut args = rest.into_iter();
@@ -256,6 +259,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 if text.len() > 64 {
                     return Err("tag date limit".into());
                 }
+                crate::date_option::resolve(Some(&text), true, crate::date_option::clock())?;
                 date = Some(text);
             }
             "--scope" if name == "add" && !scope => {
@@ -267,6 +271,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 }
             }
             "-n" | "--dry-run" if writes && !dry_run => dry_run = true,
+            "--allow-future" if writes && !allow_future => allow_future = true,
             "-n" | "--limit" if name == "find" && limit.is_none() => {
                 let text = value("N")?;
                 let n: usize = text
@@ -307,12 +312,9 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 version: version.clone(),
                 value,
                 shared,
-                user: user.ok_or_else(|| {
-                    format!("tag {name} requires --user USER --date-override DATE\n{USAGE}")
-                })?,
-                date: date.ok_or_else(|| {
-                    format!("tag {name} requires --user USER --date-override DATE\n{USAGE}")
-                })?,
+                user: user.ok_or_else(|| format!("tag {name} requires --user USER\n{USAGE}"))?,
+                date,
+                allow_future,
                 dry_run,
             }
         }
@@ -350,6 +352,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         writeln!(std::io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     };
+    // A date from the clock is read again when another command recorded a later date
+    // between the read and the write lock.
+    let clock_date = matches!(&options.subcommand, Subcommand::Write { date, .. } if date.as_deref().is_none_or(|date| date == "now"));
     let output = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(
@@ -357,7 +362,10 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 let options = options.clone();
                 async move { run_once(options).await }
             },
-            |error: &Error| crate::vcs_open::is_locked(&**error),
+            |error: &Error| {
+                crate::vcs_open::is_locked(&**error)
+                    || (clock_date && crate::storage::date_order(&**error))
+            },
         ))?;
     std::io::stdout().lock().write_all(&output)?;
     Ok(())
@@ -381,8 +389,14 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
             shared,
             user,
             date,
+            allow_future,
             dry_run,
         } => {
+            let date = crate::date_option::resolve(
+                date.as_deref(),
+                allow_future,
+                crate::date_option::clock(),
+            )?;
             let (mut owner, view) = if dry_run {
                 crate::vcs_open::admit_existing_dry(options.repository, options.checkout).await?
             } else {
@@ -475,7 +489,7 @@ mod tests {
             "--user",
             "u",
             "--date-override",
-            "d",
+            "2026-12-01T09:00:00",
             "--scope",
             "shared",
             "-n",
@@ -494,7 +508,8 @@ mod tests {
                 value: Some("note".into()),
                 shared: true,
                 user: "u".into(),
-                date: "d".into(),
+                date: Some("2026-12-01T09:00:00".into()),
+                allow_future: false,
                 dry_run: true,
             }
         );
@@ -507,7 +522,7 @@ mod tests {
             "--checkout",
             "c",
             "--date-override",
-            "d",
+            "2026-12-01T09:00:00",
             "v1",
             "tip",
         ]))
@@ -566,7 +581,7 @@ mod tests {
     /// dry run of `add` and `cancel`. After `--`, a name or a value may start with `-`.
     #[test]
     fn short_options_and_the_end_of_options() {
-        let write = ["--user", "u", "--date-override", "d"];
+        let write = ["--user", "u", "--date-override", "2026-12-01T09:00:00"];
         for args in [
             vec!["-n", "1", "find", "v1"],
             vec!["-t", "ci", "-n", "1", "find", "v1"],
@@ -607,7 +622,8 @@ mod tests {
                 value: Some("-note".into()),
                 shared: false,
                 user: "u".into(),
-                date: "d".into(),
+                date: Some("2026-12-01T09:00:00".into()),
+                allow_future: false,
                 dry_run: true,
             }
         );
@@ -653,7 +669,7 @@ mod tests {
             parse(&values)
         };
         assert!(
-            write(&["--user", &actor, "--date-override", "d"])
+            write(&["--user", &actor, "--date-override", "2026-12-01T09:00:00"])
                 .unwrap_err()
                 .to_string()
                 .contains("tag user limit")
@@ -664,15 +680,33 @@ mod tests {
                 .to_string()
                 .contains("tag date limit")
         );
+        // A missing date takes the clock.
+        assert!(matches!(
+            write(&["--user", "u"]).unwrap().unwrap().subcommand,
+            Subcommand::Write { date: None, .. }
+        ));
         assert!(
-            write(&["--user", "u"])
+            write(&["--date-override", "2026-12-01T09:00:00"])
                 .unwrap_err()
                 .to_string()
-                .contains("requires --user USER --date-override DATE")
+                .contains("requires --user USER")
         );
-        let private = write(&["--user", "u", "--date-override", "d", "--scope", "private"])
-            .unwrap()
-            .unwrap();
+        assert!(
+            write(&["--user", "u", "--date-override", "yesterday"])
+                .unwrap_err()
+                .to_string()
+                .contains("is not a date that Gossil reads")
+        );
+        let private = write(&[
+            "--user",
+            "u",
+            "--date-override",
+            "2026-12-01T09:00:00",
+            "--scope",
+            "private",
+        ])
+        .unwrap()
+        .unwrap();
         assert!(matches!(
             private.subcommand,
             Subcommand::Write { shared: false, .. }
@@ -682,7 +716,7 @@ mod tests {
     /// Each Fossil flag that this build lacks exits 69, with its name.
     #[test]
     fn fossil_flags_that_this_build_lacks_are_refused() {
-        let write = ["--user", "u", "--date-override", "d"];
+        let write = ["--user", "u", "--date-override", "2026-12-01T09:00:00"];
         let cases: Vec<(Vec<&str>, &str)> = vec![
             (vec!["add", "--propagate", "v1", "tip"], "--propagate"),
             (vec!["add", "--raw", "v1", "tip"], "--raw"),
@@ -734,7 +768,7 @@ mod tests {
     /// arguments, a missing user or date, a bad scope or limit, and a repeated option.
     #[test]
     fn the_grammar_refuses_what_it_does_not_read() {
-        let write = ["--user", "u", "--date-override", "d"];
+        let write = ["--user", "u", "--date-override", "2026-12-01T09:00:00"];
         let with = |more: &[&str]| {
             let mut values = write.to_vec();
             values.extend_from_slice(more);

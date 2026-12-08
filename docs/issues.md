@@ -42,8 +42,9 @@ scope of one file, give its exact path, as
 
 The date of a check-in must come after the date of the empty check-in that
 `gos v init` made. Otherwise `gos v commit` exits with status 1 and prints
-`private manifest date must follow all parents`. The dates are in UTC, and each
-check-in must also come after the one before it. So give a UTC date after the time of your own run, not the dates below. `me` is
+a message that starts `private manifest date must follow all parents`. The dates are in UTC, and each
+check-in must also come after the one before it. So in your own run leave `--date-override` out, and
+each commit takes the time of the clock. `me` is
 the user name that `gos v init` prints as `admin-user`, so give `--user` your
 own user name:
 
@@ -365,3 +366,8 @@ This build is the first part of the issue commands, and it has these limits:
   script.
 - **Run `fossil rebuild` on a copy only.** Gossil refuses a rebuilt repository,
   as the section above shows.
+- **Keep stock `gest` out of the checkout.** Stock `gest` keeps its tasks in a
+  `.gest` folder, and `gos i` keeps them in the repository. Neither reads the
+  other. So each issue command exits with status 78 in a checkout whose root
+  holds a `.gest` folder. Move `.gest` out of the checkout, or run `gest` outside
+  it.

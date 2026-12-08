@@ -923,7 +923,7 @@ impl Parent {
     ) -> Result<Leaf, StorageError> {
         let seen = Facts::from_stat(&entry_stat(&self.directory, basename).map_err(io)?);
         if u64::from(seen.mode) & u64::from(libc::S_IFMT) != u64::from(libc::S_IFREG) {
-            return Err(StorageError::state("expected regular checkout leaf"));
+            return Err(StorageError::state(super::NOT_REGULAR));
         }
         admit(&seen)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;

@@ -312,7 +312,6 @@ fn a_backup_refuses_to_replace_without_overwrite() {
     let r = one_commit();
     ok(r.backup("b.gossil", &[]));
     let first = std::fs::read(r.home.join("b.gossil")).unwrap();
-    ok(r.commit("a"));
     std::fs::write(r.root("a").join("notes.txt"), b"two\n").unwrap();
     ok(r.commit("a"));
     let target = r.home.join("b.gossil");
@@ -874,6 +873,58 @@ fn a_commit_in_the_log_reaches_the_backup_and_the_kept_copy() {
 }
 
 #[test]
+/// A repository file that the process may only read backs up with the commit in its
+/// log, as a read command reads it. The log and its index stay beside the file, and
+/// the backup is the only new file.
+fn a_read_only_repository_backs_up_the_commit_in_its_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = one_commit();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    // A reader keeps the log and its index after the commit.
+    let reader = runtime.block_on(async {
+        let database = libsql::Builder::new_local(&r.repo).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        connection
+            .query("SELECT count(*) FROM blob", ())
+            .await
+            .unwrap();
+        (database, connection)
+    });
+    std::fs::write(r.root("a").join("notes.txt"), b"logged\n").unwrap();
+    ok(r.commit_as("a", "logged"));
+    let mut log = r.repo.as_os_str().to_owned();
+    log.push("-wal");
+    assert!(std::fs::metadata(&log).unwrap().len() > 0);
+    std::fs::set_permissions(&r.repo, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let before: Vec<_> = std::fs::read_dir(&r.home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    ok(r.backup("b.gossil", &[]));
+    let after = std::fs::read_dir(&r.home).unwrap().count();
+    assert_eq!(after, before.len() + 1);
+    let found = runtime.block_on(async {
+        let backup = r.home.join("b.gossil");
+        let database = libsql::Builder::new_local(&backup).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        let mut rows = connection
+            .query("SELECT comment FROM event WHERE type='ci'", ())
+            .await
+            .unwrap();
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            found.push(row.get::<String>(0).unwrap());
+        }
+        found
+    });
+    drop(reader);
+    std::fs::set_permissions(&r.repo, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(found.contains(&"logged".to_owned()), "{found:?}");
+}
+
+#[test]
 /// A backup with `--overwrite` refuses a repository that holds stock artifacts that
 /// `gos v verify` refuses, so it keeps the last good backup. A backup to a new file
 /// still works.
@@ -1103,4 +1154,71 @@ fn stock_fossil_reads_a_backup() {
     let refused = fails(out, 1);
     assert!(refused.contains("may be a stock Fossil clone"), "{refused}");
     assert_eq!(std::fs::read(&clone).unwrap(), image);
+}
+
+#[test]
+/// A repository file that the process may only read backs up as a read command reads
+/// it, with no log beside it. A restore over it is refused as a write, before SQLite
+/// opens it. After `chmod u+w` the next commit works, so neither left a file that
+/// blocks a writer.
+fn a_read_only_repository_backs_up_and_refuses_a_restore() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    let sides = |r: &Repo| {
+        ["-wal", "-shm"]
+            .iter()
+            .filter(|suffix| {
+                let mut side = r.repo.as_os_str().to_owned();
+                side.push(suffix);
+                Path::new(&side).exists()
+            })
+            .count()
+    };
+    assert_eq!(sides(&r), 0);
+    let chmod =
+        |mode| std::fs::set_permissions(&r.repo, std::fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o444);
+    let image = std::fs::read(&r.repo).unwrap();
+    ok(r.backup("c.gossil", &[]));
+    assert_eq!(sides(&r), 0);
+    assert_eq!(r.verify(&r.home.join("c.gossil")), r.verify(&r.repo));
+    assert_eq!(
+        fails(r.restore("b.gossil"), 1),
+        format!(
+            "the repository file {0} is read-only, and this command writes to it; make it writable, as with chmod u+w {0}, or run a command that only reads\n",
+            r.repo.display()
+        )
+    );
+    assert_eq!(sides(&r), 0);
+    assert_eq!(std::fs::read(&r.repo).unwrap(), image);
+    chmod(0o644);
+    std::fs::write(r.root("a").join("notes.txt"), b"two\n").unwrap();
+    ok(r.commit("a"));
+}
+
+#[test]
+/// A restore whose copy of pages fails names the failure of SQLite, such as a log of
+/// the repository that the process may only read, and changes no byte of the file.
+fn a_failed_restore_names_the_failure_of_sqlite() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = one_commit();
+    ok(r.backup("b.gossil", &[]));
+    // A reader that holds the database open keeps the log and its index beside it.
+    let mut sides = Vec::new();
+    for suffix in ["-wal", "-shm"] {
+        let mut side = r.repo.as_os_str().to_owned();
+        side.push(suffix);
+        std::fs::write(&side, b"").unwrap();
+        std::fs::set_permissions(&side, std::fs::Permissions::from_mode(0o444)).unwrap();
+        sides.push(PathBuf::from(side));
+    }
+    let image = std::fs::read(&r.repo).unwrap();
+    let refused = fails(r.restore("b.gossil"), 1);
+    assert!(!refused.contains("not an error"), "{refused}");
+    assert!(refused.contains("readonly database"), "{refused}");
+    assert_eq!(std::fs::read(&r.repo).unwrap(), image);
+    for side in sides {
+        std::fs::remove_file(side).unwrap();
+    }
 }

@@ -283,7 +283,10 @@ fn three_hundred_small_files_commit_twice() {
     std::fs::write(home.join("root").join(&names[7]), b"changed").unwrap();
     assert!(ok(commit(home, 22)).starts_with("Recorded private check-in: "));
     // A third commit of the same files records nothing.
-    assert_eq!(ok(commit(home, 23)), "No changes\n");
+    refused(
+        commit(home, 23),
+        "No changes: no tracked file of the commit has changed, so it records nothing",
+    );
     let status = ok(vcs(home, &["status"]));
     assert_eq!(
         status
@@ -391,7 +394,10 @@ fn a_large_file_gives_a_warning_and_no_question() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), warning);
-    assert_eq!(ok(commit(home, 22)), "No changes\n");
+    refused(
+        commit(home, 22),
+        "No changes: no tracked file of the commit has changed, so it records nothing",
+    );
     // A check-in that stores only the small file gives no warning for the large one.
     std::fs::write(home.join("root").join(&names[0]), b"changed").unwrap();
     let out = commit(home, 23);

@@ -75,7 +75,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
+        usage: "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
         summary: "Record the tracked files of one scope: private by default, or publicly on the shared branch of the checkout with --scope shared",
         own_help: false,
     },
@@ -105,8 +105,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["timeline", "log"],
-        usage: "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P]",
-        summary: "Print recorded check-ins as NDJSON, newest first, 20 unless --limit says otherwise",
+        usage: "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]",
+        summary: "Print recorded check-ins as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise",
         own_help: true,
     },
     VcsCommand {
@@ -123,13 +123,13 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["branch"],
-        usage: "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER --date-override DATE [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [-v|--verbose] NAME ...",
+        usage: "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [-v|--verbose] NAME ...",
         summary: "List the branches, make a private or shared branch, close or reopen one, and show the branch of the checkout, as fossil branch does",
         own_help: true,
     },
     VcsCommand {
         names: &["tag"],
-        usage: "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER --date-override DATE [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER --date-override DATE [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME",
+        usage: "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME",
         summary: "Add a private or shared tag to a check-in, cancel one, list the tags, and find the check-ins of a tag, as fossil tag does",
         own_help: true,
     },

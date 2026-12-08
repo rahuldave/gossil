@@ -813,6 +813,8 @@ mod gest_value_validation;
 mod checkout_config;
 /// Prepare and publish bounded owner-local checkout lookup assertions.
 mod checkout_locator;
+/// Read the `--date-override` of a command that writes, with the clock as its default.
+mod date_option;
 /// Shared implementation for both product executable names.
 pub mod product;
 /// Copy the repository into a backup, and restore it, with `backup`.

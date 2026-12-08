@@ -99,7 +99,9 @@ The read commands `info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`,
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
 read takes no write lock and writes no row. Only a read that closes the last
 connection moves the WAL into the file, as SQLite does. `just read-lock-oracle` reads such
-a repository with stock Fossil.
+a repository with stock Fossil. A read of a file that the user may not write goes
+through `read_mode` in `src/storage/repository/read_only.rs`, which makes no file
+beside the repository, and a write command refuses such a file by name.
 
 `issue task create` writes one private task in the bound project. It refuses
 the Gest options that this build lacks with status 69. It refuses a task artifact over the artifact
@@ -182,11 +184,17 @@ and `commit` with explicit repository, checkout and scope selections. `rm`
 marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file.
 
-Commit requires a scope for each tracked path, and explicit actor, comment and
-date, and the date of a commit or of `branch new` must follow every check-in of the
-repository, private branches included (`latest_checkin` in `recording.rs`).
-It records the paths of one scope, private without `--scope`. An edit of a
-path of the other scope stays pending.
+Commit requires a scope for each tracked path, and explicit actor and comment.
+The date of a commit, a branch or a tag is the clock in UTC without
+`--date-override` or with `now`, through `resolve` in `src/date_option.rs`, and a
+date more than one day after the clock needs `--allow-future`. It must follow every
+check-in of the repository, private branches included (`latest_checkin` in
+`recording.rs`), and each such refusal carries the marker `DateOrder` of
+`src/storage.rs`, so that a command with the date of the clock runs once more.
+
+A commit records the paths of one scope, private without `--scope`. An edit of a
+path of the other scope stays pending, and a commit with nothing of its scope to
+record exits with status 1, as `fossil commit` does.
 It reads the comment from `-m`/`--comment`, or from a file or standard input with
 `-M`/`--message-file`, as `fossil commit -M` does, up to 999,994,880 bytes, so that
 the comment and the actor fit one row of `event`.
@@ -484,7 +492,7 @@ makes no durable mutation.
 The source CLI exposes `timeline` and `log` through
 both executable and group aliases. It requires explicit repository and checkout
 selections and an existing matching locator, then prints one page of ordered
-NDJSON. The page holds 20 entries, or the entries that `-n`/`--limit` and
+NDJSON, or of the text of `fossil timeline` with `--format text`. The page holds 20 entries, or the entries that `-n`/`--limit` and
 `--offset` choose, as in Fossil. `recorded_timeline_page` reads only the
 manifests up to the end of the page, each under the ceilings of one artifact,
 with no ceiling on the whole chain.
@@ -716,7 +724,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.48.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.49.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -9,9 +9,14 @@
 //! back. A positional FILE and each flag of `fossil commit` that this build lacks
 //! exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
+//! The date is the time of the clock in UTC without `--date-override`, or with `now`,
+//! and a date more than one day after the clock needs `--allow-future`. A commit with nothing of
+//! its scope to record exits 1, as `fossil commit` does, and counts the edits that
+//! only a commit of the other scope records.
+//!
 //! ## Recommendations
 //! Open the exact checkout, add files and select their scopes explicitly. Next,
-//! record with all tracked paths and an explicit actor, comment and date override.
+//! record with all tracked paths and an explicit actor and comment.
 //! Run a shared commit with `--dry-run` first, because it cannot be taken back.
 use crate::storage::{PathScope, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
 use crate::vcs_open::tracking_limits as limits;
@@ -101,8 +106,10 @@ struct Options {
     /// It is an `Arc<String>` and not an `Arc<str>`, so the bytes that the message
     /// file gave are kept and never copied.
     comment: Option<Arc<String>>,
-    /// Required date override for recording, absent for scope selection.
+    /// The date override of a commit, as given: absent, or `now`, for the clock.
     date: Option<String>,
+    /// `--allow-future`: let a date more than one day after the clock pass.
+    allow_future: bool,
     /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
     hash: bool,
     /// `-n`/`--dry-run`: run the commit and roll it back.
@@ -147,6 +154,7 @@ fn options(
     let mut comment_flag: Option<&OsStr> = None;
     let mut all = false;
     let (mut hash, mut dry_run, mut nosync) = (false, false, false);
+    let mut allow_future = false;
     let mut close = false;
     let mut tags: Vec<String> = Vec::new();
     let mut paths = Vec::new();
@@ -200,6 +208,10 @@ fn options(
             hash = true;
             continue;
         }
+        if arg == "--allow-future" && commit && !allow_future {
+            allow_future = true;
+            continue;
+        }
         if (arg == "-n" || arg == "--dry-run") && commit && !dry_run {
             dry_run = true;
             continue;
@@ -231,9 +243,11 @@ fn options(
                     | "--tag"
             )
         ) {
-            return Err("unknown or duplicate recording option".into());
+            return Err(unknown_option(arg, commit).into());
         }
-        let value = args.next().ok_or("recording option requires a value")?;
+        let value = args
+            .next()
+            .ok_or_else(|| format!("{} requires a value", arg.to_string_lossy()))?;
         if arg == "--repository" && repository.is_none() {
             repository = Some(PathBuf::from(value));
             continue;
@@ -241,9 +255,9 @@ fn options(
         // Git refuses -m beside -F. Fossil takes -m and ignores -M, so refuse both.
         if commit && comment.is_some() && (arg == "--comment" || arg == "--message-file") {
             return Err(if comment_flag == Some(arg) {
-                "unknown or duplicate recording option"
+                unknown_option(arg, commit)
             } else {
-                "commit takes --comment or --message-file, not both"
+                "commit takes --comment or --message-file, not both".to_owned()
             }
             .into());
         }
@@ -281,8 +295,17 @@ fn options(
             }
             actor = Some(text.to_owned());
         } else if arg == "--comment" && commit {
-            if text.is_empty() || text.len() > comment_bytes {
-                return Err("recording comment limit".into());
+            if text.is_empty() {
+                return Err(
+                    "the comment is empty, and a commit needs a comment: give -m TEXT, or -M FILE"
+                        .into(),
+                );
+            }
+            if text.len() > comment_bytes {
+                return Err(format!(
+                    "the comment has more than the {comment_bytes} bytes that one comment may have; give a shorter comment, or put it in a file and give -M FILE"
+                )
+                .into());
             }
             comment = Some(Arc::new(text.to_owned()));
             comment_flag = Some(arg);
@@ -299,12 +322,15 @@ fn options(
             if text.is_empty() || text.len() > 64 {
                 return Err("recording date limit".into());
             }
+            // Refuse a date in a form that Gossil does not read before the repository
+            // opens. The clock is read again for the commit itself.
+            crate::date_option::resolve(Some(text), true, crate::date_option::clock())?;
             date = Some(text.to_owned());
         } else {
-            return Err("unknown or duplicate recording option".into());
+            return Err(unknown_option(arg, commit).into());
         }
     }
-    if commit && (!all || actor.is_none() || comment.is_none() || date.is_none()) {
+    if commit && (!all || actor.is_none() || comment.is_none()) {
         return Err(MISSING_METADATA.into());
     }
     if !commit && paths.is_empty() {
@@ -323,6 +349,7 @@ fn options(
         actor,
         comment,
         date,
+        allow_future,
         hash,
         dry_run,
         branch,
@@ -330,11 +357,36 @@ fn options(
         tags,
     })
 }
+/// Refuse an option that the command does not take here, or that it gives twice.
+/// # Arguments
+/// * `arg` - The option.
+/// * `commit` - Whether the command is commit, and not scope.
+/// # Returns
+/// The refusal, which names the option and ends with the usage line.
+fn unknown_option(arg: &OsStr, commit: bool) -> String {
+    let (name, usage) = if commit {
+        ("commit", COMMIT_USAGE)
+    } else {
+        ("scope", SCOPE_USAGE)
+    };
+    format!(
+        "{name} does not know the option {}, or it is given twice\n{usage}",
+        arg.to_string_lossy()
+    )
+}
+
+/// The usage line of commit.
+const COMMIT_USAGE: &str = "Usage: gos v commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]";
+
+/// The usage line of scope.
+const SCOPE_USAGE: &str = "Usage: gos v scope --repository REPO --checkout ID --scope private|shared --path PATH [--path PATH ...]";
+
 /// The refusal of more `--tag` options than one commit takes.
 const TOO_MANY_TAGS: &str = "commit takes at most 255 --tag options";
 
 /// The refusal of a commit that lacks one of its required options.
-const MISSING_METADATA: &str = "commit requires --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE --date-override DATE";
+const MISSING_METADATA: &str =
+    "commit requires --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE";
 
 /// Read the comment of a commit from a file, as `fossil commit -M FILE` and
 /// `git commit -F FILE` do.
@@ -464,6 +516,108 @@ fn dry_run_report(
     Ok(report)
 }
 
+/// Give the refusal of a commit that has nothing to record.
+///
+/// A commit records the files of its scope. So an edit of a file of the other scope, and
+/// a change of scope, stay pending. The refusal counts them and names the commit that
+/// records them.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The admitted checkout.
+/// * `scope` - The scope of the commit.
+/// # Returns
+/// The refusal, which starts `No changes` when nothing is pending, and otherwise
+/// `No private changes` or `No shared changes`.
+/// # Errors
+/// Gives the failure of the check of the edits, which writes nothing.
+async fn no_change(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    scope: PathScope,
+) -> Result<String, Error> {
+    let changes = owner
+        .checkout_changes(
+            &view.checkout_id,
+            false,
+            crate::vcs_open::limits(),
+            limits(),
+        )
+        .await?;
+    let scopes = owner
+        .path_scopes(&view.checkout_id, crate::vcs_open::limits(), limits())
+        .await?;
+    let moves = owner
+        .scope_moves(&view.checkout_id, crate::vcs_open::limits(), limits())
+        .await?;
+    Ok(no_change_message(scope, &changes, &scopes, &moves))
+}
+
+/// Word the refusal of a commit that has nothing to record.
+/// # Arguments
+/// * `scope` - The scope of the commit.
+/// * `changes` - The state of each tracked path.
+/// * `scopes` - The chosen scope of each tracked path.
+/// * `moves` - Each recorded file whose chosen scope differs from its recorded scope.
+/// # Returns
+/// The refusal.
+fn no_change_message(
+    scope: PathScope,
+    changes: &[crate::storage::TrackedChange],
+    scopes: &[crate::storage::PathScopeSelection],
+    moves: &[crate::storage::ScopeMove],
+) -> String {
+    let chosen: std::collections::BTreeMap<&str, PathScope> = scopes
+        .iter()
+        .map(|entry| (entry.path.as_str(), entry.scope))
+        .collect();
+    let moved: std::collections::BTreeSet<&str> =
+        moves.iter().map(|change| change.path.as_str()).collect();
+    let (this, that, other) = match scope {
+        PathScope::Private => ("private", "shared", PathScope::Shared),
+        PathScope::Shared => ("shared", "private", PathScope::Private),
+    };
+    let edited = changes
+        .iter()
+        .filter(|change| {
+            change.state != crate::storage::TrackedState::Unchanged
+                && !moved.contains(change.path.as_str())
+                && chosen.get(change.path.as_str()) == Some(&other)
+        })
+        .count();
+    if edited == 0 && moves.is_empty() {
+        return "No changes: no tracked file of the commit has changed, so it records nothing"
+            .to_owned();
+    }
+    let mut message = format!("No {this} changes");
+    if edited > 0 {
+        let (noun, it) = if edited == 1 {
+            ("file is", "it")
+        } else {
+            ("files are", "them")
+        };
+        let record = match scope {
+            PathScope::Private => format!("gos v commit --scope shared, which publishes {it}"),
+            PathScope::Shared => "gos v commit, without --scope".to_owned(),
+        };
+        message.push_str(&format!(
+            ": {edited} {that} {noun} edited, which only a {that} commit records; record {it} with {record}"
+        ));
+    }
+    if !moves.is_empty() {
+        let count = moves.len();
+        let noun = if count == 1 {
+            "file changes"
+        } else {
+            "files change"
+        };
+        let lead = if edited > 0 { ";" } else { ":" };
+        message.push_str(&format!(
+            "{lead} {count} {noun} scope, which only the next shared commit records"
+        ));
+    }
+    message
+}
+
 /// Give the line of a shared commit for each file that it withdrew from the shared line.
 /// # Arguments
 /// * `withdrawn` - Each file that moved to the private scope.
@@ -502,9 +656,18 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
         COMMENT_BYTES,
         &mut std::io::stdin().lock(),
     )?;
+    // Without --date-override, or with `now`, each attempt reads the clock. Another
+    // commit can then record a later date between the read and the write lock, so such
+    // a refusal runs the commit once more, with the clock read again.
+    let clock_date = options.date.as_deref().is_none_or(|date| date == "now");
     let attempt = || {
         let options = options.clone();
         async move {
+            let date = crate::date_option::resolve(
+                options.date.as_deref(),
+                options.allow_future,
+                crate::date_option::clock(),
+            )?;
             // A dry run writes nothing, so it finishes no interrupted update. It notes
             // the update, as a read does, and the commit then refuses the checkout.
             let (mut owner, view) = if commit && options.dry_run {
@@ -542,11 +705,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         .as_deref()
                         .ok_or("missing recording comment")?
                         .as_bytes(),
-                    date: options
-                        .date
-                        .as_deref()
-                        .ok_or("missing recording date")?
-                        .as_bytes(),
+                    date: date.as_bytes(),
                 };
                 let tags: Vec<&str> = options.tags.iter().map(String::as_str).collect();
                 let outcome = if options.branch.is_some() || options.close || !tags.is_empty() {
@@ -626,8 +785,10 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                             )
                         }
                     }
+                    // As `fossil commit` with no change, a commit that records nothing
+                    // exits 1, and names what only a commit of the other scope records.
                     PrivateRecordingOutcome::NoChange { .. } => {
-                        ("No changes".to_owned(), Vec::new())
+                        return Err(no_change(&mut owner, &view, options.scope).await?.into());
                     }
                 })
             } else {
@@ -651,6 +812,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
             crate::vcs_open::is_locked(&**error)
+                || (commit && clock_date && crate::storage::date_order(&**error))
         }))?;
     for warning in warnings {
         eprintln!("{warning}");
@@ -663,6 +825,81 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
 /// Check explicit scope and all-tracked recording command grammar.
 mod tests {
     use super::*;
+
+    /// A commit with nothing to record names what only the other scope records.
+    #[test]
+    fn no_change_names_the_edits_of_the_other_scope() {
+        use crate::storage::{PathScopeSelection, ScopeMove, TrackedChange, TrackedState};
+        let change = |path: &str, state| TrackedChange {
+            path: path.into(),
+            state,
+        };
+        let chosen = |path: &str, scope| PathScopeSelection {
+            path: path.into(),
+            scope,
+        };
+        let scopes = [
+            chosen("a", PathScope::Shared),
+            chosen("b", PathScope::Shared),
+            chosen("p", PathScope::Private),
+            chosen("m", PathScope::Shared),
+        ];
+        let unchanged = [
+            change("a", TrackedState::Unchanged),
+            change("p", TrackedState::Unchanged),
+        ];
+        assert!(
+            no_change_message(PathScope::Private, &unchanged, &scopes, &[])
+                .starts_with("No changes: ")
+        );
+        let one = [
+            change("a", TrackedState::Edited),
+            change("p", TrackedState::Unchanged),
+        ];
+        assert_eq!(
+            no_change_message(PathScope::Private, &one, &scopes, &[]),
+            "No private changes: 1 shared file is edited, which only a shared commit records; record it with gos v commit --scope shared, which publishes it"
+        );
+        let two = [
+            change("a", TrackedState::Edited),
+            change("b", TrackedState::Removed),
+        ];
+        assert!(
+            no_change_message(PathScope::Private, &two, &scopes, &[]).contains(
+                "2 shared files are edited, which only a shared commit records; record them with"
+            )
+        );
+        let private = [change("p", TrackedState::Edited)];
+        assert_eq!(
+            no_change_message(PathScope::Shared, &private, &scopes, &[]),
+            "No shared changes: 1 private file is edited, which only a private commit records; record it with gos v commit, without --scope"
+        );
+        // A change of scope is counted apart, and not as an edit.
+        let moves = [ScopeMove {
+            path: "m".into(),
+            recorded: PathScope::Private,
+            chosen: PathScope::Shared,
+        }];
+        let moved = [change("m", TrackedState::Edited)];
+        assert_eq!(
+            no_change_message(PathScope::Private, &moved, &scopes, &moves),
+            "No private changes: 1 file changes scope, which only the next shared commit records"
+        );
+        let two = [
+            ScopeMove {
+                path: "m".into(),
+                recorded: PathScope::Private,
+                chosen: PathScope::Shared,
+            },
+            ScopeMove {
+                path: "n".into(),
+                recorded: PathScope::Shared,
+                chosen: PathScope::Private,
+            },
+        ];
+        let message = no_change_message(PathScope::Private, &[], &scopes, &two);
+        assert!(message.contains("2 files change scope"), "{message}");
+    }
 
     /// Parse with the ceilings of the CLI.
     /// # Arguments
@@ -739,15 +976,27 @@ mod tests {
         for (index, ceiling, error) in [
             (3, 1024, "checkout identity limit or spelling"),
             (8, 4096, "recording actor limit"),
-            (10, 5000, "recording comment limit"),
+            (10, 5000, "the comment"),
             (12, 64, "recording date limit"),
         ] {
             let mut args = base.clone();
+            // Text of 64 bytes is not a date that Gossil reads, so the date checks only
+            // the refusals of the ceiling.
             args[index] = "x".repeat(ceiling).into();
-            assert!(options(&args, true).is_ok(), "inclusive ceiling {index}");
+            assert!(
+                index == 12 || options(&args, true).is_ok(),
+                "inclusive ceiling {index}"
+            );
             for size in [0, ceiling + 1] {
                 args[index] = "x".repeat(size).into();
-                assert_eq!(options(&args, true).err().unwrap().to_string(), error);
+                assert!(
+                    options(&args, true)
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .starts_with(error),
+                    "{index} {size}"
+                );
             }
             args[index] = "prefix\0suffix".into();
             assert_eq!(
@@ -948,21 +1197,27 @@ mod tests {
         twice.extend(with_message_file(OsStr::new("-")));
         twice.truncate(twice.len() - 2);
         twice.extend(["--comment".into(), "b".into()]);
-        assert_eq!(
-            parse(&twice, true).err().unwrap(),
-            "unknown or duplicate recording option"
+        assert!(
+            parse(&twice, true)
+                .err()
+                .unwrap()
+                .contains("does not know the option")
         );
         let mut twice = with_message_file(OsStr::new("-"));
         twice.extend(["--message-file".into(), "-".into()]);
-        assert_eq!(
-            parse(&twice, true).err().unwrap(),
-            "unknown or duplicate recording option"
+        assert!(
+            parse(&twice, true)
+                .err()
+                .unwrap()
+                .contains("does not know the option")
         );
         let mut dangling = with_message_file(OsStr::new("-"));
         dangling.pop();
-        assert_eq!(
-            parse(&dangling, true).err().unwrap(),
-            "recording option requires a value"
+        assert!(
+            parse(&dangling, true)
+                .err()
+                .unwrap()
+                .ends_with("requires a value")
         );
         let scope: Vec<OsString> = [
             "--repository",
@@ -979,9 +1234,11 @@ mod tests {
         .into_iter()
         .map(OsString::from)
         .collect();
-        assert_eq!(
-            parse(&scope, false).err().unwrap(),
-            "unknown or duplicate recording option"
+        assert!(
+            parse(&scope, false)
+                .err()
+                .unwrap()
+                .contains("does not know the option")
         );
         assert_eq!(
             parse(&with_message_file(OsStr::new("-")), true)
@@ -1115,7 +1372,6 @@ mod tests {
             ("--all-tracked", 1, metadata_required),
             ("--user", 2, metadata_required),
             ("--comment", 2, metadata_required),
-            ("--date-override", 2, metadata_required),
         ] {
             let mut values = valid.clone();
             let start = values.iter().position(|value| *value == flag).unwrap();
@@ -1128,9 +1384,12 @@ mod tests {
         }
         let mut dangling = valid.clone();
         dangling.push("--comment");
-        assert_eq!(
-            options(&args(&dangling), true).err().unwrap().to_string(),
-            "recording option requires a value"
+        assert!(
+            options(&args(&dangling), true)
+                .err()
+                .unwrap()
+                .to_string()
+                .ends_with("requires a value")
         );
         {
             use std::os::unix::ffi::OsStringExt;
@@ -1216,18 +1475,24 @@ mod tests {
         for twice in [["-n", "--dry-run"], ["--nosync", "--nosync"]] {
             let mut values = base.clone();
             values.extend(twice);
-            assert_eq!(
-                options(&args(&values), true).err().unwrap().to_string(),
-                "unknown or duplicate recording option"
+            assert!(
+                options(&args(&values), true)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("does not know the option")
             );
         }
         // -m is --comment, so a second comment is a duplicate, and -M beside it is the
         // second kind of comment.
         let mut twice = base.clone();
         twice.extend(["--comment", "Long"]);
-        assert_eq!(
-            options(&args(&twice), true).err().unwrap().to_string(),
-            "unknown or duplicate recording option"
+        assert!(
+            options(&args(&twice), true)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("does not know the option")
         );
         let mut both = base.clone();
         both.extend(["-M", "-"]);
@@ -1311,7 +1576,7 @@ mod tests {
             values.push(OsString::from_vec(b"--\xff=x".to_vec()));
             let error = options(&values, true).err().unwrap();
             assert!(!crate::storage::unsupported(&*error));
-            assert_eq!(error.to_string(), "unknown or duplicate recording option");
+            assert!(error.to_string().contains("does not know the option"));
         }
         let mut private = base.clone();
         private.push("--private");

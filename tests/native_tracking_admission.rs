@@ -809,14 +809,12 @@ async fn batch_limits_and_existing_aliases_preserve_pending_state() {
         ),
     ] {
         let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
-        assert_eq!(
-            owner
-                .add_files("work", paths, &view, limits(), bound)
-                .await
-                .unwrap_err()
-                .operation,
-            error
-        );
+        let refused = owner
+            .add_files("work", paths, &view, limits(), bound)
+            .await
+            .unwrap_err()
+            .operation;
+        assert!(refused.starts_with(error), "{refused}");
         drop(owner);
         assert_eq!(disk_state(&path).await, before);
         assert_eq!(std::fs::read(root.join("first")).unwrap(), b"unchanged");

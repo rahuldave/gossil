@@ -612,7 +612,10 @@ fn a_file_that_cannot_be_opened_stops_update_revert_and_commit() {
     };
     mode("a", 0o644);
     std::thread::sleep(std::time::Duration::from_millis(2100));
-    assert_eq!(ok(commit("nothing", 7)), "No changes\n");
+    assert_eq!(
+        refused(commit("nothing", 7), 1),
+        "No changes: no tracked file of the commit has changed, so it records nothing\n"
+    );
     mode("a", 0o000);
     std::fs::write(c.root.join("g"), b"gee, edited\n").unwrap();
     let edited = ok(commit("edit g", 8));
@@ -1186,21 +1189,27 @@ fn written_files_keep_their_inode_and_change_time() {
             .set_modified(old)
             .unwrap();
     }
-    let no_change = ok(c.verb(
-        "commit",
-        &[
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            "none",
-            "--date-override",
-            "2026-11-20T00:00:04",
-        ],
-    ));
-    assert_eq!(no_change, "No changes\n");
+    let no_change = refused(
+        c.verb(
+            "commit",
+            &[
+                "--scope",
+                "private",
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                "none",
+                "--date-override",
+                "2026-11-20T00:00:04",
+            ],
+        ),
+        1,
+    );
+    assert_eq!(
+        no_change,
+        "No changes: no tracked file of the commit has changed, so it records nothing\n"
+    );
     assert_records(&c, &[]);
     ok(c.verb("update", &[&versions[0]]));
     assert_records(&c, &[]);

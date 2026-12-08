@@ -805,9 +805,11 @@ impl WriteTransaction<'_> {
             .ok_or(StorageError::state("control artifact date"))?;
         drop(parsed);
         if julian <= latest {
-            return Err(StorageError::state(
-                "the date of the control artifact must follow every check-in and control artifact; give a later --date-override",
-            ));
+            let newest = super::recording::julian_text(latest);
+            return Err(StorageError::date_order(format!(
+                "the date of the control artifact must follow every check-in and control artifact; the newest is at {newest}; {}",
+                crate::storage::later_date(&newest)
+            )));
         }
         // The event row holds the user as text, so it must be the bytes of the U card.
         let user = String::from_utf8_lossy(actor).into_owned();

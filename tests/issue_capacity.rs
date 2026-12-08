@@ -197,6 +197,7 @@ fn commit(home: &Path, n: u32) {
             &format!("commit {n}"),
             "--date-override",
             &format!("2099-01-01T00:{:02}:{:02}", n / 60, n % 60),
+            "--allow-future",
         ],
     );
 }

@@ -155,6 +155,7 @@ fn record(home: &Path, file: &str, comment: &str, date: &str) -> String {
             comment,
             "--date-override",
             date,
+            "--allow-future",
         ],
     );
     out.strip_prefix("Recorded private check-in: ")

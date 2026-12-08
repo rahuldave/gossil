@@ -207,18 +207,20 @@ recording_gos v commit --repository "$recording_trial/history.gossil" --checkout
 
 Scope prints `Selected scopes: 2`. Each changed commit prints
 `Recorded private check-in: HASH`, where `HASH` identifies that check-in.
-The final commit prints `No changes`. Each output ends with a newline.
+The final commit prints `No changes` on standard error and exits with status 1, as
+`fossil commit` does. Each output ends with a newline.
 Status lists both paths as `R` with private scope, because no file changed after
 the last commit. It lists an edited file as `E`.
 
 The second commit captures the edit without re-adding the file. Reopen preserves
 the files and private history, and the shared head still names the empty root.
-These dates follow the deterministic root and each previous parent. Use later
-valid dates for subsequent commits, including no-change checks.
+These dates follow the deterministic root and each previous parent. A later
+commit, including a no-change check, needs a later date. Or leave out
+`--date-override`, and the commit takes the time of the clock.
 
 A nonzero exit after an output failure can leave a durable commit. Retry the
 same binding with unchanged files and valid later metadata. A previously recorded
-tree yields `No changes`. See the [failure contract](cli.md#grammar-limits-and-failures).
+tree yields `No changes`, with status 1. See the [failure contract](cli.md#grammar-limits-and-failures).
 This walkthrough describes current source and does not install a default executable.
 
 ## Inspect the recorded identity
@@ -283,4 +285,5 @@ preview is a separate build, and this source example does not update it.
 ## Recommendations
 
 Use disposable copies for the source private recording walkthrough. Next,
-inspect status, edit a tracked copy and commit again with a later explicit date.
+inspect status, edit a tracked copy and commit again, with no `--date-override`
+or with a later one.

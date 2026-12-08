@@ -1290,7 +1290,7 @@ fn run_case(bin: &Path, case: &Case) -> Seen {
         &f.root,
         r#"set -e
 echo "more PRIVSECRET" >> "$CK/notes/plan.md"
-gv commit --all-tracked --user me --comment "after PRIVCOMMENT" --date-override 2030-01-01T00:00:00
+gv commit --all-tracked --user me --comment "after PRIVCOMMENT" --date-override 2030-01-01T00:00:00 --allow-future
 cd "$CK" && gos i task create "after PRIVTASK" --description d"#,
     );
     let destroyed = verify.status == Some(78) && verify.text.contains("lost its Gossil tables");

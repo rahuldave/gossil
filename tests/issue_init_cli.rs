@@ -150,6 +150,7 @@ fn commit(home: &Path, n: usize) {
             &format!("commit {n}"),
             "--date-override",
             &format!("2099-01-01T00:00:{n:02}"),
+            "--allow-future",
         ],
     );
 }
@@ -612,9 +613,10 @@ fn an_empty_configured_data_directory_conflicts() {
         &[("GEST_STORAGE__DATA_DIR", other.into_os_string())],
     );
     assert_eq!(out.status.code(), Some(78));
-    assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        "configured storage conflicts with explicit repository\n"
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with("configured storage conflicts with explicit repository: the Gest setting storage.data_dir in the environment variable GEST_STORAGE__DATA_DIR selects "),
+        "{stderr}"
     );
     assert_eq!(file_bytes(&home.join("repo")), files);
 }

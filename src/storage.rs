@@ -150,6 +150,14 @@ impl StorageError {
             source: None,
         }
     }
+    /// Refuse a date that does not follow the dates that it must follow.
+    /// # Arguments
+    /// * `message` - The refusal, which names the newest date and the way out.
+    /// # Returns
+    /// An error whose source is [`DateOrder`].
+    fn date_order(message: impl Into<String>) -> Self {
+        Self::caused(message, DateOrder)
+    }
     /// Refuse a repository whose marker names an older Gossil catalog (CAT-07).
     /// # Arguments
     /// * `found` - The older catalog that the one stored marker names.
@@ -329,6 +337,40 @@ pub(crate) fn unsupported(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<Unsupported>())
 }
 
+/// Reports a date of a new check-in or control artifact that does not follow the dates
+/// that it must follow. A command whose date is the clock reads the clock again and
+/// runs once more, because another command may have recorded a later date between
+/// its read of the clock and its write lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DateOrder;
+impl fmt::Display for DateOrder {
+    /// Say what the refusal is.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the date does not follow the dates that it must follow")
+    }
+}
+impl std::error::Error for DateOrder {}
+
+/// Say whether a failure is a date that does not follow the dates that it must follow.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True when the error chain holds a [`DateOrder`] refusal.
+pub(crate) fn date_order(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<DateOrder>())
+}
+
+/// Give the way out of a date refusal: a later date, or the clock.
+/// # Arguments
+/// * `newest` - The newest date that the new one must follow, as text.
+/// # Returns
+/// The words that end the refusal.
+pub(crate) fn later_date(newest: &str) -> String {
+    format!(
+        "give --date-override with a date after {newest}, or leave it out to use the clock; a date more than one day after the clock also needs --allow-future"
+    )
+}
+
 /// Say whether a failure names a repository that no command of this build can use.
 /// # Arguments
 /// * `error` - The failure.
@@ -394,6 +436,70 @@ pub(crate) async fn open_native_database(
     // SQLITE_OPEN_URI, from the pinned provider's sqlite3.h. Preserve all selected flags.
     let flags = libsql::OpenFlags::from_bits_retain(flags.bits() | 0x00000040);
     Ok(Builder::new_local(uri).flags(flags).build().await?)
+}
+
+/// Says how SQLite opens a repository file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileMode {
+    /// The usual open, of a file that the process may write.
+    ReadWrite,
+    /// The process may only read the file. SQLite opens it read-only, and keeps its
+    /// locks and its WAL index, so a writer of another process stays safe.
+    ReadOnly,
+    /// The mode of the file has no write bit, so no process writes it, and its WAL holds
+    /// no frame. SQLite opens it with `immutable=1`, without locks or a WAL index. A
+    /// read-only mount alone does not give this mode, because another mount may write
+    /// the file.
+    Immutable,
+}
+
+/// Open a repository file in a [`FileMode`].
+/// # Arguments
+/// * `path` - The file.
+/// * `mode` - How SQLite opens it.
+/// * `flags` - The flags of [`FileMode::ReadWrite`].
+/// # Returns
+/// The database.
+/// # Errors
+/// Gives the failures of [`open_native_database`].
+pub(crate) async fn open_file_database(
+    path: &Path,
+    mode: FileMode,
+    flags: libsql::OpenFlags,
+) -> Result<libsql::Database, StorageError> {
+    match mode {
+        FileMode::ReadWrite => open_native_database(path, flags).await,
+        FileMode::ReadOnly => {
+            open_native_database(path, libsql::OpenFlags::SQLITE_OPEN_READ_ONLY).await
+        }
+        FileMode::Immutable => {
+            let uri = immutable_uri(path);
+            // SQLITE_OPEN_URI, as in open_native_database.
+            let flags = libsql::OpenFlags::from_bits_retain(
+                libsql::OpenFlags::SQLITE_OPEN_READ_ONLY.bits() | 0x00000040,
+            );
+            Ok(Builder::new_local(uri).flags(flags).build().await?)
+        }
+    }
+}
+
+/// Give the URI that opens a file with `immutable=1`.
+/// # Arguments
+/// * `path` - The resolved, absolute path of the file.
+/// # Returns
+/// The URI, with each byte that a URI path may not hold written as `%XX`, a NUL byte
+/// included.
+pub(crate) fn immutable_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
+            uri.push(*byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("?immutable=1");
+    uri
 }
 
 /// Says whether a store may write, or holds one read snapshot for its whole life.
@@ -501,11 +607,33 @@ impl LocalStore {
         identity: Option<FileIdentity>,
         access: Access,
     ) -> Result<Self, StorageError> {
+        Self::open_observed_mode(path, file, identity, access, FileMode::ReadWrite).await
+    }
+    /// Open a store as [`Self::open_observed`] does, with a file that the process may
+    /// only read.
+    /// # Arguments
+    /// * `path` - Database path.
+    /// * `file` - Whether the path names a file, and not memory.
+    /// * `identity` - The identity that the file must keep.
+    /// * `access` - Whether the store writes or reads one snapshot. A file that the
+    ///   process may only read takes [`Access::Read`].
+    /// * `mode` - How SQLite opens the file.
+    /// # Returns
+    /// A store with one verified idle connection.
+    /// # Errors
+    /// As for [`Self::open_observed`].
+    async fn open_observed_mode(
+        path: &Path,
+        file: bool,
+        identity: Option<FileIdentity>,
+        access: Access,
+        mode: FileMode,
+    ) -> Result<Self, StorageError> {
         if let Some(expected) = &identity {
             expected.observe()?;
         }
         let database = if file {
-            open_native_database(path, libsql::OpenFlags::default()).await?
+            open_file_database(path, mode, libsql::OpenFlags::default()).await?
         } else {
             // The pinned driver unwraps CString construction at connect.
             std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|error| {
