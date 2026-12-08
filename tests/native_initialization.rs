@@ -515,6 +515,55 @@ async fn wrong_root_hash_date_and_projections_are_refused() {
 }
 
 #[tokio::test]
+/// Fossil's `time_fudge` rewrites the `mtime` of the root event when a stock check-in
+/// lands less than two seconds after it. It writes the date of the D card as Fossil
+/// sums it, which can differ in the last bits, or lowers it in steps of 25 ms over at
+/// most 30 rounds. It never changes `omtime`. The proof admits those dates, and
+/// refuses any other.
+async fn a_root_date_that_fossil_fudged_is_admitted() {
+    const WINDOW: &str = "(2.0/86400.0+25.0/86400000.0)";
+    for sql in [
+        "UPDATE event SET mtime=mtime+1e-9 WHERE objid=1".to_owned(),
+        "UPDATE event SET mtime=mtime-1e-9 WHERE objid=1".to_owned(),
+        "UPDATE event SET mtime=mtime-25.0/86400000.0 WHERE objid=1".to_owned(),
+        format!("UPDATE event SET mtime=mtime-30*{WINDOW} WHERE objid=1"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("repo");
+        initialize(&path).await;
+        let c = connection(&path).await;
+        c.execute_batch(&sql).await.unwrap();
+        drop(c);
+        let mut owner = LocalOwnerRepository::open(&path, admission())
+            .await
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        owner
+            .verify(admission())
+            .await
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+    for sql in [
+        format!("UPDATE event SET mtime=mtime-30*{WINDOW}-1e-6 WHERE objid=1"),
+        "UPDATE event SET mtime=mtime+1e-6 WHERE objid=1".to_owned(),
+        "UPDATE event SET mtime=mtime-25.0/86400000.0,omtime=omtime-25.0/86400000.0 WHERE objid=1"
+            .to_owned(),
+        "UPDATE event SET omtime=omtime+1e-9 WHERE objid=1".to_owned(),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("repo");
+        initialize(&path).await;
+        let c = connection(&path).await;
+        c.execute_batch(&sql).await.unwrap();
+        drop(c);
+        let (_, message) = proof::verify_refusal(&path, admission()).await;
+        assert!(
+            message.contains("root event differs from canonical bytes"),
+            "{sql}: {message}"
+        );
+    }
+}
+
+#[tokio::test]
 /// An owner opened before an external edit of the server code reads the committed
 /// value, since each command checks what it reads in its own transaction.
 async fn initialization_identity_reads_the_committed_state() {

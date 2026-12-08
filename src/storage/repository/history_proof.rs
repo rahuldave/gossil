@@ -424,7 +424,10 @@ impl Card {
 ///
 /// The two dates may differ from `date` by less than a millisecond. Fossil's
 /// `fossil test-crosslink` writes the row again with the date of its own sums, also
-/// for a check-in of Gossil, and the D card gives the date to the millisecond.
+/// for a check-in of Gossil, and the D card gives the date to the millisecond. The
+/// `mtime` may also be lower, as [`super::recorded_history::fudged_date`] allows, when a
+/// stock child dated less than two seconds after the check-in, or at or before it,
+/// made Fossil's `time_fudge` move it.
 /// # Arguments
 /// * `row` - The row, in the column order type, mtime, objid, tagid, uid, bgcolor,
 ///   euser, user, ecomment, comment, brief and omtime.
@@ -459,7 +462,7 @@ fn event_matches(
             Value::Text(text),
             Value::Null,
             omtime,
-        ] if kind == "ci" && (mtime == date || super::recorded_history::near_date(mtime, julian))
+        ] if kind == "ci" && (mtime == date || super::recorded_history::fudged_date(mtime, julian))
             && *objid == rid && actor.is(user) && comment.is(text)
             && (omtime == date || super::recorded_history::near_date(omtime, julian))
             && *euser == amended[0] && *ecomment == amended[1]
@@ -822,11 +825,13 @@ impl WriteTransaction<'_> {
         let mut date = super::native_stored_date(commit.julian);
         // Stock Fossil turns the D card into a Julian day by its own sums, which can
         // differ from Gossil's in the last bits. The rows of a check-in of stock Fossil
-        // then hold its value, which must be within a millisecond of the D card.
+        // then hold its value, which must be within a millisecond of the D card. It is
+        // read from `omtime`, because Fossil's `time_fudge` may lower `mtime` and never
+        // changes `omtime`.
         if walked.foreign
             && let Some(rows) = self
                 .keyed(
-                    "SELECT mtime FROM event WHERE objid=?1 AND typeof(mtime)='real'",
+                    "SELECT coalesce(omtime,mtime) AS d FROM event WHERE objid=?1 AND typeof(d)='real'",
                     Value::Integer(commit.rid),
                     1,
                     64,

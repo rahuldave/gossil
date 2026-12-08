@@ -295,6 +295,11 @@ impl Fixture {
 
     /// Make the repository and its checkout `work`, with no check-in.
     fn bare() -> Self {
+        Self::bare_at("2026-12-01T09:00:00")
+    }
+
+    /// Make the repository, dated `date`, and its checkout `work`, with no check-in.
+    fn bare_at(date: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let ck = temp.path().join("ck");
@@ -314,7 +319,7 @@ impl Fixture {
         };
         let repo = f.repo.to_str().unwrap().to_owned();
         ok(
-            f.gos(&["v", "init", "--date-override", "2026-12-01T09:00:00", &repo]),
+            f.gos(&["v", "init", "--date-override", date, &repo]),
             "init",
         );
         exec(
@@ -4010,4 +4015,68 @@ fn the_rows_of_a_stock_erase_below_the_mark() {
     let f = Fixture::gossil();
     f.apply("erase-control");
     erase_below_checks(&f);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock check-in pushed less than two seconds after the root makes Fossil's
+/// `time_fudge` write the `mtime` of the root again, as Fossil sums the date of its D
+/// card. That sum differs from Gossil's in the last bits for some dates, so the test
+/// tries several. `verify` and a write admit each.
+fn a_stock_check_in_just_after_the_root_is_admitted() {
+    for second in ["00", "07", "13", "21", "34", "55"] {
+        let f = Fixture::with_fossil(Fixture::bare_at(&format!("2026-12-01T09:00:{second}")));
+        f.team_edit("team.txt", "team\n");
+        f.team(&["add", "team.txt"]);
+        let child = format!("2026-12-01T09:00:{second}.900");
+        f.team_commit("Team file", &child, &[]);
+        f.push_back();
+        f.verified();
+        ok(f.v(&["status"]), "status");
+    }
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock check-in dated at the second of its parent, for example by a clock that
+/// runs behind, makes Fossil's `time_fudge` move the `mtime` of the parent 25 ms before it.
+/// `verify` and the next write admit that, for the root and for a check-in of Gossil.
+fn a_stock_check_in_dated_at_its_parent_is_admitted() {
+    let root = Fixture::with_fossil(Fixture::bare());
+    root.team_edit("team.txt", "team\n");
+    root.team(&["add", "team.txt"]);
+    root.team_commit("Team file", "2026-12-01T09:00:00", &["--allow-older"]);
+    root.push_back();
+    root.verified();
+    let f = Fixture::with_fossil(Fixture::minimal());
+    f.team_edit("hello.py", "print('team')\n");
+    f.team_commit("Team edit", "2026-12-01T09:02:00", &["--allow-older"]);
+    f.push_back();
+    f.verified();
+    ok(f.v(&["update"]), "update");
+    let mut text = std::fs::read_to_string(f.ck.join("hello.py")).unwrap();
+    text.push_str("x\n");
+    std::fs::write(f.ck.join("hello.py"), text).unwrap();
+    f.commit(Some("shared"), "after", "2026-12-01T10:00:00.000", &[]);
+    f.verified();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// Two stock check-ins at one date make Fossil's `time_fudge` move the `mtime` of the
+/// first, so the proof reads Fossil's sum of its date from `omtime`, which the fudge
+/// never changes. The dates are ones where that sum differs from Gossil's.
+fn two_stock_check_ins_at_one_date_are_admitted() {
+    for second in ["07", "21", "34", "55"] {
+        let f = Fixture::with_fossil(Fixture::bare());
+        let date = format!("2026-12-01T09:05:{second}.900");
+        f.team_edit("team.txt", "a\n");
+        f.team(&["add", "team.txt"]);
+        f.team_commit("one", &date, &["--allow-older"]);
+        f.team_edit("team.txt", "b\n");
+        f.team_commit("two", &date, &["--allow-older"]);
+        f.push_back();
+        f.verified();
+        ok(f.v(&["status"]), "status");
+    }
 }
