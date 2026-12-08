@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.50.0:</p>
+<p>Done in 0.51.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
@@ -102,8 +102,10 @@ write through the journal of update.</li>
 <li><strong>Dates.</strong> <code>commit</code>, <code>branch</code> and <code>tag</code> take the time of the clock in UTC when
 <code>--date-override</code> is absent or <code>now</code>, and convert a date with an offset to UTC.
 A date more than one day after the clock needs <code>--allow-future</code>. Each refusal of
-a date that does not follow the newest date names that date. A commit with nothing of its scope
-to record exits with status 1, as <code>fossil commit</code> does, and its message counts
+a date that does not follow the newest date names that date. A command with no
+date takes the time of the clock, or one millisecond after the newest date, in its
+write transaction. So when several commands run at once, none of them fails on its date.
+A commit with nothing of its scope to record exits with status 1, as <code>fossil commit</code> does, and its message counts
 the edited files of the other scope.</li>
 <li><strong>User guide.</strong> <a href="vcs.html">Keep versions of your files</a> walks from an empty
 folder through a commit, an update to an older version and back, a revert and
@@ -601,7 +603,7 @@ argument conversion has source review only, with no cross-compilation or runtime
 qualification.</p>
 <p>At the checkpoint, <code>Cargo.toml</code> set the version of the Gossil crate to 0.9.0,
 which was later released as <code>v0.9.0</code>. The current version of the crate is
-0.50.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
+0.51.0, and version 0.28.9 was released as <code>v0.28.9</code>. The <code>libsql-ffi</code>
 provider is at 0.10.0, and its version is separate
 from the version of the crate.</p>
 <p>The focused tree

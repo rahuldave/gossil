@@ -977,11 +977,12 @@ its index at the resolved path, and opens the file there.</p>
 <code>src/storage/repository.rs</code>. So a backup of a file that the user may not write makes
 no log beside it. <code>gos v backup --restore</code> calls <code>write_open</code> in the same file, which refuses
 such a file by name before SQLite opens it.</p>
+<p>A <code>commit</code>, <code>branch</code> or <code>tag</code> command with no date takes its date after it holds the
+write lock. The date is the time of the clock, or one millisecond after the newest
+check-in or control artifact when the clock does not pass it. While the command holds
+the lock, no other command can record a later date, so it needs no retry for its date.</p>
 <p>The CLI retries a command once, after <code>database is locked</code> or the
-<code>locking protocol</code> error of the WAL. A <code>commit</code>, <code>branch</code> or <code>tag</code> command whose date comes
-from the clock also runs once more after a refusal of its date, and reads the clock
-again. Another command may record a later date between the read of the clock and the
-write lock. The CLI does not
+<code>locking protocol</code> error of the WAL. The CLI does not
 retry <code>vcs open</code>, because its first registration makes the <code>.gossil</code> directory
 before it waits. <code>update_checkout</code> writes the full hash of the target into the
 <code>planned</code> field of <a href="api/storage.html#UpdateRequest"><code>UpdateRequest</code></a> once the transaction of the plan commits. A retry of

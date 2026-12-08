@@ -74,9 +74,11 @@ user name, and <code>--comment</code> says what the check-in changes.</p>
 <p><code>--date-override</code> gives the date of the check-in, in UTC. Each check-in must have a later date than
 every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
 that its output stays the same in each run. In your own work, leave out <code>--date-override</code>, and each
-command takes the time of the clock in UTC, to the millisecond. <code>--date-override</code> also takes <code>now</code>, or
-a time with an offset from UTC that Gossil converts to UTC, such as a time that ends in <code>+05:30</code>. A date
-more than one day after the clock also needs <code>--allow-future</code>.</p>
+command takes the time of the clock in UTC, to the millisecond. When another command has already
+taken that millisecond, the command takes the next one, so commands that run at once in several
+checkouts all pass.</p>
+<p><code>--date-override</code> also takes <code>now</code>, or a time with an offset from UTC that Gossil converts to UTC, such
+as a time that ends in <code>+05:30</code>. A date more than one day after the clock also needs <code>--allow-future</code>.</p>
 </section>
 <section id="edit-a-file-and-record-the-second-version" class="level2">
 <h2 class="anchored" data-anchor-id="edit-a-file-and-record-the-second-version">Edit a file and record the second version</h2>
