@@ -70,8 +70,9 @@ of another repository, set to the path of the file, adds a table to it.</li>
 shows the project name and the age of the newest check-in, also when that check-in is private. Keep
 a locked file out of a folder that a stock server lists.</li>
 </ul>
-<p>Gossil reads and writes a locked file as it does an unlocked one, and <code>gos v info</code> prints
-<code>fossil-lock: locked</code>. A copy of a locked file is locked too, and so is a backup of <code>gos v backup</code>.</p>
+<p>Gossil reads and writes a locked file as it does an unlocked one. <code>gos v info</code> prints
+<code>fossil-lock: locked</code>, and so does <code>gos v lock --status --repository FILE</code>, which needs no checkout.
+A copy of a locked file is locked too, and so is a backup of <code>gos v backup</code>.</p>
 <p>A restore with <code>gos v backup --restore</code> keeps the lock state of the file, so a locked server stays
 locked after a restore of an unlocked backup. The restore prints the lock state when it differs from
 the backup. A restore to a missing file takes the lock state of the backup, and prints it. Stock
@@ -108,8 +109,7 @@ a backup.</li>
 <p>Do not serve the Gossil file, and do not let others push to it. A stock server sends each private file
 to any reader who asks for its hash. A teammate who can push, and who knows the hash of a private file,
 can push a check-in that names it. Stock Fossil then marks that private file public. Gossil refuses the
-file after such a push, and its message says <code>Do not push this file</code>. A login to a stock server on the
-Gossil file also writes a row that makes Gossil refuse the file.</p>
+file after such a push, and its message says <code>Do not push this file</code>.</p>
 <p>Do not run <code>fossil open FILE</code> or <code>fossil info FILE</code> on the Gossil file. Each puts the file in the list of
 <code>fossil all list</code>, and a later <code>fossil all rebuild</code> destroys the Gossil tables.</p>
 </section>
@@ -203,14 +203,14 @@ tables. Their rows give known examples, and are not complete.</p>
 <td>They print nothing private and change no row. Search is off in a new Gossil file, so <code>fossil search</code> prints that it is disabled. <code>fossil cache init</code> writes a separate file next to the Gossil file. Known unsafe variants: <code>fossil fts-config enable</code> and <code>fossil fts-config index on</code>, in the rows below.</td>
 </tr>
 <tr>
-<td><code>fossil ticket add title Bug status Open -R FILE</code>, <code>fossil ticket change TICKET status Closed -R FILE</code>, <code>fossil chat send -m hello -R FILE</code> and <code>fossil purge checkins PRIVATE -R FILE</code></td>
+<td><code>fossil chat send -m hello -R FILE</code> and <code>fossil purge checkins PRIVATE -R FILE</code></td>
 <td>safe</td>
-<td>Stock Fossil 2.29 fails and writes nothing. <code>fossil ticket add</code> and <code>fossil ticket change</code> stop with a segmentation fault, as on any Fossil file. <code>fossil chat</code> needs a remote. <code>fossil purge checkins -R</code> stops at <code>no such table: vvar</code>.</td>
+<td>Stock Fossil 2.29 fails and writes nothing. <code>fossil chat</code> needs a remote. <code>fossil purge checkins -R</code> stops at <code>no such table: vvar</code>.</td>
 </tr>
 <tr>
 <td><code>fossil settings autosync off</code>, <code>fossil settings binary-glob &#x27;*.bin&#x27;</code>, <code>fossil settings ignore-glob &#x27;*.log&#x27;</code>, <code>fossil unset autosync</code>, <code>fossil user new ann EMAIL PASSWORD</code>, <code>fossil user capabilities nobody v</code>, <code>fossil user password me PASSWORD</code>, <code>fossil user default ann</code>, <code>fossil remote add team URL</code>, <code>fossil hook add --command true --type after-receive</code>, <code>fossil interwiki edit wp --base URL</code>, <code>fossil login-group join CLONE</code>, <code>fossil hash-policy sha1</code> and <code>fossil scrub --force</code>, each with <code>-R FILE</code>, and <code>fossil backoffice FILE</code></td>
 <td>tolerated</td>
-<td>They write settings or users. Gossil reads only the settings <code>ignore-glob</code>, <code>clean-glob</code> and <code>dotfiles</code>, and <code>gos v add</code> of a folder obeys them, as <code>fossil add</code> does. <code>fossil user capabilities nobody v</code> changes what a stock server shows to a reader who has not logged in. <code>fossil scrub --force</code> removes the passwords. Known unsafe variants: <code>fossil settings manifest t</code> makes each archive name the private tags, and a login through a stock server writes a row that Gossil refuses, in the rows below.</td>
+<td>They write settings or users. Gossil reads only the settings <code>ignore-glob</code>, <code>clean-glob</code> and <code>dotfiles</code>, and <code>gos v add</code> of a folder obeys them, as <code>fossil add</code> does. <code>fossil user capabilities nobody v</code> changes what a stock server shows to a reader who has not logged in. <code>fossil scrub --force</code> removes the passwords. Known unsafe variant: <code>fossil settings manifest t</code> makes each archive name the private tags, in the rows below.</td>
 </tr>
 <tr>
 <td><code>fossil wiki create Page TEXT</code>, <code>fossil wiki commit Page TEXT</code>, <code>fossil wiki export Page</code>, <code>fossil test-relink-wiki Page</code>, <code>fossil unversioned add NAME</code>, <code>fossil unversioned cat NAME</code>, <code>fossil unversioned export NAME OUT</code> and <code>fossil unversioned rm NAME</code>, each with <code>-R FILE</code></td>
@@ -243,14 +243,14 @@ tables. Their rows give known examples, and are not complete.</p>
 <td>They write the private files into the stock checkout. A later <code>fossil commit</code> of those bytes is refused, as the row on private bytes says.</td>
 </tr>
 <tr>
-<td><code>fossil branch new feature PUBLIC</code>, <code>fossil branch close docs</code>, <code>fossil branch reopen docs</code>, <code>fossil tag add release PUBLIC</code>, <code>fossil tag cancel v0.1 PUBLIC</code> and <code>fossil tag add stocktag PRIVATE</code>, each with <code>-R FILE</code>, where <code>feature</code>, <code>release</code> and <code>stocktag</code> are new names of letters only, <code>docs</code> is a shared branch and <code>v0.1</code> is a shared tag</td>
+<td><code>fossil branch new feature docs</code>, <code>fossil branch close docs</code>, <code>fossil branch reopen docs</code>, <code>fossil tag add release PUBLIC</code>, <code>fossil tag cancel v0.1 PUBLIC</code> and <code>fossil tag add stocktag PRIVATE</code>, each with <code>-R FILE</code>, where <code>feature</code>, <code>release</code> and <code>stocktag</code> are new names of letters only, <code>docs</code> is a shared branch and <code>v0.1</code> is a shared tag</td>
 <td>safe</td>
-<td>Gossil reads each of them as public history. Stock Fossil keeps a tag of a private check-in private, and Gossil shows it. Known unsafe variants: a tag with the name of a branch, a name that starts with <code>gossil-private/</code>, a close of <code>trunk</code>, and a cancel of a private tag, in the rows below.</td>
+<td>Gossil reads each of them as public history. Stock Fossil keeps a tag of a private check-in private, and Gossil shows it. Known unsafe variants: a tag with the name of a branch, a name that starts with <code>gossil-private/</code>, a close of <code>trunk</code>, a cancel of a private tag, and a <code>fossil branch new</code> from a check-in with a private tag, in the rows below.</td>
 </tr>
 <tr>
-<td><code>fossil tag cancel</code> of a private tag</td>
-<td>shows private data</td>
-<td>Gossil accepts the public artifact of the cancel. It names the private tag, so a stock clone then gets the name.</td>
+<td><code>fossil tag cancel</code> of a private tag, and <code>fossil branch new NAME PUBLIC -R FILE</code> where <code>PUBLIC</code> has a private tag</td>
+<td>refused</td>
+<td>The cancel, or the new check-in that cancels each tag of its basis, is a public artifact that names the private tag, so a push would send the name to a clone. Each <code>gos</code> command that writes refuses the file, and the message says <code>Do not push this file</code>. Cancel a private tag with <code>gos v tag cancel</code>, and start a branch from such a check-in with <code>gos v branch new</code>.</td>
 </tr>
 <tr>
 <td><code>fossil commit --private</code>, <code>fossil branch new --private</code>, <code>fossil commit --branch gossil-private/NAME</code>, and <code>fossil amend</code>, <code>fossil branch new</code>, <code>fossil branch close</code>, <code>fossil branch reopen</code> or <code>fossil publish</code> of a private check-in or branch</td>
@@ -319,8 +319,8 @@ tables. Their rows give known examples, and are not complete.</p>
 </tr>
 <tr>
 <td>A login through <code>fossil http FILE</code>, and so through <code>fossil server FILE</code> or <code>fossil ui FILE</code>, after <code>fossil user password me PASSWORD -R FILE</code></td>
-<td>refused</td>
-<td>The login writes a row of the table <code>accesslog</code>, which this build does not read. Each <code>gos</code> command that writes refuses the file, and <code>gos v verify</code> names the table.</td>
+<td>tolerated</td>
+<td>The login writes a row of the table <code>accesslog</code>, which names no artifact. Gossil accepts the row and does not show it. The server still shows private data, as the row on <code>fossil server</code> says.</td>
 </tr>
 <tr>
 <td><code>fossil export</code>, <code>fossil git export</code>, <code>fossil bundle export</code>, <code>fossil backup</code>, and <code>fossil tarball</code>, <code>fossil zip</code>, <code>fossil sqlar</code> or <code>fossil get</code> of a private check-in, or of any check-in while the <code>manifest</code> setting holds <code>t</code></td>
@@ -340,6 +340,10 @@ tables. Their rows give known examples, and are not complete.</p>
 </tbody>
 </table>
 </div>
+<p>The tables give no verdict for <code>fossil ticket add</code> and <code>fossil ticket change</code>. In Fossil 2.29 both stop with a
+segmentation fault on any Fossil file, so on the Gossil file they write nothing. A build of Fossil in
+which they run would write a public ticket artifact. Gossil refuses a ticket change of a private task,
+because the change names the ticket ID. Change tasks only with <code>gos i</code>.</p>
 </section>
 <section id="why-this-list-is-not-complete" class="level2">
 <h2 class="anchored" data-anchor-id="why-this-list-is-not-complete">Why this list is not complete</h2>

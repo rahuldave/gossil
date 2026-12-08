@@ -1633,9 +1633,10 @@ cherry-pick and a rename. The rule for a rename gives the old name in <code>pfni
 The proof also replays the rows of <code>cherrypick</code> from each Q card. A stock leaf
 beside the tip that Gossil wrote is a fork. The walk reads the check-ins of the
 fork as a side line that ends at the first check-in of a line.</li>
-<li><strong>Branch cards.</strong> A first check-in of <code>fossil branch new</code> cancels each
-propagating <code>sym-</code> tag of its basis, so the proof admits more than one cancel on
-a stock check-in.</li>
+<li><strong>Branch cards.</strong> A first check-in of <code>fossil branch new</code> cancels each <code>sym-</code>
+tag of its basis, so the proof admits more than one cancel on a stock check-in.
+The rule of the public artifacts below refuses such a check-in when it cancels
+a private tag.</li>
 <li><strong>Control artifacts.</strong> The proof admits a stock tag, close and reopen of a
 public check-in, and a stock <code>fossil amend</code> of its comment or its user. A stock
 tag may name the shared root, though <code>gos v tag add</code> refuses it. The proof checks <code>euser</code> and <code>ecomment</code> of the amended <code>event</code> row.</li>
@@ -1650,7 +1651,7 @@ other P card, and its message names the version and the recovery. The tables
 a row whose source is a public check-in, with <code>srctype</code> 0, or the tag of a wiki
 page, with <code>srctype</code> 2. A sync never sends the table. Each command refuses any
 other row, such as a ticket link from a stock <code>configuration import</code>, with
-<code>unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</li>
+<code>unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</li>
 <li><strong>Order of new tags.</strong> Fossil numbers the new tags of one push or pull in the
 order that it crosslinks the artifacts, and the rows do not record that order.
 So within one receive record, the new tags may hold their IDs in any order when
@@ -1683,15 +1684,23 @@ date in a row of stock Fossil can differ from the value of Gossil in the last
 bits. The proof takes a date of a stock row as equal when it is within <code>1e-8</code> of a
 day. A date at noon UTC is a whole Julian day, which SQLite stores as an integer.
 The proof compares that integer with the same tolerance.</p>
-<p>Two kinds of stock artifact would show private data, and one would break the
+<p>Three kinds of stock artifact would show private data, and one would break the
 private line. <code>refuse_exposed</code> in <code>recorded_history.rs</code> holds the one rule for the
-first two, and <code>verify</code> and each write run that same function. The rule refuses:</p>
+first three, and <code>verify</code> and each write run that same function. The rule refuses:</p>
 <ul>
 <li>a public artifact that names a private artifact as the target of a T card of a
 public control artifact, as a parent in <code>plink</code>, in a Q card in <code>cherrypick</code>, or
 as a file in <code>mlink</code></li>
 <li>a public artifact that names the ticket of a private task or project, through a
 row of <code>tagxref</code> for its <code>tkt-</code> tag, which stock <code>fossil ticket change</code> writes</li>
+<li>a public artifact of stock Fossil that cancels, by a <code>-sym-</code> card, a tag name
+that only private artifacts name. Stock <code>fossil tag cancel</code> of a private tag
+writes such a control artifact. Stock <code>fossil branch new</code> from a check-in with a
+private tag writes such a check-in, because it cancels each tag of its basis.
+The rule accepts the cancel of a name that the manifest of a public check-in
+adds, or that another public control artifact adds, because that name is public.
+It also accepts a public stock add of a private name, because the add publishes
+that name.</li>
 <li>a public artifact with no receipt under a receive record that Gossil wrote</li>
 </ul>
 <p>No command of Gossil writes a row of <code>attachment</code>, so each write and <code>verify</code> refuse

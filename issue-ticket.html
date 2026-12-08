@@ -114,7 +114,7 @@ private mark, typed row and, for a task, its project. It does not claim that no 
 repository names the issue. Only the full proof, <code>gos v verify</code> without <code>--issue</code>, makes that claim.</p>
 <p>It then checks that each table that the full proof keeps empty in every repository has no row, for example
 <code>g_gest_notes</code> and <code>g_gest_relationships</code>. The check takes one fixed query per table. A row
-in one of these tables makes the proof refuse with <code>unsupported nonempty catalog7 table:</code> and the name
+in one of these tables makes the proof refuse with <code>unsupported nonempty table:</code> and the name
 of the table. A repository with no checkout must also keep <code>unsent</code>, <code>filename</code>, <code>mlink</code>, <code>plink</code>,
 <code>g_path_scope</code>, <code>g_project_binding</code> and <code>g_checkout_project</code> empty. The proof does not check those
 seven whole tables. It refuses only an <code>unsent</code>, <code>mlink</code> or <code>plink</code> row that names the issue, as the next
@@ -238,7 +238,7 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 </tr>
 <tr>
 <td><code>fossil configuration import</code> of the ticket settings into a copy</td>
-<td>Rebuilds the ticket tables and fills <code>backlink</code> from the ticket text. <code>gos v verify</code> refuses the copy with status 74 and <code>unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</td>
+<td>Rebuilds the ticket tables and fills <code>backlink</code> from the ticket text. <code>gos v verify</code> refuses the copy with status 74 and <code>unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes</code>.</td>
 </tr>
 </tbody>
 </table>

@@ -641,15 +641,19 @@ The lock does not stop these:
 gos reads and writes the file as before. Run gos v unlock to let stock Fossil open it again.
 $ fossil timeline -R ~/demo/hello.gossil  # exit status 1
 not a valid repository: ~/demo/hello.gossil
+$ gos v lock --status --repository ~/demo/hello.gossil
+repository: &quot;~/demo/hello.gossil&quot;
+fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
 verified: 14 check-ins, 3 issues, 16 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
 its commands drop the Gossil tables; docs/fossil.md says which commands are safe.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Lock and unlock need only the repository, and no checkout. <code>gos v info</code> prints the state in its line
-<code>fossil-lock</code>. A backup keeps the lock state of the repository, and a restore keeps the lock state that the
-repository has. The page <a href="fossil.html#lock-the-gossil-file-on-a-server-or-an-agent-host">Use Gossil with stock Fossil</a>
+<p>Lock and unlock need only the repository, and no checkout. <code>gos v lock --status</code> prints the state and
+changes nothing, so you can run it on a server too. <code>gos v info</code> prints the state in its line
+<code>fossil-lock</code>. A backup keeps the lock state of the repository, and a restore keeps the lock state that
+the repository has. The page <a href="fossil.html#lock-the-gossil-file-on-a-server-or-an-agent-host">Use Gossil with stock Fossil</a>
 says what the lock does not stop. For example, <code>sqlite3</code> still reads every row of the file.</p>
 </section>
 <section id="if-you-know-git-or-fossil" class="level2">
