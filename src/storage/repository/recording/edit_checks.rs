@@ -179,6 +179,7 @@ impl Work {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     expected: &view,
                     paths: &paths,
                     scope: PathScope::Private,

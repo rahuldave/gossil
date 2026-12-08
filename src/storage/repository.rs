@@ -61,7 +61,7 @@ mod update;
 /// Read the name of a version, which is a keyword, a hash prefix, or a branch or tag name.
 mod version_name;
 pub use path_scope::{PathScope, PathScopeSelection, ScopeMove, ScopeOutcome};
-pub use recording::{CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest};
+pub use recording::{ClockDate, CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use stock_artifacts::StockLeaf;
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,

@@ -208,6 +208,17 @@ checkout-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test multi_checkout stock_fossil_matches_two_checkouts -- --ignored --exact
 
+# Run two bursts of 50 commands dated by the clock in 50 checkouts of one repository locked against stock Fossil, then check that the pinned Fossil reference rebuilds an unlocked copy and orders its check-ins and control artifacts as Gossil does, with the same dates, none of them equal; exit 5 means not-run.
+clock-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test multi_checkout stock_fossil_orders_the_dates_of_the_clock_as_gossil_does -- --ignored --exact
+
 # Back up a Gossil repository with shared and private check-ins through gos v backup, and check that the pinned Fossil reference reads the backup with fossil test-integrity and fossil ls, and that fossil backup of the same file gives a copy of the same size that gos v verify accepts; exit 5 means not-run.
 backup-oracle:
     #!/usr/bin/env bash

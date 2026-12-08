@@ -91,9 +91,12 @@ user name, and `--comment` says what the check-in changes.
 `--date-override` gives the date of the check-in, in UTC. Each check-in must have a later date than
 every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
 that its output stays the same in each run. In your own work, leave out `--date-override`, and each
-command takes the time of the clock in UTC, to the millisecond. `--date-override` also takes `now`, or
-a time with an offset from UTC that Gossil converts to UTC, such as a time that ends in `+05:30`. A date
-more than one day after the clock also needs `--allow-future`.
+command takes the time of the clock in UTC, to the millisecond. When another command has already
+taken that millisecond, the command takes the next one, so commands that run at once in several
+checkouts all pass.
+
+`--date-override` also takes `now`, or a time with an offset from UTC that Gossil converts to UTC, such
+as a time that ends in `+05:30`. A date more than one day after the clock also needs `--allow-future`.
 
 ## Edit a file and record the second version
 

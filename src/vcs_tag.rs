@@ -14,7 +14,9 @@
 //!
 //! ## Recommendations
 //! Give each write an explicit user. Leave out `--date-override` to take the clock in
-//! UTC, or give a date later than every check-in and control artifact.
+//! UTC, or one millisecond after the newest check-in or control artifact when the clock
+//! does not pass it. Otherwise give a date later than every check-in and control
+//! artifact.
 use crate::storage::TagRequest;
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
@@ -76,7 +78,9 @@ enum Subcommand {
         user: String,
         /// The date as given, or `None` for the clock.
         date: Option<String>,
-        /// `--allow-future`: let a date more than one day after the clock pass.
+        /// `--allow-future`: let a date more than one day after the clock pass. With no
+        /// date, let the command take the millisecond after a newest date that is more
+        /// than one day after the clock.
         allow_future: bool,
         /// Roll back at the end.
         dry_run: bool,
@@ -352,9 +356,6 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         writeln!(std::io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     };
-    // A date from the clock is read again when another command recorded a later date
-    // between the read and the write lock.
-    let clock_date = matches!(&options.subcommand, Subcommand::Write { date, .. } if date.as_deref().is_none_or(|date| date == "now"));
     let output = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(
@@ -362,10 +363,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 let options = options.clone();
                 async move { run_once(options).await }
             },
-            |error: &Error| {
-                crate::vcs_open::is_locked(&**error)
-                    || (clock_date && crate::storage::date_order(&**error))
-            },
+            |error: &Error| crate::vcs_open::is_locked(&**error),
         ))?;
     std::io::stdout().lock().write_all(&output)?;
     Ok(())
@@ -392,6 +390,12 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
             allow_future,
             dry_run,
         } => {
+            // Without --date-override, or with `now`, the write transaction takes the
+            // date, after the newest check-in or control artifact.
+            let clock = date
+                .as_deref()
+                .is_none_or(|date| date == "now")
+                .then_some(crate::storage::ClockDate { allow_future });
             let date = crate::date_option::resolve(
                 date.as_deref(),
                 allow_future,
@@ -411,6 +415,7 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
                 shared,
                 actor: user.as_bytes(),
                 date: date.as_bytes(),
+                clock,
                 dry_run,
             };
             let outcome = owner

@@ -1854,6 +1854,7 @@ fn library_commits(place: &Place, names: &[String], changes: &[(usize, u32)], sc
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &view,
                         paths: &paths,

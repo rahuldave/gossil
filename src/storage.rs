@@ -55,7 +55,7 @@ pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
-    CHECKOUT_ROOT, CatRequest, CheckoutView, CloseRequest, CommitOptions, CreateOptions,
+    CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
     DiffRequest, FileAction, FileChange, FossilLock, InitializeOptions, IssueLimits, IssueMatch,
     IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection,
     PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest,
@@ -149,14 +149,6 @@ impl StorageError {
             cleanup: None,
             source: None,
         }
-    }
-    /// Refuse a date that does not follow the dates that it must follow.
-    /// # Arguments
-    /// * `message` - The refusal, which names the newest date and the way out.
-    /// # Returns
-    /// An error whose source is [`DateOrder`].
-    fn date_order(message: impl Into<String>) -> Self {
-        Self::caused(message, DateOrder)
     }
     /// Refuse a repository whose marker names an older Gossil catalog (CAT-07).
     /// # Arguments
@@ -335,29 +327,6 @@ impl std::error::Error for Unsupported {}
 /// True when the error chain holds an [`Unsupported`] refusal. The CLI then exits 69.
 pub(crate) fn unsupported(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<Unsupported>())
-}
-
-/// Reports a date of a new check-in or control artifact that does not follow the dates
-/// that it must follow. A command whose date is the clock reads the clock again and
-/// runs once more, because another command may have recorded a later date between
-/// its read of the clock and its write lock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DateOrder;
-impl fmt::Display for DateOrder {
-    /// Say what the refusal is.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the date does not follow the dates that it must follow")
-    }
-}
-impl std::error::Error for DateOrder {}
-
-/// Say whether a failure is a date that does not follow the dates that it must follow.
-/// # Arguments
-/// * `error` - The failure.
-/// # Returns
-/// True when the error chain holds a [`DateOrder`] refusal.
-pub(crate) fn date_order(error: &(dyn std::error::Error + 'static)) -> bool {
-    std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<DateOrder>())
 }
 
 /// Give the way out of a date refusal: a later date, or the clock.

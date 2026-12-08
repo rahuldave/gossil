@@ -188,6 +188,7 @@ async fn commit(home: &Path, names: &[String], from: usize, to: usize) {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &paths,

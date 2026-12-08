@@ -1959,8 +1959,11 @@ never names a private tag.
 
 `new`, `close` and `reopen` need `--user USER`. `--date-override DATE` and
 `--allow-future` work as for a commit. Without a date, or with `now`, the command
-takes the time of the clock in UTC. The date of the check-in of `new` must follow each
-check-in of the repository, as for a commit. The command converts each date to the
+takes the time of the clock in UTC. When the clock does not pass the date of the newest
+check-in or control artifact, it takes one millisecond after that date, as a commit does.
+
+The date of the check-in of `new` must follow each check-in of the repository, as
+for a commit. The command converts each date to the
 [native date grammar](task-ticket.md#date-domain) before it writes the control
 artifact, so the artifact never holds `now`. The date of a control artifact must
 also follow each check-in and control artifact of the repository.
@@ -2000,7 +2003,7 @@ check-in of a private branch has.
 | `commit --scope shared` at a check-in of a private branch | 69 |
 | A commit at a check-in of a branch that is not its tip | 1 |
 | A close of `trunk`, of the private line, or of a check-in of either | 1 |
-| A control date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, or a date that does not follow each check-in and control artifact | 1 |
+| A control date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, a date that does not follow each check-in and control artifact, or no date when the newest check-in or control artifact is more than one day after the clock, without `--allow-future` | 1 |
 | A commit at a closed tip | 1 |
 | `new`, `close` or `reopen` with no `--user` | 1 |
 | `--bgcolor`, `--nosign` or `--user-override`, and `new -c` | 69 |
@@ -2194,7 +2197,7 @@ The `tags` field of each line of `timeline` lists the tag names of the check-in.
 | `cancel` of a tag that the check-in does not hold | 1 |
 | A prefix of the other scope, such as `private:v1` for a shared tag | 1 |
 | `cancel` of a branch name, which would end the branch | 69 |
-| A date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, or a date that does not follow each check-in and control artifact | 1 |
+| A date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, a date that does not follow each check-in and control artifact, or no date when the newest check-in or control artifact is more than one day after the clock, without `--allow-future` | 1 |
 | `commit --tag` of one name twice, or of the branch of the new check-in or of a branch that it ends | 1 |
 | `add` or `cancel` with `--raw`, `--root` or `--user-override`, and `add --propagate` | 69 |
 | `list --raw`, `--prefix`, `-t`/`--tagtype`, `--values`, `--sep`, `-v`/`--inverse` or `--root` | 69 |
@@ -2328,8 +2331,8 @@ included, and so later than the root date. These examples assume a repository ma
 
 | Optional option | Meaning |
 |---|---|
-| `--date-override DATE` | The date of the check-in, at most 64 UTF-8 bytes. Without it, or with `now`, the date is the time of the clock in UTC, to the millisecond. A date with a space for the `T`, or with an offset such as `+05:30`, `-0800` or `+05`, is converted to UTC |
-| `--allow-future` | Let a date pass that is more than one day after the clock. Without it, such a date exits 1, because each later check-in would need a later date too |
+| `--date-override DATE` | The date of the check-in, at most 64 UTF-8 bytes. Without it, or with `now`, the date is the time of the clock in UTC, to the millisecond, or one millisecond after the newest check-in or control artifact when the clock does not pass it. A date with a space for the `T`, or with an offset such as `+05:30`, `-0800` or `+05`, is converted to UTC |
+| `--allow-future` | Let a date pass that is more than one day after the clock. Without it, such a date exits 1, because each later check-in would need a later date too. With no `--date-override`, it lets the commit take the millisecond after the newest date of the repository when that date is more than one day after the clock |
 | `--scope private` | Record the files of the private scope. This is the default |
 | `--scope shared` | Record the files of the shared scope on trunk, or on the shared branch of the checkout, as the next sections say |
 | `-b`, `--branch NAME` | Start a new branch at the check-in of the checkout: a private branch, as the section [make a private branch](#make-a-private-branch) says, or a shared one with `--scope shared`, as the section [make a shared branch](#make-a-shared-branch) says |
@@ -2503,14 +2506,26 @@ the date of the shared tip exits with status 1, before it reads a file, and give
 a message that starts `private manifest date must follow all parents` and names the
 date of the parent.
 
-When the date comes from the clock, another command can record a later date
-between the read of the clock and the write lock. Then the commit runs once more
-and reads the clock again.
+A commit with no `--date-override`, or with `now`, takes its date after it holds the
+write lock. The date is the clock, or one millisecond after the newest check-in or
+control artifact of the repository when the clock does not pass it. So when
+commits, branches and tags run at the same moment in several checkouts, none of them
+fails on its date. Each takes its own millisecond, in the order in which it takes
+the lock. Fossil and SQLite keep a date to the millisecond, so one millisecond is the
+smallest step that keeps two dates apart, also after `fossil rebuild`.
+
+`just clock-oracle` runs 50 such commands at once in 50 checkouts, twice. The
+repository is [locked against stock Fossil](#lock-a-repository-against-stock-fossil),
+as on a server. The recipe then unlocks a copy, and checks that the pinned Fossil
+rebuilds the copy with the same dates in the same order.
 
 A repository that holds a date in the future, from an earlier commit with
 `--allow-future` or from a clock that was wrong, needs a later date for each later
-check-in. Give that date with `--date-override` and `--allow-future`, until the
-clock passes it. Gossil does not take `fossil commit --allow-older`, because an
+check-in. When that date is at most one day after the clock, a commit with no date
+takes the millisecond after it. When the date is more than one day after the clock,
+the commit exits 1, names the date and the clock, and asks you to check the clock.
+Until the clock passes that date, give `--allow-future` to take the next millisecond
+anyway. Gossil does not take `fossil commit --allow-older`, because an
 older date would break the order of the receipts that `verify` proves.
 
 A shared commit beside a private line also writes a private check-in, with the

@@ -1345,3 +1345,290 @@ fn refusals_after_a_move_name_the_way_out() {
     let listed = String::from_utf8_lossy(&listed.stderr).into_owned();
     assert!(listed.contains("gos v open --repository NEW"), "{listed}");
 }
+
+/// Give the rows of one query of the repository file, each value as text.
+fn query(repo: &Path, text: &str) -> Vec<Vec<String>> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection.query(text, ()).await.unwrap();
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                out.push(
+                    (0..row.column_count())
+                        .map(|i| match row.get_value(i).unwrap() {
+                            libsql::Value::Text(text) => text,
+                            libsql::Value::Integer(value) => value.to_string(),
+                            other => format!("{other:?}"),
+                        })
+                        .collect(),
+                );
+            }
+            out
+        })
+}
+
+/// The number of commands of each burst, one in each checkout.
+const BURST: usize = 50;
+
+/// The name of checkout `i` of the burst.
+fn burst_id(i: usize) -> String {
+    format!("c{i:02}")
+}
+
+/// Give the `vcs` verb that checkout `i` runs in burst `round`, with no date, after the
+/// edit that a commit needs. Checkout 0 commits a shared check-in on trunk, 1 to 24
+/// commit on their own private branches, 25 to 34 start private branches, 35 to 44 add
+/// tags, and 45 to 49 start shared branches.
+fn burst_verb(r: &Repo, i: usize, round: usize) -> Vec<String> {
+    let id = burst_id(i);
+    let words: Vec<String> = match i {
+        0 => {
+            std::fs::write(r.root(&id).join("pub.txt"), format!("round {round}\n")).unwrap();
+            ["commit", "--scope", "shared", "--all-tracked"]
+                .map(str::to_owned)
+                .to_vec()
+        }
+        1..=24 => {
+            std::fs::write(r.root(&id).join("own.txt"), format!("round {round}\n")).unwrap();
+            vec!["commit".into(), "--all-tracked".into()]
+        }
+        25..=34 => vec![
+            "branch".into(),
+            "new".into(),
+            format!("nb{round}-{i}"),
+            "trunk".into(),
+        ],
+        35..=44 => vec![
+            "tag".into(),
+            "add".into(),
+            format!("tg{round}-{i}"),
+            "trunk".into(),
+        ],
+        _ => vec![
+            "branch".into(),
+            "new".into(),
+            "--scope".into(),
+            "shared".into(),
+            format!("sb{round}-{i}"),
+            "trunk".into(),
+        ],
+    };
+    let mut verb = words;
+    verb.extend(["--user", "me"].map(str::to_owned));
+    if verb[0] == "commit" {
+        verb.extend(["--comment", "burst"].map(str::to_owned));
+    }
+    verb
+}
+
+/// Start the commands of one burst at once, one in each checkout, and require that
+/// each passes.
+///
+/// Each write waits up to 15 s for the write lock, and then once more. On a loaded
+/// machine fifty writers can wait longer, and a command then exits 1 with `database
+/// is locked`, which rolls it back. That refusal is about the lock, not the date, so
+/// the test runs such a command again, up to four times, and prints the count. Any
+/// other refusal fails the test.
+fn burst(r: &Repo, round: usize) {
+    let verbs: Vec<Vec<String>> = (0..BURST).map(|i| burst_verb(r, i, round)).collect();
+    let start = std::sync::Barrier::new(BURST);
+    let outputs: Vec<(Output, usize)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = verbs
+            .iter()
+            .enumerate()
+            .map(|(i, verb)| {
+                let start = &start;
+                scope.spawn(move || {
+                    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
+                    start.wait();
+                    let mut locked = 0;
+                    loop {
+                        let output = r.v(&burst_id(i), &verb);
+                        let refused = !output.status.success()
+                            && String::from_utf8_lossy(&output.stderr)
+                                .contains("database is locked");
+                        if !refused || locked == 4 {
+                            return (output, locked);
+                        }
+                        locked += 1;
+                    }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let locked: usize = outputs.iter().map(|(_, locked)| locked).sum();
+    eprintln!("burst {round}: {locked} commands ran again after `database is locked`");
+    let failed: Vec<String> = outputs
+        .iter()
+        .enumerate()
+        .filter(|(_, (output, _))| !output.status.success())
+        .map(|(i, (output, _))| {
+            format!(
+                "{} {:?}: {}",
+                burst_id(i),
+                verbs[i],
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} of {BURST} failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Give the count of the check-ins and control artifacts, and of their distinct dates.
+fn event_dates(r: &Repo) -> (String, String) {
+    let rows = query(
+        &r.repo,
+        "SELECT count(*), count(DISTINCT mtime) FROM event WHERE type IN('ci','g')",
+    );
+    (rows[0][0].clone(), rows[0][1].clone())
+}
+
+/// Make a repository with 50 checkouts, lock it against stock Fossil, and run two
+/// bursts of 50 commands at once, each dated by the clock. Before the second burst a tag takes a date one hour ahead, so each
+/// command of that burst takes the date one millisecond after the last.
+fn clock_history() -> Repo {
+    let r = Repo::new();
+    let first = burst_id(0);
+    ok(r.open(&first, &[]));
+    r.add(&first, "pub.txt", b"public\n", "shared");
+    let base = [
+        "commit",
+        "--scope",
+        "shared",
+        "--all-tracked",
+        "--user",
+        "me",
+        "--comment",
+        "base",
+    ];
+    ok(r.v(&first, &base));
+    for i in 1..BURST {
+        ok(r.open(&burst_id(i), &[]));
+    }
+    for i in 1..=24 {
+        let id = burst_id(i);
+        r.add(&id, "own.txt", b"own\n", "private");
+        let name = format!("br{i}");
+        ok(r.v(
+            &id,
+            &[
+                "commit",
+                "--all-tracked",
+                "--user",
+                "me",
+                "--comment",
+                "start",
+                "--branch",
+                &name,
+            ],
+        ));
+    }
+    // The bursts run on a file locked against stock Fossil, as on a server, and each
+    // command of gos works as on an unlocked file.
+    let repo = r.repo.to_str().unwrap().to_owned();
+    ok(r.run(&r.home, &["v", "lock", "--repository", &repo]));
+    let (before, _) = event_dates(&r);
+    burst(&r, 0);
+    let (count, distinct) = event_dates(&r);
+    assert_eq!(
+        count.parse::<usize>().unwrap(),
+        before.parse::<usize>().unwrap() + BURST
+    );
+    assert_eq!(count, distinct, "two commands took one date");
+    r.verify();
+    // A tag one hour ahead: the clock does not pass it during the second burst.
+    let ahead = query(
+        &r.repo,
+        "SELECT strftime('%Y-%m-%dT%H:%M:%f', 'now', '+1 hour')",
+    )[0][0]
+        .clone();
+    ok(r.v(
+        &first,
+        &[
+            "tag",
+            "add",
+            "ahead",
+            "trunk",
+            "--user",
+            "me",
+            "--date-override",
+            &ahead,
+        ],
+    ));
+    burst(&r, 1);
+    // Each command took the date one millisecond after the last, in the order in which
+    // it took the write lock.
+    let steps: Vec<String> = query(
+        &r.repo,
+        &format!(
+            "SELECT CAST(round((mtime - julianday('{ahead}')) * 86400000.0) AS INTEGER) FROM event WHERE type IN('ci','g') AND mtime > julianday('{ahead}') ORDER BY mtime"
+        ),
+    )
+    .into_iter()
+    .map(|row| row[0].clone())
+    .collect();
+    let want: Vec<String> = (1..=BURST).map(|step| step.to_string()).collect();
+    assert_eq!(steps, want);
+    let (count, distinct) = event_dates(&r);
+    assert_eq!(count, distinct, "two commands took one date");
+    r.verify();
+    r
+}
+
+#[test]
+/// Fifty commands dated by the clock, started at once in fifty checkouts of one
+/// repository locked against stock Fossil, all pass: commits on trunk and on private
+/// branches, new private and shared branches, and tags. No two take one date, and
+/// `verify` passes. With a date ahead of the clock in the repository, each takes the
+/// date one millisecond after the last.
+fn fifty_commands_dated_by_the_clock_all_pass() {
+    clock_history();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just clock-oracle"]
+/// Stock Fossil rebuilds a copy of the history of the bursts, and orders its check-ins
+/// and control artifacts as Gossil does, with the same Julian dates, none of them equal.
+fn stock_fossil_orders_the_dates_of_the_clock_as_gossil_does() {
+    let r = clock_history();
+    let order = "SELECT b.uuid || ' ' || CAST(round(e.mtime * 86400000.0) AS INTEGER) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type IN('ci','g') ORDER BY e.mtime, b.uuid";
+    let ours: Vec<String> = query(&r.repo, order)
+        .into_iter()
+        .map(|row| row[0].clone())
+        .collect();
+    let copy = r.home.join("copy.fossil");
+    std::fs::copy(&r.repo, &copy).unwrap();
+    let copy_text = copy.to_str().unwrap().to_owned();
+    // The history is locked against stock Fossil, so the copy is unlocked first.
+    ok(r.run(&r.home, &["v", "unlock", "--repository", &copy_text]));
+    for args in [
+        vec!["rebuild", copy_text.as_str()],
+        vec!["test-integrity", "-R", copy_text.as_str()],
+    ] {
+        let output = fossil(&r.home, &r.home, &args);
+        assert!(output.status.success(), "fossil {args:?}: {output:?}");
+    }
+    let output = fossil(&r.home, &r.home, &["sql", "-R", &copy_text, order]);
+    assert!(output.status.success(), "fossil sql: {output:?}");
+    let theirs: Vec<String> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| line.trim_matches('\'').to_owned())
+        .collect();
+    assert_eq!(theirs, ours);
+    let rows = query(
+        &copy,
+        "SELECT count(*), count(DISTINCT mtime) FROM event WHERE type IN('ci','g')",
+    );
+    assert_eq!(rows[0][0], rows[0][1]);
+}

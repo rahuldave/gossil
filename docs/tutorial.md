@@ -119,7 +119,10 @@ Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771
 
 Each check-in must have a later date than every check-in of the repository, on any branch. In your
 own work, leave `--date-override` out, and the commit takes the time of the clock in UTC, to the
-millisecond. `--date-override` also takes `now`, and a time with an offset from UTC, such as
+millisecond. When another command has already taken that millisecond, the commit takes the next
+one, so agents that commit at once in several checkouts all pass.
+
+`--date-override` also takes `now`, and a time with an offset from UTC, such as
 `2026-12-01T10:01:00+01:00`. A date more than one day after the clock also needs `--allow-future`,
 because each later check-in would then need a later date too.
 

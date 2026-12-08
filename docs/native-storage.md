@@ -1150,11 +1150,13 @@ A command that writes refuses such a file by name.
 no log beside it. `gos v backup --restore` calls `write_open` in the same file, which refuses
 such a file by name before SQLite opens it.
 
+A `commit`, `branch` or `tag` command with no date takes its date after it holds the
+write lock. The date is the time of the clock, or one millisecond after the newest
+check-in or control artifact when the clock does not pass it. While the command holds
+the lock, no other command can record a later date, so it needs no retry for its date.
+
 The CLI retries a command once, after `database is locked` or the
-`locking protocol` error of the WAL. A `commit`, `branch` or `tag` command whose date comes
-from the clock also runs once more after a refusal of its date, and reads the clock
-again. Another command may record a later date between the read of the clock and the
-write lock. The CLI does not
+`locking protocol` error of the WAL. The CLI does not
 retry `vcs open`, because its first registration makes the `.gossil` directory
 before it waits. `update_checkout` writes the full hash of the target into the
 `planned` field of `UpdateRequest` once the transaction of the plan commits. A retry of

@@ -320,7 +320,7 @@ fn measure<'a, 'f>(
             .map_err(|e| StorageError::caused(format!("{what} parent native date"), e))?;
         if date < parent_date || (strict && date == parent_date) {
             let shown = String::from_utf8_lossy(parent.date);
-            return Err(StorageError::date_order(format!(
+            return Err(StorageError::state(format!(
                 "{what} date must follow all parents: the parent {} is at {shown}; {}",
                 parent.hash,
                 crate::storage::later_date(&shown)
@@ -787,10 +787,10 @@ mod tests {
     #[test]
     /// A check-in of the shared line has the cards C, D, F, P, U and Z, as a trunk child
     /// of Fossil with `repo-cksum` off, and its branch is not read. A date that does not
-    /// follow a parent is refused with the [`crate::storage::DateOrder`] marker.
+    /// follow a parent is refused.
     /// # Panics
     /// Panics if the bytes, the checksum, the exact cap or the floor differ, or if a
-    /// date refusal lacks the marker or comes at the wrong date.
+    /// date refusal comes at the wrong date.
     fn trunk_manifest_has_no_tag_card_and_ignores_the_branch() {
         let files = files();
         let mut spec = spec(&files);
@@ -825,16 +825,7 @@ mod tests {
         // The date must still follow the parent.
         spec.date = OLD;
         let refused = build_private_manifest(&spec, &mut budget(10000), 4096).unwrap_err();
-        // The refusal carries the marker that lets a command with the date of the clock
-        // run once more, and a refusal of another kind does not.
-        assert!(crate::storage::date_order(&refused), "{refused}");
-        assert!(!crate::storage::date_order(&StorageError::state("other")));
-        let boxed: Box<dyn std::error::Error> = Box::new(refused);
-        assert!(crate::storage::date_order(&*boxed));
-        assert_eq!(
-            crate::storage::DateOrder.to_string(),
-            "the date does not follow the dates that it must follow"
-        );
+        assert!(refused.to_string().contains("must follow"), "{refused}");
         // A first private check-in that a private commit writes follows its S. The one
         // that the shared commit of its S writes may take the date of that S, but no
         // earlier one.

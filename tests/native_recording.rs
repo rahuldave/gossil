@@ -157,6 +157,7 @@ impl Fixture {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths,
@@ -427,6 +428,7 @@ async fn nochange_with_no_new_time_changes_only_the_stamp() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: true,
                 expected: &f.view,
                 paths: &["a", "b"],
@@ -485,6 +487,7 @@ async fn bad_actor_or_comment_refusal_names_the_scope() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &f.view,
                         paths: &["a", "b"],
@@ -568,6 +571,7 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &f.view,
                         paths: &["a", "b"],
@@ -637,6 +641,7 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &paths,
@@ -812,6 +817,7 @@ async fn stale_each_of_all_seven_expectation_fields_refuses_even_nochange() {
                 .commit_private_tracked_files(
                     "work",
                     PrivateRecordingRequest {
+                        clock: None,
                         hash_every_file: false,
                         expected: &wanted,
                         paths: &["a", "b"],
@@ -905,6 +911,7 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],
@@ -948,6 +955,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
@@ -969,6 +977,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
@@ -999,6 +1008,7 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],
@@ -1108,6 +1118,7 @@ async fn the_full_proof_admits_unsent_rows_that_a_push_removed() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
@@ -1163,6 +1174,7 @@ async fn commit_refuses_changed_tracked_rows_and_pending_paths() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
@@ -1520,6 +1532,7 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
@@ -1720,6 +1733,7 @@ async fn a_commit_checks_a_sole_check_in_against_the_shared_root() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "b"],
@@ -2204,6 +2218,7 @@ async fn least_ceiling(f: &Fixture, date: &[u8]) -> u64 {
                         .commit_private_tracked_files(
                             "work",
                             PrivateRecordingRequest {
+                                clock: None,
                                 hash_every_file: false,
                                 expected: &view,
                                 paths: &["a", "b"],
@@ -2294,6 +2309,7 @@ async fn commit_refuses_a_parent_receipt_out_of_order() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "b"],
@@ -2359,6 +2375,7 @@ async fn commit_all(
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths,
@@ -2658,6 +2675,7 @@ async fn the_proof_refuses_a_bad_row_past_the_first_page() {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &paths,

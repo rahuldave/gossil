@@ -10,7 +10,10 @@
 //! exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
 //! The date is the time of the clock in UTC without `--date-override`, or with `now`,
-//! and a date more than one day after the clock needs `--allow-future`. A commit with nothing of
+//! or one millisecond after the newest check-in or control artifact when the clock does
+//! not pass it. The write transaction chooses that date, through
+//! [`crate::storage::ClockDate`]. A date more than one day after the clock needs
+//! `--allow-future`. A commit with nothing of
 //! its scope to record exits 1, as `fossil commit` does, and counts the edits that
 //! only a commit of the other scope records.
 //!
@@ -108,7 +111,9 @@ struct Options {
     comment: Option<Arc<String>>,
     /// The date override of a commit, as given: absent, or `now`, for the clock.
     date: Option<String>,
-    /// `--allow-future`: let a date more than one day after the clock pass.
+    /// `--allow-future`: let a date more than one day after the clock pass. With no
+    /// date, let the command take the millisecond after a newest date that is more
+    /// than one day after the clock.
     allow_future: bool,
     /// `--hash`: read and hash every tracked file, as Fossil's `commit --hash` does.
     hash: bool,
@@ -656,10 +661,15 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
         COMMENT_BYTES,
         &mut std::io::stdin().lock(),
     )?;
-    // Without --date-override, or with `now`, each attempt reads the clock. Another
-    // commit can then record a later date between the read and the write lock, so such
-    // a refusal runs the commit once more, with the clock read again.
-    let clock_date = options.date.as_deref().is_none_or(|date| date == "now");
+    // Without --date-override, or with `now`, the commit takes its date in its write
+    // transaction, after the newest check-in, so another commit never takes it first.
+    let clock = options
+        .date
+        .as_deref()
+        .is_none_or(|date| date == "now")
+        .then_some(crate::storage::ClockDate {
+            allow_future: options.allow_future,
+        });
     let attempt = || {
         let options = options.clone();
         async move {
@@ -691,6 +701,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     .map(String::as_str)
                     .collect();
                 let request = PrivateRecordingRequest {
+                    clock,
                     hash_every_file: options.hash,
                     expected: &view,
                     paths: &paths,
@@ -812,7 +823,6 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
             crate::vcs_open::is_locked(&**error)
-                || (commit && clock_date && crate::storage::date_order(&**error))
         }))?;
     for warning in warnings {
         eprintln!("{warning}");

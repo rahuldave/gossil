@@ -193,6 +193,7 @@ async fn commit(
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: view,
                 paths: &["data.bin"],

@@ -258,6 +258,7 @@ impl Fixture {
             .commit_private_tracked_files(
                 "work",
                 PrivateRecordingRequest {
+                    clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths: &paths,
@@ -397,6 +398,7 @@ async fn updates_move_between_versions_and_keep_the_proof() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "d/b", "m", "x"],
@@ -1002,6 +1004,7 @@ async fn writes_wait_for_an_unfinished_update() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "d/b", "m", "x"],
@@ -1243,6 +1246,7 @@ async fn the_timeline_starts_at_the_tip_after_an_update() {
         .commit_private_tracked_files(
             "work",
             PrivateRecordingRequest {
+                clock: None,
                 hash_every_file: false,
                 expected: &view,
                 paths: &["n"],
