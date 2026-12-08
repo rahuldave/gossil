@@ -39,6 +39,7 @@ website:
       - section: Guides
         contents:
           - vcs.md
+          - fossil.md
           - issues.md
           - working-with-repositories.md
           - compare-with-git.md

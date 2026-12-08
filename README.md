@@ -24,6 +24,8 @@ proof are separate.
 
 Read the [tutorial](docs/tutorial.md). It follows one working day with the commands of
 this build, from an empty folder to a public check-in and a list of tasks.
+[Use Gossil with stock Fossil](docs/fossil.md) lists the stock Fossil command lines that were tested
+and found safe on a Gossil repository file.
 
 Read the [product documentation](https://rahuldave.com/gossil/), start with
 [a file round trip](docs/getting-started.md), or browse the

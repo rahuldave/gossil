@@ -545,6 +545,8 @@ refuses to create a name with a colon, so the start of a name never reads as a p
 
 Gossil cannot sync yet, so stock Fossil 2.29 carries the shared check-ins to your team. The commands
 below need `fossil` on your `PATH`.
+[Use Gossil with stock Fossil](fossil.md) lists the stock Fossil command lines that were tested on the
+Gossil repository file.
 
 Do not run stock `fossil server` or `fossil ui` on the Gossil repository file. A stock Fossil server
 gives each private check-in, file and issue to any reader who asks for it by its hash. A
@@ -598,8 +600,9 @@ accepts. But a push back can by mistake send a check-in that Gossil refuses. Bef
 the clone, keep a backup copy of the Gossil repository file.
 
 Do not run `fossil all` on a computer that opened the Gossil repository file with stock Fossil. A
-`fossil open` of the file adds it to the list of `fossil all list`. A later `fossil all rebuild`
-rebuilds the file and drops the tables of Gossil. Each `gos` command then refuses the file.
+`fossil open` or a `fossil info` of the file adds it to the list of `fossil all list`. A later
+`fossil all rebuild` rebuilds the file and drops the tables of Gossil. Each `gos` command then refuses
+the file.
 
 `fossil settings autosync off -R ~/demo/team.fossil` also stops the push of each commit. But the clone
 still names the Gossil repository file, so a later `fossil sync` still pushes to it. A teammate who
@@ -650,7 +653,8 @@ stock Fossil wrote and Gossil did not. It arrives in a push back from a stock cl
 stock clone with `fossil pull -R`. A stock command on the file, such as `fossil commit` or
 `fossil tag add`, also adds one. Gossil accepts each of these stock artifacts as public history:
 
-- a check-in on `trunk` or on a shared branch, also a merge, a rename or a cherry-pick
+- a check-in on `trunk` or on a shared branch, also a merge, a rename or a cherry-pick, except a
+  merge that renames a file or uses `--integrate`
 - a new branch from `fossil branch new` or `fossil commit --branch`
 - a tag of a public check-in, the first check-in of the repository too
 - a close or a reopen of a public check-in other than the tip of `trunk`, and `fossil amend` of its
@@ -783,8 +787,8 @@ a stock command such as `fossil test-content-erase` changed the file in place be
 take an older backup, and make again each `gos` change that you made after it. In the stock clone that
 sent them, purge them with `fossil purge`, or keep them there.
 
-Examples of such artifacts are a technote, a forum post, a merge that renames a file, a check-in from
-`fossil commit --delta` and a branch color. Other examples are a propagating tag from `fossil tag add
+Examples of such artifacts are a technote, a forum post, a merge that renames a file, a merge with
+`--integrate`, a check-in from `fossil commit --delta` and a branch color. Other examples are a propagating tag from `fossil tag add
 --propagate` or `fossil amend --branch`, and a control artifact that sets another tag, such as one of
 `fossil amend --date`. Gossil also refuses a cancel of `trunk`, a raw `closed` tag and a private
 check-in that stock Fossil writes. It refuses a close of the tip of `trunk`, which Gossil never writes, and a stock

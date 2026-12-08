@@ -55,7 +55,7 @@ Read and follow @.agents/instructions/prose.md
   `docs/delta-decoder.md`, `docs/blob-primitives.md`, `docs/token-codec.md`,
   `docs/local-storage.md`, `docs/native-storage.md`, `docs/artifact-parser.md`,
   `docs/glob.md`, `docs/file-path.md`, `docs/history.md`, `docs/git-reader.md`,
-  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, `docs/vcs.md`, `docs/tutorial.md`, the ten Gest value guides
+  `docs/task-ticket.md`, `docs/gest-ticket.md`, `docs/issue-ticket.md`, `docs/issue-read.md`, `docs/issues.md`, `docs/vcs.md`, `docs/fossil.md`, `docs/tutorial.md`, the ten Gest value guides
   `docs/gest-*-values.md`, `docs/gest-model.md`, `docs/local-records.md` and
   `docs/development-plan.md`.
 - Product specification: `~/Projects/AIProjectInfra/docs/gossil/README.md` and its linked pages.
@@ -395,6 +395,14 @@ real binaries and compares the output. It shares the helpers of
 `tests/support/guide_transcript.rs` with `tests/vcs_guide.rs`. `just tutorial-fossil`
 also runs the stock Fossil steps of its sharing section. The job `check` of the
 release workflow runs `just tutorial-fossil` after `just check`.
+
+Stock Fossil guide: `docs/fossil.md` names each command of `fossil help -a` of
+the pinned Fossil, and gives a verdict for each tested command line on a Gossil
+repository file. It says what a stock clone gets after each Gossil action.
+`tests/fossil_guide.rs` builds a fresh repository for each case, runs the stock
+commands, works out each verdict and compares it with the page. Its ignored
+tests need the pinned Fossil, and `just tutorial-fossil` runs them in about one
+minute. Change a row of the page and of the test together.
 
 Each PR that adds or
 changes a user-visible command updates the tutorial and its test in the same PR.

@@ -133,6 +133,12 @@ Done in 0.48.0:
   `just tutorial-fossil` also runs its stock Fossil steps. One of its sections
   maps each idea of Git to Gossil. Another says what Gossil keeps, adds and
   lacks beside stock Fossil.
+- **Stock Fossil guide.** [Use Gossil with stock Fossil](fossil.md) names each
+  command of `fossil help -a`, and gives a verdict for each tested command line
+  on a Gossil repository file. It also says what a stock clone gets after each
+  Gossil action. `tests/fossil_guide.rs`
+  checks that the page names each command, and `just tutorial-fossil` proves each
+  verdict with the pinned Fossil.
 - **Capacity.** `just capacity` measures an update across 20,000 files, an
   update to the shared root and back with a file of 100,000,000 bytes, and a
   revert of 1,000 edited files, beside Fossil and Git. It also measures a
