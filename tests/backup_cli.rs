@@ -816,6 +816,7 @@ fn a_restore_waits_for_a_writer_and_refuses_another_page_size() {
             .unwrap();
     });
     let image = std::fs::read(&r.repo).unwrap();
+    // The count also shows that the restore removes its copy of the backup after it fails.
     let copies = std::fs::read_dir(&r.home).unwrap().count();
     assert_eq!(r.restore("b.gossil").status.code(), Some(1));
     assert_eq!(std::fs::read(&r.repo).unwrap().len(), image.len());
@@ -1068,6 +1069,119 @@ fn a_checkout_binds_to_a_backup_only_after_its_file_is_gone() {
         ],
     ));
     assert!(status.ends_with("R\tprivate\t\"notes.txt\"\n"), "{status}");
+}
+
+#[test]
+/// A backup keeps the lock against stock Fossil of `gos v lock`. A restore keeps the
+/// lock state of the repository, and says so when it differs from the backup. A restore
+/// to a missing repository file takes the state of the backup and prints it. No copy of
+/// the backup stays in the folder.
+fn a_restore_keeps_the_lock_of_the_repository() {
+    let r = one_commit();
+    let repo = r.path();
+    let set = |verb: &str, file: &Path| {
+        ok(r.run(
+            &r.home,
+            &["v", verb, "--repository", file.to_str().unwrap()],
+        ))
+    };
+    let is_locked = |file: &Path| {
+        set("lock", file).contains("is already locked against stock Fossil; nothing changed")
+    };
+    let is_unlocked = |file: &Path| set("unlock", file).contains("is not locked; nothing changed");
+    set("lock", &r.repo);
+    ok(r.backup("locked.gossil", &[]));
+    assert!(is_locked(&r.home.join("locked.gossil")));
+    set("unlock", &r.repo);
+    ok(r.backup("unlocked.gossil", &[]));
+    assert!(is_unlocked(&r.home.join("unlocked.gossil")));
+    let names = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&r.home)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names();
+    // Two restores in one second would give the kept copy the same name.
+    let restore = |name: &str| {
+        let text = ok(r.restore(name));
+        std::fs::remove_file(one_named(&r.home, "repo.gossil.before-restore-")).unwrap();
+        assert_eq!(names(), before, "a copy of the backup stays");
+        text
+    };
+    // A commit after the backups, which each restore that changes the copy must drop,
+    // so the test sees that the restore wrote the pages of the backup.
+    let late = |comment: &str| {
+        std::fs::write(r.root("a").join("notes.txt"), comment.as_bytes()).unwrap();
+        ok(r.commit_as("a", comment));
+        assert!(ok(r.v("a", &["timeline"])).contains(comment));
+    };
+    let dropped = |comment: &str| {
+        assert!(!ok(r.v("a", &["timeline"])).contains(comment), "{comment}");
+        r.verify(&r.repo);
+    };
+    // The repository is unlocked, and the backup is locked.
+    late("late-one");
+    let text = restore("locked.gossil");
+    dropped("late-one");
+    assert!(
+        text.contains(&format!(
+            "The repository stays unlocked against stock Fossil, though the backup is locked. Run gos v lock --repository {repo} to lock it\n"
+        )),
+        "{text}"
+    );
+    assert!(is_unlocked(&r.repo));
+    // The repository is locked, and the backup is unlocked: a locked server stays locked.
+    set("lock", &r.repo);
+    late("late-two");
+    let text = restore("unlocked.gossil");
+    dropped("late-two");
+    assert!(
+        text.contains(
+            "The repository stays locked against stock Fossil, though the backup is not locked\n"
+        ),
+        "{text}"
+    );
+    assert!(is_locked(&r.repo));
+    // A restore whose backup has the state of the repository says nothing of the lock.
+    let text = restore("locked.gossil");
+    assert!(!text.contains("stock Fossil"), "{text}");
+    assert!(is_locked(&r.repo));
+    r.verify(&r.repo);
+    // A missing repository file takes the state of the backup, and the restore prints it.
+    for (backup, line) in [
+        (
+            "locked.gossil",
+            format!(
+                "The restored repository is locked against stock Fossil, as the backup is. Run gos v unlock --repository {repo} to unlock it\n"
+            ),
+        ),
+        (
+            "unlocked.gossil",
+            format!(
+                "The restored repository is not locked against stock Fossil, as the backup is not. On a server, run gos v lock --repository {repo} to lock it\n"
+            ),
+        ),
+    ] {
+        let aside = r.home.join("aside");
+        std::fs::create_dir_all(&aside).unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = r.repo.as_os_str().to_owned();
+            file.push(suffix);
+            let _ = std::fs::rename(&file, aside.join(format!("repo{suffix}")));
+        }
+        let text = ok(r.restore(backup));
+        assert!(text.contains(&line), "{text}");
+        assert_eq!(is_locked(&r.repo), backup == "locked.gossil");
+        std::fs::remove_dir_all(&aside).unwrap();
+        let mut left = names();
+        left.retain(|name| !name.starts_with("repo.gossil-"));
+        let mut expected = before.clone();
+        expected.retain(|name| !name.starts_with("repo.gossil-"));
+        assert_eq!(left, expected, "a copy of the backup stays");
+    }
 }
 
 #[test]

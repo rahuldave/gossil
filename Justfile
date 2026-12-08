@@ -105,7 +105,7 @@ issue-ticket-interop:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_init_cli stock_fossil_reads -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test bracket_text_cli stock_fossil_reads -- --ignored
 
-# Run every command of docs/tutorial.md and docs/vcs.md, the stock Fossil steps of their sharing sections included, and prove each verdict of docs/fossil.md, with the pinned Fossil reference; exit 5 means not-run.
+# Run every command of docs/tutorial.md and docs/vcs.md, the stock Fossil steps of their sharing sections included, prove each verdict of docs/fossil.md, and sweep stock commands over a file that gos v lock locked, with the pinned Fossil reference; exit 5 means not-run.
 tutorial-fossil:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -117,6 +117,7 @@ tutorial-fossil:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test tutorial the_tutorial_runs_with_stock_fossil -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_guide the_vcs_guide_runs_with_stock_fossil -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_guide -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_lock -- --ignored
 
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
 issue-demo:

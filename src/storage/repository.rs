@@ -73,7 +73,10 @@ pub use undo::{
 pub use update::{
     FileAction, FileChange, MaterializeKind, UpdateOutcome, UpdateRequest, VersionStamp,
 };
+/// Read, add and drop the lock against stock Fossil.
+mod fossil_lock;
 mod initialization;
+pub use fossil_lock::FossilLock;
 /// Store and replay private issue tickets. The file is `src/storage/issue_ticket.rs`.
 /// The module is a child of this one so that it shares the owner's admission.
 #[path = "issue_ticket.rs"]

@@ -671,6 +671,29 @@ $ fossil timeline -R ~/demo/team.fossil
 +++ no more data (8) +++
 ```
 
+## Lock the repository on a server
+
+On a server or an agent host, lock the Gossil repository file, so that stock Fossil refuses it. Each
+stock command that opens the file as a repository then exits with `not a valid repository` and changes
+nothing. Stock Fossil cannot serve, read, clone, sync or rebuild the file. These commands lock the file
+and unlock it again:
+
+```sh
+gos v lock --repository ~/demo/demo.gossil
+gos v unlock --repository ~/demo/demo.gossil
+```
+
+Both commands need only the repository, and no checkout. A new repository is unlocked, and `gos v info`
+prints the state in its line `fossil-lock`.
+
+A backup keeps the lock state of the repository, and a restore keeps the lock state that the
+repository has, so a locked server stays locked. If you share files through a stock clone, as the
+section above shows, leave the file unlocked on your own computer. Stock Fossil cannot clone a locked
+file, push to it or pull from it. The lock does not stop `sqlite3`, a copy of the file, or a stock
+command that takes the file as a plain path, such as `fossil uv add FILE`.
+[Use Gossil with stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host) gives
+the details.
+
 ## Work in several checkouts
 
 One repository can have several checkouts, as in Fossil. Run `gos v open` with a new

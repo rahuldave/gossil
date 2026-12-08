@@ -2204,6 +2204,15 @@ The required object
 inventory and complete stored definitions are
 checked before mutation. Known optional schema families return an unsupported
 configuration error. Unregistered persistent triggers receive a separate error.
+The one trigger that the check admits is the lock against stock Fossil, which
+`gos v lock` adds and `gos v unlock` drops. The catalog has one fingerprint
+with it and one without it, so a trigger with another name, table or body
+is refused.
+
+The inventory leaves out only the objects of SQLite itself. They are the tables
+`sqlite_sequence` and `sqlite_stat1` to `sqlite_stat4`, and the indexes of
+`UNIQUE` and `PRIMARY KEY` constraints, which have no SQL. Each other object
+counts, also one whose name starts with `sqlite_`.
 
 Dynamic ticket templates, extension schemas and their registry transitions
 remain unimplemented. A shared commit writes the public receipts of the artifacts

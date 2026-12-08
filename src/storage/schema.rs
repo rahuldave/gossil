@@ -66,6 +66,32 @@ pub(super) const NEWEST_CATALOG: i64 = 9;
 const CATALOG9_FINGERPRINT: &str =
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
 
+/// The registered fingerprint of catalog 9 with the lock against stock Fossil, which
+/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG9_FINGERPRINT`].
+const CATALOG9_LOCKED_FINGERPRINT: &str =
+    "bd5411ad34d721f6f1037917ee429e47329ead6f17103fb618d9327a88bb4279";
+
+/// The lock against stock Fossil, which `gos v lock` adds.
+///
+/// Stock Fossil takes a file as a repository only when 7 names of its schema are among
+/// `blob`, `delta`, `rcvfrom`, `user`, `config`, `mlink` and `plink`
+/// (`db_looks_like_a_repository` of its `db.c`). SQLite keeps the names of triggers
+/// apart from the names of tables, so this trigger adds an eighth name, and every stock
+/// command that opens the file as a repository refuses it with `not a valid
+/// repository`. The trigger changes no table. It runs before a delete from `g_storage`,
+/// which is never deleted, and `WHEN 0` keeps it from running. The catalog fingerprint
+/// holds its exact text, so a trigger of any other text is refused.
+pub(super) const FOSSIL_LOCK: &str = "CREATE TRIGGER \"user\" BEFORE DELETE ON g_storage WHEN 0 BEGIN SELECT 'gos v lock: stock Fossil counts this trigger as its table user and refuses the file; gos v unlock drops it'; END";
+
+/// Drop the lock against stock Fossil, for `gos v unlock`.
+pub(super) const FOSSIL_UNLOCK: &str = "DROP TRIGGER \"user\"";
+
+/// Count the triggers named `user`.
+///
+/// The count is 1 when the file holds the lock, and 0 when not.
+pub(super) const FOSSIL_LOCKED: &str =
+    "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='user'";
+
 /// The fingerprint of catalog 8, of Gossil 0.45.0, before `g_receive`. Each
 /// command refuses it as an older catalog, with exit 78.
 const CATALOG8_FINGERPRINT: &str =
@@ -79,7 +105,14 @@ const CATALOG7_FINGERPRINTS: [&str; 2] = [
 ];
 
 /// Every schema object outside SQLite's own, with its stored definition, in a fixed order.
-const CATALOG_ROWS: &str = "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name";
+///
+/// SQLite's own objects are its tables `sqlite_sequence` and `sqlite_stat1` to
+/// `sqlite_stat4`, and the indexes of `UNIQUE` and `PRIMARY KEY` constraints. Such an index
+/// has no SQL, and its name starts with `sqlite_autoindex_`. Every other row counts,
+/// including an object whose name starts with `sqlite_`, which a person can add only by an
+/// edit of the schema by hand. The query also counts a name such as `sqliteXuser`, which
+/// `LIKE 'sqlite_%'` would leave out.
+const CATALOG_ROWS: &str = "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE NOT ((type='table' AND name IN('sqlite_sequence','sqlite_stat1','sqlite_stat2','sqlite_stat3','sqlite_stat4')) OR (type='index' AND sql IS NULL AND substr(name,1,17)='sqlite_autoindex_')) ORDER BY type,name";
 
 /// At most two storage markers, so that a duplicate marker is visible.
 const MARKER_ROWS: &str = "SELECT storage_version FROM g_storage LIMIT 2";
@@ -164,7 +197,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG9_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG9_FINGERPRINT | CATALOG9_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
         CATALOG8_FINGERPRINT => Err(StorageError::older_catalog(8)),
         hash if CATALOG7_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(7)),
         hash => Err(StorageError::state(format!(

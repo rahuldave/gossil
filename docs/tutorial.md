@@ -182,6 +182,7 @@ local-root: "~/demo/hello"
 checkout: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
 shared-head: 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753
 private-head: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
+fossil-lock: unlocked
 ```
 
 ## Go back to an older version and return
@@ -769,6 +770,49 @@ copy a backup over the repository with `cp`. The write-ahead log of the old repo
 it, would then corrupt the new file. The [command reference](cli.md#back-up-and-restore-a-repository)
 says what a restore does to each checkout.
 
+## Lock the repository against stock Fossil
+
+On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
+file. No stock command that opens it as a repository can show your private data, serve it or destroy
+the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.
+
+```text
+$ gos v lock --repository ~/demo/hello.gossil
+locked ~/demo/hello.gossil against stock Fossil
+Stock Fossil now refuses to open this file as a repository, with "not a valid repository".
+These stop working on this file:
+  - every fossil command that opens it as a repository, such as timeline, info, ui,
+    server, http, sql, rebuild, export and scrub, and fossil all rebuild skips it
+  - fossil clone, pull, push and sync with this file, so a teammate cannot clone it
+    or sync a clone with it; each clone keeps its own copy
+  - a stock checkout of this file: its files stay, but status, commit and update refuse
+The lock does not stop these:
+  - sqlite3, or any other program that reads SQLite, reads every row
+  - a copy of the file, made by cp or left by a failed fossil clone, holds every row;
+    the copy stays locked
+  - stock commands that take the file as a plain path, such as fossil uv add FILE,
+    which stores the bytes of the file in another repository, and
+    fossil test-without-rowid FILE, which rewrites tables so that gos refuses the file
+  - fossil login-group join FILE in another repository, which writes rows into the
+    config and user tables of this file, and the setting email-send-db set to this file
+  - fossil server or fossil http on a folder that holds the file, which lists its name,
+    its project name and the age of its newest check-in, private ones included
+gos reads and writes the file as before. Run gos v unlock to let stock Fossil open it again.
+$ fossil timeline -R ~/demo/hello.gossil  # exit status 1
+not a valid repository: ~/demo/hello.gossil
+$ gos v verify --repository ~/demo/hello.gossil
+verified: 14 check-ins, 3 issues, 16 tables compared
+$ gos v unlock --repository ~/demo/hello.gossil
+unlocked ~/demo/hello.gossil
+Stock Fossil can open this file again. Its reads show the private history, and some of
+its commands drop the Gossil tables; docs/fossil.md says which commands are safe.
+```
+
+Lock and unlock need only the repository, and no checkout. `gos v info` prints the state in its line
+`fossil-lock`. A backup keeps the lock state of the repository, and a restore keeps the lock state that the
+repository has. The page [Use Gossil with stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host)
+says what the lock does not stop. For example, `sqlite3` still reads every row of the file.
+
 ## If you know Git or Fossil
 
 Most ideas of Gossil come from Fossil, and the scope of a file is new in Gossil. Each part below says
@@ -789,10 +833,10 @@ commands follows the parts.
   `gos v close` removes one. Gossil keeps the state of each checkout in the repository file. It writes
   only `.gossil/checkout.json` into the checkout, which names the repository.
 
-Git and Fossil find the repository from the current folder. Each `gos v` command, except `init` and
-`verify`, must run inside the checkout, and it also needs `--repository` and `--checkout`. `gos i`
-finds both through the checkout. Git reads your name from its settings, and takes the date from the
-clock. `gos v commit` needs `--user`, and takes the date from the clock too.
+Git and Fossil find the repository from the current folder. Each `gos v` command must run inside the
+checkout, and it also needs `--repository` and `--checkout`. The exceptions are `init`, `verify`,
+`backup`, `lock` and `unlock`. `gos i` finds both through the checkout. Git reads your name from its settings, and takes the
+date from the clock. `gos v commit` needs `--user`, and takes the date from the clock too.
 
 ### A commit with no staging area
 
@@ -964,8 +1008,8 @@ Gossil lacks some features of Git and Fossil, such as merge and renames. The sec
 ### Commands of Git, Fossil and Gossil
 
 The table maps each task of this page to its command in Git, in Fossil and in Gossil. Most `gos v`
-commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify` and `backup`
-take only `--repository`.
+commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify`, `backup`,
+`lock` and `unlock` take only `--repository`.
 
 | Task | Git | Fossil | Gossil |
 |---|---|---|---|
@@ -992,6 +1036,7 @@ take only `--repository`.
 | Check the repository | `git fsck` | `fossil test-integrity` | `gos v verify` |
 | Back up the repository | Copy the `.git` folder, or `git bundle create FILE --all` | `fossil backup FILE` | `gos v backup FILE` |
 | Track tasks | No command | `fossil ticket` | `gos i task create`, `list`, `show` |
+| Make stock Fossil refuse the repository file | No command | No command | `gos v lock`, `gos v unlock` |
 
 ## Gossil and Fossil
 
@@ -1028,8 +1073,10 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`. A fork that a stock
   clone pushes back stays readable, and `gos v status` warns of it. Merge the fork in a stock clone.
 - **Tasks.** Gossil keeps the tasks of Gest as private Fossil tickets.
-- **Explicit names.** Each `gos v` command, except `init`, `verify` and `backup`, names the repository
-  and the checkout with `--repository` and `--checkout`.
+- **A lock against stock Fossil.** `gos v lock` makes stock Fossil refuse the Gossil file, for a server
+  or an agent host, and `gos v unlock` lets it open the file again.
+- **Explicit names.** Each `gos v` command, except `init`, `verify`, `backup`, `lock` and `unlock`, names the
+  repository and the checkout with `--repository` and `--checkout`.
 
 ### Use stock Fossil on the Gossil file
 
@@ -1050,6 +1097,10 @@ unsafe. The page also says what a stock clone gets after each Gossil action. It 
 
 Give your team a stock clone, and keep the Gossil file to yourself. Before each stock command that
 writes to the Gossil file, such as a pull, make a backup with `gos v backup`.
+
+On a server or a computer where agents work, lock the Gossil file with `gos v lock`, as the section
+[lock the repository against stock Fossil](#lock-the-repository-against-stock-fossil) shows. Each
+stock command that opens the file as a repository then refuses the file.
 
 ### What Fossil has and Gossil lacks
 

@@ -146,6 +146,18 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: true,
     },
     VcsCommand {
+        names: &["lock"],
+        usage: "Usage: gossil vcs lock --repository REPO",
+        summary: "Make stock Fossil refuse the repository file, for a server or an agent host",
+        own_help: true,
+    },
+    VcsCommand {
+        names: &["unlock"],
+        usage: "Usage: gossil vcs unlock --repository REPO",
+        summary: "Let stock Fossil open the repository file again",
+        own_help: true,
+    },
+    VcsCommand {
         names: &["test-delta-create"],
         usage: "Usage: gossil vcs test-delta-create ORIGIN TARGET DELTA",
         summary: "Write the delta from ORIGIN to TARGET into DELTA",
@@ -763,8 +775,8 @@ pub(super) fn is_vcs_command(name: &OsStr) -> bool {
 /// * `name` - A command name or alias that [`is_vcs_command`] accepts.
 ///
 /// # Returns
-/// True for `init`, `new`, `info`, `branch`, `timeline`, `log`, `verify` and `backup`, whose modules answer
-/// `--help` and `-h` themselves; false for every other name.
+/// True for `init`, `new`, `info`, `branch`, `timeline`, `log`, `verify`, `backup`, `lock` and
+/// `unlock`, whose modules answer `--help` and `-h` themselves, and false for every other name.
 pub(super) fn owns_help(name: &OsStr) -> bool {
     find(name).is_some_and(|command| command.own_help)
 }

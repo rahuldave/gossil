@@ -520,6 +520,27 @@ names `gos v backup --repository REPO --restore BACKUP`. `tests/backup_cli.rs` c
 beside a writer and restores with several checkouts, and `just backup-oracle` reads a backup
 with stock Fossil. A backup holds all private data.
 
+Fossil lock: `gos v lock` and `gos v unlock`, in `src/vcs_lock.rs` and
+`src/storage/repository/fossil_lock.rs`, add and drop one trigger named `user`
+on `g_storage` (`FOSSIL_LOCK` in `src/storage/schema.rs`). Stock Fossil counts
+it as its table `user`, so each stock command that opens the file as a
+repository exits with `not a valid repository`. Both take only `--repository`.
+A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
+catalog admits catalog 9 with and without that exact trigger, by two
+fingerprints, and refuses every other trigger.
+
+The section "Decision" of `fossil-boundary-amendment.md` of the specification
+holds the owner decision of 2026-12-08. It builds no public Fossil file,
+`docs/fossil.md` is the boundary, and the lock is an option for servers.
+`tests/fossil_lock.rs` sweeps stock commands over a locked file in
+`just tutorial-fossil`. A backup keeps the trigger. A
+restore keeps the lock state of the repository: it writes the pages from a copy
+of the backup of mode 0600, `Scratch` in `src/storage/backup.rs`, that gets the
+state read under the write lock, so the state holds in the one write. A
+restore to a missing file takes the state of the backup. `restored` in
+`src/vcs_backup.rs` prints the state when it differs from the backup or the
+file was missing.
+
 The source CLI also exposes `verify` through both executable and group aliases.
 It runs the full proof of an explicit repository, or with `--issue` the proof of
 one issue, and changes nothing. See the "Verify a repository" section of `docs/cli.md`.
@@ -724,7 +745,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.49.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.50.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

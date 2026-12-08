@@ -831,6 +831,8 @@ mod vcs_diff;
 mod vcs_info;
 /// Adapt checkout-free native initialization for the product executables.
 mod vcs_init;
+/// Lock a repository against stock Fossil with `lock`, and drop the lock with `unlock`.
+mod vcs_lock;
 /// Compose native registration and locator recovery for the product CLI.
 mod vcs_open;
 /// Adapt explicit scope selection and private all-tracked recording for product executables.

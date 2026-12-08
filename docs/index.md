@@ -36,7 +36,8 @@ hashes and token escaping.
 Gest is a task and artifact tracker. The converters in the module table use its record model for tasks, projects, authors, artifacts, iterations, tags, notes, relationships, entity tags and iteration tasks.
 
 Use [`vcs info`](cli.md#inspect-current-recorded-checkout-identity) to show the
-current recorded checkout and its shared and private heads. Explicit repository
+current recorded checkout, its shared and private heads, and whether the file is
+locked against stock Fossil. Explicit repository
 and checkout selections and a complete locator are required. The source
 [`vcs timeline` and `vcs log` commands](cli.md#read-recorded-ancestry)
 print recorded ancestry as compact NDJSON, or as text with `--format text`, one
@@ -99,6 +100,8 @@ other Gest commands, a server and a user interface remain planned.
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
 [Use Gossil with stock Fossil](fossil.md) lists the stock Fossil command lines that were tested
 and found safe on a Gossil repository file. It also says what a stock clone gets.
+On a server or an agent host, [`gos v lock`](cli.md#lock-a-repository-against-stock-fossil) makes
+stock Fossil refuse the file.
 See [development](development-plan.md) for current limits and contribution steps.
 
 ## Tracking and private recording

@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.49.0:
+Done in 0.50.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -169,6 +169,10 @@ Done in 0.49.0:
   `backup --restore` keeps a copy of the repository beside it, then writes the backup
   over it through SQLite. Each message that asks for a restore names this
   command. `just backup-oracle` reads a backup with the pinned Fossil.
+- **Lock against stock Fossil.** For a server or an agent host, `lock` adds a
+  trigger that makes each stock command that opens the file as a repository
+  refuse it. `unlock` drops the trigger, and `info` prints the state. A backup keeps the lock,
+  and a restore keeps the lock state of the repository.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
 - **Library only.** The check-in graph paths and common ancestors, and the
@@ -503,6 +507,11 @@ repository, or the proof of one issue, and changes nothing. The proofs are
 The module `vcs_backup` runs [`vcs backup`](cli.md#back-up-and-restore-a-repository). It parses
 the options, and `storage::backup` makes the copy and the restore. `tests/backup_cli.rs` holds the
 controls of the command.
+The module `vcs_lock` runs [`vcs lock` and `vcs unlock`](cli.md#lock-a-repository-against-stock-fossil).
+They add and drop the trigger that makes stock Fossil refuse the file, through
+`LocalOwnerRepository::set_fossil_lock` in `storage::repository::fossil_lock`. `tests/fossil_lock.rs`
+holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
+locked file.
 
 The focused CLI controls are in `tests/vcs_init_cli.rs`; parser, environment,
 password and receipt controls are in the private `vcs_init` module. Source edits
@@ -677,7 +686,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.49.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.50.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 
