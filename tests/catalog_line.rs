@@ -346,7 +346,10 @@ fn bytes(repo: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exact: bool) {
     let (temp, root, second, repo) = registered_with(binary, marker);
     let canonical = std::fs::canonicalize(&repo).unwrap();
-    let expected = message.replace("REPO", canonical.to_str().unwrap());
+    let expected = message.replace(
+        "repository REPO is",
+        &format!("repository {} is", canonical.to_str().unwrap()),
+    );
     let before = bytes(&repo);
     let locator = std::fs::read(root.join(".gossil/checkout.json")).unwrap();
     for family in FAMILIES {
@@ -484,9 +487,13 @@ fn foreign_file_keeps_every_byte(home: &Path, repo: &Path, codes: [i32; 2], mess
     assert_eq!(before[0].1.as_ref().unwrap()[18..20], [1, 1], "not WAL");
     let root = home.join("foreign-root");
     std::fs::create_dir_all(&root).unwrap();
+    // Only the CAT-07 message names the path; the restore advice keeps its words.
     let expected = message.replace(
-        "REPO",
-        std::fs::canonicalize(repo).unwrap().to_str().unwrap(),
+        "repository REPO is",
+        &format!(
+            "repository {} is",
+            std::fs::canonicalize(repo).unwrap().to_str().unwrap()
+        ),
     );
     let run = |args: &[&std::ffi::OsStr]| {
         command(env!("CARGO_BIN_EXE_gos"), home)
@@ -527,7 +534,7 @@ fn foreign_file_keeps_every_byte(home: &Path, repo: &Path, codes: [i32; 2], mess
 }
 
 /// The refusal of a repository that has lost its Gossil tables, as `gos` prints it.
-const LOST: &str = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup\n";
+const LOST: &str = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP\n";
 
 #[test]
 /// A plain SQLite file, a file with the Fossil `blob` table and no Gossil tables, and
@@ -562,7 +569,10 @@ fn files_that_are_not_at_catalog_6_keep_every_byte() {
     foreign_file_keeps_every_byte(temp.path(), &repo, [78, 78], &older);
     let repo = std::fs::canonicalize(&repo).unwrap();
     let before = bytes(&repo);
-    let expected = older.replace("REPO", repo.to_str().unwrap());
+    let expected = older.replace(
+        "repository REPO is",
+        &format!("repository {} is", repo.to_str().unwrap()),
+    );
     for args in [&["v", "status", "--repository"][..], &["i", "task", "list"]] {
         let mut run = command(env!("CARGO_BIN_EXE_gos"), temp.path());
         run.current_dir(&root).args(args);

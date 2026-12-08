@@ -643,6 +643,14 @@ pub fn entry() -> std::process::ExitCode {
         );
     }
     if args.first().is_some_and(|arg| arg == "vcs")
+        && args.get(1).is_some_and(|arg| arg == "backup")
+    {
+        return crate::vcs_backup::run(&args[2..]).map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
+    if args.first().is_some_and(|arg| arg == "vcs")
         && args.get(1).is_some_and(|arg| arg == "verify")
     {
         return crate::vcs_verify::run(&args[2..]);
@@ -826,6 +834,7 @@ mod tests {
             "timeline",
             "log",
             "verify",
+            "backup",
             "cat",
             "diff",
             "branch",

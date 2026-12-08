@@ -1070,7 +1070,7 @@ drops each `g_` table. Open then refuses the repository, and the CLI exits 78
 with this message:
 
 ```text
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP
 ```
 
 A stock `fossil push` or `fossil sync` sends no private artifact and empties
@@ -1144,6 +1144,11 @@ keeps the log beside the file that the link names. It then looks for the log and
 its index at the resolved path, and opens the file there.
 
 A command that writes refuses such a file by name.
+
+`gos v backup` opens its repository file by the same rule, through `read_open` in
+`src/storage/repository.rs`. So a backup of a file that the user may not write makes
+no log beside it. `gos v backup --restore` calls `write_open` in the same file, which refuses
+such a file by name before SQLite opens it.
 
 The CLI retries a command once, after `database is locked` or the
 `locking protocol` error of the WAL. A `commit`, `branch` or `tag` command whose date comes
@@ -1974,7 +1979,7 @@ bytes. It refuses each other file by any route. Fossil makes public each file
 that a public check-in names, even when the sender held only its hash. So a
 crafted check-in that names the hash of a private file or of a private task
 makes it public on a push, and no fact of the file tells that apart from a
-sender that held the bytes. The message says to copy the backup, and to publish
+sender that held the bytes. The message says to restore the backup with `gos v backup --restore`, and to publish
 the file with `gos v scope` and a shared commit if the bytes are meant to be
 public. The crosslink leaves the empty file out of `unclustered`, and the walk
 accepts it with no row there.
@@ -2068,8 +2073,8 @@ change, but took 5.2 s on that file. So a write runs neither.
 
 Do not change the ticket settings of the Gossil file, and do not run
 `fossil test-content-erase` on it. If `verify` refuses
-the file, copy over it a backup that `verify` accepts, and make again each `gos`
-change made after that backup.
+the file, restore a backup that `verify` accepts with `gos v backup --restore`. Then
+make again each `gos` change that you made after that backup.
 
 The table `g_admitted` of catalog 9 holds the mark of what the file admitted. It
 has one row, with the largest RID of `blob` and the largest ID of `rcvfrom` at the
@@ -2098,9 +2103,9 @@ The proof is the same for every write, so a refusal names the same fault that
 `verify` names. When new artifacts have arrived, a refusal of the proof also names
 up to three of them, with the kind, the user and the date of each.
 
-The message then says that no gos write has run since they arrived. It names a backup that
-`gos v verify` accepts, such as the one from before their arrival, which loses no
-gos work. If `verify` refuses that backup too, a stock command such as `fossil
+The message then says that no gos write has run since they arrived. It says to restore a
+backup that `gos v verify` accepts with `gos v backup --restore`, such as the one from
+before their arrival, which loses no gos work. If `verify` refuses that backup too, a stock command such as `fossil
 test-content-erase` changed the file in place before they arrived. The message
 then says to take an older backup, and to make again each gos change made after
 it. A refusal for an artifact that shows

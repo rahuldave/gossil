@@ -996,19 +996,19 @@ pub(super) fn near_date(stored: &Value, julian: f64) -> bool {
 }
 
 /// The recovery that a refusal of an artifact of stock Fossil names.
-pub(super) const FOREIGN_RECOVERY: &str = "Copy the backup that you made before the push or the stock command over the repository file. A stock clone that holds the artifact sends it again on its next push: there, remove it with fossil purge checkins and its hash for a check-in, or fossil purge artifacts and its hash for another artifact, then make the change again with the commands that the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md lists";
+pub(super) const FOREIGN_RECOVERY: &str = "Restore the backup that you made before the push or the stock command with gos v backup --repository REPO --restore BACKUP. A stock clone that holds the artifact sends it again on its next push: there, remove it with fossil purge checkins and its hash for a check-in, or fossil purge artifacts and its hash for another artifact, then make the change again with the commands that the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md lists";
 
 /// The recovery that the refusal of private content that stock Fossil made public names.
-pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Copy the backup that you made before the push over the repository file, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup";
+pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before the push with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup";
 
 /// The recovery from private bytes that a check-in of stock Fossil made public. Fossil
 /// makes public each file that a public check-in names, also when the sender held
 /// only its hash, so the file cannot show that the bytes came from outside.
-pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so copy the backup that you made before the pull, the push or the stock command over the repository file, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted";
+pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted";
 
 /// The recovery from private content that stock Fossil made public in place, as
 /// `fossil publish` does.
-pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
+pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
 
 /// The first public artifact that shows private data in the rows of Fossil, the part
 /// of [`WriteTransaction::refuse_exposed`] that SQL reads. Each row gives the RID and
@@ -3834,7 +3834,7 @@ impl WriteTransaction<'_> {
                     .unwrap_or_default();
                 if public && self.artifact_is_private(&target, work).await? {
                     return Err(StorageError::state(format!(
-                        "the public control artifact {hash} names the private check-in {target}, so a push from this file would send that hash to a clone; stock fossil branch close and fossil branch reopen of a private branch write such an artifact. Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, then close or reopen the private branch with gos v branch close or gos v branch reopen, which keep the artifact private"
+                        "the public control artifact {hash} names the private check-in {target}, so a push from this file would send that hash to a clone; stock fossil branch close and fossil branch reopen of a private branch write such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, then close or reopen the private branch with gos v branch close or gos v branch reopen, which keep the artifact private"
                     )));
                 }
             }
@@ -3853,7 +3853,7 @@ impl WriteTransaction<'_> {
             != 0
         {
             return Err(StorageError::state(
-                "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file",
+                "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP",
             ));
         }
             return Ok(());
@@ -3876,7 +3876,7 @@ impl WriteTransaction<'_> {
                 "{subject} names the private file {named}, so a push from this file would send it. {EXPOSED_RECOVERY}"
             ),
             Some(Value::Integer(6)) => format!(
-                "{subject} names the ticket of the private task or project {named}, so a push from this file would send its ticket ID to a clone; stock fossil ticket change of a private task writes such an artifact. Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
+                "{subject} names the ticket of the private task or project {named}, so a push from this file would send its ticket ID to a clone; stock fossil ticket change of a private task writes such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
             ),
             _ if !named.is_empty() => format!(
                 "the file {artifact} was private content before the check-in {named} that stock Fossil added (by {user}, {date}) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. {CHECKIN_RECOVERY}"

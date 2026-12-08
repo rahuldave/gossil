@@ -20,6 +20,7 @@
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
 //! Use LocalOwnerRepository for admitted native content and explicit finite limits.
+mod backup;
 #[cfg_attr(
     not(test),
     expect(
@@ -48,6 +49,8 @@ mod operation_limits;
 mod policy;
 mod repository;
 mod schema;
+pub use backup::{BackupSummary, RestoreSummary};
+pub(crate) use backup::{backup, restore};
 pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
@@ -272,7 +275,7 @@ impl fmt::Display for LostTables {
     /// Say what happened and what to do.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup",
+            "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP",
         )
     }
 }
@@ -470,17 +473,7 @@ pub(crate) async fn open_file_database(
             open_native_database(path, libsql::OpenFlags::SQLITE_OPEN_READ_ONLY).await
         }
         FileMode::Immutable => {
-            // The caller gives the resolved, absolute path of the file; each byte
-            // that a URI path may not hold is written as `%XX`, a NUL byte included.
-            let mut uri = String::from("file://");
-            for byte in path.as_os_str().as_encoded_bytes() {
-                if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
-                    uri.push(*byte as char);
-                } else {
-                    uri.push_str(&format!("%{byte:02X}"));
-                }
-            }
-            uri.push_str("?immutable=1");
+            let uri = immutable_uri(path);
             // SQLITE_OPEN_URI, as in open_native_database.
             let flags = libsql::OpenFlags::from_bits_retain(
                 libsql::OpenFlags::SQLITE_OPEN_READ_ONLY.bits() | 0x00000040,
@@ -488,6 +481,25 @@ pub(crate) async fn open_file_database(
             Ok(Builder::new_local(uri).flags(flags).build().await?)
         }
     }
+}
+
+/// Give the URI that opens a file with `immutable=1`.
+/// # Arguments
+/// * `path` - The resolved, absolute path of the file.
+/// # Returns
+/// The URI, with each byte that a URI path may not hold written as `%XX`, a NUL byte
+/// included.
+pub(crate) fn immutable_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
+            uri.push(*byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("?immutable=1");
+    uri
 }
 
 /// Says whether a store may write, or holds one read snapshot for its whole life.

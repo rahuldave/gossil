@@ -207,6 +207,17 @@ checkout-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test multi_checkout stock_fossil_matches_two_checkouts -- --ignored --exact
 
+# Back up a Gossil repository with shared and private check-ins through gos v backup, and check that the pinned Fossil reference reads the backup with fossil test-integrity and fossil ls, and that fossil backup of the same file gives a copy of the same size that gos v verify accepts; exit 5 means not-run.
+backup-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test backup_cli stock_fossil_reads_a_backup -- --ignored --exact
+
 # Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes. Then record shared check-ins beside private files, and check that a fossil rebuild gives the same rows, that fossil open gives each tree of both lines, that both forms of a stock clone and a push hold nothing private, and that gos still verifies. Then move a private file to the shared scope and a shared file to the private scope, and check that the shared manifests and the public blobs equal those of the Fossil commits, that a rebuild gives the same rows, that both forms of a stock clone and a push hold exactly the public set, and that no public blob is a delta of a private one. Last, let stock Fossil add public artifacts to a Gossil file, by a push, a pull, a commit in the file, a tag, a close, an amend, a wiki page, an unversioned file, a merge, a rename, a cherry-pick, a branch and a fork, and check that the reads work, that verify passes or names the true fault and its recovery, that the owner commits again, and that a push sends nothing private. A stock commit on trunk is also checked in two checkouts, each of which must see the new tip and update to it; exit 5 means not-run.
 shared-oracle:
     #!/usr/bin/env bash

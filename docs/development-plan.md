@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.48.0:
+Done in 0.49.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -164,6 +164,11 @@ Done in 0.48.0:
   commands also read a repository file that the user may not write, and make no
   file beside it. `timeline --format text` prints the check-ins in the form of
   `fossil timeline`.
+- **Backup.** `backup` copies the repository with `VACUUM INTO`, as
+  `fossil backup` does, so a commit of another process can run at the same time.
+  `backup --restore` keeps a copy of the repository beside it, then writes the backup
+  over it through SQLite. Each message that asks for a restore names this
+  command. `just backup-oracle` reads a backup with the pinned Fossil.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
 - **Library only.** The check-in graph paths and common ancestors, and the
@@ -495,6 +500,10 @@ repository, or the proof of one issue, and changes nothing. The proofs are
 `LocalOwnerRepository::verify` and `verify_issue` in `storage::repository::verification`.
 `tests/vcs_verify_cli.rs` holds the controls of the command.
 
+The module `vcs_backup` runs [`vcs backup`](cli.md#back-up-and-restore-a-repository). It parses
+the options, and `storage::backup` makes the copy and the restore. `tests/backup_cli.rs` holds the
+controls of the command.
+
 The focused CLI controls are in `tests/vcs_init_cli.rs`; parser, environment,
 password and receipt controls are in the private `vcs_init` module. Source edits
 and authored tests do not establish a passing qualification run. Versioned
@@ -668,7 +677,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.48.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.49.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

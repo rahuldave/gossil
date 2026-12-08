@@ -117,6 +117,12 @@ The command [`gos v verify`](docs/cli.md#verify-a-repository) replays every chec
 artifact and compares each table with that replay. With `--issue ID`, it proves one task or project
 from its own rows. It changes nothing.
 
+The command [`gos v backup`](docs/cli.md#back-up-and-restore-a-repository) copies the repository
+into a backup file, as `fossil backup` does. The copy is safe while another process writes to the
+repository. With
+`--restore BACKUP`, it writes the backup back over the repository through SQLite. A backup holds
+every private file, check-in and task, so keep it private.
+
 Native storage initializes an empty public root without a checkout through the
 library API. It can then register any number of existing directories that do not
 overlap, and authenticate each registration by ID or exact root. Registration changes the database only; it

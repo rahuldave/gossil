@@ -477,7 +477,7 @@ fn attached(message: &str) -> String {
 }
 
 /// The refusal of a receive record of Gossil that `g_receive` does not match.
-const RECEIVE: &str = "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file";
+const RECEIVE: &str = "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP";
 
 #[tokio::test]
 /// The full proof refuses each stored row that is not exactly what replay of the

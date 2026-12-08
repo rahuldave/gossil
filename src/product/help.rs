@@ -140,6 +140,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: true,
     },
     VcsCommand {
+        names: &["backup"],
+        usage: crate::vcs_backup::USAGE,
+        summary: "Copy the repository into a backup file that holds all private data, or restore a backup, as fossil backup does",
+        own_help: true,
+    },
+    VcsCommand {
         names: &["test-delta-create"],
         usage: "Usage: gossil vcs test-delta-create ORIGIN TARGET DELTA",
         summary: "Write the delta from ORIGIN to TARGET into DELTA",
@@ -757,7 +763,7 @@ pub(super) fn is_vcs_command(name: &OsStr) -> bool {
 /// * `name` - A command name or alias that [`is_vcs_command`] accepts.
 ///
 /// # Returns
-/// True for `init`, `new`, `info`, `branch`, `timeline`, `log` and `verify`, whose modules answer
+/// True for `init`, `new`, `info`, `branch`, `timeline`, `log`, `verify` and `backup`, whose modules answer
 /// `--help` and `-h` themselves; false for every other name.
 pub(super) fn owns_help(name: &OsStr) -> bool {
     find(name).is_some_and(|command| command.own_help)

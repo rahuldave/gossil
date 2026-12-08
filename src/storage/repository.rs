@@ -253,6 +253,87 @@ fn unavailable(error: std::io::Error) -> StorageError {
     StorageError::caused("local repository file unavailable", error)
 }
 
+/// Open a repository file to read and write, or say why the process may not write it.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The open file, or why the process may only read the file.
+/// # Errors
+/// Gives each other failure of the open, such as a missing file.
+fn open_to_write(path: &Path) -> Result<Result<std::fs::File, read_only::Denied>, StorageError> {
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path);
+    match opened {
+        Ok(file) => Ok(Ok(file)),
+        Err(error) => match read_only::denied(&error) {
+            Some(denied) => Ok(Err(denied)),
+            None => Err(unavailable(error)),
+        },
+    }
+}
+
+/// Choose how SQLite opens a file that the process may only read, by the rule of
+/// [`read_only::read_mode`].
+///
+/// The mode holds for the resolved path of the file, because SQLite keeps the log
+/// beside the file that a link names.
+/// # Arguments
+/// * `path` - The repository file.
+/// * `denied` - Why the process may not write it.
+/// # Returns
+/// The resolved file and its mode.
+/// # Errors
+/// Refuses a file that no mode reads safely, and gives the failure of the file system.
+fn denied_mode(
+    path: &Path,
+    denied: read_only::Denied,
+) -> Result<(std::path::PathBuf, super::FileMode), StorageError> {
+    let resolved = std::fs::canonicalize(path).map_err(unavailable)?;
+    match read_only::read_mode(&resolved, denied)? {
+        Ok(mode) => Ok((resolved, mode)),
+        Err(reason) => Err(StorageError::state(reason)),
+    }
+}
+
+/// Choose how SQLite opens a repository file for a command that only reads it, as a
+/// read command does.
+///
+/// `gos v backup` opens its source this way.
+/// # Arguments
+/// * `path` - The repository file.
+/// # Returns
+/// The file to open and its mode. When the process may write the file, they are the
+/// file as named and [`super::FileMode::ReadWrite`].
+/// # Errors
+/// Refuses a file that no mode reads safely, and gives the failure of the file system.
+pub(crate) fn read_open(
+    path: &Path,
+) -> Result<(std::path::PathBuf, super::FileMode), StorageError> {
+    match open_to_write(path)? {
+        Ok(_) => Ok((path.to_path_buf(), super::FileMode::ReadWrite)),
+        Err(denied) => denied_mode(path, denied),
+    }
+}
+
+/// Refuse a command that writes to a repository file that the process may only read,
+/// before SQLite opens the file.
+///
+/// One such command is `gos v backup --restore`.
+/// # Arguments
+/// * `path` - The repository file, which exists.
+/// # Returns
+/// Success when the process may write the file.
+/// # Errors
+/// Refuses a file that the process may only read, and gives the failure of the open.
+pub(crate) fn write_open(path: &Path) -> Result<(), StorageError> {
+    match open_to_write(path)? {
+        Ok(_) => Ok(()),
+        Err(_) => Err(read_only::refuse_write(path)),
+    }
+}
+
 impl LocalOwnerRepository {
     /// Select a restricted local shared view without minting a remote principal.
     /// # Returns
@@ -615,38 +696,26 @@ impl LocalOwnerRepository {
         admission_limits: AdmissionLimits,
         access: super::Access,
     ) -> Result<Self, StorageError> {
-        let opened = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path);
-        let denied = match &opened {
-            Err(error) => read_only::denied(error),
-            Ok(_) => None,
-        };
-        let Some(denied) = denied else {
-            let file = opened.map_err(unavailable)?;
-            return Self::open_file(
-                path,
-                file,
-                admission_limits,
-                access,
-                super::FileMode::ReadWrite,
-            )
-            .await;
+        let denied = match open_to_write(path)? {
+            Err(denied) => denied,
+            Ok(file) => {
+                return Self::open_file(
+                    path,
+                    file,
+                    admission_limits,
+                    access,
+                    super::FileMode::ReadWrite,
+                )
+                .await;
+            }
         };
         // The process may only read the file. A command that writes says so, and a read
         // opens it read-only, as `read_only` says.
         if access == super::Access::Write {
             return Err(read_only::refuse_write(path));
         }
-        // SQLite keeps the log beside the file that a link names, so look for the side
-        // files, and open the file, at the resolved path.
-        let resolved = std::fs::canonicalize(path).map_err(unavailable)?;
+        let (resolved, mode) = denied_mode(path, denied)?;
         let path = resolved.as_path();
-        let mode = match read_only::read_mode(path, denied)? {
-            Ok(mode) => mode,
-            Err(reason) => return Err(StorageError::state(reason)),
-        };
         let file = std::fs::OpenOptions::new()
             .read(true)
             .open(path)

@@ -63,7 +63,7 @@ Before a group or a command name, `--help`, `-h` and `help` mean the same.
 Several of them in a row count as one. So `gossil help help` prints the product help, and
 `gossil vcs --help open` and `gossil vcs help help open` print the usage of `open`.
 
-`init`, `new`, `info`, `branch`, `timeline`, `log` and `verify` print their own help, which the
+`init`, `new`, `info`, `branch`, `timeline`, `log`, `verify` and `backup` print their own help, which the
 sections below describe. So do `issue init`, `issue task create`, `issue task list` and
 `issue task show`. Every other command prints its usage line and one
 sentence about what it does. When a group holds a command that runs, as `issue task`
@@ -2548,7 +2548,7 @@ No private changes: 1 shared file is edited, which only a shared commit records;
 The line also counts the files whose stored scope differs from the scope of their
 version, which only the next shared commit records. Such a commit writes no
 receipt and changes no head, counter, content or classification. It changes only
-the times of the files that it read and the racy stamp. Before 0.48.0 it printed
+the times of the files that it read and the racy stamp. Before 0.49.0 it printed
 `No changes` on standard output and exited with status 0, so a script that read
 that line as a success now sees status 1.
 
@@ -2971,7 +2971,7 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open, close,
 add/rm/forget/status, scope/commit, update, checkout/co, revert, undo, redo,
-cat, diff, info, timeline/log, verify, the three delta diagnostics and the glob diagnostic.
+cat, diff, info, timeline/log, verify, backup, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm, status, revert, undo, redo, cat and diff use `gos v`, and the other command usage
 messages use `gossil vcs`.
@@ -3084,8 +3084,10 @@ Git reads its objects and references with no lock.
 ### A read-only repository file
 
 The read commands also read a repository file that the user cannot write, such as
-a file with mode 444, or a file on a read-only mount. A command that writes refuses such a file with status 1, and
+a file with mode 444, or a file on a read-only mount. `gos v backup` reads its repository as a read
+command does, so it backs up such a file. A command that writes refuses such a file with status 1, and
 the message starts `the repository file X is read-only, and this command writes to it`.
+`gos v backup --restore` writes, so it refuses such a file in the same words, and changes no byte of it.
 
 A read of such a file makes no file beside it. In WAL mode SQLite keeps a log,
 `-wal`, and an index of the log, `-shm`, beside the repository. A read-only open of SQLite
@@ -3093,7 +3095,7 @@ makes them when they are missing, and cannot remove them again. They would then
 block the next writer. So a read opens the file in one of two ways:
 
 - When the log is empty or missing, and the mode of the file has no write bit,
-  the read opens the file as immutable, with no lock, and without the log or its index. A
+  the read opens the file as immutable. It then takes no lock, and reads neither the log nor its index. A
   read-only mount alone is not enough, because another mount may write the file.
 - When the first case does not hold, and the log and its index both exist, the read opens
   the file read-only. It takes the locks of SQLite, so it reads one state beside a writer.
@@ -3106,7 +3108,7 @@ needs one command by a user who may write the file, such as `gos v verify`,
 which moves the log into the file.
 
 When `--repository` names a symbolic link, the read follows the link to the
-file that it names, and looks for the log and its index beside that file, as
+file that it names. It looks for the log and its index beside that file, as
 SQLite does. A refusal then names that file.
 
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
@@ -3114,7 +3116,7 @@ drops each `g_` table. A repository that holds Fossil tables but no Gossil
 tables returns status 78 before any effect, with this message:
 
 ```text
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP
 ```
 
 Missing input reports `no such file: PATH`.
@@ -3205,8 +3207,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 `task show`, and refuses them with status 69, as the
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
-scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log and
-verify. Rename, sync and Gest record associations remain unsupported.
+scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
+verify and backup. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 
@@ -3476,6 +3478,165 @@ The proof bounds each artifact and each row by the limits of the CLI. No
 command sets a bound on the whole history. The time of the full proof grows with the
 count of issues and check-ins. A stock `fossil rebuild` drops the Gossil tables,
 and then the command exits with 78, as every command does.
+
+## Back up and restore a repository
+
+Copy the repository into a backup file, or write a backup back over the repository:
+
+```sh
+gos v backup --repository REPO [--overwrite] FILE|DIRECTORY
+gos v backup --repository REPO --restore BACKUP
+```
+
+The four forms `gossil vcs backup`, `gossil v backup`, `gos vcs backup` and `gos v backup` all run
+the command. A lone `--help` or `-h` prints the two usage lines. Each option may appear once, in any order.
+`--restore` takes no `FILE` and no `--overwrite`. Any other form exits with 1 and prints the usage
+lines.
+
+Keep a backup where only you can read it. It holds all private data, which is every private file,
+private check-in, private tag and task of the repository, as the repository does. Do not push it, serve
+it, put it in a shared folder or attach it to a message. The command writes the file with the mode
+`0600`, so that only its owner can read it. Each backup also prints a warning about the private data.
+
+### Make a backup
+
+The command makes the copy that `fossil backup` makes, with the SQL command `VACUUM INTO` of SQLite.
+SQLite reads one snapshot of the repository for the copy. So a commit of another process can run at
+the same time, and the copy holds each commit before the snapshot and none after it. A plain `cp` of
+the file while another process writes can give a torn copy, which mixes two states of the file.
+
+First the command checks the repository as each command that opens it does. It exits with 78 for a
+file that lost its Gossil tables, and for a file of an older catalog. If you may only read the repository file,
+the command reads it as a read command does, and makes no `-wal` or `-shm` file beside it. If `FILE` is a folder, the backup
+gets the name of the repository file in that folder, as in Fossil.
+
+The command writes the copy to a new file in the folder of the target, and syncs it to the disk. It
+checks the copy as it checked the repository. Only then does it give the copy its name with a hard
+link. With `--overwrite`, a rename replaces the old backup. So a failure leaves no part of a backup
+under the target name, and keeps the old backup. On success the command prints two lines:
+
+```text
+Backed up repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b to /home/me/backups/hello.gossil (790528 bytes)
+The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+```
+
+The command refuses these targets with exit 1, and writes no file:
+
+- **A file that exists.** Without `--overwrite` the message is
+  `backup "FILE" already exists; add --overwrite to replace it`, in the words of Fossil.
+- **The repository file itself, or its `-wal`, `-shm` or `-journal` file.** A hard link to the
+  repository is refused too.
+- **A folder that cannot be written.** The message starts with `unable to write backup`.
+- **A backup with `--overwrite` of a repository that `gos v verify` refuses.** `--overwrite` runs
+  the full proof of `gos v verify` first, because a stock change can add no artifact and still break
+  the proof. The message starts with `gos v verify refuses the repository`. So `--overwrite` never
+  replaces your last good backup with a file that Gossil refuses. A backup to a new file still works.
+- **A target with a `-wal` or `-journal` file beside it.** The target may be a backup that a
+  checkout uses as its repository, or one whose process crashed. SQLite would apply that log to the new backup, and
+  corrupt it. Name another file.
+
+A backup has the same size as the file that `fossil backup` writes, and stock Fossil reads it.
+`just backup-oracle` checks both with the pinned Fossil. The copy holds no free pages, so it can be
+smaller than the repository. Its journal mode is the rollback journal. The first `gos` write to the
+copy turns on the write-ahead log, the WAL, as for every repository.
+
+On a repository of 300,000 files and 166 MB, a backup takes 0.5 seconds and 12 MB of memory. The
+operating system held the file in its cache for that run. `fossil backup` of the same file takes 0.44 seconds. A
+backup with `--overwrite` runs the full proof of `gos v verify` first, so it also takes the time of the proof.
+On a copy of that file, the proof took 10.2 seconds. The [capacity page](capacity.md) gives the run.
+
+### Restore a backup
+
+`--restore BACKUP` writes the backup over the repository through SQLite:
+
+1. It checks the backup as each command that opens it does, and reads its project code, the ID of the
+   repository.
+2. It reads the project code of the repository file. The repository needs no Gossil table, so a file
+   that lost them to `fossil rebuild`, or that a command refuses, can be restored.
+3. It copies the repository file, as a backup does, to `REPO.before-restore-TIME` beside it.
+   `TIME` is the UTC time to the second, such as `20261207T101500Z`. So a restore of the wrong backup
+   loses nothing.
+4. It writes every page of the backup into the repository with the online backup API of SQLite, in one
+   write transaction.
+5. It checks the restored repository as each command that opens it does.
+
+SQLite writes the pages through the WAL of the repository. So a `-wal` or `-shm` file beside the
+repository stays valid, and another process sees the old repository or the restored one, never a mix.
+The restore waits for the writer of another process, as each command that writes does. A `cp` of the
+backup over the repository is not safe while a WAL file of the old repository is there. SQLite would
+apply the pages of that WAL to the new file, and corrupt it.
+
+The repository keeps its file, its device and its inode, so each checkout finds it again at the same
+path. The restore prints the path of the copy from before the restore, each checkout that the backup
+lacks, and the command of the proof to run:
+
+```text
+Restored repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b at /home/me/demo/hello.gossil from /home/me/backups/hello.gossil
+The repository from before the restore is in /home/me/demo/hello.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
+Checkout review is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository /home/me/demo/hello.gossil --checkout review --root . there
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository /home/me/demo/hello.gossil to prove the history
+```
+
+The repository then holds the history and the checkouts of the backup:
+
+- **A commit after the backup** is gone, and each checkout keeps its files. `gos v status` shows a
+  file that the commit changed as `E`, and a file that you deleted as `!`. The backup still tracks each
+  file that the commit removed, so remove it again with `gos v rm`. The backup does not track a file
+  that the commit added, so `gos v status` does not list it. Add it again with `gos v add`, then commit
+  again.
+- **A checkout that you opened after the backup** has no registration. Each command in its folder
+  refuses with `no checkout is registered at FOLDER`. Remove its `.gossil` folder, and open it again
+  with `gos v open --root .`.
+- **A checkout that you closed after the backup** is registered again. If its folder is still there,
+  run `gos v open --repository REPO --checkout ID` in it, then `gos v close` there. If the folder is
+  gone, run `gos v close --force` from any folder.
+
+The restore refuses these files with exit 1, and changes no byte of the repository:
+
+- **A backup of another repository.** The message names both project codes.
+- **A repository file that you may only read**, such as a file with mode 444. The message starts
+  `the repository file X is read-only, and this command writes to it`. The section
+  [a read-only repository file](#a-read-only-repository-file) gives the rule.
+- **The repository file itself as the backup.**
+- **A repository file with no Gossil table and no private artifact**, such as a stock `fossil clone`
+  of the repository. Such a file has the project code of the repository, and a restore would put all
+  private data into it. If the file is the repository, move it aside with each of its `-wal`, `-shm`
+  and `-journal` files, then restore again.
+- **A repository file that SQLite cannot read**, such as a file of other bytes. Move it aside with each
+  of its `-wal`, `-shm` and `-journal` files, then restore again.
+- **A repository file that SQLite cannot copy**, such as a file with a damaged page. The message starts
+  with `unable to keep a copy of the repository file`. Move it aside with each of its `-wal`, `-shm`
+  and `-journal` files, then restore again.
+- **A missing repository file beside a `-wal`, `-shm` or `-journal` file of the old file.** Move the
+  old file aside, then restore again. A missing repository file with no such file is made again from
+  the backup.
+
+The restore takes the write lock of the repository before it copies the repository, and holds the
+lock until the restore ends. A commit of another process waits for the lock, as for any write. So
+each commit is in the copy from before the restore, or comes after the restore. The restore turns on
+the WAL of the repository first, if it is off, so that the copy can read the repository while the
+lock is held.
+
+When SQLite cannot write the pages, the message names its failure, such as `database is locked`. A
+`-wal` or `-shm` file that you may only read gives `attempt to write a readonly database`. In each
+case the repository keeps each of its bytes.
+
+### Open a backup at another path
+
+A checkout names its repository by its path and its project code. So a checkout refuses a backup at
+another path while its repository file is still there, with
+`explicit repository conflicts with checkout locator`. When the repository file is gone, run
+`gos v open --repository BACKUP --checkout ID` in the folder of the checkout, without `--root`. The
+open binds the checkout to the backup, as it binds a moved repository file, and prints
+`Bound the moved repository of checkout ID again`. Bind each checkout of the repository in its own
+folder.
+
+### Exit statuses of backup
+
+A usage error, a refused target, a refused restore and a failure of SQLite exit with 1. A repository
+or a backup that lost its Gossil tables, or that is at an older Gossil catalog, exits with 78. After a
+lock that stays held for 15 seconds, the command runs once more, as the section
+[exit status and errors](#exit-status-and-errors) says.
 
 ## Inspect a Fossil glob list
 

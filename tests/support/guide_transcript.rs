@@ -24,7 +24,9 @@
 //! - The passwords of `gos v init` and `fossil clone` are masked.
 //! - The version in `gossil 0.34.0:` becomes `VERSION`, so a release does not change the
 //!   guide.
-//! - The byte counts of `fossil push` are masked.
+//! - The byte counts of `fossil push` and of `gos v backup` are masked.
+//! - The time in the name of the copy that `gos v backup --restore` keeps, such as
+//!   `.before-restore-20261207T101500Z`, becomes `.before-restore-TIME`.
 //!
 //! So a hash or an ID that a run prints in the place of another still fails the
 //! comparison. Each line keeps only its last text that a carriage return ends or starts,
@@ -151,8 +153,8 @@ fn mask_times(text: &str) -> String {
     out
 }
 
-/// Mask the values of one line that are not names: a password, a version and the byte
-/// counts of a push.
+/// Mask the values of one line that are not names: a password, a version, the byte
+/// counts of a push and of a backup, and the time of the copy that a restore keeps.
 /// # Arguments
 /// * `line` - One line, after its last carriage return.
 /// # Returns
@@ -172,6 +174,24 @@ fn mask_line(line: &str) -> String {
             .unwrap_or(rest.len());
         if rest.starts_with(|c: char| c.is_ascii_digit()) && rest[..end].contains('.') {
             line = format!("{head}gossil VERSION{}", &rest[end..]);
+        }
+    }
+    if line.starts_with("Backed up repository ")
+        && let Some((head, tail)) = line.rsplit_once(" (")
+        && let Some((count, rest)) = tail.split_once(' ')
+        && count.bytes().all(|b| b.is_ascii_digit())
+    {
+        line = format!("{head} (N {rest}");
+    }
+    if let Some((head, rest)) = line.split_once(".before-restore-") {
+        let stamp = rest.get(..16).unwrap_or("");
+        let shape = stamp.bytes().enumerate().all(|(i, b)| match i {
+            8 => b == b'T',
+            15 => b == b'Z',
+            _ => b.is_ascii_digit(),
+        });
+        if stamp.len() == 16 && shape {
+            line = format!("{head}.before-restore-TIME{}", &rest[16..]);
         }
     }
     if line.contains("wire bytes sent: ") {
