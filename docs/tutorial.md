@@ -386,8 +386,8 @@ Gossil reads such a check-in as a public check-in of your team. `gos v status` t
 Fossil moved the branch, and `gos v update` moves the checkout there and keeps your private files. But
 Gossil refuses some stock artifacts, for example a stock close of a private branch. The section
 [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of the guide
-lists them, with the recovery of each. The recovery needs a backup, so keep a backup copy of the Gossil
-file before you make the clone.
+lists them, with the recovery of each. The recovery needs a backup, so run `gos v backup` before you
+make the clone, as the section [back up the repository](#back-up-the-repository) shows.
 
 Do not run `fossil all` on a computer that opened the Gossil file with stock Fossil. A `fossil open` or
 a `fossil info` of the file adds it to the list of `fossil all list`, and a later `fossil all rebuild`
@@ -711,6 +711,45 @@ shared check-ins of `trunk` and the two of the shared branch. The count leaves o
 `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are
 the project and the two tasks.
 
+## Back up the repository
+
+The repository file holds all your work, so back it up. `gos v backup` makes the same copy as
+`fossil backup`. The copy is safe while another `gos` command, such as a commit of your agent,
+writes to the file. A plain `cp` at that moment can give a torn copy, which mixes two states of the
+file. With a folder as the target, the backup gets the name of the repository file:
+
+```text
+$ mkdir ~/demo/backups
+$ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
+Backed up repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b to ~/demo/backups/hello.gossil (790528 bytes)
+The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+```
+
+Keep the backup private. It holds every private file, check-in and task, as the repository does. So do
+not push it, serve it or put it in a shared folder.
+
+Before each stock Fossil command that writes to the file, such as a push back from a clone, make a
+backup. Gossil refuses some stock artifacts, and the recovery of each starts from the backup. A second
+backup to the same file needs `--overwrite`. A backup with `--overwrite` first runs the proof of
+`gos v verify`, and refuses the repository when the proof refuses it. So it never replaces your last
+good backup with a file that `gos v verify` refuses.
+
+To go back to the backup, restore it. Before it writes, the restore keeps the current repository in a
+file beside it:
+
+```text
+$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
+Restored repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
+The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/hello.gossil to prove the history
+$ rm ~/demo/hello.gossil.before-restore-*
+```
+
+The restore writes through SQLite, so it is safe while another process has the repository open. Do not
+copy a backup over the repository with `cp`. The write-ahead log of the old repository, a file beside
+it, would then corrupt the new file. The [command reference](cli.md#back-up-and-restore-a-repository)
+says what a restore does to each checkout.
+
 ## If you know Git or Fossil
 
 Most ideas of Gossil come from Fossil, and the scope of a file is new in Gossil. Each part below says
@@ -906,8 +945,8 @@ Gossil lacks some features of Git and Fossil, such as merge and renames. The sec
 ### Commands of Git, Fossil and Gossil
 
 The table maps each task of this page to its command in Git, in Fossil and in Gossil. Most `gos v`
-commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify` takes only
-`--repository`.
+commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify` and `backup`
+take only `--repository`.
 
 | Task | Git | Fossil | Gossil |
 |---|---|---|---|
@@ -932,6 +971,7 @@ commands also need `--repository` and `--checkout`. `init` takes a file name, an
 | Drop an edit | `git restore FILE` | `fossil revert FILE` | `gos v revert --path FILE` |
 | Take back the last revert or update | No command | `fossil undo`, `fossil redo` | `gos v undo`, `gos v redo` |
 | Check the repository | `git fsck` | `fossil test-integrity` | `gos v verify` |
+| Back up the repository | Copy the `.git` folder, or `git bundle create FILE --all` | `fossil backup FILE` | `gos v backup FILE` |
 | Track tasks | No command | `fossil ticket` | `gos i task create`, `list`, `show` |
 
 ## Gossil and Fossil
@@ -969,8 +1009,8 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **No forks.** Gossil refuses a commit that would fork, and has no `--allow-fork`. A fork that a stock
   clone pushes back stays readable, and `gos v status` warns of it. Merge the fork in a stock clone.
 - **Tasks.** Gossil keeps the tasks of Gest as private Fossil tickets.
-- **Explicit names.** Each `gos v` command, except `init` and `verify`, names the repository and the
-  checkout with `--repository` and `--checkout`.
+- **Explicit names.** Each `gos v` command, except `init`, `verify` and `backup`, names the repository
+  and the checkout with `--repository` and `--checkout`.
 
 ### Use stock Fossil on the Gossil file
 
@@ -990,7 +1030,7 @@ unsafe. The page also says what a stock clone gets after each Gossil action. It 
   `fossil import --incremental`.
 
 Give your team a stock clone, and keep the Gossil file to yourself. Before each stock command that
-writes to the Gossil file, such as a pull, copy the file to a backup.
+writes to the Gossil file, such as a pull, make a backup with `gos v backup`.
 
 ### What Fossil has and Gossil lacks
 

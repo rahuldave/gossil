@@ -116,7 +116,7 @@ pub(super) async fn attachment_refusal(
             let hash = text_value(hash, DIFFERS)?;
             let ticket = text_value(ticket, DIFFERS)?;
             StorageError::state(format!(
-                "the public attachment {hash} that stock Fossil added names the ticket {ticket} of a private task or project, so a push from this file would send its ticket ID to a clone; an attachment that the web pages of stock Fossil add to a private task writes such an artifact. Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
+                "the public attachment {hash} that stock Fossil added names the ticket {ticket} of a private task or project, so a push from this file would send its ticket ID to a clone; an attachment that the web pages of stock Fossil add to a private task writes such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
             ))
         }
         _ => StorageError::state("unsupported nonempty catalog7 table: attachment"),

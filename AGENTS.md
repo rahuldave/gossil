@@ -148,7 +148,7 @@ repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
 rebuild drops every `g_` table, and then every command exits 78 with a message
-to restore the repository from a backup.
+to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
 Generic private content writes refuse catalog 9. The metered private put admits
@@ -495,6 +495,23 @@ allowances. See
 focused qualification limits. The timeline delivery baseline is accepted
 `4250b873` and released as `v0.8.0`. Those results do not qualify later glob source.
 
+Backup: `gos v backup` in `src/vcs_backup.rs` and `src/storage/backup.rs` copies the
+repository with `VACUUM INTO`, as `fossil backup` does, into a new file of mode 0600 that a
+hard link or, with `--overwrite`, a rename publishes. `--overwrite` first runs the full proof of
+`gos v verify`, because a stock change can break the proof and add no artifact. It refuses a
+repository that the proof refuses, with exit 1 and a message that starts with `gos v verify
+refuses the repository`. So it never replaces the last good backup with a refused file. A backup to a new
+file still works.
+
+`--restore BACKUP` keeps the repository
+beside itself as `REPO.before-restore-TIME`, then writes the backup into it through the online
+backup API of SQLite, so a WAL file beside it stays valid. It turns on the WAL of the
+repository first. It takes the write lock before it copies `REPO.before-restore-TIME`, and holds
+it to the end of the restore, so no commit of another process falls between the copy and the restore. Every message that asks for a restore
+names `gos v backup --repository REPO --restore BACKUP`. `tests/backup_cli.rs` checks a backup
+beside a writer and restores with several checkouts, and `just backup-oracle` reads a backup
+with stock Fossil. A backup holds all private data.
+
 The source CLI also exposes `verify` through both executable and group aliases.
 It runs the full proof of an explicit repository, or with `--issue` the proof of
 one issue, and changes nothing. See the "Verify a repository" section of `docs/cli.md`.
@@ -699,7 +716,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.47.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.48.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

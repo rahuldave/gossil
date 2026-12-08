@@ -69,6 +69,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v redo ",
         "gos v rm ",
         "gos v verify ",
+        "gos v backup ",
         "gos v close ",
         "gos v branch list ",
         "gos v branch new ",
@@ -186,8 +187,8 @@ fn the_tutorial_runs_with_stock_fossil() {
 }
 
 #[test]
-/// The mask names Gest IDs and hides the times, the passwords, the version and the byte
-/// counts of a push. A command of the page runs with the ID of the run.
+/// The mask names Gest IDs and hides the times, the passwords, the version, the byte
+/// counts of a push and of a backup, and the time of the copy that a restore keeps. A command of the page runs with the ID of the run.
 fn the_mask_hides_the_values_of_one_run() {
     let mut page = Masker::default();
     assert_eq!(
@@ -205,6 +206,14 @@ fn the_mask_hides_the_values_of_one_run() {
     assert_eq!(
         page.mask("Push done, wire bytes sent: 831  received: 301  remote: \n"),
         "Push done, wire bytes sent: N  received: N  remote:\n"
+    );
+    assert_eq!(
+        page.mask("Backed up repository x to ~/b.gossil (782336 bytes)\n"),
+        "Backed up repository x to ~/b.gossil (N bytes)\n"
+    );
+    assert_eq!(
+        page.mask("is in ~/r.gossil.before-restore-20261207T101500Z; it holds\n"),
+        "is in ~/r.gossil.before-restore-TIME; it holds\n"
     );
     assert_eq!(
         page.mask("  0.0% complete...\r  100.0% complete...\r\n"),

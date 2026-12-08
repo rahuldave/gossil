@@ -337,9 +337,9 @@ tasks. Only the row numbers of the tickets can change. `gos v open` and
 $ mkdir ~/demo/other
 $ cd ~/demo/other
 $ gos v open --repository ~/demo/copy.gossil --checkout work --root ~/demo/other
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP
 $ gos v verify --repository ~/demo/copy.gossil
-this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup
+this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP
 ```
 
 Both commands exit with status 78, and `gos v open` writes no file in

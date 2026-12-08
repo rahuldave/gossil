@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// The refusal of the extra public blob, which lies under the receive record of the
 /// root and has no receipt of publication.
-const PUBLISHED: &str = "the artifact 260b00fafd9cfe7aea296c8c7927a3929035a2adc7512ce8f2b831972b170833 was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does; a push from this file would send it. Do not push this file. Copy the backup that you made before you ran stock Fossil on it over the repository file, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
+const PUBLISHED: &str = "the artifact 260b00fafd9cfe7aea296c8c7927a3929035a2adc7512ce8f2b831972b170833 was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does; a push from this file would send it. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
 
 #[path = "support/proof.rs"]
 mod proof;

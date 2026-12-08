@@ -35,7 +35,8 @@ fn guide() -> Vec<Step> {
 /// when its last command is not the stock Fossil read of a clone after a push.
 fn covers_every_feature(steps: &[Step]) {
     // The guide walks init, open, add, scope, commit, edit, status, update to an older
-    // version, update back, cat, diff, revert, undo, redo and verify. It then works on
+    // version, update back, cat, diff, revert, undo, redo, verify, and a backup and its
+    // restore. It then works on
     // private and shared branches and tags, and shares through a clone.
     for verb in [
         "gos v init ",
@@ -52,6 +53,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v undo ",
         "gos v redo ",
         "gos v verify ",
+        "gos v backup ",
         "gos v branch list ",
         "gos v branch current ",
         "gos v branch new ",
@@ -69,6 +71,13 @@ fn covers_every_feature(steps: &[Step]) {
         );
     }
     assert!(steps.iter().any(|step| step.status == 1));
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.command.starts_with("gos v backup ")
+                && step.command.contains("--restore")),
+        "the guide restores no backup"
+    );
     // The section "Work on a branch" names a version by each scope prefix.
     for prefix in ["-r private:", "-r shared:"] {
         assert!(

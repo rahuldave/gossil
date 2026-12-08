@@ -149,11 +149,11 @@ const MARK: &str = "SELECT count(*)=1 AND max(id)=1,coalesce(max(rid)<=(SELECT m
 
 /// The refusal of a missing or malformed mark, which no command of Gossil or of stock
 /// Fossil writes.
-const MARK_EDITED: &str = "the admitted mark in g_admitted differs from the file, which only an edit of the file by hand does; copy a backup over the repository file";
+const MARK_EDITED: &str = "the admitted mark in g_admitted differs from the file, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP";
 
 /// The refusal of a mark past the end of the file. The file lost its newest artifact or
 /// receive record, as `fossil test-content-erase` of the newest artifact does.
-const MARK_PAST: &str = "the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Copy over the repository file a backup that gos v verify accepts, then make again each gos change that you made after that backup";
+const MARK_PAST: &str = "the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup";
 
 /// The query that tells whether stock Fossil added anything above the mark, either a
 /// blob under a receive record that Gossil did not write or such a receive record.

@@ -283,7 +283,7 @@ impl Fixture {
             "scope",
         );
         f.commit(Some("shared"), "Add script", "2026-12-01T09:02:00.000", &[]);
-        std::fs::copy(&f.repo, &f.backup).unwrap();
+        f.save_backup();
         f
     }
 
@@ -433,7 +433,7 @@ impl Fixture {
             ]),
             "task create",
         );
-        std::fs::copy(&f.repo, &f.backup).unwrap();
+        f.save_backup();
         f
     }
 
@@ -468,7 +468,7 @@ impl Fixture {
     /// its rows, after a copy of the file as the backup.
     fn apply(&self, name: &str) {
         exec(&self.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-        std::fs::copy(&self.repo, &self.backup).unwrap();
+        self.save_backup();
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/stock/{name}.sql"));
         let patch = std::fs::read_to_string(&path).unwrap();
@@ -733,9 +733,27 @@ impl Fixture {
         self.reads();
     }
 
-    /// Copy the backup over the repository file.
+    /// Restore the backup over the repository file with `gos v backup --restore`, as
+    /// each recovery says.
     fn restore(&self) {
-        std::fs::copy(&self.backup, &self.repo).unwrap();
+        let (repo, backup) = (self.repo.to_str().unwrap(), self.backup.to_str().unwrap());
+        let out = self.gos(&["v", "backup", "--repository", repo, "--restore", backup]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// Write the backup with `gos v backup`, over an older one.
+    fn save_backup(&self) {
+        let (repo, backup) = (self.repo.to_str().unwrap(), self.backup.to_str().unwrap());
+        let out = self.gos(&["v", "backup", "--repository", repo, "--overwrite", backup]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
@@ -1634,7 +1652,7 @@ fn a_stock_publish_whose_receive_record_names_another_user() {
 fn a_public_check_in_that_names_a_private_file() {
     let f = Fixture::gossil();
     exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-    std::fs::copy(&f.repo, &f.backup).unwrap();
+    f.save_backup();
     let file = one(
         &f.repo,
         "SELECT b.uuid FROM mlink m JOIN blob b ON b.rid=m.fid WHERE m.fid>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid) ORDER BY m.fid LIMIT 1",
@@ -1756,7 +1774,7 @@ fn a_stock_ticket_change_of_a_private_task() {
     let f = Fixture::gossil();
     let ticket = private_ticket(&f);
     exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-    std::fs::copy(&f.repo, &f.backup).unwrap();
+    f.save_backup();
     exec(
         &f.repo,
         &format!(
@@ -1781,7 +1799,7 @@ fn a_stock_attachment_on_a_private_task_is_refused() {
         let f = Fixture::gossil();
         let ticket = private_ticket(&f);
         exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-        std::fs::copy(&f.repo, &f.backup).unwrap();
+        f.save_backup();
         let target = target.replace("TICKET", &ticket);
         exec(
             &f.repo,
@@ -1875,7 +1893,7 @@ fn equal_checks(f: &Fixture, bytes: &str, way: &str, oracle: bool) {
     // check-in, then how to publish the bytes with gos.
     let order = [
         "Do not push this file",
-        "copy the backup",
+        "restore the backup",
         "gos v scope --scope shared",
     ];
     let places: Vec<usize> = order
@@ -3486,7 +3504,7 @@ fn a_stock_ticket_rebuild_is_admitted() {
 /// Fossil numbers them in the order of their names, which the test cannot fix.
 fn rebuild_rows(f: &Fixture, shift: f64) {
     exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-    std::fs::copy(&f.repo, &f.backup).unwrap();
+    f.save_backup();
     let later = "(t.tkt_ctime>o.tkt_ctime OR (t.tkt_ctime=o.tkt_ctime AND t.tkt_uuid>=o.tkt_uuid))";
     exec(
         &f.repo,
@@ -3685,7 +3703,7 @@ fn a_stock_erase_of_the_head_of_the_checkout() {
         std::fs::write(f.ck.join(path), text).unwrap();
         f.commit(Some(scope), "head", "2026-12-03T10:00:00.000", &[]);
         exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-        std::fs::copy(&f.repo, &f.backup).unwrap();
+        f.save_backup();
         assert_eq!(
             one(
                 &f.repo,
@@ -3709,7 +3727,7 @@ fn a_stock_erase_of_the_head_of_the_checkout() {
 fn a_stock_erase_of_the_newest_artifact() {
     let f = Fixture::gossil();
     exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
-    std::fs::copy(&f.repo, &f.backup).unwrap();
+    f.save_backup();
     exec(
         &f.repo,
         "DELETE FROM delta WHERE rid=(SELECT max(rid) FROM blob); DELETE FROM blob WHERE rid=(SELECT max(rid) FROM blob)",

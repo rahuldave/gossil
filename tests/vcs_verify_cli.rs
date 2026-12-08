@@ -520,7 +520,7 @@ fn open_refuses_each_fact_that_it_reads() {
         let Value::Text(name) = &row[0] else { panic!() };
         lost.push_str(&format!("DROP TABLE {name};"));
     }
-    let lost_message = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore it from a backup";
+    let lost_message = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP";
     // Each case, with the exit status of `verify` and of `status`, and their message.
     let cases = [
         (

@@ -34,10 +34,12 @@ this page differs from what the programs do.
 
 Keep the Gossil file to yourself, and give your team a stock clone:
 
-1. Before each pull, each push back and each other stock command that writes to the Gossil file, copy
-   the file to a backup. Gossil has no command that removes a stock artifact, so the backup is the way
-   back from each refusal on this page. A restore loses the work that you recorded after the backup, so
-   keep the backup recent.
+1. Before each pull, each push back and each other stock command that writes to the Gossil file, make
+   a backup with `gos v backup --repository FILE BACKUP`. Gossil has no command that removes a stock
+   artifact, so the backup is the way back from each refusal on this page. A restore loses the work that
+   you recorded after the backup, so keep the backup recent. A backup with `--overwrite` first runs
+   the proof of `gos v verify`, and refuses the file when the proof refuses it. So it never replaces
+   your last good backup with a file that `gos v verify` refuses.
 2. Make a stock clone with `fossil clone`, and run `fossil remote off` on it. The section
    [share files with a team](vcs.md#share-files-with-a-team) gives the commands.
 3. Serve the clone, or push it to the server of your team. Teammates clone, pull and push there.
@@ -95,10 +97,10 @@ stock clone, as the row says. Then it runs `gos v verify`, the reads of Gossil, 
   tables. Each `gos` command then refuses the file, and the backup is the only way back. Stock Fossil can
   still use the file.
 - **refused.** Each `gos` command that writes refuses the file. Most messages name the stock artifact and
-  give the recovery. Copy the backup over the file, as the section
+  give the recovery. Restore the backup with `gos v backup --restore`, as the section
   [recover after a refusal](#recover-after-a-refusal) says.
 - **seen only by verify.** `gos v verify` refuses the file, but a `gos` command that writes still runs.
-  Copy the backup over the file.
+  Restore the backup with `gos v backup --restore`.
 - **shows private data.** The output of the command, a file that it writes, or a page that it serves
   holds private data. A private name that you typed in the command does not count.
 - **tolerated.** Gossil keeps working, and nothing private shows. Stock Fossil wrote rows that no read of
@@ -109,8 +111,8 @@ stock clone, as the row says. Then it runs `gos v verify`, the reads of Gossil, 
 A row covers the forms of a command that it names, as tested with Fossil 2.29. A safe or tolerated row
 names exact command lines. In them, `FILE` is the Gossil file, `CLONE` is a stock clone, `PUBLIC` is a
 public check-in and `PRIVATE` is a private check-in. Another form, such as one with an option or an
-argument that the row does not name, is untested. Treat it as unsafe, and try it on a copy of the file
-first.
+argument that the row does not name, is untested. Treat it as unsafe. Try it first on a copy that
+`gos v backup` makes, and not on the Gossil file.
 
 The other four verdicts are refused, seen only by verify, shows private data and destroys Gossil
 tables. Their rows give known examples, and are not complete.
@@ -187,8 +189,9 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 When Gossil refuses the file, the message names the stock artifact, its user and its date, when it can.
 Recover in this order:
 
-1. When no command uses the file, delete `FILE-wal` and `FILE-shm` if they exist. Then copy the
-   newest backup of the Gossil file over the file.
+1. Restore the newest backup of the Gossil file that `gos v verify` accepts, with
+   `gos v backup --repository FILE --restore BACKUP`. Do not copy the backup over the file with `cp`.
+   The [CLI guide](cli.md#restore-a-backup) says why.
 2. A stock clone that holds the refused artifact sends it again on its next push. So purge it from the
    clone. For a check-in, run `fossil purge checkins HASH` in a checkout of the clone. For another
    artifact, run `fossil purge artifacts HASH -R CLONE`.

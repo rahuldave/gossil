@@ -1,11 +1,11 @@
-DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Copy over the repository file a backup that gos v verify accepts, then make again each gos change that you made after that backup
+DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup
 DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
 DELETE FROM leaf WHERE rid<>1	recording checkout version is not on the private line
 DELETE FROM mlink	recording native projection differs
-DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so copy the backup that you made before the pull, the push or the stock command over the repository file, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted
+DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
@@ -22,8 +22,8 @@ INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mri
 INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty catalog7 table: g_vmerge
 INSERT INTO leaf VALUES(2)	recording native projection differs
 INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty catalog7 table: plink
-INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file
-INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; copy a backup over the repository file
+INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
+INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
 INSERT INTO tag(tagname) VALUES('extra')	recording native projection differs
 INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363.5,2)	recording native projection differs
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs

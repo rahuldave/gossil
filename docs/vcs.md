@@ -272,6 +272,44 @@ $ gos v verify --repository ~/demo/demo.gossil
 verified: 2 check-ins, 0 issues, 16 tables compared
 ```
 
+## Back up the repository
+
+The repository file holds every version and every task, so back it up. `gos v backup` makes the copy
+that `fossil backup` makes. SQLite copies one snapshot of the file, so a commit of another process can
+run at the same time. A plain `cp` of the file while another process writes can give a torn copy,
+which mixes two states of the file. Back up the demo repository:
+
+```text
+$ gos v backup --repository ~/demo/demo.gossil ~/demo/demo-backup.gossil
+Backed up repository 03cbe52b7d11651dee784450129e73bcd9a2637a to ~/demo/demo-backup.gossil (782336 bytes)
+The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+```
+
+Do not share the backup. It holds every private file, check-in and task of the repository. The command
+writes it so that only you can read it.
+
+A backup to a file that exists needs `--overwrite`. `--overwrite` first runs the proof of
+`gos v verify`, and refuses the repository when the proof refuses it. So it never replaces your last
+good backup with a file that `gos v verify` refuses. A backup to a new file still works.
+
+`--restore` writes a backup back over the repository. It first keeps the current repository in a file
+beside it, so a restore of the wrong backup loses nothing:
+
+```text
+$ gos v backup --repository ~/demo/demo.gossil --restore ~/demo/demo-backup.gossil
+Restored repository 03cbe52b7d11651dee784450129e73bcd9a2637a at ~/demo/demo.gossil from ~/demo/demo-backup.gossil
+The repository from before the restore is in ~/demo/demo.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/demo.gossil to prove the history
+$ rm ~/demo/demo.gossil.before-restore-*
+```
+
+The restore takes the write lock of the repository before it keeps the old file, and holds the lock
+to its end. So a commit of another process is in the kept file, or comes after the restore. The
+restore writes through SQLite, so the write-ahead log beside the repository stays valid. Do not copy a
+backup over the repository with `cp` while that log is there. SQLite would then apply the old
+log to the new file. The [command reference](cli.md#back-up-and-restore-a-repository) says what a
+restore does to each checkout, and how a checkout binds to a backup at another path.
+
 ## Record public check-ins beside private files
 
 A checkout can hold shared files beside private ones. Gossil publishes each shared file, and keeps each
@@ -593,7 +631,7 @@ by default. So a `fossil commit` in a checkout of the clone pushes its check-in 
 repository file. Gossil reads such a check-in as a public check-in of your team, and the section
 [public artifacts that stock Fossil adds](#public-artifacts-that-stock-fossil-adds) says what it
 accepts. But a push back can by mistake send a check-in that Gossil refuses. Before you make
-the clone, keep a backup copy of the Gossil repository file.
+the clone, run `gos v backup`, as the section [back up the repository](#back-up-the-repository) shows.
 
 Do not run `fossil all` on a computer that opened the Gossil repository file with stock Fossil. A
 `fossil open` or a `fossil info` of the file adds it to the list of `fossil all list`. A later
@@ -697,8 +735,9 @@ full proof of `verify`. That proof took 5.2 s on a file of 4,160 check-ins in a 
 write does not run it each time.
 
 Do not change the ticket settings of the Gossil repository file, and do not run
-`fossil test-content-erase` on it. If `verify` refuses the file, copy over it a backup that `verify`
-accepts. The copy loses each `gos` change that you made after that backup, so make each of them again.
+`fossil test-content-erase` on it. If `verify` refuses the file, restore a backup that `verify`
+accepts with `gos v backup --restore`. The restore loses each `gos` change that you made after that
+backup, so make each of them again.
 
 Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.
 
@@ -764,8 +803,9 @@ The message names the artifact by its hash, and gives the recovery. For a check-
 user and the date. For an artifact that shows private data, the message starts the recovery with
 `Do not push this file`, because a push would send that data to the clone. The recovery has these steps:
 
-1. Copy the backup of the Gossil repository file over the file. This build has no command that
-   removes a stock artifact from the file, so the backup is the only way back.
+1. Restore the backup of the Gossil repository file with
+   `gos v backup --repository REPO --restore BACKUP`. This build has no command that removes a stock
+   artifact from the file, so the backup is the only way back.
 2. A stock clone that holds the artifact sends it again on its next push. So in that clone, run
    `fossil purge checkins HASH` for a check-in, or `fossil purge artifacts HASH` for another artifact.
 3. Make the change again with a `gos` command. Use `gos v branch close` or `gos v branch reopen` for a
@@ -774,12 +814,15 @@ user and the date. For an artifact that shows private data, the message starts t
 
 Gossil also refuses a stock artifact that it does not read yet. `gos v verify` and each command that
 writes refuse it alike. The message names the artifacts that stock Fossil added since the last `gos`
-write. No `gos` write ran beside them, so copying the backup from before they arrived loses no `gos`
-work.
+write. No `gos` write ran beside them, so a restore of the backup from before they arrived loses no
+`gos` work.
 
 Follow the recovery that the message gives. Some messages name the backup from before the push or the
-stock command. Others ask for a backup that `gos v verify` accepts. If `verify` refuses that backup too,
-a stock command such as `fossil test-content-erase` changed the file in place before they arrived. Then
+stock command. Others ask for a backup that `gos v verify` accepts. In both cases, restore the
+backup with `gos v backup --restore`.
+
+If `verify` refuses that backup too, a stock command such as `fossil test-content-erase` changed the
+file in place before they arrived. Then
 take an older backup, and make again each `gos` change that you made after it. In the stock clone that
 sent them, purge them with `fossil purge`, or keep them there.
 
@@ -799,7 +842,7 @@ Each command admits a `backlink` row from a link in a stock check-in or a wiki p
 refuses any other `backlink` row, such as the rows that a stock `fossil configuration import` of the
 ticket settings writes from the text of a ticket. The message is
 `unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
-Copy the backup of the Gossil repository file over the file.
+Restore the backup of the Gossil repository file with `gos v backup --restore`.
 
 ## Features that Gossil lacks
 
