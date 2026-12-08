@@ -97,6 +97,8 @@ the tags and finds the check-ins of a tag, and `commit --tag` tags the new check
 other Gest commands, a server and a user interface remain planned.
 
 [Keep versions of your files](vcs.md) walks through the `vcs` commands from an empty folder.
+[Use Gossil with stock Fossil](fossil.md) lists the stock Fossil command lines that were tested
+and found safe on a Gossil repository file. It also says what a stock clone gets.
 See [development](development-plan.md) for current limits and contribution steps.
 
 ## Tracking and private recording

@@ -251,7 +251,8 @@ check-in of `gos v init`. The 4 issues are the project and the three tasks.
 
 ## Read the repository with stock Fossil
 
-Stock Fossil reads the same repository file. `fossil test-integrity` checks
+Stock Fossil reads the same repository file. [Use Gossil with stock Fossil](fossil.md)
+says which stock commands are safe on it. `fossil test-integrity` checks
 every stored artifact. It finds the 3 check-ins and 4 tickets, which are the
 project and the three tasks:
 

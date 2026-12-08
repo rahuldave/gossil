@@ -389,8 +389,9 @@ Gossil refuses some stock artifacts, for example a stock close of a private bran
 lists them, with the recovery of each. The recovery needs a backup, so keep a backup copy of the Gossil
 file before you make the clone.
 
-Do not run `fossil all` on a computer that opened the Gossil file with stock Fossil. A `fossil open` of
-the file adds it to the list of `fossil all list`, and a later `fossil all rebuild` drops the `g_` tables.
+Do not run `fossil all` on a computer that opened the Gossil file with stock Fossil. A `fossil open` or
+a `fossil info` of the file adds it to the list of `fossil all list`, and a later `fossil all rebuild`
+drops the `g_` tables.
 
 After each later shared commit, push the new public check-ins into the clone. With `--once`, the Gossil
 file does not store the clone as its remote:
@@ -971,35 +972,38 @@ Gossil writes a Fossil repository file, and adds the private scope to it. Stock 
 - **Explicit names.** Each `gos v` command, except `init` and `verify`, names the repository and the
   checkout with `--repository` and `--checkout`.
 
-### What is unsafe with stock Fossil
+### Use stock Fossil on the Gossil file
 
-- **Do not run `fossil rebuild` on the Gossil file.** The rebuild drops each `g_` table. Each later `gos`
-  command then exits with status 78, and asks you to restore the file from a backup.
-- **Do not run stock `fossil server` or `fossil ui` on the Gossil file.** A server lists each private
-  check-in and private tag in its timeline. It serves each private file and task to any reader, even one who has not
-  logged in.
-- **Do not run `fossil scrub` on the Gossil file.** With `--private` or `--verily`, it deletes each
-  private check-in, file and task.
-- **Do not use `--private` with a clone, push, pull or sync of the Gossil file.** With `--private`,
-  stock Fossil copies each private check-in, file, tag and task. Share a stock clone instead, as the section
-  [share with a team](#share-with-a-team-through-a-stock-fossil-clone) shows.
-- **Do not run `fossil all` after a `fossil open` of the Gossil file.** The open adds the file to the
-  list of `fossil all list`. A later `fossil all rebuild` then drops each `g_` table, as `fossil rebuild` does.
-- **Keep a backup before a stock command writes to the Gossil file.** A push back from a clone, a
-  `fossil pull -R` and a stock command such as `fossil commit` or `fossil tag add` add public artifacts.
-  Gossil reads a stock check-in, tag, close, amend, wiki page and unversioned file as public history.
-  It refuses a public artifact that names a private check-in, a public branch whose name starts with
-  `gossil-private/`, and a stock check-in that makes private bytes public. Each refusal names the
-  artifact and gives the recovery, which starts from the backup. The section
-  [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of the guide
-  lists each case.
+Stock Fossil can read, clone and write the Gossil repository file, but not every stock command is safe
+on it. Run stock Fossil on a stock clone. On the Gossil file, run only the exact command lines that
+[Use Gossil with stock Fossil](fossil.md) lists as safe or tolerated, and treat each other form as
+unsafe. The page also says what a stock clone gets after each Gossil action. It gives these cases, among others:
+
+- **Safe.** The tested lines of a stock clone, push and pull without `--private` carry only the public
+  check-ins. The tested stock commit, branch, plain tag and merge pushed back from a clone are public
+  history for Gossil.
+- **Shows private data.** `fossil server`, `fossil ui`, `fossil export`, a `--private` clone or push,
+  and the stock reads of the file, such as `fossil timeline -R FILE`, show the private files and
+  check-ins. A stock checkout of the Gossil file prints the names of private tags.
+- **Destroys the Gossil tables.** `fossil rebuild`, `fossil all rebuild` after a `fossil open` or a
+  `fossil info` of the file, `fossil scrub --private`, `fossil scrub --verily` and
+  `fossil import --incremental`.
+
+Give your team a stock clone, and keep the Gossil file to yourself. Before each stock command that
+writes to the Gossil file, such as a pull, copy the file to a backup.
 
 ### What Fossil has and Gossil lacks
 
-Fossil has features that this build of Gossil lacks. Examples are merge, sync, renames, the stash,
-the web interface, the wiki and the forum. Gossil reads the merges, renames and wiki pages that stock
-Fossil writes, but it does not write them. The section [not yet in Gossil](#not-yet-in-gossil) lists
-the planned ones.
+This build of Gossil lacks some features of Fossil, such as merge, sync, renames, the stash, the web
+interface, the wiki and the forum. Gossil reads a stock merge of a shared branch that renames no file.
+It accepts the wiki pages that the tested lines of the stock wiki write to the file, and does not show
+them. It writes no merge, rename or wiki page.
+
+Use merge, sync, the wiki and the web interface in a
+stock clone, as the section
+[use stock Fossil for what Gossil lacks](fossil.md#use-stock-fossil-for-what-gossil-lacks) says. That
+section also lists what to keep out of a clone that you pull from, such as forum posts. The section
+[not yet in Gossil](#not-yet-in-gossil) lists the planned features.
 
 ## Not yet in Gossil
 

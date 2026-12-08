@@ -2541,6 +2541,9 @@ and serve that clone. Push each later shared check-in to it with
 [share files with a team](vcs.md#share-files-with-a-team)
 gives the steps.
 
+[Use Gossil with stock Fossil](fossil.md) lists the tested stock Fossil command lines
+on the file, with a verdict for each.
+
 Do not commit in a checkout of a clone that still names the Gossil repository file
 as its remote. Fossil has autosync on by default, so `fossil commit` there pushes
 the check-in back into the Gossil repository file. `fossil remote off -R CLONE`
