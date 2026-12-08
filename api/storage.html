@@ -2635,7 +2635,7 @@ every check-in and control artifact, and the refusals of the checks of each comm
 </section>
 <section id="LocalOwnerRepository.tag_names" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_names">LocalOwnerRepository::tag_names</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L435" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L437" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb75"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_names</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2645,11 +2645,13 @@ every check-in and control artifact, and the refusals of the checks of each comm
 each name of a <code>sym-</code> tag that a check-in carries, once, in the order of
 Fossil’s <code>uintnocase</code>.</p>
 <p>A name of both scopes comes once. The list holds the branch names too, because a
-branch is a propagating tag.</p>
+branch is a propagating tag. The read walks no line, so it reads no tip of a
+branch.</p>
 <section id="errors-22" class="level5">
 <h5 class="anchored" data-anchor-id="errors-22">Errors</h5>
-<p>Refuses more names than the ceiling of entries, the checks of each command, SQL
-failures and exhausted work.</p>
+<p>Refuses more names than the ceiling of entries, the checks of each command, a
+public check-in whose Q card names a private check-in, SQL failures and exhausted
+work.</p>
 </section>
 <section id="examples-16" class="level5">
 <h5 class="anchored" data-anchor-id="examples-16">Examples</h5>
@@ -2689,7 +2691,7 @@ failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.tags_of" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tags_of">LocalOwnerRepository::tags_of</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L486" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L491" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb77"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tags_of</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2747,7 +2749,7 @@ entries, the checks of each command, SQL failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.tag_find" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_find">LocalOwnerRepository::tag_find</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L554" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L559" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb79"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_find</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -7083,7 +7085,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction" class="level2">
 <h2 class="anchored" data-anchor-id="WriteTransaction">struct WriteTransaction</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L824" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L825" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb209"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> WriteTransaction<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Own an exclusive write boundary without exposing a connection, statement or lazy result.</p>
 <section id="examples-53" class="level4">
@@ -7099,7 +7101,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction.commit_checked" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit_checked">WriteTransaction::commit_checked</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1119" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1124" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb212"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_checked</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), CommitFailure<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes while preserving independent operation and cleanup causes.
 A read owner ends its read instead. It rolls back, so it keeps no change.</p>
@@ -7148,7 +7150,7 @@ and the store poisoned.</p>
 </section>
 <section id="WriteTransaction.commit" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit">WriteTransaction::commit</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1140" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1145" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb214"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes, or reject a rollback-only owner with its original error.
 Use <a href="storage.html#WriteTransaction.commit_checked"><code>Self::commit_checked</code></a> to retain an independently typed cleanup cause.</p>
@@ -7178,7 +7180,7 @@ are discarded. The original operation source remains available.</p>
 </section>
 <section id="WriteTransaction.rollback" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.rollback">WriteTransaction::rollback</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1154" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1159" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb215"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">rollback</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Explicitly roll back and restore the connection only after checked cleanup.</p>
 <section id="errors-72" class="level5">
