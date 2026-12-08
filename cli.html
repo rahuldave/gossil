@@ -3807,6 +3807,13 @@ source. <a href="native-storage.html#delta-storage">Delta storage</a> gives each
 compares each native and typed table with that replay. Open and the other commands
 do not. They check only the facts that each one reads, as
 <a href="native-storage.html#check-a-repository">check a repository</a> says.</p>
+<p>The replay finds the <code>ticket</code> row of an issue by its ticket ID, and admits any
+<code>tkt_id</code>, because Fossil’s <code>ticket_rebuild</code> numbers the tickets again. It admits the
+date of an <code>event</code> row within a millisecond of the D card. Fossil prints a date
+into SQL with 17 digits, and SQLite keeps 16. The section
+<a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a>
+lists the stock commands that rewrite rows in place, and the two changes that only
+<code>verify</code> sees.</p>
 <p>In one run, the first step of the proof decodes and hashes each stored artifact
 once. The replay then reads only the name and row of each file. The proof keeps nothing
 from one run to the next.</p>

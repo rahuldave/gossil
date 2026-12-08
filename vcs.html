@@ -542,11 +542,32 @@ refuses to run, and no <code>gos</code> commit is made beside the stock artifact
 read prints this note on standard error, and goes on:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Some stock commands rewrite rows of the repository file in place, and add no artifact and no receive
-record. Examples are <code>fossil configuration pull ticket</code>, the ticket setup page and the debug command
-<code>fossil test-content-erase</code>. A write does not see such a change, and goes on. <code>gos v verify</code> sees it, as
-it sees any edit of the file in place, and so does the proof of the first write after stock artifacts
-next arrive. Do not run these commands on the Gossil repository file. If <code>verify</code> then refuses
-the file, copy the backup over it.</p>
+record. A write checks only what arrived after the mark that the last write stored, so it does not
+see such a rewrite. <code>gos v verify</code> sees each one. Gossil accepts the rows of these commands:</p>
+<ul>
+<li><code>fossil configuration pull ticket</code>, <code>fossil configuration import</code> of the ticket settings, the
+ticket setup page and <code>fossil test-ticket-rebuild</code> rebuild the tickets. Gossil accepts the rebuild
+with the ticket settings that Gossil wrote. The rebuild numbers the tickets again and writes the
+date of each ticket event again.</li>
+<li><code>fossil test-crosslink</code> writes the date of each event again.</li>
+</ul>
+<p>Fossil prints a date into its SQL with 17 digits, and SQLite keeps 16 of them. So the stored date can
+change in its last digit. <code>gos v verify</code> and each write treat a date within a millisecond of the date
+of its artifact as the same date.</p>
+<p><code>gos v verify</code> refuses the rows of two rewrites, but a write does not see them and goes on:</p>
+<ul>
+<li>A rebuild after a change of the ticket setting <code>ticket-title-expr</code> or <code>ticket-status-column</code>, by
+<code>fossil configuration pull ticket</code> or the setup page. The rebuild then writes another comment for
+each ticket event.</li>
+<li>An erase of an older artifact by the debug command <code>fossil test-content-erase</code>. When it erases the
+newest artifact, each command refuses the file and names that command.</li>
+</ul>
+<p>A write finds such a change only when stock artifacts next arrive, because only then does it run the
+full proof of <code>verify</code>. That proof took 5.2 s on a file of 4,160 check-ins in a release build, so a
+write does not run it each time.</p>
+<p>Do not change the ticket settings of the Gossil repository file, and do not run
+<code>fossil test-content-erase</code> on it. If <code>verify</code> refuses the file, copy over it a backup that <code>verify</code>
+accepts. The copy loses each <code>gos</code> change that you made after that backup, so make each of them again.</p>
 <p>Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.</p>
 <p>When a stock check-in moves the tip of the branch of your checkout, <code>gos v status</code> says so:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil moved trunk to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the checkout there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -609,7 +630,12 @@ private branch, or <code>gos v scope</code> and a shared commit to publish a fil
 <p>Gossil also refuses a stock artifact that it does not read yet. <code>gos v verify</code> and each command that
 writes refuse it alike. The message names the artifacts that stock Fossil added since the last <code>gos</code>
 write. No <code>gos</code> write ran beside them, so copying the backup from before they arrived loses no <code>gos</code>
-work. In the stock clone that sent them, purge them with <code>fossil purge</code>, or keep them there.</p>
+work.</p>
+<p>Follow the recovery that the message gives. Some messages name the backup from before the push or the
+stock command. Others ask for a backup that <code>gos v verify</code> accepts. If <code>verify</code> refuses that backup too,
+a stock command such as <code>fossil test-content-erase</code> changed the file in place before they arrived. Then
+take an older backup, and make again each <code>gos</code> change that you made after it. In the stock clone that
+sent them, purge them with <code>fossil purge</code>, or keep them there.</p>
 <p>Examples of such artifacts are a technote, a forum post, a merge that renames a file, a check-in from
 <code>fossil commit --delta</code> and a branch color. Other examples are a propagating tag from <code>fossil tag add --propagate</code> or <code>fossil amend --branch</code>, and a control artifact that sets another tag, such as one of
 <code>fossil amend --date</code>. Gossil also refuses a cancel of <code>trunk</code>, a raw <code>closed</code> tag and a private

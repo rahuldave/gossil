@@ -139,6 +139,18 @@ replay of the check-ins.</p>
 <p>The proof replays the one artifact, which must be a canonical creation with this K. The <code>event</code>, <code>tagxref</code>, <code>ticket</code> and <code>ticketchng</code> rows of the issue must equal the replay.
 So must its typed row in the <code>combined</code> scope. The typed table of the other kind must hold no
 <code>combined</code> row with the Gest ID of the issue.</p>
+<p>The replay admits two differences, and the full proof admits the same two:</p>
+<ul>
+<li>The proof finds the <code>ticket</code> row by its ticket ID, and admits any <code>tkt_id</code>. The artifact does not
+hold the <code>tkt_id</code>, and Fossil’s <code>ticket_rebuild</code> numbers the tickets again. The one <code>ticketchng</code> row
+must name that <code>tkt_id</code>.</li>
+<li>The proof admits a date of the <code>event</code> row that differs from the D card by up to 1e-8 of a day,
+which is under a millisecond.
+Fossil’s <code>ticket_rebuild</code> prints the date into SQL with 17 digits, and SQLite keeps 16.</li>
+</ul>
+<p>The comment of the <code>event</code> row must still equal the replay. <code>ticket_rebuild</code> writes it from the
+ticket settings <code>ticket-title-expr</code> and <code>ticket-status-column</code>. So after a change of either, the proof
+refuses the rows of a rebuild.</p>
 <p>For a task, the proof checks only that a <code>combined</code> project row with its project ID exists. When none
 exists, it refuses with <code>a stored task names a project that the repository does not hold</code>. The full
 proof admits such a task. The writer refuses it, so only a change outside Gossil can make one.</p>
@@ -232,9 +244,10 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 </table>
 </div>
 <p>The command of the last row is an administrative command. So is <code>fossil test-ticket-rebuild</code>, which
-writes the same rows. Both commands make <code>gos v verify</code> refuse the repository even when no ticket
-text holds <code>[</code>, because they write the event time of each ticket again. Commands that only read, and
-a push, change no <code>backlink</code> row.</p>
+writes the same rows. Both commands number the tickets again and write the event time of each ticket
+again. When no ticket text holds <code>[</code> and the ticket settings are those that Gossil wrote,
+<code>gos v verify</code> admits those rows, as <a href="#the-proof-of-one-issue">the proof of one issue</a> says. A
+<code>backlink</code> row from a hash link in the text still makes <code>verify</code> refuse the repository. Commands that only read, and a push, change no <code>backlink</code> row.</p>
 </section>
 <section id="shapes-that-the-writer-refuses" class="level2">
 <h2 class="anchored" data-anchor-id="shapes-that-the-writer-refuses">Shapes that the writer refuses</h2>

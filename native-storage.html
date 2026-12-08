@@ -1742,9 +1742,46 @@ arrive admits them, or refuses to run. That write runs the full proof, the one t
 <code>gos v verify</code> runs, on every artifact that arrived since the mark, in its own
 transaction. So a write accepts exactly what <code>verify</code> accepts of those artifacts.</p>
 <p>A stock command that rewrites rows of the file in place, and adds no artifact and
-no receive record, adds nothing past the mark. Examples are <code>fossil configuration pull ticket</code>, the ticket setup page and the debug command <code>fossil test-content-erase</code>. A write does not see such a change, and goes on. <code>gos v verify</code> sees it, as it sees any edit of the file in place, and so does the proof
-of the first write after stock artifacts next arrive. Do not run these commands on the Gossil file, and copy the
-backup over it if <code>verify</code> refuses it.</p>
+no receive record, adds nothing past the mark. A write does not see it, and
+<code>gos v verify</code> does. The proof accepts the rows of the commands that write them
+again from the artifacts:</p>
+<ul>
+<li><code>fossil configuration pull ticket</code>, <code>fossil configuration import</code> of the
+ticket settings, the ticket setup page and <code>fossil test-ticket-rebuild</code> run
+Fossil’s <code>ticket_rebuild</code>. It numbers the tickets again in the order of their
+names. The proof finds the <code>ticket</code> row of an issue by its ticket ID, and
+admits any <code>tkt_id</code>, which the artifact does not hold. The one <code>ticketchng</code> row
+of the issue must name that <code>tkt_id</code>, and the counts of both tables must be the
+count of the issues.</li>
+<li><code>ticket_rebuild</code> and <code>fossil test-crosslink</code> print the date of an <code>event</code> row
+into SQL with 17 digits, and SQLite keeps 16. So the stored date can differ from
+Gossil’s in its last digit. The proof admits the date of the event of a ticket,
+a control or a check-in that differs from the D card by up to 1e-8 of a day,
+which is under a millisecond.
+Fossil binds the dates of <code>tagxref</code> as SQL values, so those dates stay exact.</li>
+</ul>
+<p>The proof accepts a rebuild with the ticket settings that Gossil wrote.
+<code>ticket_rebuild</code> writes the comment of each ticket event from the settings
+<code>ticket-title-expr</code> and <code>ticket-status-column</code>. After a change of either, by
+<code>fossil configuration pull ticket</code> or the setup page, the comments differ.
+<code>gos v verify</code> then refuses the file, and a write goes on.</p>
+<p><code>fossil test-content-erase</code> deletes the row of an artifact from <code>blob</code> and
+<code>delta</code>. When it deletes the newest artifact, the mark lies past the end of the
+file, and each command refuses the file with a message that names that command.
+When it deletes an older artifact, nothing that a write reads shows the change.
+<code>gos v verify</code> refuses the file, and a write goes on.</p>
+<p>No fact that costs the same to check on any size of history shows such a change.
+The file is in WAL mode, in which SQLite does not count the changes in the header
+of the file. Also, stock Fossil turns off the triggers of the schema.</p>
+<p>The measures that follow come from a release build, on a file of 4,160 check-ins and
+6,340 artifacts. A count of the
+rows of 12 tables finds a deleted artifact in 0.4 ms. But its cost grows with the
+history, and it misses a row that changes in place. The full proof finds each
+change, but took 5.2 s on that file. So a write runs neither.</p>
+<p>Do not change the ticket settings of the Gossil file, and do not run
+<code>fossil test-content-erase</code> on it. If <code>verify</code> refuses
+the file, copy over it a backup that <code>verify</code> accepts, and make again each <code>gos</code>
+change made after that backup.</p>
 <p>The table <code>g_admitted</code> of catalog 9 holds the mark of what the file admitted. It
 has one row, with the largest RID of <code>blob</code> and the largest ID of <code>rcvfrom</code> at the
 last write. Stock Fossil writes each artifact under a receive record of its own,
@@ -1754,8 +1791,8 @@ mark. The receive record of an unversioned file counts too, though it has no blo
 <p>Each write runs these steps in <code>check_recording_state</code>, before it writes:</p>
 <ol>
 <li>It checks that the mark names no RID and no receive ID past the file. Each
-command, a read too, refuses a missing mark, or one past the file, as an edit
-by hand.</li>
+command, a read too, refuses a missing mark as an edit by hand. It refuses a
+mark past the file as a loss of the newest rows, which <code>fossil test-content-erase</code> of the newest artifact gives, or an edit by hand.</li>
 <li>It runs <code>refuse_exposed</code>, the rule of the public artifacts, in full.</li>
 <li>It runs <code>admit_arrivals</code>. With nothing new, that compares the mark alone. With
 something new, it runs <code>full_proof</code>, the function that <code>verify</code> runs. On a
@@ -1767,9 +1804,12 @@ Gossil itself writes comes under a record of <code>g_receive</code>, so it never
 new.</p>
 <p>The proof is the same for every write, so a refusal names the same fault that
 <code>verify</code> names. When new artifacts have arrived, a refusal of the proof also names
-up to three of them, with the kind, the user and the date of each. The message
-then says that no gos write has run since they arrived, so the copy of a backup
-from before their arrival loses no gos work. A refusal for an artifact that shows
+up to three of them, with the kind, the user and the date of each.</p>
+<p>The message then says that no gos write has run since they arrived. It names a backup that
+<code>gos v verify</code> accepts, such as the one from before their arrival, which loses no
+gos work. If <code>verify</code> refuses that backup too, a stock command such as <code>fossil test-content-erase</code> changed the file in place before they arrived. The message
+then says to take an older backup, and to make again each gos change made after
+it. A refusal for an artifact that shows
 private data keeps its own recovery, which starts with <code>Do not push this file</code>.</p>
 <p>The mark is checked only for its place, not for what lies under it. So an edit of
 the file by hand under the mark is found by <code>gos v verify</code>, and by a write only
