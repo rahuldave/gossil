@@ -315,7 +315,12 @@ artifacts. `verify` runs it in both proofs, and each write runs it in
 `check_recording_state` of `recording_admission.rs`. Open and reads run it only
 when the check of a checkout registration refuses, through
 `registration_or_exposed`, so that a `fossil publish` of the private tip names
-the artifact.
+the artifact. A second check in one write transaction skips the rule and
+`admit_arrivals` when the transaction wrote no watched table since they passed.
+`watched_writes` counts those writes with temporary triggers on every table
+except the eight of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
+to that list only when no write of it can change the verdict of either step, as
+the comment of the list explains.
 
 It refuses a public artifact that names a private one, in `plink`,
 `cherrypick`, `mlink` or a T card of a public control artifact. It refuses a
@@ -392,7 +397,9 @@ proves every chain first, as the "Delta storage" section of
 changed file, and the parent manifest, as deltas, as `fossil commit` does, in
 `src/storage/content/deltify.rs` and `src/storage/repository/recording_deltas.rs`.
 `just delta-oracle` runs one history in `gos` and in the pinned Fossil, and
-checks that both store the same deltas.
+checks that both store the same deltas. A delta replaces its row by a `DELETE`
+and an `INSERT` with the same values, in `shrink_content`, so that SQLite merges
+the mostly empty page of an old manifest.
 
 `update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
 any version of either line or of a branch. An update to an S keeps the private
@@ -832,7 +839,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.56.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.56.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -2783,11 +2783,12 @@ Gossil refuses these stock artifacts:
 - an artifact that stock `fossil publish` makes public, such as a private tag, task or file
 
 The read commands still run, except on a stock check-in whose Q card, the card of a
-cherry-pick, names a
-private check-in, or on one from `fossil commit --delta`. Then a read such as
-`gos v timeline` exits with status 1. A read also refuses after `fossil publish`
-of the private tip of a checkout, and its message names an artifact that the
-publish made public.
+cherry-pick, names a private check-in, or on one from `fossil commit --delta`. Then a
+read such as `gos v timeline` exits with status 1. `gos v tag list` with no VERSION
+does not read the check-ins, so it lists the tag names when the repository holds a
+check-in from `fossil commit --delta`. It still refuses a check-in whose Q card names
+a private check-in. A read also refuses after `fossil publish` of the private tip of
+a checkout, and its message names an artifact that the publish made public.
 
 On each of these artifacts, `gos v verify` exits with status 74. Each command that writes, such as a
 commit, an update or a revert, applies the same rule as `verify` and exits with status 1. Each message names

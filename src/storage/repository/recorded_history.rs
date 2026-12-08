@@ -1025,6 +1025,41 @@ pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the 
 /// for one artifact.
 const EXPOSED_ARTIFACT: &str = "WITH exposed(rule,rid,named) AS (SELECT 2,l.cid,l.pid FROM plink l WHERE l.pid IN(SELECT rid FROM private) AND l.cid NOT IN(SELECT rid FROM private) UNION ALL SELECT 3,q.childid,q.parentid FROM cherrypick q WHERE q.parentid IN(SELECT rid FROM private) AND q.childid NOT IN(SELECT rid FROM private) UNION ALL SELECT 4,m.mid,m.fid FROM mlink m WHERE m.fid>0 AND m.fid IN(SELECT rid FROM private) AND m.mid NOT IN(SELECT rid FROM private) UNION ALL SELECT 5,b.rid,(SELECT m.mid FROM mlink m JOIN event c ON c.objid=m.mid AND c.type='ci' JOIN blob h ON h.rid=m.mid WHERE m.fid=b.rid AND m.mid NOT IN(SELECT rid FROM private) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=h.uuid AND r.supporting_root=h.uuid) ORDER BY m.mid LIMIT 1) FROM blob b WHERE b.size>0 AND b.rid NOT IN(SELECT rid FROM private) AND b.rcvid IN(SELECT rcvid FROM g_receive) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) UNION ALL SELECT 6,x.rid,(SELECT y.rid FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private) ORDER BY y.rid LIMIT 1) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname GLOB 'tkt-*' AND x.rid NOT IN(SELECT rid FROM private) AND EXISTS(SELECT 1 FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private))) SELECT x.rid,x.rule,CAST(a.uuid AS BLOB),CAST(coalesce(n.uuid,'') AS BLOB),CAST(CASE WHEN EXISTS(SELECT 1 FROM event t WHERE t.objid=x.named AND t.type='ci') THEN 'check-in' WHEN x.rule=4 THEN 'file' ELSE 'artifact' END AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),CAST(CASE WHEN e.type='ci' THEN 'check-in' ELSE 'artifact' END AS BLOB) FROM exposed x JOIN blob a ON a.rid=x.rid LEFT JOIN blob n ON n.rid=x.named LEFT JOIN event e ON e.objid=CASE WHEN x.rule=5 THEN x.named ELSE x.rid END ORDER BY x.rid,x.rule LIMIT 1";
 
+/// Refuse a public check-in whose Q card names a private check-in, for a read that
+/// walks no line. The walk of a read refuses the same card when it parses the
+/// check-in. This function finds the card in `cherrypick`, where Fossil puts each Q card.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `work` - The budget of the read.
+/// # Returns
+/// Success when no public check-in names a private one in a Q card.
+/// # Errors
+/// Refuses the first such check-in by its hash and the hash that it names, and
+/// returns each error of the query.
+pub(super) async fn refuse_private_cherrypick(
+    tx: &mut WriteTransaction<'_>,
+    work: &mut Budget,
+) -> Result<(), StorageError> {
+    let rows = bounded_rows(
+        tx,
+        "SELECT CAST(cb.uuid AS BLOB),CAST(pb.uuid AS BLOB) FROM cherrypick c JOIN blob cb ON cb.rid=c.childid JOIN blob pb ON pb.rid=c.parentid WHERE c.parentid IN(SELECT rid FROM private) AND c.childid NOT IN(SELECT rid FROM private) LIMIT 1",
+        vec![],
+        1,
+        4096,
+        work,
+    )
+    .await?;
+    if let Some(row) = rows.first() {
+        const SHAPE: &str = "cherry-pick shape";
+        let [child, target] = columns(row, SHAPE)?;
+        let (child, target) = (text_value(child, SHAPE)?, text_value(target, SHAPE)?);
+        return Err(StorageError::state(format!(
+            "the public check-in {child} names the private check-in {target} in a cherry-pick Q card, so a push from this file would send that hash. {EXPOSED_RECOVERY}"
+        )));
+    }
+    Ok(())
+}
+
 /// Name an artifact of stock Fossil by its hash, its user and its date.
 /// # Arguments
 /// * `artifact` - The parse of the artifact.
@@ -3987,9 +4022,13 @@ impl WriteTransaction<'_> {
         // the new check-in, so the rule also reads each public stock check-in whose parent
         // has a tag of a private source, or whose own row of `tagxref` is a cancel.
         // The refusal of the first row that SQL found covers each check-in from that row on.
+        // The cheap terms come first, in a materialized set of the public check-ins with
+        // no receipt, which stock Fossil wrote. `tagxref` has no index on `srcid`, so the
+        // last term reads every `sym-` row. When the query ran that term for each
+        // check-in of a long history, its cost grew as the square of the history.
         for row in bounded_rows(
             self,
-            "SELECT DISTINCT CAST(b.uuid AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) AND (EXISTS(SELECT 1 FROM plink l JOIN tagxref x ON x.rid=l.pid JOIN tag t ON t.tagid=x.tagid WHERE l.cid=e.objid AND t.tagname GLOB 'sym-*' AND x.srcid IN(SELECT rid FROM private)) OR EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.srcid=e.objid AND x.tagtype=0 AND t.tagname GLOB 'sym-*'))",
+            "WITH stock(objid,uuid) AS MATERIALIZED (SELECT e.objid,b.uuid FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid)) SELECT DISTINCT CAST(s.uuid AS BLOB) FROM stock s WHERE EXISTS(SELECT 1 FROM plink l JOIN tagxref x ON x.rid=l.pid JOIN tag t ON t.tagid=x.tagid WHERE l.cid=s.objid AND t.tagname GLOB 'sym-*' AND x.srcid IN(SELECT rid FROM private)) OR EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.srcid=s.objid AND x.tagtype=0 AND t.tagname GLOB 'sym-*')",
             vec![Value::Integer(first_rid)],
             usize::MAX,
             4096,

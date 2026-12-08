@@ -2216,6 +2216,128 @@ mod rollback_controls {
         all
     }
 
+    /// A second check of the recording state in one write transaction skips the rule of
+    /// the public artifacts only when the transaction wrote no watched table since the
+    /// first check passed. A write of a checkout table keeps the mark. A write of an
+    /// artifact, a `tagxref` row or a `private` row, through any kind of statement,
+    /// moves it. The second check still refuses a row that exposes a private check-in,
+    /// when the transaction wrote that row after the first check.
+    #[tokio::test]
+    async fn a_second_check_runs_the_public_rule_again_after_a_watched_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            &temp.path().join("repo"),
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        owner.register_checkout("work", &root, b).await.unwrap();
+        let principal = crate::storage::policy::Principal {
+            repository: owner.principal.repository.clone(),
+            owner: owner.principal.owner.clone(),
+        };
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        tx.check_recording_state(&principal, b, &mut work)
+            .await
+            .unwrap();
+        let mark = tx.exposure_mark.unwrap();
+        assert_eq!(tx.watched_writes().await.unwrap(), mark);
+        // Writes of checkout tables, which the rule never reads, keep the mark.
+        tx.execute("INSERT INTO g_vvar VALUES('work','probe','1')")
+            .await
+            .unwrap();
+        tx.execute("DELETE FROM g_vvar WHERE name='probe'")
+            .await
+            .unwrap();
+        assert_eq!(tx.watched_writes().await.unwrap(), mark);
+        tx.check_recording_state(&principal, b, &mut work)
+            .await
+            .unwrap();
+        assert_eq!(tx.exposure_mark, Some(mark));
+        // Each write of a watched table moves the count, whatever the statement.
+        let mut last = mark;
+        for sql in [
+            "INSERT INTO tag(tagname) VALUES('sym-probe')",
+            "INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,0,0,0,NULL,0,1 FROM tag WHERE tagname='sym-probe'",
+            "UPDATE tagxref SET mtime=1 WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-probe')",
+            "REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,1,0,0,NULL,2,1 FROM tag WHERE tagname='sym-probe'",
+            "DELETE FROM tagxref WHERE tagid=(SELECT tagid FROM tag WHERE tagname='sym-probe')",
+            "DELETE FROM tag WHERE tagname='sym-probe'",
+        ] {
+            tx.execute(sql).await.unwrap();
+            let now = tx.watched_writes().await.unwrap();
+            assert!(now > last, "{sql}");
+            last = now;
+        }
+        tx.query_bound("INSERT INTO private VALUES(99999) RETURNING rid", vec![])
+            .await
+            .unwrap();
+        tx.execute("DELETE FROM private WHERE rid=99999")
+            .await
+            .unwrap();
+        let now = tx.watched_writes().await.unwrap();
+        assert!(now > last);
+        // A new table is watched too: the change of the schema makes the triggers again.
+        tx.execute("CREATE TABLE probe_new(x)").await.unwrap();
+        let made = tx.watched_writes().await.unwrap();
+        assert!(made > now);
+        tx.execute("INSERT INTO probe_new VALUES(1)").await.unwrap();
+        assert!(tx.watched_writes().await.unwrap() > made);
+        tx.execute("DROP TABLE probe_new").await.unwrap();
+        // A public check-in whose parent is private, written after the first check, is
+        // refused by the second, as the rule refuses it in any other write.
+        let private_bytes = b"a private parent";
+        let private_name =
+            crate::content_hash::hex(&crate::content_hash::sha3(private_bytes, 256).unwrap());
+        tx.execute_bound(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(900,NULL,?1,?2,?3)",
+            vec![
+                Value::Integer(private_bytes.len() as i64),
+                Value::Text(private_name),
+                Value::Blob(crate::compression::pack(private_bytes, -1).unwrap()),
+            ],
+        )
+        .await
+        .unwrap();
+        tx.execute("INSERT INTO private VALUES(900)").await.unwrap();
+        let public_bytes = b"a public child";
+        tx.execute_bound(
+            "INSERT INTO blob(rid,rcvid,size,uuid,content) VALUES(901,NULL,?1,?2,?3)",
+            vec![
+                Value::Integer(public_bytes.len() as i64),
+                Value::Text(crate::content_hash::hex(
+                    &crate::content_hash::sha3(public_bytes, 256).unwrap(),
+                )),
+                Value::Blob(crate::compression::pack(public_bytes, -1).unwrap()),
+            ],
+        )
+        .await
+        .unwrap();
+        tx.execute("INSERT INTO plink(pid,cid,isprim,mtime) VALUES(900,901,1,0)")
+            .await
+            .unwrap();
+        let error = tx
+            .check_recording_state(&principal, b, &mut work)
+            .await
+            .unwrap_err();
+        assert!(error.operation.contains("names the private"), "{error}");
+        tx.rollback().await.unwrap_err();
+    }
+
     #[tokio::test]
     /// Real staged content exercises projection copy bounds, branch identity and rollback.
     /// # Arguments

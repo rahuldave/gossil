@@ -170,20 +170,22 @@ Today the list holds seven lines. Three are for the case many-files:
 
 The fourth is for the case long-history-shared:
 
-- **The repository after 2,000 shared and 2,000 private check-ins.** It is 4.3 times the size of the
-  Fossil repository with the same 2,000 edits, over the limit of 1.5. A shared commit beside a private
-  line writes two manifests, where Fossil writes one. Each manifest is stored in full and fills most
-  of a page of the database. The next commit stores it as a small delta, and the page stays mostly
-  empty. In a run of 400 check-ins, 1.38 MB of the 1.68 MB of the table `blob` was unused. Gest task
-  `oowszmkx` tracks the fix.
+- **The repository after 2,000 shared and 2,000 private check-ins.** It is 2.2 times the size of the
+  Fossil repository with the same 2,000 edits, over the limit of 1.5. In 0.55.0 it was 4.3 times.
+  A shared commit beside a private line writes two check-ins, S and L, where Fossil writes one. It also
+  writes two rows of `g_public_receipt`. A smaller receipt would bring it to about 2 times. The rest needs a
+  shared commit that writes no L, and the owner must decide on that change. See the results of 0.56.1
+  below.
 
 Two are for the case many-branches, with 1,000 branches and 1,000 tags:
 
-- **`tag list`.** It takes about 14 times as long as in Fossil, 0.042 s against 0.003 s. It reads the
-  tip of every branch before it lists the names.
-- **An update to a branch by its name.** It takes about 12 times as long as in Fossil, 0.57 s against
-  0.048 s. A plain update on the branch reads the same tips and takes 0.068 s, so the cost is in the move to
-  another branch. Gest task `wyvqunwm` tracks the search for it.
+- **`tag list`.** In 0.55.0 it took about 14 times as long as in Fossil, 0.042 s against 0.003 s.
+  It now reads no tip of a branch, and takes about 0.011 s. The rest of that time is the open of the
+  repository and the checks of a read.
+- **An update to a branch by its name.** It took about 12 times as long as in Fossil, 0.57 s against
+  0.048 s. In 0.56.1 it takes 0.7 s to 2.4 s on a loaded machine. The sync of each file that it
+  writes, as in a revert, takes 0.4 s to 1.2 s of that time. Each of the two checks of the public
+  rule takes about 0.05 s.
 
 One is for the case branch-large-tree, with 20,000 files:
 
@@ -557,3 +559,70 @@ In 0.53.0, each read of a control artifact also checked the owner again, which t
 0.55.0 the rule checks the owner once. The cost still grows with the count of tags, by about 0.1 ms
 for each tag in these runs. At that rate a write in a repository of 50,000 tags would hold the lock for about 5 s.
 The Gest task `mknqmwpp` follows up a rule that checks only the new control artifacts.
+
+## Results of the size and branch fixes of version 0.56.1 on 8 December 2026
+
+These values come from runs by hand on 8 December 2026, on Linux with 16 cores and a btrfs disk, from
+release builds. Other work ran on the machine, at a load of 13 to 18, so the times are rough. The runs
+of the old and the new build took turns. The old build is 0.55.0. These runs built their own
+repositories, with a shared commit on `trunk` before each new branch. So the times of 0.55.0
+differ from those of the case many-branches on 7 December.
+
+| Step | 0.55.0 | 0.56.1 | Fossil 2.29 |
+|---|---|---|---|
+| Repository after 400 shared commits beside a private line | 3.14 MB | 1.90 MB | 0.79 MB |
+| Repository after 2,000 shared commits beside a private line | 12.17 MB on 5 December | 6.03 MB | 2.77 MB |
+| 2,000 shared commits, the whole run | not run | 199 s | 265 s |
+| One shared commit after 2,000 | 9.6 s to 9.9 s | 0.12 s to 0.14 s | |
+| `tag list`, 1,000 branches and 1,000 tags | 0.066 s to 0.136 s | 0.011 s to 0.038 s | 0.003 s on 7 December |
+| Update to a branch by its name, 1,000 branches | 10.1 s to 11.2 s | 0.7 s to 2.4 s | 0.048 s on 7 December |
+| Plain update on the branch, 1,000 branches | 2.3 s to 3.7 s | 0.12 s to 0.22 s | 0.038 s on 7 December |
+| `tag add`, 200 branches and 200 tags | 0.20 s to 0.21 s | 0.06 s to 0.07 s | |
+
+Three changes give these values:
+
+- A delta replaces the row of its blob, so SQLite merges the mostly empty page of the old full version.
+  The table `blob` of the 400 commits took 108 pages with 0.56.1, and 410 with 0.55.0.
+- A second check of the public rule in one write runs only after a write to a watched table. The
+  watched tables are all the tables of the file except eight tables of the checkouts. An update ran
+  the rule four times, and now runs it twice.
+- The rule read the public check-ins of stock Fossil with a query that read every row of `tagxref`
+  of a `sym-` tag for each check-in. A shared commit after 2,000 others spent 3 s in that query,
+  twice. The query now takes first the public check-ins with no receipt, which stock Fossil wrote. A
+  build with only the first change took 4,647 s for the 2,000 commits.
+
+The update by name at 1,000 branches spent 0.4 s to 1.2 s in the sync of the 100 files that it wrote.
+Each of the two checks of the rule took about 0.05 s. Gest task `tunsqyup` follows up the sync.
+
+### The pages that keep the case over the limit of 1.5
+
+After 2,000 shared commits, the repository holds these pages beyond those of Fossil:
+
+| Table and its indexes | Pages over Fossil | Cause |
+|---|---|---|
+| `blob` | 208 | The manifest of L |
+| `g_public_receipt` | 189 | Two receipts for each commit |
+| `tagxref` | 120 | The tag of the private branch on each L |
+| `plink` | 68 | The parents of L |
+| `mlink` | 60 | The files of L |
+| `event` | 32 | The event of L |
+| Other tables and indexes | about 120 | Most of them the tables of Gossil, one page each |
+
+A page holds 4,096 bytes. A receipt keyed by the row of its blob would take about 35 pages, and bring
+the case to about 1.95 times Fossil. A shared commit that writes no L would bring it to about 1.45
+times, and both changes together to about 1.2 times. Both changes need a new catalog, and the second
+changes the model of a shared commit.
+
+### A file that grows
+
+A private file of 50 MB grew by 1 MB in each of 200 commits, with the 0.55.0 build:
+
+| Step | gos | Fossil 2.29 |
+|---|---|---|
+| Repository after 200 commits | 229.9 MB | 230.9 MB |
+| Last commit | 14.7 s | 11.2 s |
+| All 200 commits | 2,078 s | 1,459 s |
+
+In both repositories, free pages make up about half the file. The old full version is freed only after the
+new full version is stored, so the file holds both. Gest task `wnrxrwvz` follows up a commit that
+stores the delta of the old version first.

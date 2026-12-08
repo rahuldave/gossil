@@ -862,8 +862,8 @@ private when the `private` table holds it. A public leaf of a branch other than
 
 Each command that walks the history, such as `timeline`, `update` or `commit`,
 refuses a public leaf of a `gossil-private/` name, and a leaf with no branch, by
-name. `status` and the read commands of `branch` walk no history, so they do not
-refuse such a leaf. `branch list` lists such a branch, and
+name. `status`, the read commands of `branch` and `tag list` with no version walk no
+history, so they do not refuse such a leaf. `branch list` lists such a branch, and
 `branch info` prints its leaf.
 
 `fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
@@ -1382,6 +1382,31 @@ times in all.
 `gos issue task create` writes only new tickets, so it makes no delta. Fossil
 deltifies a ticket only for a ticket column that names a "baseline" for
 another, and the Gest schema has none.
+
+### Pages of the blob table
+
+SQLite stores the rows of the table `blob` in pages of 4,096 bytes. A full manifest of
+100 files takes 2,000 to 4,500 bytes. A row of up to 4,061 bytes stays in one page. A
+larger row keeps 489 bytes in the page and puts the rest in extra pages, which
+SQLite frees and uses again when the row becomes smaller. The next commit makes the
+manifest a delta of about 200 bytes.
+
+An `UPDATE` that makes a row smaller leaves its page as it is. New rows go to the
+last page, because each new RID is the largest. So the page of the old manifest
+stays mostly empty. A shared commit beside a private line stores two manifests, so
+up to 0.56.0 the file grew by about one mostly empty page for each commit. In a run
+of 400 shared commits, 82 percent of the pages of `blob` were unused.
+
+So a commit stores a delta by a `DELETE` of the row and then an `INSERT` of the row,
+in `shrink_content` of `src/storage/content/deltify.rs`. The new row has the same
+RID, receive ID, size and name, and holds the delta. A `DELETE` lets SQLite merge a
+page that is less than a third full with the pages beside it. The row holds the
+same values as after an `UPDATE`, so Fossil reads it the same way.
+
+`fossil test-integrity`, a stock clone and `just delta-oracle` pass on such a file, as
+they did before the change. In the same run of 400 commits, the table `blob` took 108
+pages and not 410, and the file took 1.90 MB and not 3.14 MB. The test `the_pages_of_the_blob_table_stay_dense` in
+`tests/delta_storage_cli.rs` checks that the pages of `blob` stay at least half full.
 
 ### Work before the write lock
 
@@ -1974,8 +1999,9 @@ code is in `recorded_history.rs`, `history_proof.rs` and `stock_artifacts.rs` of
   `closed`, or a stock `fossil amend` of the comment or the user. So `verify` and
   each write refuse them alike. The walk refuses a stock check-in with
   an N card, a merge that renames a file, and a delta manifest with a B card, in
-  `check_foreign_manifest` of `recorded_history.rs`. A read refuses a delta
-  manifest too, because the files of its baseline are not in its cards.
+  `check_foreign_manifest` of `recorded_history.rs`. A read that walks a line refuses
+  a delta manifest too, because the files of its baseline are not in its cards.
+  `tag list` with no version walks no line, so it lists the names.
 
 Fossil sums the parts of a date in its own order when it computes the Julian day
 that it stores. So a
@@ -2053,8 +2079,9 @@ record.
 A read command runs the rule only when the check of a checkout registration
 refuses. Otherwise a read shows each check-in that the rule would refuse, or
 leaves it out, as its lenient walk decides. A read refuses a public check-in whose Q card names a private check-in,
-because the walk checks each Q card. Each refusal names the artifact and gives the
-recovery.
+because the walk checks each Q card. `tag list` with no version walks no line, so
+`refuse_private_cherrypick` looks for such a card in the table `cherrypick`, where
+Fossil puts each Q card. Each refusal names the artifact and gives the recovery.
 
 Each write runs the rule in `check_recording_state`, after the checks that open
 also runs, so a commit, an update, a revert, an add, a tag and a task creation all
@@ -2147,6 +2174,32 @@ Each write runs these steps in `check_recording_state`, before it writes:
 3. It runs `admit_arrivals`. With nothing new, that compares the mark alone. With
    something new, it runs `full_proof`, the function that `verify` runs. On a
    pass, the mark moves to the end of the file, in the transaction of the write.
+
+Some writes run `check_recording_state` twice in one transaction, before and after
+they write. An update that moves files runs two transactions, so it runs the check
+four times. A second check in the same transaction skips steps 2 and 3 when the
+transaction wrote no watched table since they passed. Another connection cannot write
+while the transaction holds the write lock. So with no watched write, the two steps
+would read the same rows and give the same verdict.
+
+The watched tables are all the tables of the file except eight tables of the
+checkouts. Those eight are `g_checkout`, `g_file_undo`, `g_journal`, `g_journal_file`,
+`g_path_scope`, `g_undo_vfile`, `g_vfile` and `g_vvar`. An update, a revert, an undo
+and a redo write only those. The two steps read them only in checks whose verdict
+such a write cannot change. Step 2 counts the rows of `g_checkout`, and the check of
+the checkouts makes the same count again in every check. Step 3 reads them in the full
+proof, which runs only when new rows of `blob` or `rcvfrom` arrive, and both tables are
+watched.
+
+`watched_writes` in `recording_admission.rs` puts a temporary trigger on each watched
+table. The trigger counts each insert, update and delete, whatever statement makes it.
+A temporary trigger lives on the connection, and the file never holds it. After a
+change of the schema, `watched_writes` makes the triggers again.
+
+The test `a_second_check_runs_the_public_rule_again_after_a_watched_write` in
+`recording.rs` checks that a write of a tag, a `tagxref` row or a `private` row moves the count. It
+also checks that a second check refuses a row that exposes a private check-in, when
+the same transaction wrote that row after the first check.
 
 A refused write leaves the mark where it was. The mark moves only after a write
 finds nothing new, or after the full proof admits the file. Each artifact that
