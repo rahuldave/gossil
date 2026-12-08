@@ -2366,7 +2366,10 @@ fn arrival_checks(f: &Fixture, two: &Path, words: &str) {
         "a refused write changed the file"
     );
     if words == ARRIVED {
-        assert!(message.contains("copy the backup"), "{message}");
+        assert!(
+            message.contains("a backup that gos v verify accepts"),
+            "{message}"
+        );
     }
     // The backup is from before the setup of the case, so the checkout drops the
     // edits that the setup committed.
@@ -3273,4 +3276,499 @@ fn a_stock_push_with_files_before_their_check_ins() {
         f.apply(round_trips_name(several));
         round_trips_checks(&f, several);
     }
+}
+
+/// Run the pinned Fossil in a folder, with `input` on its standard input.
+fn fossil_input(f: &Fixture, dir: &Path, args: &[&str], input: &[u8]) -> Output {
+    use std::io::Write;
+    let mut child = Command::new("jlog")
+        .arg("run")
+        .arg(&f.fossil)
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", &f.home)
+        .env("FOSSIL_HOME", &f.home)
+        .env("USER", "rahul")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Encode a form value as `application/x-www-form-urlencoded` does.
+fn form_value(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// The stock commands that run Fossil's `ticket_rebuild` on the Gossil file.
+const TICKET_REBUILDS: &[&str] = &[
+    "test-ticket-rebuild",
+    "configuration pull",
+    "configuration import",
+    "ticket setup page",
+];
+
+/// Run one stock command of [`TICKET_REBUILDS`] on the Gossil file.
+///
+/// The setup page runs through `fossil test-http`, which gives the request the
+/// capabilities of the setup user. The page needs the CSRF token of a first request.
+fn ticket_rebuild(f: &Fixture, how: &str) {
+    let repo = f.repo.to_str().unwrap();
+    let clone = f.clone.to_str().unwrap();
+    // A pull or an import takes a setting only when it is newer than the one of the
+    // file, as after a change of the ticket setup in the clone.
+    exec(
+        &f.clone,
+        "UPDATE config SET mtime=mtime+60 WHERE name GLOB 'ticket-*'",
+    );
+    match how {
+        "test-ticket-rebuild" => {
+            ok(
+                f.fossil(&f.home, &["test-ticket-rebuild", "all", "-R", repo]),
+                how,
+            );
+        }
+        "configuration pull" => {
+            ok(
+                f.fossil(
+                    &f.home,
+                    &["configuration", "pull", "ticket", clone, "-R", repo],
+                ),
+                how,
+            );
+        }
+        "configuration import" => {
+            let file = f.home.join("ticket.cfg");
+            let file = file.to_str().unwrap();
+            ok(
+                f.fossil(
+                    &f.home,
+                    &["configuration", "export", "ticket", file, "-R", clone],
+                ),
+                "export",
+            );
+            ok(
+                f.fossil(&f.home, &["configuration", "import", file, "-R", repo]),
+                how,
+            );
+        }
+        _ => {
+            let page = ok(
+                fossil_input(
+                    f,
+                    &f.home,
+                    &["test-http", repo],
+                    b"GET /tktsetup_tab HTTP/1.0\r\nHost: localhost\r\n\r\n",
+                ),
+                "setup page",
+            );
+            let token = page
+                .split("name=\"csrf\" value=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("csrf token")
+                .to_owned();
+            let table = one(
+                &f.repo,
+                "SELECT value FROM config WHERE name='ticket-table'",
+            );
+            let body = format!("x={}&submit=Apply+Changes&csrf={token}", form_value(&table));
+            let request = format!(
+                "POST /tktsetup_tab HTTP/1.0\r\nHost: localhost\r\nOrigin: http://localhost\r\nReferer: http://localhost/tktsetup_tab\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let answer = ok(
+                fossil_input(f, &f.home, &["test-http", repo], request.as_bytes()),
+                how,
+            );
+            assert!(answer.starts_with("HTTP/1.0 302"), "{answer}");
+        }
+    }
+}
+
+/// Run each write site, and each read of an issue, on a file that `verify` admits.
+///
+/// Each one must run. A write that ran then leaves a file that `verify` admits.
+fn writes_go_on(f: &Fixture, day: u32) {
+    f.reads();
+    f.verified();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    let list = ok(f.gos(&["i", "task", "list", "--json"]), "task list");
+    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+    for task in list.as_array().unwrap() {
+        let id = task["id"].as_str().unwrap();
+        ok(f.gos(&["i", "task", "show", &id[..8]]), "task show");
+        ok(
+            f.gos(&["v", "verify", "--repository", &repo, "--issue", id]),
+            "verify --issue",
+        );
+    }
+    ok(
+        f.gos(&["i", "task", "create", "After", "--description", "d"]),
+        "task create",
+    );
+    let path = f.ck.join("hello.py");
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "print('hi')\nmine\n").unwrap();
+    ok(f.v(&["revert", "--path", "hello.py"]), "revert");
+    assert_eq!(std::fs::read(&path).unwrap(), kept);
+    std::fs::write(f.ck.join("fresh.txt"), "fresh\n").unwrap();
+    ok(f.v(&["add", "--path", "fresh.txt"]), "add");
+    ok(f.v(&["rm", "--path", "fresh.txt"]), "rm");
+    std::fs::remove_file(f.ck.join("fresh.txt")).unwrap();
+    let date = format!("2026-12-0{day}T08:00:00.000");
+    ok(
+        f.v(&[
+            "branch",
+            "new",
+            "--user",
+            "me",
+            "--date-override",
+            &date,
+            "fresh",
+            "trunk",
+        ]),
+        "branch new",
+    );
+    let three = f.home.join("three");
+    std::fs::create_dir_all(&three).unwrap();
+    ok(
+        f.gos(&[
+            "v",
+            "open",
+            "--repository",
+            &repo,
+            "--checkout",
+            "three",
+            "--root",
+            three.to_str().unwrap(),
+        ]),
+        "open of a new checkout",
+    );
+    f.owner_commits(day);
+    f.reads();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// Each stock command that runs Fossil's `ticket_rebuild` numbers the tickets again and
+/// writes the date of each ticket event by its own sums, with no artifact. `verify` and
+/// every write admit the rows, as the artifacts give them, and a push sends nothing
+/// private.
+fn a_stock_ticket_rebuild_is_admitted() {
+    for how in TICKET_REBUILDS {
+        let f = Fixture::new();
+        let before = f.snapshot();
+        ticket_rebuild(&f, how);
+        exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+        let changed = diff_rows(&f.repo, &before);
+        assert!(
+            changed.contains("INTO \"event\"") || changed.contains("INTO \"ticket\""),
+            "{how} rewrote no ticket row: {changed}"
+        );
+        writes_go_on(&f, 3);
+        f.push_holds_nothing_private();
+    }
+}
+
+/// Write the rows of a stock ticket rebuild: number the tickets again in the reverse
+/// order of their creation, and move the date of each ticket event by `shift` of a day.
+/// Fossil numbers them in the order of their names, which the test cannot fix.
+fn rebuild_rows(f: &Fixture, shift: f64) {
+    exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+    std::fs::copy(&f.repo, &f.backup).unwrap();
+    let later = "(t.tkt_ctime>o.tkt_ctime OR (t.tkt_ctime=o.tkt_ctime AND t.tkt_uuid>=o.tkt_uuid))";
+    exec(
+        &f.repo,
+        &format!(
+            "UPDATE ticketchng SET tkt_id=(SELECT count(*) FROM ticket t, ticket o WHERE o.tkt_id=ticketchng.tkt_id AND {later});
+             UPDATE ticket SET tkt_id=tkt_id+100;
+             UPDATE ticket SET tkt_id=(SELECT count(*) FROM ticket t, ticket o WHERE o.tkt_id=ticket.tkt_id AND {later});
+             UPDATE event SET mtime=mtime+{shift:e} WHERE type='t';"
+        ),
+    );
+}
+
+#[test]
+/// The rows of a stock ticket rebuild give the checks of the oracle: tickets numbered
+/// again, and ticket events whose dates differ from Gossil's in the last bits.
+fn the_rows_of_a_stock_ticket_rebuild_are_admitted() {
+    let f = Fixture::gossil();
+    // Two tasks, so that the order of the names differs from the order of creation.
+    ok(
+        f.gos(&["i", "task", "create", "Second", "--description", "d"]),
+        "task create",
+    );
+    rebuild_rows(&f, 4.7e-10);
+    let order = rows(
+        &f.repo,
+        "SELECT tkt_id FROM ticket ORDER BY tkt_ctime,tkt_uuid",
+    );
+    assert_eq!(order, ["3", "2", "1"]);
+    writes_go_on(&f, 3);
+}
+
+#[test]
+/// A ticket event whose date is a millisecond or more from its D card, and a
+/// `ticketchng` row that names the `tkt_id` of another ticket, are refused, by verify
+/// and by the proof of one issue.
+fn a_ticket_row_that_replay_does_not_give_is_refused() {
+    for (case, statements, words) in [
+        (
+            "a date",
+            "UPDATE event SET mtime=mtime+2e-8 WHERE type='t'",
+            "recording native projection differs",
+        ),
+        (
+            "a ticketchng row",
+            "UPDATE ticketchng SET tkt_id=CASE tkt_id WHEN 1 THEN 2 WHEN 2 THEN 1 ELSE tkt_id END",
+            "stored issue rows differ from the ticket artifact",
+        ),
+    ] {
+        let f = Fixture::gossil();
+        exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+        exec(&f.repo, statements);
+        let message = f.verify_refuses();
+        assert!(message.contains(words), "{case}: {message}");
+        let list = ok(f.gos(&["i", "task", "list", "--json"]), "task list");
+        let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+        let id = list[0]["id"].as_str().unwrap();
+        let repo = f.repo.to_str().unwrap();
+        let issue = refused(
+            f.gos(&["v", "verify", "--repository", repo, "--issue", id]),
+            74,
+            case,
+        );
+        assert!(
+            issue.contains("differ"),
+            "{case}: the proof of one issue: {issue}"
+        );
+    }
+}
+
+/// The checks after `fossil test-crosslink` of each artifact.
+fn crosslink_checks(f: &Fixture) {
+    writes_go_on(f, 3);
+}
+
+#[test]
+/// `fossil test-crosslink` writes the date of each event by Fossil's own sums, which
+/// can lie a few units of the last place from Gossil's, on either side. Each event of
+/// Gossil, of a check-in, a control or a ticket, admits such a date, and refuses a date
+/// 2e-8 of a day, about 1.7 ms, from its D card.
+fn the_event_dates_of_a_stock_crosslink_are_admitted() {
+    let kinds = one(
+        &Fixture::gossil().repo,
+        "SELECT group_concat(DISTINCT type) FROM (SELECT type FROM event ORDER BY type)",
+    );
+    for kind in ["ci", "g", "t"] {
+        assert!(
+            kinds.contains(kind),
+            "the fixture has no {kind} event: {kinds}"
+        );
+    }
+    for shift in ["4.7e-10", "-4.7e-10"] {
+        let f = Fixture::gossil();
+        exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+        exec(
+            &f.repo,
+            &format!(
+                "UPDATE event SET mtime=mtime+{shift}, omtime=CASE WHEN omtime IS NULL THEN NULL ELSE omtime+{shift} END WHERE objid>1"
+            ),
+        );
+        writes_go_on(&f, 3);
+    }
+    for kind in ["ci", "g"] {
+        let f = Fixture::gossil();
+        exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+        exec(
+            &f.repo,
+            &format!(
+                "UPDATE event SET mtime=mtime+2e-8 WHERE objid=(SELECT max(objid) FROM event WHERE type='{kind}' AND objid>1)"
+            ),
+        );
+        let message = f.verify_refuses();
+        assert!(message.contains("differs"), "{kind}: {message}");
+    }
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// `fossil test-crosslink` of each artifact writes its rows again, with the dates of
+/// Fossil's own sums, which can differ from Gossil's in the last bits. `verify` and
+/// every write admit the rows, and a push sends nothing private. Fossil 2.29 stops on
+/// an assertion when it crosslinks a ticket change this way, so the tickets are left
+/// out.
+fn a_stock_crosslink_of_each_artifact_is_admitted() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    let others = "SELECT b.uuid FROM blob b WHERE b.size>=0 AND NOT EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=b.rid AND t.tagname GLOB 'tkt-*')";
+    for hash in rows(&f.repo, others) {
+        ok(
+            f.fossil(&f.home, &["test-crosslink", &hash, "-R", &repo]),
+            "test-crosslink",
+        );
+    }
+    f.capture("crosslink", &before);
+    exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+    assert!(
+        diff_rows(&f.repo, &before).contains("INTO \"event\""),
+        "the crosslink rewrote no event"
+    );
+    crosslink_checks(&f);
+    f.push_holds_nothing_private();
+}
+
+#[test]
+/// The rows of `fossil test-crosslink` of each artifact other than a ticket give the
+/// checks of the oracle.
+fn the_rows_of_a_stock_crosslink_are_admitted() {
+    let f = Fixture::gossil();
+    f.apply("crosslink");
+    crosslink_checks(&f);
+}
+
+/// The words of the refusal of a mark past the end of the file.
+const LOST_NEWEST: &str = "so the file lost its newest rows";
+
+/// The checks after the newest artifact is gone: verify and each write refuse the file,
+/// name the stock command, and the backup recovers.
+fn erase_top_checks(f: &Fixture) {
+    let message = rule_refuses(f, LOST_NEWEST);
+    assert!(message.contains("fossil test-content-erase"), "{message}");
+    assert!(message.contains("make again each gos change"), "{message}");
+    f.restore();
+    f.verified();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// `fossil test-content-erase` of the newest artifact leaves the mark past the end of
+/// the file. Verify and each write refuse it, and name the stock command.
+fn a_stock_erase_of_the_newest_artifact_is_refused() {
+    let f = Fixture::new();
+    std::fs::copy(f.snapshot(), &f.backup).unwrap();
+    let rid = one(&f.repo, "SELECT max(rid) FROM blob");
+    ok(
+        fossil_input(
+            &f,
+            &f.home,
+            &["test-content-erase", &rid, "-R", f.repo.to_str().unwrap()],
+            b"y\n",
+        ),
+        "test-content-erase",
+    );
+    erase_top_checks(&f);
+}
+
+#[test]
+/// The newest artifact is most often the head of a checkout, after a commit. When
+/// `fossil test-content-erase` removes it, verify and each write still give the
+/// refusal of the mark, before the facts of the checkout that name the lost head.
+fn a_stock_erase_of_the_head_of_the_checkout() {
+    for (scope, path) in [("shared", "hello.py"), ("private", "notes/plan.md")] {
+        let f = Fixture::gossil();
+        ok(f.v(&["update"]), "update");
+        let mut text = std::fs::read_to_string(f.ck.join(path)).unwrap();
+        text.push_str("head\n");
+        std::fs::write(f.ck.join(path), text).unwrap();
+        f.commit(Some(scope), "head", "2026-12-03T10:00:00.000", &[]);
+        exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+        std::fs::copy(&f.repo, &f.backup).unwrap();
+        assert_eq!(
+            one(
+                &f.repo,
+                "SELECT type FROM event WHERE objid=(SELECT max(rid) FROM blob)"
+            ),
+            "ci",
+            "{scope}: the newest artifact is not the new check-in"
+        );
+        exec(
+            &f.repo,
+            "DELETE FROM delta WHERE rid=(SELECT max(rid) FROM blob); DELETE FROM blob WHERE rid=(SELECT max(rid) FROM blob)",
+        );
+        erase_top_checks(&f);
+    }
+}
+
+#[test]
+/// Gest makes a new task artifact on each run, so no recorded patch fits. The rows that
+/// `fossil test-content-erase` deletes for the newest artifact, the task, give the
+/// checks of the oracle.
+fn a_stock_erase_of_the_newest_artifact() {
+    let f = Fixture::gossil();
+    exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
+    std::fs::copy(&f.repo, &f.backup).unwrap();
+    exec(
+        &f.repo,
+        "DELETE FROM delta WHERE rid=(SELECT max(rid) FROM blob); DELETE FROM blob WHERE rid=(SELECT max(rid) FROM blob)",
+    );
+    erase_top_checks(&f);
+}
+
+/// The checks after an artifact below the mark is gone. `verify` refuses the file. A
+/// write does not see the change and goes on, which is the limit that docs/vcs.md
+/// states, and `verify` then refuses with the same message. The backup recovers, and
+/// loses the task that the write made.
+fn erase_below_checks(f: &Fixture) {
+    let message = f.verify_refuses();
+    assert!(
+        message.contains("recording native projection differs"),
+        "{message}"
+    );
+    ok(
+        f.gos(&["i", "task", "create", "Beside", "--description", "d"]),
+        "task create beside the change",
+    );
+    assert_eq!(f.verify_refuses(), message);
+    f.restore();
+    f.verified();
+    let list = ok(f.gos(&["i", "task", "list"]), "task list");
+    assert!(!list.contains("Beside"), "{list}");
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// `fossil test-content-erase` of the public tag control, below the mark, removes an
+/// artifact and adds nothing. Verify refuses it and gives the recovery from a change in
+/// place; a write does not see it.
+fn a_stock_erase_below_the_mark_is_seen_by_verify() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    std::fs::copy(&before, &f.backup).unwrap();
+    let rid = one(
+        &f.repo,
+        "SELECT objid FROM event WHERE type='g' AND objid NOT IN(SELECT rid FROM private) AND comment LIKE '%v0.1%'",
+    );
+    ok(
+        fossil_input(
+            &f,
+            &f.home,
+            &["test-content-erase", &rid, "-R", f.repo.to_str().unwrap()],
+            b"y\n",
+        ),
+        "test-content-erase",
+    );
+    f.capture("erase-control", &before);
+    erase_below_checks(&f);
+}
+
+#[test]
+/// The rows of `fossil test-content-erase` of the public tag control give the checks of
+/// the oracle.
+fn the_rows_of_a_stock_erase_below_the_mark() {
+    let f = Fixture::gossil();
+    f.apply("erase-control");
+    erase_below_checks(&f);
 }

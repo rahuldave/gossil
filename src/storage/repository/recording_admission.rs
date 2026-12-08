@@ -143,9 +143,17 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
 /// already reads, and not with the history.
 const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_path_scope x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_pending_path x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
 
-/// The query that checks that the one row of `g_admitted` names no RID and no receive
-/// ID above the largest of the file.
-const MARK: &str = "SELECT count(*)=1 AND max(id)=1 AND max(rid)<=(SELECT max(rid) FROM blob) AND max(rcvid)<=(SELECT max(rcvid) FROM rcvfrom) FROM g_admitted";
+/// The query that checks that `g_admitted` holds its one row, and that the row names no
+/// RID and no receive ID above the largest of the file.
+const MARK: &str = "SELECT count(*)=1 AND max(id)=1,coalesce(max(rid)<=(SELECT max(rid) FROM blob) AND max(rcvid)<=(SELECT max(rcvid) FROM rcvfrom),0) FROM g_admitted";
+
+/// The refusal of a missing or malformed mark, which no command of Gossil or of stock
+/// Fossil writes.
+const MARK_EDITED: &str = "the admitted mark in g_admitted differs from the file, which only an edit of the file by hand does; copy a backup over the repository file";
+
+/// The refusal of a mark past the end of the file. The file lost its newest artifact or
+/// receive record, as `fossil test-content-erase` of the newest artifact does.
+const MARK_PAST: &str = "the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Copy over the repository file a backup that gos v verify accepts, then make again each gos change that you made after that backup";
 
 /// The query that tells whether stock Fossil added anything above the mark, either a
 /// blob under a receive record that Gossil did not write or such a receive record.
@@ -321,6 +329,10 @@ impl WriteTransaction<'_> {
         let result = async {
             let root = self.public_root().await?;
             self.require_server_code().await?;
+            // The mark comes before the facts of each checkout: when a stock command
+            // removed the newest artifact, which is often the head of a checkout, the
+            // refusal names that command and its recovery.
+            self.check_admitted_mark().await?;
             let count = self.checkout_inventory().await?;
             // Each row of a table that a checkout owns names a registered checkout.
             if self.query_bound(ORPHAN_ROWS, vec![]).await? != vec![vec![Value::Integer(0)]] {
@@ -339,7 +351,6 @@ impl WriteTransaction<'_> {
             // Each write runs the one rule of the public artifacts, as `verify` does, so
             // that no write builds beside an artifact that shows private data. It then
             // admits what stock Fossil added since the last admission.
-            self.check_admitted_mark().await?;
             if self.writes() {
                 let mut parse = ParseWork::new(limits.parser)?;
                 self.refuse_exposed(principal, budget, &mut parse).await?;
@@ -696,6 +707,10 @@ impl WriteTransaction<'_> {
             let expected:Vec<Vec<Value>>=["bgcolor","comment","user","date","hidden","private","cluster","branch","closed","parent","note","sym-trunk"].into_iter().enumerate().map(|(i,name)|vec![Value::Integer((i+1) as i64),Value::Text(name.into())]).collect();
             if tags!=expected {return Err(StorageError::state("unsupported native tag definitions"));}
             self.require_server_code().await?;
+            // The mark comes before the facts of each checkout: when a stock command
+            // removed the newest artifact, which is often the head of a checkout, the
+            // refusal names that command and its recovery.
+            self.check_admitted_mark().await?;
             let count = self.checkout_inventory().await?;
             let history = if count == 0 {
                 // Without a registration, reject private history and scoped or native rows.
@@ -773,14 +788,16 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Success for one row whose RID and receive ID are at most the largest of the file.
     /// # Errors
-    /// Refuses any other content of `g_admitted`, and SQL failures.
+    /// Refuses a missing or malformed mark as an edit by hand, and a mark past the end
+    /// of the file with [`MARK_PAST`], which names the stock command that removes the
+    /// newest artifact. Also refuses SQL failures.
     pub(super) async fn check_admitted_mark(&mut self) -> Result<(), StorageError> {
-        if self.query_bound(MARK, vec![]).await? != vec![vec![Value::Integer(1)]] {
-            return Err(StorageError::state(
-                "the admitted mark in g_admitted differs from the file, which only an edit of the file by hand does; copy a backup over the repository file",
-            ));
+        let held = self.query_bound(MARK, vec![]).await?;
+        match held.as_slice() {
+            [row] if row == &[Value::Integer(1), Value::Integer(1)] => Ok(()),
+            [row] if row.first() == Some(&Value::Integer(1)) => Err(StorageError::state(MARK_PAST)),
+            _ => Err(StorageError::state(MARK_EDITED)),
         }
-        Ok(())
     }
 
     /// Admit the artifacts that stock Fossil added since the last admission, then move

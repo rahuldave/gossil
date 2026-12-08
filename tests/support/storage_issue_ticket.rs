@@ -35,6 +35,59 @@ fn the_page_of_issues_refuses_what_it_cannot_read() {
     assert_eq!(latched.unwrap_err().operation, "latched");
 }
 
+/// The `tkt_id` of an issue is that of its one ticket row, of any value. No row, two
+/// rows or a key that is not an integer gives none.
+#[test]
+fn the_ticket_key_is_that_of_the_one_row() {
+    let columns = ["tkt_id".to_owned(), "tkt_uuid".to_owned()];
+    let row = |key: Value| vec![key, Value::Text("k".into())];
+    assert_eq!(
+        ticket_key(&columns, &[row(Value::Integer(7))]),
+        Some(Value::Integer(7))
+    );
+    assert_eq!(ticket_key(&columns, &[]), None);
+    let two = [row(Value::Integer(1)), row(Value::Integer(2))];
+    assert_eq!(ticket_key(&columns, &two), None);
+    assert_eq!(ticket_key(&columns, &[row(Value::Text("1".into()))]), None);
+    assert_eq!(
+        ticket_key(&["tkt_uuid".to_owned()], &[row(Value::Integer(1))]),
+        None
+    );
+}
+
+/// The date of a ticket event may differ from replay by less than a millisecond, as
+/// Fossil's `ticket_rebuild` writes it. Each other column, and a farther date, must be
+/// equal.
+#[test]
+fn a_ticket_event_admits_the_date_of_fossil() {
+    let julian = 2_461_382.431_399_95;
+    let expected = vec![
+        Value::Text("t".into()),
+        Value::Real(julian),
+        Value::Integer(10),
+        Value::Text("c".into()),
+    ];
+    assert!(event_matches(&expected, &expected));
+    let mut fossil = expected.clone();
+    fossil[1] = Value::Real(julian + 4.7e-10);
+    assert!(event_matches(&fossil, &expected));
+    let mut far = expected.clone();
+    far[1] = Value::Real(julian + 2.0e-8);
+    assert!(!event_matches(&far, &expected));
+    let mut other = fossil.clone();
+    other[3] = Value::Text("d".into());
+    assert!(!event_matches(&other, &expected));
+    let mut text = expected.clone();
+    text[1] = Value::Text(julian.to_string());
+    assert!(!event_matches(&text, &expected));
+    assert!(!event_matches(&expected[..3], &expected));
+    assert!(same_date(
+        &Value::Integer(2_461_000),
+        &Value::Integer(2_461_000)
+    ));
+    assert!(!same_date(&Value::Real(1.0), &Value::Null));
+}
+
 /// Supply finite ceilings that every fixture fits.
 /// # Returns
 /// Generous content, parser and SQL ceilings.
@@ -455,7 +508,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("an unsent row", format!("INSERT INTO unsent(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), "unsupported nonempty catalog7 table: unsent"),
         ("a leaf row", format!("INSERT INTO leaf(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
         ("a blob without a receipt", format!("UPDATE blob SET rcvid=NULL WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
-        ("a blob under the root receipt", format!("UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
+        ("a blob under the root receipt", format!("UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), "recording native projection differs"),
         ("a receipt from another user", format!("UPDATE rcvfrom SET uid=1 WHERE rcvid={last}"), RECEIVE),
         ("a receipt with a nonce", format!("UPDATE rcvfrom SET nonce='n' WHERE rcvid={last}"), "recording local receipt policy"),
         ("a receipt from an address", format!("UPDATE rcvfrom SET ipaddr='127.0.0.1' WHERE rcvid={last}"), "recording local receipt policy"),

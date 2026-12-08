@@ -284,11 +284,22 @@ Admission at arrival: `admit_arrivals` in `recording_admission.rs` runs in each
 write after `refuse_exposed`. When stock Fossil added a blob or a receive record
 above the mark of `g_admitted`, it runs `full_proof` of `verification.rs`, the
 function that `verify` runs, and then moves the mark. So a write admits exactly
-what `verify` admits of the artifacts that arrived since the mark. A stock command
-that rewrites rows in place, and adds no artifact and no receive record, such as
-`fossil configuration pull ticket` or `fossil test-content-erase`, is seen by
-`verify`, as any edit of the file in place is. A write sees it only when stock
-artifacts next arrive and the write runs the full proof.
+what `verify` admits of the artifacts that arrived since the mark.
+
+A stock command that rewrites rows in place adds no artifact and no receive record,
+so a write does not see it and `verify` does. Fossil's `ticket_rebuild` runs in
+`fossil configuration pull ticket`, the ticket setup page and `fossil
+test-ticket-rebuild`. With the ticket settings that Gossil wrote, the proof admits its
+rows and those of `fossil test-crosslink`. It admits any `tkt_id`, through `issue_tables` of
+`issue_ticket.rs`, and an `event` date within 1e-8 of a day of the D card, through
+`event_matches` of `issue_ticket.rs` and `history_proof.rs`.
+
+`fossil
+test-content-erase` of the newest artifact leaves the mark past the file, and every
+command refuses it with `MARK_PAST`. Only `verify` sees the erase of an older
+artifact, or a rebuild after a change of `ticket-title-expr` or `ticket-status-column`,
+which writes other ticket event comments. A write goes on, because no fact of fixed
+cost shows either.
 
 `name_arrivals` names the new artifacts in a refusal of the
 proof. A read prints a note through `unadmitted_arrivals`, in `admit` of
@@ -680,7 +691,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.46.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.47.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

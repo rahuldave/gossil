@@ -174,6 +174,19 @@ The proof replays the one artifact, which must be a canonical creation with this
 So must its typed row in the `combined` scope. The typed table of the other kind must hold no
 `combined` row with the Gest ID of the issue.
 
+The replay admits two differences, and the full proof admits the same two:
+
+- The proof finds the `ticket` row by its ticket ID, and admits any `tkt_id`. The artifact does not
+  hold the `tkt_id`, and Fossil's `ticket_rebuild` numbers the tickets again. The one `ticketchng` row
+  must name that `tkt_id`.
+- The proof admits a date of the `event` row that differs from the D card by up to 1e-8 of a day,
+  which is under a millisecond.
+  Fossil's `ticket_rebuild` prints the date into SQL with 17 digits, and SQLite keeps 16.
+
+The comment of the `event` row must still equal the replay. `ticket_rebuild` writes it from the
+ticket settings `ticket-title-expr` and `ticket-status-column`. So after a change of either, the proof
+refuses the rows of a rebuild.
+
 For a task, the proof checks only that a `combined` project row with its project ID exists. When none
 exists, it refuses with `a stored task names a project that the repository does not hold`. The full
 proof admits such a task. The writer refuses it, so only a change outside Gossil can make one.
@@ -244,9 +257,10 @@ comment and a task with each of these forms. With Fossil 2.29, the test gave the
 | `fossil configuration import` of the ticket settings into a copy | Rebuilds the ticket tables and fills `backlink` from the ticket text. `gos v verify` refuses the copy with status 74 and `unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`. |
 
 The command of the last row is an administrative command. So is `fossil test-ticket-rebuild`, which
-writes the same rows. Both commands make `gos v verify` refuse the repository even when no ticket
-text holds `[`, because they write the event time of each ticket again. Commands that only read, and
-a push, change no `backlink` row.
+writes the same rows. Both commands number the tickets again and write the event time of each ticket
+again. When no ticket text holds `[` and the ticket settings are those that Gossil wrote,
+`gos v verify` admits those rows, as [the proof of one issue](#the-proof-of-one-issue) says. A
+`backlink` row from a hash link in the text still makes `verify` refuse the repository. Commands that only read, and a push, change no `backlink` row.
 
 ## Shapes that the writer refuses
 

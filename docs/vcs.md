@@ -667,11 +667,34 @@ NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos 
 ```
 
 Some stock commands rewrite rows of the repository file in place, and add no artifact and no receive
-record. Examples are `fossil configuration pull ticket`, the ticket setup page and the debug command
-`fossil test-content-erase`. A write does not see such a change, and goes on. `gos v verify` sees it, as
-it sees any edit of the file in place, and so does the proof of the first write after stock artifacts
-next arrive. Do not run these commands on the Gossil repository file. If `verify` then refuses
-the file, copy the backup over it.
+record. A write checks only what arrived after the mark that the last write stored, so it does not
+see such a rewrite. `gos v verify` sees each one. Gossil accepts the rows of these commands:
+
+- `fossil configuration pull ticket`, `fossil configuration import` of the ticket settings, the
+  ticket setup page and `fossil test-ticket-rebuild` rebuild the tickets. Gossil accepts the rebuild
+  with the ticket settings that Gossil wrote. The rebuild numbers the tickets again and writes the
+  date of each ticket event again.
+- `fossil test-crosslink` writes the date of each event again.
+
+Fossil prints a date into its SQL with 17 digits, and SQLite keeps 16 of them. So the stored date can
+change in its last digit. `gos v verify` and each write treat a date within a millisecond of the date
+of its artifact as the same date.
+
+`gos v verify` refuses the rows of two rewrites, but a write does not see them and goes on:
+
+- A rebuild after a change of the ticket setting `ticket-title-expr` or `ticket-status-column`, by
+  `fossil configuration pull ticket` or the setup page. The rebuild then writes another comment for
+  each ticket event.
+- An erase of an older artifact by the debug command `fossil test-content-erase`. When it erases the
+  newest artifact, each command refuses the file and names that command.
+
+A write finds such a change only when stock artifacts next arrive, because only then does it run the
+full proof of `verify`. That proof took 5.2 s on a file of 4,160 check-ins in a release build, so a
+write does not run it each time.
+
+Do not change the ticket settings of the Gossil repository file, and do not run
+`fossil test-content-erase` on it. If `verify` refuses the file, copy over it a backup that `verify`
+accepts. The copy loses each `gos` change that you made after that backup, so make each of them again.
 
 Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.
 
@@ -748,7 +771,13 @@ user and the date. For an artifact that shows private data, the message starts t
 Gossil also refuses a stock artifact that it does not read yet. `gos v verify` and each command that
 writes refuse it alike. The message names the artifacts that stock Fossil added since the last `gos`
 write. No `gos` write ran beside them, so copying the backup from before they arrived loses no `gos`
-work. In the stock clone that sent them, purge them with `fossil purge`, or keep them there.
+work.
+
+Follow the recovery that the message gives. Some messages name the backup from before the push or the
+stock command. Others ask for a backup that `gos v verify` accepts. If `verify` refuses that backup too,
+a stock command such as `fossil test-content-erase` changed the file in place before they arrived. Then
+take an older backup, and make again each `gos` change that you made after it. In the stock clone that
+sent them, purge them with `fossil purge`, or keep them there.
 
 Examples of such artifacts are a technote, a forum post, a merge that renames a file, a check-in from
 `fossil commit --delta` and a branch color. Other examples are a propagating tag from `fossil tag add

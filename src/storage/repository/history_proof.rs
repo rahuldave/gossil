@@ -421,20 +421,25 @@ impl Card {
 }
 
 /// Say whether one row of `event` is the row that replay of a check-in gives.
+///
+/// The two dates may differ from `date` by less than a millisecond. Fossil's
+/// `fossil test-crosslink` writes the row again with the date of its own sums, also
+/// for a check-in of Gossil, and the D card gives the date to the millisecond.
 /// # Arguments
 /// * `row` - The row, in the column order type, mtime, objid, tagid, uid, bgcolor,
 ///   euser, user, ecomment, comment, brief and omtime.
 /// * `rid` - The RID of the check-in.
 /// * `date` - Its native date value.
+/// * `julian` - The Julian day of its D card.
 /// * `actor` - The card of its user.
 /// * `comment` - The card of its comment.
 /// * `amended` - The user and the comment that a stock `fossil amend` set, or NULL.
 /// # Returns
-/// True for the exact row.
+/// True for the row, with each date near the D card.
 fn event_matches(
     row: &[Value],
     rid: i64,
-    date: &Value,
+    (date, julian): (&Value, f64),
     actor: &Card,
     comment: &Card,
     amended: &[Value; 2],
@@ -454,8 +459,9 @@ fn event_matches(
             Value::Text(text),
             Value::Null,
             omtime,
-        ] if kind == "ci" && mtime == date && *objid == rid && actor.is(user)
-            && comment.is(text) && omtime == date
+        ] if kind == "ci" && (mtime == date || super::recorded_history::near_date(mtime, julian))
+            && *objid == rid && actor.is(user) && comment.is(text)
+            && (omtime == date || super::recorded_history::near_date(omtime, julian))
             && *euser == amended[0] && *ecomment == amended[1]
     )
 }
@@ -958,7 +964,7 @@ impl WriteTransaction<'_> {
             )
             .await
             .map(|held| {
-                matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, &date, &actor, &comment, &amended))
+                matches!(held.as_deref(), Some([row]) if event_matches(row, commit.rid, (&date, commit.julian), &actor, &comment, &amended))
             });
         self.defer(replay, result)?;
         if let Some(branch) = parents.branch {
@@ -2015,6 +2021,41 @@ fn receipt_policy(row: &[Value], index: usize, root_receipt: i64) -> Result<(), 
 /// Check the first uses, the order of the failures and the receive records.
 mod controls {
     use super::*;
+
+    #[test]
+    /// A check-in event admits each of its two dates within a millisecond of the D card,
+    /// as `fossil test-crosslink` writes them, and refuses a farther date or another
+    /// column.
+    fn a_check_in_event_admits_the_dates_of_fossil() {
+        let julian = 2_461_375.877_777_777_6;
+        let date = Value::Real(julian);
+        let (actor, comment) = (Card::of("me").unwrap(), Card::of("c").unwrap());
+        let row = |mtime: f64, omtime: f64, user: &str| {
+            vec![
+                Value::Text("ci".into()),
+                Value::Real(mtime),
+                Value::Integer(10),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Text(user.into()),
+                Value::Null,
+                Value::Text("c".into()),
+                Value::Null,
+                Value::Real(omtime),
+            ]
+        };
+        let nulls = [Value::Null, Value::Null];
+        let fossil = 2_461_375.877_777_778;
+        let matches =
+            |row: &[Value]| event_matches(row, 10, (&date, julian), &actor, &comment, &nulls);
+        assert!(matches(&row(julian, julian, "me")));
+        assert!(matches(&row(fossil, fossil, "me")));
+        assert!(!matches(&row(julian + 2.0e-8, julian, "me")));
+        assert!(!matches(&row(julian, julian + 2.0e-8, "me")));
+        assert!(!matches(&row(fossil, fossil, "you")));
+    }
 
     /// Refuse a result unless it fails with the message.
     /// # Arguments
