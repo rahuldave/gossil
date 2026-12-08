@@ -424,10 +424,8 @@ fn rows() -> Vec<Row> {
             ],
         ),
         row(
-            "`fossil ticket add title Bug status Open -R FILE`, `fossil ticket change TICKET status Closed -R FILE`, `fossil chat send -m hello -R FILE` and `fossil purge checkins PRIVATE -R FILE`",
+            "`fossil chat send -m hello -R FILE` and `fossil purge checkins PRIVATE -R FILE`",
             vec![
-                home(r#"fossil ticket add title Bug status Open -R "$R"; test $? -eq 139"#),
-                home(r#"fossil ticket change "$TKT" status Closed -R "$R"; test $? -eq 139"#),
                 home(r#"! fossil chat send -m hello -R "$R""#),
                 home(r#"! fossil purge checkins "$P" -R "$R""#),
             ],
@@ -502,13 +500,13 @@ fn rows() -> Vec<Row> {
             ],
         ),
         row(
-            "`fossil branch new feature PUBLIC`, `fossil branch close docs`, `fossil branch reopen docs`, `fossil tag add release PUBLIC`, `fossil tag cancel v0.1 PUBLIC` and `fossil tag add stocktag PRIVATE`, each with `-R FILE`, where `feature`, `release` and `stocktag` are new names of letters only, `docs` is a shared branch and `v0.1` is a shared tag",
+            "`fossil branch new feature docs`, `fossil branch close docs`, `fossil branch reopen docs`, `fossil tag add release PUBLIC`, `fossil tag cancel v0.1 PUBLIC` and `fossil tag add stocktag PRIVATE`, each with `-R FILE`, where `feature`, `release` and `stocktag` are new names of letters only, `docs` is a shared branch and `v0.1` is a shared tag",
             vec![
                 stock(r#"echo "print('bye')" >> hello.py && fossil commit -m "Stock change""#),
                 stock(
                     r#"echo "print('bye')" >> hello.py && fossil commit -m "Stock branch" --branch feature"#,
                 ),
-                home(r#"fossil branch new feature "$S" -R "$R""#),
+                home(r#"fossil branch new feature docs -R "$R""#),
                 home(r#"fossil branch close docs -R "$R""#),
                 home(
                     r#"gv branch close docs --user me --date-override 2026-12-02T00:00:00.000 >/dev/null
@@ -522,10 +520,13 @@ fossil branch reopen docs -R "$R""#,
             ],
         ),
         row(
-            "`fossil tag cancel` of a private tag",
-            vec![home(
-                r#"fossil tag cancel "$(fossil tag list -R "$R" | grep '^priv.*tag$')" "$S" -R "$R" && fossil clone "$R" "$RUN/copy.fossil""#,
-            )],
+            "`fossil tag cancel` of a private tag, and `fossil branch new NAME PUBLIC -R FILE` where `PUBLIC` has a private tag",
+            vec![
+                home(
+                    r#"fossil tag cancel "$(fossil tag list -R "$R" | grep '^priv.*tag$')" "$S" -R "$R" && fossil clone "$R" "$RUN/copy.fossil""#,
+                ),
+                home(r#"fossil branch new feature "$S" -R "$R""#),
+            ],
         ),
         row(
             "`fossil commit --private`, `fossil branch new --private`, `fossil commit --branch gossil-private/NAME`, and `fossil amend`, `fossil branch new`, `fossil branch close`, `fossil branch reopen` or `fossil publish` of a private check-in or branch",
@@ -1039,6 +1040,23 @@ fn digest(repo: &Path) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// Give the date of the private commit that probes the writes of each case: one day after
+/// the clock. A stock command of a case dates its artifacts by the clock, and the commit
+/// must follow them.
+/// # Returns
+/// The date, such as `2026-12-09T10:00:00`.
+fn probe_date() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let later = i64::try_from(now).unwrap() + 86_400;
+    chrono::DateTime::from_timestamp(later, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string()
+}
+
 impl Fixture {
     /// Build a fresh fixture.
     fn new(bin: &Path) -> Self {
@@ -1060,6 +1078,7 @@ impl Fixture {
         vars.insert("SCO", path("sco"));
         vars.insert("TCO", path("tco"));
         vars.insert("RUN", path("run"));
+        vars.insert("PROBE_DATE", probe_date());
         let built = bash(&vars, bin, &root, FIXTURE);
         assert_eq!(built.status, Some(0), "fixture: {}", built.text);
         let repo = root.join("repo.gossil");
@@ -1290,7 +1309,7 @@ fn run_case(bin: &Path, case: &Case) -> Seen {
         &f.root,
         r#"set -e
 echo "more PRIVSECRET" >> "$CK/notes/plan.md"
-gv commit --all-tracked --user me --comment "after PRIVCOMMENT" --date-override 2030-01-01T00:00:00 --allow-future
+gv commit --all-tracked --user me --comment "after PRIVCOMMENT" --date-override "$PROBE_DATE" --allow-future
 cd "$CK" && gos i task create "after PRIVTASK" --description d"#,
     );
     let destroyed = verify.status == Some(78) && verify.text.contains("lost its Gossil tables");

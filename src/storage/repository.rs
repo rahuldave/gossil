@@ -327,12 +327,14 @@ pub(crate) fn read_open(
 /// # Arguments
 /// * `path` - The repository file, which exists.
 /// # Returns
-/// Success when the process may write the file.
+/// Success when the process may write the file and each of its side files that exists.
 /// # Errors
-/// Refuses a file that the process may only read, and gives the failure of the open.
+/// Refuses a file that the process may only read, refuses by name a `-wal`, `-shm` or
+/// `-journal` file beside it that the process may only read, and gives the failure of
+/// the open.
 pub(crate) fn write_open(path: &Path) -> Result<(), StorageError> {
     match open_to_write(path)? {
-        Ok(_) => Ok(()),
+        Ok(_) => read_only::refuse_read_only_sides(path),
         Err(_) => Err(read_only::refuse_write(path)),
     }
 }
@@ -693,7 +695,8 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Rejects missing policy, older and unknown markers, corrupt bindings and engine errors.
     /// Refuses a file that the process may not write when `access` writes, or when the
-    /// read would need to make a file beside it.
+    /// read would need to make a file beside it. When `access` writes, also refuses by
+    /// name a `-wal`, `-shm` or `-journal` file beside it that the process may only read.
     async fn open_with(
         path: &Path,
         admission_limits: AdmissionLimits,
@@ -702,6 +705,9 @@ impl LocalOwnerRepository {
         let denied = match open_to_write(path)? {
             Err(denied) => denied,
             Ok(file) => {
+                if access == super::Access::Write {
+                    read_only::refuse_read_only_sides(path)?;
+                }
                 return Self::open_file(
                     path,
                     file,
@@ -1318,8 +1324,9 @@ impl super::WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM g_undo_vmerge)",
             ),
             ("g_vmerge", "SELECT EXISTS(SELECT 1 FROM g_vmerge)"),
-            ("accesslog", "SELECT EXISTS(SELECT 1 FROM accesslog)"),
-            ("admin_log", "SELECT EXISTS(SELECT 1 FROM admin_log)"),
+            // `accesslog` and `admin_log` are left out: stock Fossil writes a row of a
+            // login or of an admin change there. A row names no artifact, and a sync
+            // never sends it.
             ("attachment", "SELECT EXISTS(SELECT 1 FROM attachment)"),
             ("backlink", "SELECT EXISTS(SELECT 1 FROM backlink)"),
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
@@ -1343,7 +1350,7 @@ impl super::WriteTransaction<'_> {
             // SQL literals enumerate the fixed reviewed schema inventory above.
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
                 return Err(StorageError::state(format!(
-                    "unsupported nonempty catalog7 table: {table}"
+                    "unsupported nonempty table: {table}"
                 )));
             }
         }
@@ -3877,7 +3884,7 @@ mod tests {
                 .await
                 .unwrap_err()
                 .operation,
-                format!("unsupported nonempty catalog7 table: {table}")
+                format!("unsupported nonempty table: {table}")
             );
             // The guard checks the owner first, so with no owner it fails before any table check runs.
             if table == "transactions" {

@@ -9,19 +9,19 @@ DELETE FROM private	the file HASH was private content before the check-in HASH t
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
-INSERT INTO filename(name) VALUES('real-file')	unsupported nonempty catalog7 table: filename
-INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported nonempty catalog7 table: g_admission
+INSERT INTO filename(name) VALUES('real-file')	unsupported nonempty table: filename
+INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported nonempty table: g_admission
 INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')	unsupported populated catalog7 checkout scope
-INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty catalog7 table: g_diagnostic
-INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty catalog7 table: g_gest_tags
+INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty table: g_diagnostic
+INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty table: g_gest_tags
 INSERT INTO g_path_scope VALUES('work','first','private')	recording pending counter unreachable
 INSERT INTO g_path_scope VALUES('work','first','shared')	recording pending counter unreachable
-INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty catalog7 table: g_pending_path
+INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty table: g_pending_path
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
-INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty catalog7 table: g_vmerge
+INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty table: g_vmerge
 INSERT INTO leaf VALUES(2)	recording native projection differs
-INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty catalog7 table: plink
+INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty table: plink
 INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
 INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
 INSERT INTO tag(tagname) VALUES('extra')	recording native projection differs

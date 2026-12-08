@@ -804,3 +804,62 @@ fn a_read_through_a_link_reads_the_log_of_its_target() {
     );
     assert!(out.contains("verified: 1 check-ins"), "{out}");
 }
+
+#[test]
+/// A read of a repository file with no write bit, by a program such as `sqlite3`, leaves
+/// its log and the index of the log with no write bit. After the file alone is made
+/// writable, a commit names each such side file and the fix, and changes nothing. After
+/// the fix, the commit runs.
+/// # Panics
+/// Panics if the commit gives another refusal, or fails after the fix.
+fn a_write_names_a_read_only_side_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fixture(home);
+    let file = repo(home);
+    let side = |suffix: &str| {
+        let mut name = file.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    // The side files of a read-only open of SQLite: an empty log, and an index of the
+    // log, each with the mode of the file.
+    std::fs::write(side("-wal"), b"").unwrap();
+    std::fs::write(side("-shm"), vec![0_u8; 32768]).unwrap();
+    for suffix in ["-wal", "-shm"] {
+        std::fs::set_permissions(side(suffix), std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    // A user who writes any file, such as root, cannot run this check.
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(side("-wal"))
+        .is_ok()
+    {
+        return;
+    }
+    let before = std::fs::read(&file).unwrap();
+    let args = commit_args(home, 2);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = command(home, &words).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let (wal, shm) = (side("-wal"), side("-shm"));
+    assert!(
+        stderr.contains(&format!(
+            "its side files {} and {} are read-only",
+            wal.display(),
+            shm.display()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("chmod u+w {} {}", wal.display(), shm.display())),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    for suffix in ["-wal", "-shm"] {
+        std::fs::set_permissions(side(suffix), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    ok(home, &words);
+}

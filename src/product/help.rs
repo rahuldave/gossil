@@ -147,7 +147,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["lock"],
-        usage: "Usage: gossil vcs lock --repository REPO",
+        usage: "Usage: gossil vcs lock [--status] --repository REPO",
         summary: "Make stock Fossil refuse the repository file, for a server or an agent host",
         own_help: true,
     },

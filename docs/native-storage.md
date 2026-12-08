@@ -1889,9 +1889,10 @@ code is in `recorded_history.rs`, `history_proof.rs` and `stock_artifacts.rs` of
   The proof also replays the rows of `cherrypick` from each Q card. A stock leaf
   beside the tip that Gossil wrote is a fork. The walk reads the check-ins of the
   fork as a side line that ends at the first check-in of a line.
-- **Branch cards.** A first check-in of `fossil branch new` cancels each
-  propagating `sym-` tag of its basis, so the proof admits more than one cancel on
-  a stock check-in.
+- **Branch cards.** A first check-in of `fossil branch new` cancels each `sym-`
+  tag of its basis, so the proof admits more than one cancel on a stock check-in.
+  The rule of the public artifacts below refuses such a check-in when it cancels
+  a private tag.
 - **Control artifacts.** The proof admits a stock tag, close and reopen of a
   public check-in, and a stock `fossil amend` of its comment or its user. A stock
   tag may name the shared root, though `gos v tag add` refuses it. The proof checks `euser` and `ecomment` of the amended `event` row.
@@ -1906,7 +1907,7 @@ code is in `recorded_history.rs`, `history_proof.rs` and `stock_artifacts.rs` of
   a row whose source is a public check-in, with `srctype` 0, or the tag of a wiki
   page, with `srctype` 2. A sync never sends the table. Each command refuses any
   other row, such as a ticket link from a stock `configuration import`, with
-  `unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
+  `unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
 - **Order of new tags.** Fossil numbers the new tags of one push or pull in the
   order that it crosslinks the artifacts, and the rows do not record that order.
   So within one receive record, the new tags may hold their IDs in any order when
@@ -1940,15 +1941,23 @@ bits. The proof takes a date of a stock row as equal when it is within `1e-8` of
 day. A date at noon UTC is a whole Julian day, which SQLite stores as an integer.
 The proof compares that integer with the same tolerance.
 
-Two kinds of stock artifact would show private data, and one would break the
+Three kinds of stock artifact would show private data, and one would break the
 private line. `refuse_exposed` in `recorded_history.rs` holds the one rule for the
-first two, and `verify` and each write run that same function. The rule refuses:
+first three, and `verify` and each write run that same function. The rule refuses:
 
 - a public artifact that names a private artifact as the target of a T card of a
   public control artifact, as a parent in `plink`, in a Q card in `cherrypick`, or
   as a file in `mlink`
 - a public artifact that names the ticket of a private task or project, through a
   row of `tagxref` for its `tkt-` tag, which stock `fossil ticket change` writes
+- a public artifact of stock Fossil that cancels, by a `-sym-` card, a tag name
+  that only private artifacts name. Stock `fossil tag cancel` of a private tag
+  writes such a control artifact. Stock `fossil branch new` from a check-in with a
+  private tag writes such a check-in, because it cancels each tag of its basis.
+  The rule accepts the cancel of a name that the manifest of a public check-in
+  adds, or that another public control artifact adds, because that name is public.
+  It also accepts a public stock add of a private name, because the add publishes
+  that name.
 - a public artifact with no receipt under a receive record that Gossil wrote
 
 No command of Gossil writes a row of `attachment`, so each write and `verify` refuse

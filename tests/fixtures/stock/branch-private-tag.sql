@@ -1,0 +1,13 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,403,'949dacb560efe77965bca25c3ed713fb887ad462a1731583db124b3e0305e8fc',x'00000193789c45903d6fc24010447bff8a132592adddbdbbdd3bba084817298a4813d1dc67886208b281887f1f5b29e8e64d3123bdb55a0f255cca7e3c95dffd1887704a8709c2b1e4fdb8184a4f8b66a308885ba41668076ea56105d00140f3acdeb64f9b976d77cc8a52252c013310390191aad94bf0ae5693c88229ecc80b595b336897a315344e5783ba78413d8d1d4adfff74e7bbca90c50089e8ca290202f8eaa34ece4d6ba42b44d686b410fb1c633536007a9a4eb102671b9b57c5c168ae9885508264a482d6812561008610b2b1ecad61e3515bf2256728dab32bd699e92a373bb5fcd7a1966af63017e3fdd8ce592d276a673a0f5fb74bf87c1497e17afa7ee00d3a9ce85d0de170ed9b0f553c6b91000e4d282e0926e09a728a3139e649c31fd8176d9d');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(15,'ci',2461376.854166667,15,NULL,NULL,NULL,NULL,'rahul',NULL,'Create new branch named "rel2"',NULL,2461376.854166667);
+INSERT INTO "leaf"(rowid,"rid") VALUES(15,15);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(8,6,15,1,2461376.854166667,NULL);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.935729132,NULL,NULL);
+INSERT INTO "tag"(rowid,"tagid","tagname") VALUES(20,20,'sym-rel2');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,8,2,15,15,'rel2',2461376.8541666665,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(22,20,2,15,15,NULL,2461376.8541666665,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(23,16,0,15,15,NULL,2461376.8541666665,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(24,12,0,15,15,NULL,2461376.8541666665,15);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(25,17,0,15,15,NULL,2461376.8541666665,15);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(15,15);
+INSERT INTO "unsent"(rowid,"rid") VALUES(15,15);

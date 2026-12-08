@@ -505,7 +505,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a changed project row", "UPDATE g_gest_projects SET archived_at='2026-11-19T00:00:00Z'".to_owned(), DIFFERS),
         ("a missing project row", "DELETE FROM g_gest_projects".to_owned(), DIFFERS),
         ("an unclustered row", format!("INSERT INTO unclustered(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
-        ("an unsent row", format!("INSERT INTO unsent(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), "unsupported nonempty catalog7 table: unsent"),
+        ("an unsent row", format!("INSERT INTO unsent(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), "unsupported nonempty table: unsent"),
         ("a leaf row", format!("INSERT INTO leaf(rid) SELECT rid FROM tagxref WHERE tagid={tag}"), PROJECTION),
         ("a blob without a receipt", format!("UPDATE blob SET rcvid=NULL WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), DIFFERS),
         ("a blob under the root receipt", format!("UPDATE blob SET rcvid=1 WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), "recording native projection differs"),
@@ -513,7 +513,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a receipt with a nonce", format!("UPDATE rcvfrom SET nonce='n' WHERE rcvid={last}"), "recording local receipt policy"),
         ("a receipt from an address", format!("UPDATE rcvfrom SET ipaddr='127.0.0.1' WHERE rcvid={last}"), "recording local receipt policy"),
         ("a receipt that no artifact owns", "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL); INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom)".to_owned(), "recording unexplained receipt"),
-        ("a backlink from the ticket", format!("INSERT INTO backlink(target,srctype,srcid,mtime) SELECT 'x',1,rid,0 FROM tagxref WHERE tagid={tag}"), "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes"),
+        ("a backlink from the ticket", format!("INSERT INTO backlink(target,srctype,srcid,mtime) SELECT 'x',1,rid,0 FROM tagxref WHERE tagid={tag}"), "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes"),
         ("a change row of the artifact under another ticket", format!("INSERT INTO ticketchng(tkt_id,tkt_rid,tkt_mtime,tkt_user) SELECT 999,rid,0,'u' FROM tagxref WHERE tagid={tag}"), DIFFERS),
         ("a second event of the ticket", format!("INSERT INTO event(type,tagid,mtime,objid,user,comment) VALUES('t',{tag},0,999,'u','forged')"), PROJECTION),
         ("a second typed row", "INSERT INTO g_gest_tasks SELECT 'shared',id,project_id,title,priority,status,description,assigned_to,metadata,resolved_at,created_at,updated_at FROM g_gest_tasks".to_owned(), DIFFERS),
@@ -553,10 +553,10 @@ async fn verify_refuses_each_changed_issue_row() {
         (
             "a backlink from the ticket",
             Err(
-                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+                "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
             ),
             Err(
-                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+                "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
             ),
         ),
         (
@@ -1216,7 +1216,7 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
     let rid = format!(
         "(SELECT rid FROM tagxref WHERE tagid=(SELECT tagid FROM tag WHERE tagname='tkt-{K}'))"
     );
-    let empty = |table: &str| format!("unsupported nonempty catalog7 table: {table}");
+    let empty = |table: &str| format!("unsupported nonempty table: {table}");
     let task = "m".repeat(32);
     let other = "n".repeat(32);
     for (sql, expected, full_expected) in [
@@ -1375,7 +1375,7 @@ async fn only_the_full_proof_refuses_rows_that_no_index_reaches() {
         tamper(&mut owner, &sql).await;
         assert_eq!(prove(&mut owner, K).await.unwrap().ticket_id, K, "{sql}");
         let refused = owner.verify(limits().admission).await.unwrap_err();
-        let expected = format!("unsupported nonempty catalog7 table: {table}");
+        let expected = format!("unsupported nonempty table: {table}");
         assert_eq!(refused.to_string(), expected, "{sql}");
     }
 }

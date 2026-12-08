@@ -838,7 +838,7 @@ fn verify_refuses(binary: &str, home: &Path, repo: &Path, message: &str) {
 fn audit_table_rows_are_refused_with_and_without_a_registration() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (table, sql) in AUDIT_ROWS {
-        let message = format!("unsupported nonempty catalog7 table: {table}");
+        let message = format!("unsupported nonempty table: {table}");
         let (temp, repo) = create(binary, "init");
         write(&repo, sql);
         verify_refuses(binary, temp.path(), &repo, &message);
@@ -847,4 +847,55 @@ fn audit_table_rows_are_refused_with_and_without_a_registration() {
         let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
         assert_eq!(output.status.code(), Some(0), "{table}");
     }
+}
+
+#[test]
+/// A login through a stock server writes a row of `accesslog`, and an admin change a row
+/// of `admin_log`. Neither row names an artifact, so `verify`, a commit and `gos i task
+/// create` all accept the repository.
+fn login_and_admin_log_rows_are_accepted() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let (temp, root, _second, repo) = registered_with(
+        binary,
+        "INSERT INTO accesslog VALUES('bob','127.0.0.1',0,julianday('now'));\
+         INSERT INTO admin_log(time,page,who,what) VALUES(1765184400,'setup_ulist','bob','Changed user')",
+    );
+    succeed({
+        let mut verify = command(binary, temp.path());
+        verify.args(["v", "verify", "--repository"]).arg(&repo);
+        verify
+    });
+    for args in [
+        &["add", "--path", "file"][..],
+        &["scope", "--scope", "private", "--path", "file"],
+        &[
+            "commit",
+            "--all-tracked",
+            "--user",
+            "me",
+            "--comment",
+            "after a login",
+        ],
+    ] {
+        let output = invoke(binary, temp.path(), &root, &repo, args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    for args in [
+        &["i", "init"][..],
+        &["i", "task", "create", "After a login", "--description", "d"],
+    ] {
+        succeed({
+            let mut task = command(binary, temp.path());
+            task.current_dir(&root).args(args);
+            task
+        });
+    }
+    assert_eq!(
+        rows(&repo, "SELECT count(*) FROM accesslog")[0][0],
+        libsql::Value::Integer(1)
+    );
 }

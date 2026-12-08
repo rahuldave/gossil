@@ -1312,9 +1312,10 @@ fn a_read_only_repository_backs_up_and_refuses_a_restore() {
 }
 
 #[test]
-/// A restore whose copy of pages fails names the failure of SQLite, such as a log of
-/// the repository that the process may only read, and changes no byte of the file.
-fn a_failed_restore_names_the_failure_of_sqlite() {
+/// A restore beside a log of the repository that the process may only read refuses
+/// before the copy of pages, names each such file and the fix, and changes no byte of the
+/// file.
+fn a_restore_names_a_read_only_log() {
     use std::os::unix::fs::PermissionsExt;
     let r = one_commit();
     ok(r.backup("b.gossil", &[]));
@@ -1329,10 +1330,157 @@ fn a_failed_restore_names_the_failure_of_sqlite() {
     }
     let image = std::fs::read(&r.repo).unwrap();
     let refused = fails(r.restore("b.gossil"), 1);
-    assert!(!refused.contains("not an error"), "{refused}");
-    assert!(refused.contains("readonly database"), "{refused}");
+    assert!(
+        refused.contains(&format!(
+            "its side files {} and {} are read-only",
+            sides[0].display(),
+            sides[1].display()
+        )),
+        "{refused}"
+    );
+    assert!(refused.contains("chmod u+w"), "{refused}");
     assert_eq!(std::fs::read(&r.repo).unwrap(), image);
     for side in sides {
         std::fs::remove_file(side).unwrap();
     }
+}
+
+#[test]
+/// A restore of a repository whose file lies in the folder of a checkout warns, removes
+/// only the copies of a backup that a restore which stopped left behind, and gives a
+/// second restore in the same second a name of its own. `gos v add` of the folder then
+/// skips each copy by its name and says so, and refuses a named copy.
+fn a_restore_in_a_checkout_folder_keeps_its_copies_out_of_add() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    let repo = r.path();
+    let top = |args: &[&str]| {
+        let mut all = vec!["v"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--repository", &repo, "--checkout", "top"]);
+        r.run(&r.home, &all)
+    };
+    ok(r.run(
+        &r.home,
+        &[
+            "v",
+            "open",
+            "--repository",
+            &repo,
+            "--checkout",
+            "top",
+            "--root",
+            ".",
+        ],
+    ));
+    std::fs::write(r.home.join("notes.txt"), b"one\n").unwrap();
+    ok(top(&["add", "--path", "notes.txt"]));
+    ok(top(&["scope", "--scope", "private", "--path", "notes.txt"]));
+    ok(top(&[
+        "commit",
+        "--all-tracked",
+        "--user",
+        "me",
+        "--comment",
+        "one",
+    ]));
+    let saved = tempfile::tempdir().unwrap();
+    let backup = saved.path().join("b.gossil");
+    let backup = backup.to_str().unwrap();
+    ok(r.run(&r.home, &["v", "backup", "--repository", &repo, backup]));
+    // Copies of restores that stopped: a process ID above the largest one, which no
+    // process has, a live process, and a mode that a restore never gives.
+    let copy = |name: &str, mode: u32| {
+        let path = r.home.join(name);
+        std::fs::write(&path, b"private").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    let stale = copy(".restore-2147483646-1", 0o600);
+    let stale_log = copy(".restore-2147483646-1-wal", 0o600);
+    let live = copy(&format!(".restore-{}-2", std::process::id()), 0o600);
+    let other_mode = copy(".restore-2147483645-3", 0o644);
+    // Each second of the next minute already has a copy, so a restore in it takes the
+    // counter `-2`.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    for second in now..now + 60 {
+        let stamp = chrono::DateTime::from_timestamp(second, 0)
+            .unwrap()
+            .format("%Y%m%dT%H%M%SZ");
+        std::fs::write(
+            r.home.join(format!("repo.gossil.before-restore-{stamp}")),
+            b"",
+        )
+        .unwrap();
+    }
+    let restore = || {
+        ok(r.run(
+            &r.home,
+            &["v", "backup", "--repository", &repo, "--restore", backup],
+        ))
+    };
+    let first = restore();
+    assert!(
+        first.contains(&format!(
+            "Removed {}, a copy of a backup that a restore which stopped left behind\n",
+            stale.display()
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("Removed {}", stale_log.display())),
+        "{first}"
+    );
+    assert!(!stale.exists() && !stale_log.exists());
+    assert!(live.exists() && other_mode.exists());
+    assert!(
+        first.contains(&format!(
+            "Warning: the repository file is in the folder of the checkout at {}",
+            r.home.display()
+        )),
+        "{first}"
+    );
+    let second = restore();
+    for text in [&first, &second] {
+        let kept = text
+            .lines()
+            .find_map(|line| line.strip_prefix("The repository from before the restore is in "))
+            .unwrap();
+        assert!(kept.contains("Z-"), "{kept}");
+    }
+    assert_ne!(first.lines().nth(1), second.lines().nth(1));
+    let added = r.run(
+        &r.home,
+        &[
+            "v",
+            "add",
+            "--path",
+            ".",
+            "--dotfiles",
+            "--repository",
+            &repo,
+            "--checkout",
+            "top",
+        ],
+    );
+    let warned = String::from_utf8_lossy(&added.stderr).into_owned();
+    assert!(added.status.success(), "{warned}");
+    assert!(
+        warned.contains("it is a copy of the repository that gos v backup made"),
+        "{warned}"
+    );
+    let status = ok(top(&["status"]));
+    assert!(
+        !status.contains("before-restore") && !status.contains(".restore-"),
+        "{status}"
+    );
+    let named = live.file_name().unwrap().to_str().unwrap();
+    let refused = fails(top(&["add", "--path", named]), 1);
+    assert!(
+        refused.contains("names a copy of the repository"),
+        "{refused}"
+    );
 }

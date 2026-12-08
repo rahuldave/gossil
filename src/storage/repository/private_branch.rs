@@ -889,7 +889,8 @@ impl WriteTransaction<'_> {
     /// the private line. A public control artifact with no receipt is one of stock
     /// Fossil. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
     /// public control artifact that names a private check-in (rule 6 of the branch and
-    /// tag amendment), a propagating tag and any other card.
+    /// tag amendment), a public stock cancel of a tag name that only private artifacts
+    /// name, a propagating tag and any other card.
     ///
     /// The method gives the newest control artifact of each check-in and tag, as
     /// Fossil's `tag_insert` keeps it. The caller compares the rows of `tagxref`

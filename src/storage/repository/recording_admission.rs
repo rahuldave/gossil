@@ -916,8 +916,9 @@ impl WriteTransaction<'_> {
     pub(super) async fn require_recording_empty_tables(&mut self) -> Result<(), StorageError> {
         /// Enumerate every unrelated native surface that must remain empty.
         const GUARDS: &[(&str, &str)] = &[
-            ("accesslog", "SELECT EXISTS(SELECT 1 FROM accesslog)"),
-            ("admin_log", "SELECT EXISTS(SELECT 1 FROM admin_log)"),
+            // `accesslog` and `admin_log` are left out: stock Fossil writes a row of a
+            // login or of an admin change there. A row names no artifact, and a sync
+            // never sends it.
             ("attachment", "SELECT EXISTS(SELECT 1 FROM attachment)"),
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
@@ -1058,7 +1059,7 @@ impl WriteTransaction<'_> {
                     return Err(super::stock_artifacts::attachment_refusal(self).await?);
                 }
                 return Err(StorageError::state(format!(
-                    "unsupported nonempty catalog7 table: {table}"
+                    "unsupported nonempty table: {table}"
                 )));
             }
         }
@@ -1069,7 +1070,7 @@ impl WriteTransaction<'_> {
         // each row names such a source. It scans the rows, which only stock links add.
         if self.query_bound("SELECT EXISTS(SELECT 1 FROM backlink k WHERE NOT ((k.srctype=0 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=k.srcid AND e.type='ci') AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=k.srcid)) OR (k.srctype=2 AND EXISTS(SELECT 1 FROM tag t WHERE t.tagid=k.srcid AND t.tagname GLOB 'wiki-*'))))", vec![]).await? != vec![vec![Value::Integer(0)]] {
             return Err(StorageError::state(
-                "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
+                "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
             ));
         }
         // Each row of `g_checkin_scope` names a check-in W of a private branch: a

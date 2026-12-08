@@ -512,7 +512,7 @@ fn stock_fossil_reads_bracket_text() {
     assert_eq!(refused.status.code(), Some(74));
     assert_eq!(
         String::from_utf8(refused.stderr).unwrap(),
-        "unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes\n"
+        "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes\n"
     );
     assert_eq!(backlinks(&repo), "");
 }

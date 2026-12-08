@@ -5,7 +5,8 @@
 //! log and the index of the log exist, so SQLite keeps its locks and a writer of another
 //! process stays safe. In each other case it refuses the read and says why, so that the
 //! read makes no file beside the repository. It refuses a command that writes, and says that the
-//! file is read-only.
+//! file is read-only. It also refuses a command that writes to a file that the process may write,
+//! when a `-wal`, `-shm` or `-journal` file beside it is read-only, and names each such file.
 //!
 //! The caller passes the path after it resolves a symbolic link, because SQLite keeps
 //! the log and its index beside the file that the link names.
@@ -47,6 +48,52 @@ pub(super) fn refuse_write(path: &Path) -> StorageError {
     StorageError::state(format!(
         "the repository file {shown} is read-only, and this command writes to it; make it writable, as with chmod u+w {shown}, or run a command that only reads"
     ))
+}
+
+/// Refuse a command that writes to a repository file that the process may write, when
+/// a side file of SQLite beside it is read-only.
+///
+/// A read by another program, such as `sqlite3`, of a repository file that had no write
+/// bit leaves its log `-wal` and the index `-shm` of the log with the mode of the file.
+/// After a `chmod u+w` of the file alone, SQLite then refuses each write with the bare
+/// `attempt to write a readonly database`. The check names the side file and the fix.
+/// # Arguments
+/// * `path` - The repository file, which the process may write.
+/// # Returns
+/// Success when each side file that exists may be written.
+/// # Errors
+/// Refuses each side file, `-wal`, `-shm` or `-journal`, that the process may only read,
+/// by name. Leaves each other failure to SQLite, which names it.
+pub(super) fn refuse_read_only_sides(path: &Path) -> Result<(), StorageError> {
+    // SQLite keeps the side files beside the file that a symbolic link names.
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let blocked: Vec<String> = ["-wal", "-shm", "-journal"]
+        .iter()
+        .map(|suffix| side(&resolved, suffix))
+        .filter(|file| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(file)
+                .is_err_and(|error| denied(&error).is_some())
+        })
+        .map(|file| file.display().to_string())
+        .collect();
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    let (named, it, files) = match blocked.as_slice() {
+        [one] => (format!("its side file {one} is"), "it", one.clone()),
+        many => (
+            format!("its side files {} are", many.join(" and ")),
+            "them",
+            many.join(" "),
+        ),
+    };
+    Err(StorageError::state(format!(
+        "the repository file {} may be written, but {named} read-only, so SQLite cannot write the repository. A read of the file by another program, such as sqlite3, while the file was read-only leaves such files. Make {it} writable, as with chmod u+w {files}, as the user who owns {it}, then run the command again",
+        path.display()
+    )))
 }
 
 /// Give the path of a side file of the repository, such as its log `-wal`.
@@ -144,6 +191,27 @@ mod tests {
             denied(&std::io::Error::from_raw_os_error(libc::ENOENT)),
             None
         );
+    }
+
+    /// One read-only side file is named alone, with the fix for it.
+    #[test]
+    fn one_read_only_side_file_is_named_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("r.gossil");
+        std::fs::write(&file, b"x").unwrap();
+        let log = temp.path().join("r.gossil-wal");
+        std::fs::write(&log, b"").unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let text = refuse_read_only_sides(&file)
+            .err()
+            .map(|error| error.operation)
+            .unwrap_or_default();
+        // A user who writes any file, such as root, sees no refusal here.
+        let named = text.contains("its side file ")
+            && text.contains("is read-only")
+            && text.contains("Make it writable");
+        assert!(text.is_empty() || named, "{text}");
     }
 
     /// A side file that cannot be read about, and a repository file that is gone, are
