@@ -31,7 +31,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.54.0:</p>
+<p>Done in 0.55.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
@@ -164,6 +164,13 @@ path relative to that folder, as Fossil and Git do. A write without <code>--user
 default user in the order of Fossil, and <code>gos v user default</code> sets it. A commit no
 longer needs <code>--all-tracked</code>. <code>just path-oracle</code> compares the paths of a subfolder
 with <code>fossil add</code>, <code>fossil rm</code>, <code>fossil revert</code>, <code>fossil cat</code> and <code>fossil changes</code>.</li>
+<li><strong>Short hold of the write lock.</strong> A commit reads, hashes and compresses its
+files, and makes the deltas of their old versions, before it takes the write
+lock. A commit of one file of 500 MB then holds the lock for about 6 seconds and
+not 38. When a command gives up on the lock, its message names the process that
+holds the lock. On Linux, the message also gives the command and the start time
+of that process. The section <a href="native-storage.html#work-before-the-write-lock">work before the
+write lock</a> gives the rule.</li>
 <li><strong>Backup.</strong> <code>backup</code> copies the repository with <code>VACUUM INTO</code>, as
 <code>fossil backup</code> does, so a commit of another process can run at the same time.
 <code>backup --restore</code> keeps a copy of the repository beside it, then writes the backup
