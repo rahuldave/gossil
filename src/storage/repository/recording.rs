@@ -15,6 +15,8 @@ use super::recording_manifest::{
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError};
+
+mod prepare;
 use crate::storage::{WriteTransaction, content::Budget};
 use libsql::Value;
 use std::{collections::BTreeSet, path::Path};
@@ -364,8 +366,37 @@ impl LocalOwnerRepository {
             }
             work.charge_decoded(path.len())?;
         }
-        let mut tx = self.store.begin_write().await?;
-        let result = async {
+        // Read, hash and compress the files, and make the deltas of their old versions,
+        // before the write lock. The transaction below takes each result in place of a
+        // read, and its final recheck proves that the file kept the facts of that read.
+        #[cfg(test)]
+        let enabled = PREPARE.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let enabled = true;
+        let mut prepared = if enabled {
+            self.prepare_commit(
+                checkout,
+                request.expected,
+                request.paths,
+                request.hash_every_file,
+                limits,
+                tracking,
+            )
+            .await
+        } else {
+            None
+        };
+        #[cfg(test)]
+        if let Some(step) = AFTER_PREPARE.with(std::cell::Cell::take) {
+            step();
+        }
+        loop {
+            // Set when the final recheck refuses a file that the preparation read, which
+            // changed after that read. The commit then runs once more without the
+            // preparation, as it did before the preparation existed.
+            let mut stale = false;
+            let mut tx = self.store.begin_write().await?;
+            let result = async {
             // A commit dated by the clock takes its date under the write lock, after the
             // newest check-in and control artifact, so that no other command can take a
             // later date first, and no two dates of the clock are equal.
@@ -651,6 +682,9 @@ impl LocalOwnerRepository {
             // A file whose hash is that of the same path in the parent keeps its row and
             // is not read from the repository. The first new content opens the receipt.
             let mut observed = Vec::new();
+            // Whether each observation is one of the preparation, in the order of
+            // `observed`.
+            let mut from_preparation = Vec::new();
             let mut files = Vec::new();
             let mut receipt = None;
             let mut stored = Vec::new();
@@ -664,7 +698,11 @@ impl LocalOwnerRepository {
             // The receipt keeps the time before the first file is observed, so that a
             // later commit counts the guard of a racy file from before every read. The
             // racy stamp that this commit stores is the same second.
-            let began = recording_clock(&mut tx, &mut work).await?;
+            // The preparation read the clock before its first observation.
+            let began = match &prepared {
+                Some(prepared) => prepared.began.clone(),
+                None => recording_clock(&mut tx, &mut work).await?,
+            };
             // SQLite's julianday('now') is a real number of a recent day, so the second
             // exists. Any other value refuses the commit before a file is observed.
             let began_second = began.as_real().copied().and_then(signature::receipt_second).ok_or(StorageError::state("recording clock invalid"))?;
@@ -674,20 +712,41 @@ impl LocalOwnerRepository {
                 // A file of the recorded size that is touched or racy, or every file with
                 // --hash, is read through the same open and hashed. When its bytes are
                 // unchanged it keeps its version, and the commit stores nothing for it.
+                let entry = prepared.as_mut().and_then(|prepared| prepared.take(path));
                 let prior = current.get(path.as_str()).zip(rows.get(path));
                 if let Some((old, row)) = prior.filter(|(old, row)| row.rid == old.rid && row.rid > 0) {
                     let trusted = |stat: &capture::Stat| !request.hash_every_file && row.size.is_some_and(|size| signature::unchanged(size, row.mtime, row.identity, stamp, signature::Signature { size: stat.size, mtime: stat.mtime, identity: stat.identity }));
                     let wanted = |stat: &capture::Stat| row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && !trusted(stat);
-                    let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted).map_err(|error| capture::at_tracked(error, path))?;
-                    let denied = matches!(read, capture::Read::Denied);
-                    let same = match read {
-                        capture::Read::Skipped => trusted(&stat),
-                        capture::Read::Bytes(bytes) => native_name(&bytes, &mut work)? == old.hash,
+                    // A prepared file stands for the observation when the rule, with the
+                    // rows of this transaction, needs no byte of it, or needs the hash that
+                    // the preparation computed. Otherwise the file is observed here.
+                    let looked = match &entry {
+                        Some(file) if !trusted(&file.stat) && wanted(&file.stat) => file.hash.clone().map(|hash| (file.stat.clone(), Looked::Hash(hash))),
+                        Some(file) => Some((file.stat.clone(), Looked::Skipped)),
+                        None => None,
+                    };
+                    let prepared_view = looked.is_some();
+                    let (stat, looked) = match looked {
+                        Some(looked) => looked,
+                        None => {
+                            let (stat, read) = pass.observe_and_read(path, tracking, largest, &mut work, wanted).map_err(|error| capture::at_tracked(error, path))?;
+                            let looked = match read {
+                                capture::Read::Skipped => Looked::Skipped,
+                                capture::Read::Bytes(bytes) => Looked::Hash(native_name(&bytes, &mut work)?),
+                                capture::Read::Denied => Looked::Denied,
+                            };
+                            (stat, looked)
+                        }
+                    };
+                    let denied = matches!(looked, Looked::Denied);
+                    let same = match looked {
+                        Looked::Skipped => trusted(&stat),
+                        Looked::Hash(hash) => hash == old.hash,
                         // Fossil reads no file that it trusts, so it commits one that it
                         // cannot open, and refuses any other.
                         // Fossil reads neither the identity of a file nor the racy rule.
-                        capture::Read::Denied if !request.hash_every_file && row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && stat.mtime == row.mtime => true,
-                        capture::Read::Denied => return Err(capture::cannot_open(&pass.full_name(path))),
+                        Looked::Denied if !request.hash_every_file && row.size.and_then(|size| u64::try_from(size).ok()) == Some(stat.size) && stat.mtime == row.mtime => true,
+                        Looked::Denied => return Err(capture::cannot_open(&pass.full_name(path))),
                     };
                     if same {
                         // A file that the commit could not open was not read.
@@ -704,34 +763,58 @@ impl LocalOwnerRepository {
                         let identity = if denied { row.identity } else { stat.identity };
                         files.push(RecordedFile { path: path.clone(), hash: old.hash.clone(), rid: old.rid, mode: stat.mode });
                         observed.push(((stat.mtime, identity), stat.observed, read));
+                        #[cfg(test)]
+                        if prepared_view { RECORDING_PREPARED.with(|slot| slot.borrow_mut().push(path.clone())); }
+                        from_preparation.push(prepared_view);
                         continue;
                     }
                 }
                 // Each other file is read whole, with every check of a file that the
-                // commit may store.
-                let mut captured = pass.capture(path,&protected,tracking,largest,&mut work).map_err(|error| capture::at_tracked(error, path))?;
+                // commit may store. A prepared file stands for that read when the
+                // preparation read it whole and kept what this commit stores of it: its
+                // envelope, or nothing when its bytes are the recorded version.
+                let usable = entry.filter(|file| file.hash.as_deref().is_some_and(|hash| file.packed() || current.get(path.as_str()).is_some_and(|old| old.hash == hash)));
+                let (hash, mode, facts, payload, prepared_read) = match usable {
+                    Some(file) => {
+                        let envelope = prepared.as_ref().map(|prepared| prepared.envelope(&file)).transpose()?.flatten();
+                        let payload = envelope.map(|envelope| Payload::Packed { size: file.stat.size, envelope });
+                        let capture::Stat { mtime, mode, identity, observed: seen, .. } = file.stat;
+                        (file.hash.unwrap_or_default(), mode, ((mtime, identity), seen), payload, true)
+                    }
+                    None => {
+                        let mut captured = pass.capture(path,&protected,tracking,largest,&mut work).map_err(|error| capture::at_tracked(error, path))?;
+                        // Take the bytes, so that the store frees them before SQLite copies the envelope.
+                        let bytes = std::mem::take(&mut captured.bytes);
+                        let hash = native_name(&bytes,&mut work)?;
+                        let mode = captured.mode;
+                        let facts = ((captured.mtime, captured.identity()), captured.observed());
+                        (hash, mode, facts, Some(Payload::Bytes(bytes.into())), false)
+                    }
+                };
                 #[cfg(test)]
                 RECORDING_CAPTURED.with(|slot| slot.borrow_mut().push(path.clone()));
+                #[cfg(test)]
+                if prepared_read { RECORDING_PREPARED.with(|slot| slot.borrow_mut().push(path.clone())); }
                 #[cfg(test)]
                 if let Some(step) = RECORDING_READ.with(|slot| slot.take()) {
                     step();
                 }
-                // Take the bytes, so that the store frees them before SQLite copies the envelope.
-                let bytes = std::mem::take(&mut captured.bytes);
-                let hash = native_name(&bytes,&mut work)?;
                 let rid = match current.get(path.as_str()) {
                     Some(old) if old.hash == hash => old.rid,
                     _ => {
                         stored.push(path.clone());
                         let receipt = match receipt { Some(receipt) => receipt, None => *receipt.insert(tx.recording_receipt(began.clone(), &mut work).await?) };
-                        tx.recording_put(&self.principal,&hash,bytes,receipt,public.then_some(&mut published),limits,&mut work).await?
+                        let payload = payload.ok_or(StorageError::state("recording prepared content unavailable"))?;
+                        tx.recording_put_payload(&self.principal,&hash,payload,receipt,public.then_some(&mut published),limits,&mut work).await?
                     }
                 };
                 // Each path comes from a row of the checkout, so the row exists.
                 let row = &rows[path];
                 plan.note(row.id, row.rid, current.get(path.as_str()).map(|old| old.rid), rid);
-                files.push(RecordedFile { path:path.clone(), hash, rid, mode:captured.mode });
-                observed.push(((captured.mtime, captured.identity()), captured.observed(), true));
+                files.push(RecordedFile { path:path.clone(), hash, rid, mode });
+                let (times, seen) = facts;
+                observed.push((times, seen, true));
+                from_preparation.push(prepared_read);
             }
             pass.finish()?;
             // The tree of the new check-in: the files read, and the files that it carries.
@@ -805,12 +888,16 @@ impl LocalOwnerRepository {
                 }
                 // Recheck each file whose time the commit stores, so that a file replaced
                 // after its read, with the same size and time, is never trusted. A file that
-                // the commit did not read keeps its row, so it needs no recheck. The cost
-                // follows the count of the files read, not of the tracked files.
-                if read {
+                // the commit did not read keeps its row, so it needs no recheck.
+                // A file that the preparation observed before the write lock is rechecked
+                // too, because an edit while the commit waited for the lock would
+                // otherwise stay unseen. A change sends the commit round once more, and it
+                // then observes each file under the lock. So with the preparation the cost
+                // follows the count of the tracked files of the commit.
+                if read || from_preparation.contains(&true) {
                     let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-                    for (path,(_,seen,captured)) in paths.iter().zip(&observed) {
-                        if *captured { pass.recheck(path,seen)?; }
+                    for ((path,(_,seen,captured)),prepared) in paths.iter().zip(&observed).zip(&from_preparation) {
+                        if (*captured || *prepared) && let Err(error) = pass.recheck(path,seen) { stale |= *prepared; return Err(error); }
                     }
                     pass.finish()?;
                 }
@@ -830,6 +917,7 @@ impl LocalOwnerRepository {
                 },
                 after,
                 receipt,
+                ready: prepared.as_ref().map(|prepared| prepared as &dyn crate::storage::content::deltify::ReadyDeltas),
             };
             let (rid, name, julian) = tx.write_check_in(&self.principal, commit, public.then_some(&mut published), plan, limits, &mut work, &mut parse, PHASES).await?;
             // Each artifact that a shared commit made public, and the check-in itself, gets
@@ -873,7 +961,7 @@ impl LocalOwnerRepository {
                     files: &private_files,
                     parents,
                     after,
-                    receipt,
+                    receipt, ready: None,
                 };
                 let (rid, name, _) = tx.write_check_in(&self.principal, commit, None, DeltaPlan::default(), limits, &mut work, &mut parse, PAIRED_PHASES).await?;
                 paired = Some((rid, name));
@@ -939,7 +1027,9 @@ impl LocalOwnerRepository {
             tx.reset_undo(checkout, &mut work).await?;
             recording_boundary(RecordingPhase::Fingerprint)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            for (path,(_,seen,_)) in paths.iter().zip(&observed) { pass.recheck(path,seen)?; }
+            for ((path,(_,seen,_)),prepared) in paths.iter().zip(&observed).zip(&from_preparation) {
+                if let Err(error) = pass.recheck(path,seen) { stale |= *prepared; return Err(error); }
+            }
             pass.finish()?;
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
@@ -948,13 +1038,20 @@ impl LocalOwnerRepository {
             let view = if dry_run { request.expected.clone() } else { tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await? };
             Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,paired:paired.map(|(_, name)| name),changed:stored,withdrawn})
         }.await;
-        let result = tx.record(result);
-        if dry_run {
-            tx.rollback().await?;
-        } else {
-            tx.commit().await?;
+            let result = tx.record(result);
+            let ended = if dry_run {
+                tx.rollback().await
+            } else {
+                tx.commit().await
+            };
+            // The transaction rolled back, so the commit runs again, and reads each file in
+            // its transaction as it did before the preparation existed.
+            if stale && prepared.take().is_some() {
+                continue;
+            }
+            ended?;
+            return result;
         }
-        result
     }
 }
 
@@ -1071,6 +1168,7 @@ impl WriteTransaction<'_> {
             rid,
             commit.parents.primary.rid,
             commit.parents.included.map(|merge| merge.rid),
+            commit.ready,
             work,
         )
         .await?;
@@ -1138,12 +1236,65 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<i64, StorageError> {
-        let bytes = bytes.into();
-        if bytes.len() as u64 > u64::from(limits.content.max_output_bytes) {
+        self.recording_put_payload(
+            principal,
+            name,
+            Payload::Bytes(bytes.into()),
+            receipt,
+            published,
+            limits,
+            work,
+        )
+        .await
+    }
+
+    /// Store one artifact as [`Self::recording_put`] does, from its bytes or from the
+    /// envelope that a commit made before its transaction.
+    ///
+    /// An envelope stands for bytes whose name the commit computed when it read them,
+    /// and which it compressed with the level and the ceiling of this put. When the
+    /// name is already stored, the put decodes the envelope and compares the bytes with
+    /// the stored ones, as it compares full bytes.
+    /// # Arguments
+    /// * `principal` - Privately authenticated owner.
+    /// * `name` - The full SHA3 native identity.
+    /// * `payload` - The bytes, or the envelope and the size of its bytes.
+    /// * `receipt` - This changed operation's sole local-origin receive record.
+    /// * `published` - As for [`Self::recording_put`].
+    /// * `limits` - Finite native envelope ceilings.
+    /// * `work` - Borrowed whole-operation ledger.
+    /// # Returns
+    /// Existing unchanged RID, or the RID of the new content.
+    /// # Errors
+    /// The refusals of [`Self::recording_put`], and an envelope that does not decode to
+    /// its size.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one put takes the identity, the bytes, the receipt and the class of one artifact"
+    )]
+    pub(super) async fn recording_put_payload(
+        &mut self,
+        principal: &crate::storage::policy::Principal,
+        name: &str,
+        payload: Payload<'_>,
+        receipt: i64,
+        published: Option<&mut Vec<String>>,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+    ) -> Result<i64, StorageError> {
+        let size = match &payload {
+            Payload::Bytes(bytes) => bytes.len() as u64,
+            Payload::Packed { size, .. } => *size,
+        };
+        if size > u64::from(limits.content.max_output_bytes) {
             return Err(StorageError::state("recording content output limit"));
         }
-        work.charge_decoded(bytes.len())?;
-        self.verify_content_name(name, &bytes)?;
+        // The size is under the output ceiling, so it fits usize.
+        let length = usize::try_from(size).unwrap_or(usize::MAX);
+        work.charge_decoded(length)?;
+        if let Payload::Bytes(bytes) = &payload {
+            self.verify_content_name(name, bytes)?;
+        }
         let existing = bounded_rows(
             self,
             "SELECT rid FROM blob WHERE uuid=?1",
@@ -1158,6 +1309,7 @@ impl WriteTransaction<'_> {
             let old = self
                 .read_recording_content_budget(principal, name, work)
                 .await?;
+            let bytes = payload.into_bytes(length)?;
             require_same_content(&old, &bytes)?;
             // Free both copies before a publication reads and rewrites the stored version,
             // so that the peak of the commit holds one copy of a large file at a time.
@@ -1206,28 +1358,38 @@ impl WriteTransaction<'_> {
             return Err(StorageError::state("recording content shunned"));
         }
         work.charge_decoded(
-            bytes
-                .len()
+            length
                 .checked_add(8192)
                 .ok_or_else(|| StorageError::state("recording compression work overflow"))?,
         )?;
         let ceiling = work.packed_output_ceiling();
-        // The ceiling is the only failure that a real input meets.
-        let packed = crate::compression::pack_bounded(&bytes, -1, ceiling).map_err(|e| {
-            StorageError::caused(
-                format!(
-                    "the content {name} of {} bytes does not compress into the {ceiling} bytes that one stored artifact may have",
-                    bytes.len()
-                ),
-                e,
-            )
-        })?;
+        let too_large = |error: Option<crate::compression::BlobError>| {
+            let message = format!(
+                "the content {name} of {length} bytes does not compress into the {ceiling} bytes that one stored artifact may have"
+            );
+            match error {
+                Some(error) => StorageError::caused(message, error),
+                None => StorageError::state(message),
+            }
+        };
+        let packed = match payload {
+            Payload::Bytes(bytes) => {
+                // The ceiling is the only failure that a real input meets.
+                let packed = crate::compression::pack_bounded(&bytes, -1, ceiling)
+                    .map_err(|e| too_large(Some(e)))?;
+                // Free owned bytes before SQLite copies the envelope, so the peak holds
+                // the envelope, its bound copy and the record, and not the file as well.
+                drop(bytes);
+                release_freed_memory(size as i64);
+                packed
+            }
+            Payload::Packed { envelope, .. } if envelope.len() > ceiling => {
+                return Err(too_large(None));
+            }
+            Payload::Packed { envelope, .. } => envelope,
+        };
         work.charge_stored(packed.len())?;
-        // Free owned bytes before SQLite copies the envelope, so the peak holds the
-        // envelope, its bound copy and the record, and not the file as well.
-        let size = bytes.len() as i64;
-        drop(bytes);
-        release_freed_memory(size);
+        let size = size as i64;
         self.recording_execute(
             "INSERT INTO blob(rcvid,size,uuid,content) VALUES(?1,?2,?3,?4)",
             vec![
@@ -1262,6 +1424,54 @@ impl WriteTransaction<'_> {
         )
         .await?;
         Ok(rid)
+    }
+}
+
+/// What a commit learned of a tracked file with a recorded version, before it decides
+/// whether the bytes are unchanged.
+enum Looked {
+    /// No byte was needed.
+    Skipped,
+    /// The native name of the bytes that the commit or its preparation read.
+    Hash(String),
+    /// The system denied the open, so nothing was read.
+    Denied,
+}
+
+/// The content that [`WriteTransaction::recording_put_payload`] stores.
+pub(super) enum Payload<'a> {
+    /// The full bytes, which the put checks against their name and compresses.
+    Bytes(std::borrow::Cow<'a, [u8]>),
+    /// The envelope that a commit made before its transaction from bytes whose name it
+    /// computed, and the size of those bytes.
+    Packed {
+        /// The size of the bytes in the envelope.
+        size: u64,
+        /// The envelope, which `pack_bounded` made at level -1.
+        envelope: Vec<u8>,
+    },
+}
+
+impl<'a> Payload<'a> {
+    /// Give the full bytes, and decode an envelope to them.
+    /// # Arguments
+    /// * `size` - The size of the bytes.
+    /// # Returns
+    /// The bytes.
+    /// # Errors
+    /// Refuses an envelope that does not decode to exactly `size` bytes.
+    fn into_bytes(self, size: usize) -> Result<std::borrow::Cow<'a, [u8]>, StorageError> {
+        match self {
+            Payload::Bytes(bytes) => Ok(bytes),
+            Payload::Packed { envelope, .. } => match crate::compression::unpack(&envelope, size) {
+                Ok(crate::compression::Unpacked::Bytes(bytes)) if bytes.len() == size => {
+                    Ok(std::borrow::Cow::Owned(bytes))
+                }
+                _ => Err(StorageError::state(
+                    "recording prepared envelope does not decode",
+                )),
+            },
+        }
     }
 }
 
@@ -1801,6 +2011,8 @@ pub(super) struct NewCheckIn<'a> {
     pub(super) after: f64,
     /// The receipt of the commit.
     pub(super) receipt: i64,
+    /// The deltas of its files that the commit made before its transaction.
+    pub(super) ready: Option<&'a dyn crate::storage::content::deltify::ReadyDeltas>,
 }
 
 /// Keep deterministic late-write failure injection private to source controls.
@@ -1868,6 +2080,37 @@ thread_local! {
     static RECORDING_READ:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
     /// The path of each file whose bytes the commit read, in order.
     static RECORDING_CAPTURED:std::cell::RefCell<Vec<String>>=const{std::cell::RefCell::new(Vec::new())};
+    /// The path of each file that the commit took from its preparation, in order.
+    static RECORDING_PREPARED:std::cell::RefCell<Vec<String>>=const{std::cell::RefCell::new(Vec::new())};
+    /// Whether a commit prepares its files before its write transaction. A source
+    /// control of the reads inside the transaction turns it off.
+    static PREPARE:std::cell::Cell<bool>=const{std::cell::Cell::new(true)};
+    /// A step that a source control runs after the preparation and before the write
+    /// transaction.
+    static AFTER_PREPARE:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
+}
+
+/// `Unprepared` turns the preparation of commits off on this thread until it is
+/// dropped, also when a test panics.
+#[cfg(test)]
+pub(super) struct Unprepared;
+
+#[cfg(test)]
+impl Unprepared {
+    /// Turn the preparation off.
+    /// # Returns
+    /// The guard, which turns it on again when it is dropped.
+    pub(super) fn new() -> Self {
+        PREPARE.with(|prepare| prepare.set(false));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for Unprepared {
+    fn drop(&mut self) {
+        PREPARE.with(|prepare| prepare.set(true));
+    }
 }
 
 #[cfg(test)]
@@ -3084,6 +3327,8 @@ mod rollback_controls {
     /// # Panics
     /// Panics if the commit accepts the changed file or does not roll back.
     async fn a_skipped_file_changed_before_the_final_recheck_refuses_the_commit() {
+        // The control is of a read inside the transaction, so the commit prepares nothing.
+        let _unprepared = Unprepared::new();
         for hash_every_file in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path().join("repo");
@@ -3408,6 +3653,8 @@ mod rollback_controls {
     /// Panics if the commit reads "b", accepts it or changes the repository, or if the
     /// commit after the repair fails.
     async fn a_hard_link_to_the_database_is_refused_before_its_bytes_are_read() {
+        // The control is of a read inside the transaction, so the commit prepares nothing.
+        let _unprepared = Unprepared::new();
         use std::os::unix::fs::MetadataExt;
         let reserved = "selected repository path is reserved";
         let changed = "the repository database, its directory or the checkout locator changed during the command; nothing was stored; run the command again";
@@ -3531,6 +3778,8 @@ mod rollback_controls {
     /// # Panics
     /// Panics if the commit reads "b", accepts it or changes the repository.
     async fn a_hard_link_to_a_sidecar_of_a_moved_directory_is_refused() {
+        // The control is of a read inside the transaction, so the commit prepares nothing.
+        let _unprepared = Unprepared::new();
         for sidecar in ["repo-wal", "repo-shm"] {
             let mut layout = guarded_layout(false).await;
             let before = snapshot(&mut layout.owner).await;
@@ -3918,6 +4167,8 @@ mod rollback_controls {
     /// # Panics
     /// Panics if a row or a read differs from the rule.
     async fn the_skip_rule_keeps_rows_and_rechecks_a_skipped_file() {
+        // The control is of a read inside the transaction, so the commit prepares nothing.
+        let _unprepared = Unprepared::new();
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path().join("repo");
         let root = temp.path().join("root");
@@ -4152,6 +4403,104 @@ mod rollback_controls {
                 .await
                 .unwrap(),
             vec![vec![Value::Integer(0)], vec![Value::Integer(0)]]
+        );
+        // An envelope that a commit made before its transaction meets the same ceiling.
+        let error = tx
+            .recording_put_payload(
+                &owner.principal,
+                &name,
+                Payload::Packed {
+                    size: bytes.len() as u64,
+                    envelope: crate::compression::pack(bytes, -1).unwrap(),
+                },
+                2,
+                None,
+                limits,
+                &mut work,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.operation,
+            format!(
+                "the content {name} of 31 bytes does not compress into the 1 bytes that one stored artifact may have"
+            )
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    /// An envelope for a name that the repository holds is decoded and compared with the
+    /// stored bytes. An envelope that does not decode to its size is refused, and the
+    /// put stores nothing.
+    /// # Panics
+    /// Panics if the put accepts the envelope or changes a row.
+    async fn an_envelope_for_a_held_name_must_decode() {
+        let temp = tempfile::tempdir().unwrap();
+        let b = bounds();
+        let mut owner = LocalOwnerRepository::initialize(
+            temp.path().join("repo"),
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        tx.execute(
+            "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)",
+        )
+        .await
+        .unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        let bytes = b"bytes that the repository holds already";
+        let name = native_name(bytes, &mut work).unwrap();
+        let rid = tx
+            .recording_put(&owner.principal, &name, bytes, 2, None, b, &mut work)
+            .await
+            .unwrap();
+        let envelope = crate::compression::pack(bytes, -1).unwrap();
+        let held = tx
+            .recording_put_payload(
+                &owner.principal,
+                &name,
+                Payload::Packed {
+                    size: bytes.len() as u64,
+                    envelope: envelope.clone(),
+                },
+                2,
+                None,
+                b,
+                &mut work,
+            )
+            .await
+            .unwrap();
+        assert_eq!(held, rid);
+        let error = tx
+            .recording_put_payload(
+                &owner.principal,
+                &name,
+                Payload::Packed {
+                    size: bytes.len() as u64 + 1,
+                    envelope,
+                },
+                2,
+                None,
+                b,
+                &mut work,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.operation,
+            "recording prepared envelope does not decode"
         );
         tx.rollback().await.unwrap();
     }
@@ -4738,6 +5087,9 @@ mod rollback_controls {
 #[cfg(test)]
 /// Check the edits that status finds and the commit with no change at each racy case.
 mod edit_checks;
+#[cfg(test)]
+/// Check that a prepared commit stores what an unprepared one stores.
+mod prepare_checks;
 
 #[cfg(test)]
 mod julian_text_tests {

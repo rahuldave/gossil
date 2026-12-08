@@ -1683,6 +1683,42 @@ impl WriteTransaction<'_> {
         Ok((rid, receipt, bytes))
     }
 
+    /// Read the content of a native name, as [`Self::recorded_content`] does, without
+    /// checking the principal again for each artifact.
+    ///
+    /// A loop over many artifacts checks the principal once, before its first read,
+    /// with [`Self::validate_recording_principal_budgeted`]. The transaction writes
+    /// nothing between that check and the reads, so the policy tables stay the ones that
+    /// the check read. Each read still finds the row and proves its chain.
+    /// # Arguments
+    /// * `name` - Exact full canonical native name.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The verified bytes.
+    /// # Errors
+    /// Refuses a malformed name, a missing, phantom or malformed row, unavailable or
+    /// corrupt content, exhausted work and SQL failures.
+    pub(super) async fn recorded_bytes_of_checked_principal(
+        &mut self,
+        name: &str,
+        work: &mut Budget,
+    ) -> Result<Vec<u8>, StorageError> {
+        // A failure that the transaction latched refuses the first query below.
+        let result = async {
+            self.recorded_identity(name, work).await?;
+            // The name holds 40 or 64 bytes, as the identity check proved.
+            work.charge_decoded(name.len() * 2 + 1024)?;
+            self.read_chain(
+                name,
+                work,
+                &mut crate::storage::content::SqlMeter::Unmetered,
+            )
+            .await
+        }
+        .await;
+        self.record(result)
+    }
+
     /// Find the row of a native name, without reading its content.
     ///
     /// The row may hold the full content or a delta. The proof checks every stored
@@ -3907,11 +3943,17 @@ impl WriteTransaction<'_> {
             }
         }
         let mut stock_cards: Vec<(String, String, String)> = Vec::new();
+        // The loops below read many artifacts and write nothing, so they check the
+        // principal once.
+        self.validate_recording_principal_budgeted(principal, work)
+            .await?;
         for control in &controls {
             let hash = text_value(control.first().unwrap_or(&Value::Null), PAIRED)?;
             let public = control.get(1) == Some(&Value::Integer(1));
             let foreign = control.get(2) == Some(&Value::Integer(1));
-            let (_, _, bytes) = self.recorded_content(principal, &hash, work).await?;
+            let bytes = self
+                .recorded_bytes_of_checked_principal(&hash, work)
+                .await?;
             let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
             for tag in artifact.tags() {
                 let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
@@ -3956,7 +3998,7 @@ impl WriteTransaction<'_> {
         .await?
         {
             let hash = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
-            let (_, _, bytes) = self.recorded_content(principal, &hash, work).await?;
+            let bytes = self.recorded_bytes_of_checked_principal(&hash, work).await?;
             let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
             for tag in artifact.tags() {
                 let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();

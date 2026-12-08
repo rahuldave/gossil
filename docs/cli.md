@@ -3195,6 +3195,27 @@ once more, except `vcs open`. A first registration of `vcs open` makes the
 incomplete marker. `vcs init` makes a new file, which no other process holds. A
 second refusal returns the usual failure status of the command.
 
+On Linux, the refusal names the process that holds the lock, with its command and
+the time it started:
+
+```text
+SQLite failure: `database is locked`; process 4242 (gos v commit, started 2026-12-08 14:41:52 UTC) holds the write lock
+```
+
+When the wait ends, the command asks the kernel which process holds the lock. On a
+local disk, the kernel drops the lock of a process that ends, also one that crashes.
+So the message never names a process that is gone. SQLite does not support its
+write-ahead log on a network file system, and there the ID can belong to another
+computer.
+
+A stock Fossil command takes the same lock, so the message can name `fossil` too.
+On a system other than Linux, the message gives the process ID alone. When no other process holds the lock at that moment, the message is the
+plain refusal.
+
+A commit reads, hashes and compresses its files before it takes the write lock. So a
+long commit holds the lock for a short time at its end. See the section "Work
+before the write lock" of [the storage guide](native-storage.md).
+
 `vcs add` and `vcs rm` change the tracked files in one transaction. Then each
 reads the list that it prints in five more transactions. When one of those five
 waits the full 15 seconds, the change is already stored. The second attempt then

@@ -509,3 +509,51 @@ A backup reads the whole file and writes a copy of about the same size, less the
 with the file. At these rates, a repository of 1 GB takes about 3 seconds when the operating system holds the file in its cache.
 A backup with `--overwrite` runs the full proof of `gos v verify` before the copy, so it also takes the time of the proof. On
 the backup of this file, the proof took 10.2 s.
+
+## Results of the lock steps of version 0.55.0
+
+The suite has no case for the write lock yet. These times come from runs by hand on 8 December 2026,
+with release builds of 0.53.0 and 0.55.0. The machine ran Linux, with 16 cores and a btrfs disk, and
+other work ran on it at the same time. Every 0.2 ms, a probe asked the kernel which process held the
+write lock of the repository. The probe summed the time that the commit held the lock.
+
+| Step | Lock held by 0.53.0 | Lock held by 0.55.0 | Wall time of 0.55.0 |
+|---|---|---|---|
+| First commit of 10,000 files of 1 KB | 1.15 s and 1.17 s | 0.66 s and 0.64 s | 1.38 s and 1.33 s |
+| Commit of an edit of all 10,000 files | 2.98 s and 2.89 s | 1.70 s and 1.67 s | 3.05 s and 3.07 s |
+| Commit of an edit of one of the 10,000 files | 0.55 s and 0.54 s | 0.44 s and 0.44 s | 0.61 s in each run |
+| First commit of one file of 500 MB | 14.6 s | 1.5 s and 1.9 s | 16.4 s and 22.0 s |
+| Commit of an edit of the file of 500 MB | 38.4 s | 5.4 s and 6.5 s | 39.6 s and 39.2 s |
+| 50 `tag add` started 1 s into a commit of the file of 500 MB | 0 of 50 pass | 50 of 50 pass, in 2.6 s and 2.3 s | |
+
+Version 0.55.0 reads, hashes and compresses the files before it takes the lock, and makes the delta of
+each old version too. So the commit of a large file holds the lock for the proof of its deltas and for
+the checks of the recorded state. The proof of the deltas reads each changed artifact back. With 0.53.0, each of the 50
+writers waited 15 seconds twice, and then refused with `database is locked`.
+
+The wall time stays about the same, because the commit does the same work. A commit of the large tree
+reads each file in a read transaction first, and the write transaction then observes each file once
+more. So the commit of all 10,000 files takes about as long as before.
+
+A commit of one changed file in a tree of 10,000 files still holds the lock for about 0.44 s. The steps
+that run under the lock grow with the tree. They are the walk of the rows, the manifest, the proof of the
+deltas and the two checks of the recorded state. The Gest task `xkltrzoq` follows up this time.
+
+### Tags under the lock
+
+Each write checks the public rule of `refuse_exposed` twice under the lock, and the rule reads every
+control artifact, such as a tag. So the time of `tag add` grows with the count of tags:
+
+| Tags on the check-in | `tag add` with 0.53.0 | `tag add` with 0.55.0 |
+|---|---|---|
+| 1 | 26 ms | 28 ms |
+| 100 | 111 ms | 34 ms |
+| 500 | 427 ms | 48 ms |
+| 1,000 | 815 ms | 135 ms |
+
+Each value is one run of the release build, so the values of 0.55.0 are rough.
+
+In 0.53.0, each read of a control artifact also checked the owner again, which took about 0.4 ms. In
+0.55.0 the rule checks the owner once. The cost still grows with the count of tags, by about 0.1 ms
+for each tag in these runs. At that rate a write in a repository of 50,000 tags would hold the lock for about 5 s.
+The Gest task `mknqmwpp` follows up a rule that checks only the new control artifacts.

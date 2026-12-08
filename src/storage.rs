@@ -69,6 +69,7 @@ pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]
 pub(crate) use repository::{IssuePhase, inject_issue_failure, inject_row_ceiling};
 mod lifecycle;
+mod lock_holder;
 use lifecycle::FileIdentity;
 
 use libsql::{Builder, Connection, Value};
@@ -719,9 +720,24 @@ impl LocalStore {
         if self.snapshot {
             return Err(StorageError::state(READ_ONLY));
         }
+        let database = self
+            .identity
+            .as_ref()
+            .map(|identity| identity.database().to_path_buf());
         let mut owner = self.owner(Kind::Write)?;
-        owner.execute("BEGIN IMMEDIATE").await?;
-        Ok(owner)
+        match owner.execute("BEGIN IMMEDIATE").await {
+            Ok(()) => Ok(owner),
+            Err(mut error) => {
+                // A writer that gave up on the lock names the process that holds it,
+                // when the kernel reports one. A process that ended holds no lock.
+                if busy(&error)
+                    && let Some(holder) = database.as_deref().and_then(lock_holder::describe)
+                {
+                    error.operation = format!("{}; {holder}", error.operation);
+                }
+                Err(error)
+            }
+        }
     }
     /// Begin a transaction that reads and never writes.
     ///
@@ -768,6 +784,24 @@ impl LocalStore {
             fail_control: None,
         })
     }
+}
+
+/// Say whether a failure is `SQLITE_BUSY`, the refusal of a lock that another
+/// connection holds past the busy timeout.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True when the engine failure in the chain has the primary result code 5.
+fn busy(error: &StorageError) -> bool {
+    std::iter::successors(Some(error as &(dyn std::error::Error + 'static)), |error| {
+        error.source()
+    })
+    .any(|error| {
+        matches!(
+            error.downcast_ref::<libsql::Error>(),
+            Some(libsql::Error::SqliteFailure(code, _)) if code & 0xff == 5
+        )
+    })
 }
 
 /// The refusal of a write through a store that holds a read snapshot.

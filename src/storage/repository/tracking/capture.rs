@@ -28,6 +28,7 @@ pub(in crate::storage::repository) struct Captured {
 /// It holds the facts of the leaf and of each directory on its path, with no bytes and
 /// no open descriptor. So a command that captures many files holds the bytes of one
 /// file at a time.
+#[derive(Clone)]
 pub(in crate::storage::repository) struct Observed {
     /// Descriptor identity and timestamps of the leaf, compared by the final recheck.
     facts: Facts,
@@ -51,6 +52,21 @@ impl Captured {
         Observed {
             edges: self.parent.identities(),
             facts: self.facts,
+        }
+    }
+
+    /// Drop the bytes and the descriptors, and keep the facts as those of an
+    /// observation, as [`Pass::observe`] gives them.
+    /// # Returns
+    /// The size, time, mode and identity of the file that the capture read, and the
+    /// facts for the final recheck.
+    pub(in crate::storage::repository) fn into_stat(self) -> Stat {
+        Stat {
+            size: self.facts.size,
+            mtime: self.mtime,
+            mode: self.mode,
+            identity: self.facts.identity(),
+            observed: self.observed(),
         }
     }
 }
@@ -248,6 +264,7 @@ enum RootCheck<'p, 'a> {
 }
 
 /// `Stat` holds the facts of a tracked file that a command read without its bytes.
+#[derive(Clone)]
 pub(in crate::storage::repository) struct Stat {
     /// The size of the file, in bytes.
     pub(in crate::storage::repository) size: u64,
