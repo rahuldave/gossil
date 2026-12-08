@@ -1501,6 +1501,217 @@ fn a_stock_close_of_a_private_branch() {
     private_close_checks(&f);
 }
 
+/// The checks after a stock cancel of the private tag `privtag`, and its recovery.
+fn private_tag_cancel_checks(f: &Fixture) {
+    f.reads();
+    // Verify and each write refuse the control artifact with the same words.
+    let message = rule_refuses(f, "cancels the private tag \"privtag\"");
+    assert!(message.contains("Do not push this file"), "{message}");
+    assert!(
+        message.contains("that stock Fossil added (by rahul"),
+        "{message}"
+    );
+    f.restore();
+    ok(
+        f.v(&[
+            "tag",
+            "cancel",
+            "--user",
+            "me",
+            "--date-override",
+            "2026-12-02T09:00:00.000",
+            "privtag",
+            "trunk",
+        ]),
+        "gos tag cancel",
+    );
+    f.verified();
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock cancel of a private tag in the Gossil file writes a public control artifact
+/// that names the tag, so a clone would get its name. Reads work, verify and each
+/// write name the fault, and the backup recovers.
+fn a_stock_cancel_of_a_private_tag_is_refused() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    ok(
+        f.fossil(
+            &f.home,
+            &[
+                "tag",
+                "cancel",
+                "privtag",
+                "trunk",
+                "--date-override",
+                "2026-12-02T08:30:00",
+                "-R",
+                &repo,
+            ],
+        ),
+        "cancel",
+    );
+    assert_eq!(
+        one(
+            &f.repo,
+            "SELECT count(*) FROM event e WHERE e.type='g' AND e.objid NOT IN(SELECT rid FROM private) AND e.objid NOT IN(SELECT b.rid FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid)"
+        ),
+        "1"
+    );
+    f.capture("cancel-private-tag", &before);
+    private_tag_cancel_checks(&f);
+    f.push_holds_nothing_private();
+}
+
+#[test]
+/// The rows of a stock cancel of a private tag give the checks of the oracle.
+fn a_stock_cancel_of_a_private_tag() {
+    let f = Fixture::gossil();
+    f.apply("cancel-private-tag");
+    private_tag_cancel_checks(&f);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock `fossil branch new` from the check-in that has the private tag `privtag`
+/// cancels that tag by a card of the new public check-in, so a clone would get its
+/// name. Verify and each write name the fault, and the backup recovers.
+fn a_stock_branch_from_a_privately_tagged_check_in_is_refused() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    ok(
+        f.fossil(
+            &f.home,
+            &[
+                "branch",
+                "new",
+                "rel2",
+                "trunk",
+                "--date-override",
+                "2026-12-02T08:30:00",
+                "-R",
+                &repo,
+            ],
+        ),
+        "branch new",
+    );
+    assert_eq!(
+        one(
+            &f.repo,
+            "SELECT count(*) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='sym-privtag' AND x.tagtype=0 AND x.srcid NOT IN(SELECT rid FROM private)"
+        ),
+        "1"
+    );
+    f.capture("branch-private-tag", &before);
+    private_tag_cancel_checks(&f);
+    f.push_holds_nothing_private();
+}
+
+#[test]
+/// The rows of a stock branch from a check-in with a private tag give the checks of the
+/// oracle.
+fn a_stock_branch_from_a_privately_tagged_check_in() {
+    let f = Fixture::gossil();
+    f.apply("branch-private-tag");
+    private_tag_cancel_checks(&f);
+}
+
+/// Give the fixture a shared check-in that `commit --tag dual` tags, then a private tag
+/// of the same name on the checkout, and return the full hash of the shared check-in.
+fn shared_and_private_tag(f: &Fixture) -> String {
+    ok(f.v(&["update", "trunk"]), "update trunk");
+    std::fs::write(f.ck.join("hello.py"), "print('dual')\n").unwrap();
+    f.commit(
+        Some("shared"),
+        "Tag dual",
+        "2026-12-03T09:00:00.000",
+        &["--tag", "dual"],
+    );
+    let shared = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='sym-dual' AND b.rid NOT IN(SELECT rid FROM private)",
+    );
+    ok(
+        f.v(&[
+            "tag",
+            "add",
+            "--user",
+            "me",
+            "--date-override",
+            "2026-12-03T09:01:00.000",
+            "dual",
+            "current",
+        ]),
+        "private dual",
+    );
+    f.verified();
+    shared
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock cancel of a shared tag that a public check-in added is accepted, though a
+/// private tag has the same name. The manifest of that check-in published the name, and
+/// the cancel overwrote the row of `tagxref` that showed it.
+fn a_stock_cancel_of_a_shared_tag_with_a_private_twin_is_accepted() {
+    let f = Fixture::new();
+    let shared = shared_and_private_tag(&f);
+    let before = f.snapshot();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    ok(
+        f.fossil(
+            &f.home,
+            &[
+                "tag",
+                "cancel",
+                "dual",
+                &shared,
+                "--date-override",
+                "2026-12-03T09:30:00",
+                "-R",
+                &repo,
+            ],
+        ),
+        "cancel",
+    );
+    f.verified();
+    // A second stock cancel of the name, on an older shared check-in, is accepted too,
+    // because the manifest of the tagged check-in still shows that the name is public.
+    let older = f.public("Add script");
+    ok(
+        f.fossil(
+            &f.home,
+            &[
+                "tag",
+                "cancel",
+                "dual",
+                &older,
+                "--date-override",
+                "2026-12-03T09:31:00",
+                "-R",
+                &repo,
+            ],
+        ),
+        "second cancel",
+    );
+    f.capture("cancel-shared-tag-twin", &before);
+    f.verified();
+    f.push_holds_nothing_private();
+}
+
+#[test]
+/// The rows of a stock cancel of a shared tag with a private twin give the checks of the
+/// oracle.
+fn a_stock_cancel_of_a_shared_tag_with_a_private_twin() {
+    let f = Fixture::gossil();
+    shared_and_private_tag(&f);
+    f.apply("cancel-shared-tag-twin");
+    f.verified();
+}
+
 /// The hash of the first private artifact of the event type `kind`.
 fn private_of(f: &Fixture, kind: &str) -> String {
     one(
@@ -1799,7 +2010,7 @@ fn a_stock_ticket_change_of_a_private_task() {
 fn a_stock_attachment_on_a_private_task_is_refused() {
     for (target, words) in [
         ("TICKET", "names the ticket"),
-        ("Page", "unsupported nonempty catalog7 table: attachment"),
+        ("Page", "unsupported nonempty table: attachment"),
     ] {
         let f = Fixture::gossil();
         let ticket = private_ticket(&f);

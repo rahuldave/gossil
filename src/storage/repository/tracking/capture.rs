@@ -1174,6 +1174,78 @@ pub(in crate::storage::repository) fn fossil_reserved(name: &[u8], top: bool) ->
         || (suffixed && names.iter().any(|reserved| base.ends_with(reserved)))
 }
 
+/// The reason that add gives for a copy of a repository that `gos v backup` made.
+pub(in crate::storage::repository) const BACKUP_COPY: &str =
+    "it is a copy of the repository that gos v backup made, which holds all private data";
+
+/// Say whether a file name is that of a copy of a repository that `gos v backup` makes,
+/// or of a SQLite file beside one.
+///
+/// The names have these forms:
+///
+/// - `REPO.before-restore-YYYYMMDDTHHMMSSZ`, the copy from before a restore, with `-N`
+///   after it for a second restore in the same second
+/// - `.restore-PID-NANOS`, the copy of a backup for a restore
+/// - `.NAME.backup-PID-NANOS`, the file that a backup writes first
+///
+/// Each holds all private data, so add never tracks one, even with `--dotfiles`.
+/// # Arguments
+/// * `name` - The last name of the path.
+/// # Returns
+/// True for such a name, with or without `-wal`, `-shm` or `-journal`.
+pub(in crate::storage::repository) fn backup_copy(name: &[u8]) -> bool {
+    let mut base = name;
+    for tail in [&b"-wal"[..], b"-shm", b"-journal"] {
+        if let Some(rest) = base.strip_suffix(tail) {
+            base = rest;
+            break;
+        }
+    }
+    let digits = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
+    // PID-NANOS, two runs of digits joined by one `-`.
+    let stamp = |tail: &[u8]| {
+        let mut parts = tail.splitn(2, |byte| *byte == b'-');
+        matches!((parts.next(), parts.next()), (Some(a), Some(b)) if digits(a) && digits(b))
+    };
+    if let Some(tail) = base.strip_prefix(b".restore-") {
+        return stamp(tail);
+    }
+    if base.first() == Some(&b'.')
+        && let Some(at) = find(base, b".backup-")
+        && at > 1
+        && stamp(&base[at + b".backup-".len()..])
+    {
+        return true;
+    }
+    if let Some(at) = find(base, b".before-restore-") {
+        let tail = &base[at + b".before-restore-".len()..];
+        let (time, counter) = match tail.iter().position(|byte| *byte == b'-') {
+            Some(dash) => (&tail[..dash], Some(&tail[dash + 1..])),
+            None => (tail, None),
+        };
+        return at > 0
+            && time.len() == 16
+            && digits(&time[..8])
+            && time[8] == b'T'
+            && digits(&time[9..15])
+            && time[15] == b'Z'
+            && counter.is_none_or(digits);
+    }
+    false
+}
+
+/// Give the offset of the last match of `needle` in `haystack`.
+/// # Arguments
+/// * `haystack` - The bytes to search.
+/// * `needle` - The bytes to find.
+/// # Returns
+/// The offset of the last match, or `None`.
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .rposition(|window| window == needle)
+}
+
 impl Pass<'_> {
     /// Give the kind of the entry at a path, with no symlink followed.
     /// # Arguments
@@ -1337,6 +1409,10 @@ impl Pass<'_> {
                     if fossil_reserved(name.as_bytes(), top)
                         || self.reserved((entry.device, entry.inode), entry.links, identity)?
                     {
+                        continue;
+                    }
+                    if backup_copy(name.as_bytes()) {
+                        found.push(Found::Skipped(child, BACKUP_COPY, exact()));
                         continue;
                     }
                     if checked_path(&child, limits).is_err() {
@@ -3061,6 +3137,43 @@ mod tests {
         }
         assert!(fossil_reserved(b".fos", true));
         assert!(fossil_reserved(b".fos-shm", true));
+    }
+
+    /// The names of the copies that `gos v backup` makes, and of their SQLite files, are
+    /// copies. Names that only look alike are not.
+    /// # Panics
+    /// Panics if a name is judged wrongly.
+    #[test]
+    fn backup_copy_names_are_found() {
+        for name in [
+            "work.gossil.before-restore-20261207T101500Z",
+            "work.gossil.before-restore-20261207T101500Z-2",
+            "work.gossil.before-restore-20261207T101500Z-wal",
+            "r.before-restore-20261207T101500Z-12-shm",
+            ".restore-123-456",
+            ".restore-123-456-journal",
+            ".work.gossil.backup-77-1765184400000000000",
+            ".b.backup-1-2-wal",
+        ] {
+            assert!(backup_copy(name.as_bytes()), "{name}");
+        }
+        for name in [
+            "before-restore-20261207T101500Z",
+            "work.before-restore-2026120T101500Z",
+            "work.before-restore-20261207T101500Z-",
+            "work.before-restore-20261207T101500Z-x",
+            "work.before-restore-20261207X101500Z",
+            ".restore-123",
+            ".restore-123-",
+            ".restore-a-1",
+            "restore-1-2",
+            "x.backup-1-2",
+            "..backup-1-2",
+            ".x.backup-1",
+            "notes.md",
+        ] {
+            assert!(!backup_copy(name.as_bytes()), "{name}");
+        }
     }
 
     /// The listing helpers refuse a descriptor that is not a directory, give `None`

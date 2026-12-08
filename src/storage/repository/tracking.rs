@@ -153,7 +153,10 @@ impl LocalOwnerRepository {
     /// `.` or an ignore pattern matches it, as `fossil add --force` does. Add refuses
     /// a named file whose name is a name of Fossil's checkout database, such as
     /// `d/_FOSSIL_`, `x.fslckout-wal` or `.fos` at the root. Fossil's manifest
-    /// drops such a name, and Fossil's add also skips `.fos` at the root.
+    /// drops such a name, and Fossil's add also skips `.fos` at the root. Add also
+    /// refuses a named file whose last name is that of a copy that `gos v backup`
+    /// makes, such as `REPO.before-restore-TIME`, and a walk skips each such file,
+    /// because each holds all private data.
     ///
     /// A path that names a directory, or `.` for the root, is walked as
     /// `fossil add DIR` walks it, even when the name of the directory is a name of
@@ -205,7 +208,8 @@ impl LocalOwnerRepository {
     /// as in Fossil, but may not be added again beside its alias.
     ///
     /// Refuses a named file whose last name is a name of the Fossil checkout database,
-    /// the named file `.fos` at the root, and a file over the file ceiling. Refuses a
+    /// the named file `.fos` at the root, a named copy of the repository that
+    /// `gos v backup` made, and a file over the file ceiling. Refuses a
     /// named `.gossil` directory, and a named path in one, at any depth and in any
     /// letter case. The refusal names the path for an alias, and for a failed
     /// filesystem call in the walk, in the read of the facts of a file or in their
@@ -313,6 +317,10 @@ impl LocalOwnerRepository {
                     // never adds it, even with --force.
                     return Err(StorageError::state(format!(
                         "the path {path:?} has a name that Fossil reserves for its checkout database"
+                    )));
+                } else if capture::backup_copy(path.rsplit('/').next().unwrap_or(path).as_bytes()) {
+                    return Err(StorageError::state(format!(
+                        "the path {path:?} names a copy of the repository that gos v backup made, which holds all private data; move it out of the checkout"
                     )));
                 } else {
                     named.insert((*path).to_owned());

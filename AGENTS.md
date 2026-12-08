@@ -278,8 +278,15 @@ the artifact.
 It refuses a public artifact that names a private one, in `plink`,
 `cherrypick`, `mlink` or a T card of a public control artifact. It refuses a
 public row of `tagxref` for the `tkt-` tag of a private task or project, which
-stock `fossil ticket change` writes. It refuses a
-public artifact with no receipt under a receive record of `g_receive`, which
+stock `fossil ticket change` writes. It refuses a public stock cancel, a `-sym-`
+card, of a tag name that only private artifacts name. Stock `fossil tag cancel`
+of a private tag writes one in a control artifact, and stock `fossil branch new`
+from a check-in with a private tag writes one in the new check-in. A name that
+the manifest of a public check-in adds (`public_checkin_adds`), or that another
+public control artifact adds, is public, and a public stock add of a private
+name is accepted, because it publishes the name.
+
+It refuses a public artifact with no receipt under a receive record of `g_receive`, which
 holds each record that Gossil wrote, as `fossil publish` leaves it. It also
 refuses a T card that this build does not read, through `refuse_unread_card` in
 `private_branch.rs`, and an event of a kind that it does not read, such as a
@@ -523,7 +530,15 @@ file still works.
 beside itself as `REPO.before-restore-TIME`, then writes the backup into it through the online
 backup API of SQLite, so a WAL file beside it stays valid. It turns on the WAL of the
 repository first. It takes the write lock before it copies `REPO.before-restore-TIME`, and holds
-it to the end of the restore, so no commit of another process falls between the copy and the restore. Every message that asks for a restore
+it to the end of the restore, so no commit of another process falls between the copy and the restore.
+
+A second restore in the same second adds a counter, such as `-2`, to that name. A restore removes
+each `.restore-PID-NANOS` copy that a stopped restore left, when its process is gone and the file is
+a 0600 file of the user, and it warns when the repository file lies in a checkout folder. `gos v add`
+skips the copies of `gos v backup` by name, through `backup_copy` in
+`src/storage/repository/tracking/capture.rs`, and refuses an add of one by its path.
+
+Every message that asks for a restore
 names `gos v backup --repository REPO --restore BACKUP`. `tests/backup_cli.rs` checks a backup
 beside a writer and restores with several checkouts, and `just backup-oracle` reads a backup
 with stock Fossil. A backup holds all private data.
@@ -532,7 +547,8 @@ Fossil lock: `gos v lock` and `gos v unlock`, in `src/vcs_lock.rs` and
 `src/storage/repository/fossil_lock.rs`, add and drop one trigger named `user`
 on `g_storage` (`FOSSIL_LOCK` in `src/storage/schema.rs`). Stock Fossil counts
 it as its table `user`, so each stock command that opens the file as a
-repository exits with `not a valid repository`. Both take only `--repository`.
+repository exits with `not a valid repository`. Both take only `--repository`,
+and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
 catalog admits catalog 9 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
@@ -755,7 +771,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.51.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.52.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

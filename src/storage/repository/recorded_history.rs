@@ -3751,6 +3751,55 @@ impl WriteTransaction<'_> {
             != 0)
     }
 
+    /// Tells whether a public check-in adds the tag `name` by a T card of its own
+    /// manifest.
+    ///
+    /// A later card of the same tag on that check-in, such as a stock cancel, overwrites
+    /// the row of `tagxref` that the T card wrote, so the manifest is then the only proof
+    /// that the name is public. Each check-in whose manifest has a card of the tag keeps
+    /// a row of `tagxref` for it, so the rule reads only the public check-ins with such a
+    /// row.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `name` - The tag name with its `sym-` prefix.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// True when a public check-in has a `+` or `*` card of `name` in its manifest.
+    /// # Errors
+    /// Returns SQL, ceiling and parse failures.
+    async fn public_checkin_adds(
+        &mut self,
+        principal: &Principal,
+        name: &str,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<bool, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT DISTINCT CAST(b.uuid AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid JOIN event e ON e.objid=x.rid WHERE t.tagname=?1 AND e.type='ci' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=x.rid)",
+            vec![Value::Text(name.to_owned())],
+            usize::MAX,
+            4096,
+            work,
+        )
+        .await?;
+        for row in rows {
+            let hash = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            let (_, _, bytes) = self.recorded_content(principal, &hash, work).await?;
+            let manifest = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
+            if manifest.tags().iter().any(|tag| {
+                let card = &tag.name().bytes;
+                card.first()
+                    .is_some_and(|sign| *sign == b'+' || *sign == b'*')
+                    && card.get(1..) == Some(name.as_bytes())
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Refuse a public artifact that shows private data, by the one rule of the public
     /// artifacts, which `verify` and each write run alike.
     ///
@@ -3770,6 +3819,17 @@ impl WriteTransaction<'_> {
     /// `fossil ticket change` writes, would send its ticket ID. Each such artifact is
     /// refused, the first by RID.
     ///
+    /// The rule refuses a public artifact of stock Fossil that cancels, by a `-sym-` card,
+    /// a tag name that only private artifacts name, because a push would send that name
+    /// to a clone. Stock `fossil tag cancel` of a private tag writes such a control
+    /// artifact. Stock `fossil branch new` from a check-in with a private tag writes such
+    /// a check-in, because the new check-in cancels each tag of its basis. A name is not
+    /// private when the manifest of a public check-in adds it, through
+    /// [`Self::public_checkin_adds`], or
+    /// when another public control artifact adds it. The rule accepts a public stock add
+    /// of such a name, because the add publishes it. The scan of `tagxref` has no ceiling
+    /// on the width of a row, so a long stock tag or branch name does not refuse the file.
+    ///
     /// The rule also refuses each T card that this build does
     /// not read, through [`super::private_branch::refuse_unread_card`], and each event of
     /// a kind that it does not read, through
@@ -3787,8 +3847,9 @@ impl WriteTransaction<'_> {
     /// Refuses a row of `g_receive` with no `rcvfrom` row of the same time, and a
     /// receive record with the user ID 0 that `g_receive` lacks. Refuses the first such
     /// artifact by its hash, with the hash that it names or the stock check-in that holds
-    /// it, and the recovery. Refuses a T card or an event that this build does not read,
-    /// by its kind. Also returns SQL failures.
+    /// it, and the recovery. Refuses a public stock cancel of a private tag name, in a
+    /// control artifact or in a check-in, by the artifact and the name. Refuses a T card
+    /// or an event that this build does not read, by its kind. Also returns SQL failures.
     pub(super) async fn refuse_exposed(
         &mut self,
         principal: &Principal,
@@ -3819,6 +3880,33 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        // The names of tags that a private artifact names: each card of a private control
+        // artifact, and each `tagxref` row of a private source, such as a T card of a private
+        // check-in. A name is public when a public artifact adds it, by a public check-in or
+        // by a public control artifact other than the one that the rule checks.
+        let mut private_names = BTreeSet::new();
+        let mut public_names = BTreeSet::new();
+        let mut public_adds: Vec<(String, String)> = Vec::new();
+        for row in bounded_rows(
+            self,
+            "SELECT DISTINCT CAST(t.tagname AS BLOB),x.srcid IN(SELECT rid FROM private) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname GLOB 'sym-*' AND (x.srcid IN(SELECT rid FROM private) OR (x.tagtype>0 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=x.srcid AND e.type='ci')))",
+            vec![],
+            usize::MAX,
+            // A tag name has no ceiling of its own, and the ledger bounds the text that
+            // the scan keeps.
+            usize::MAX,
+            work,
+        )
+        .await?
+        {
+            let name = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            if row.get(1) == Some(&Value::Integer(1)) {
+                private_names.insert(name);
+            } else {
+                public_names.insert(name);
+            }
+        }
+        let mut stock_cards: Vec<(String, String, String)> = Vec::new();
         for control in &controls {
             let hash = text_value(control.first().unwrap_or(&Value::Null), PAIRED)?;
             let public = control.get(1) == Some(&Value::Integer(1));
@@ -3832,11 +3920,70 @@ impl WriteTransaction<'_> {
                     .target()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
                     .unwrap_or_default();
+                if let Some(bare) = name.get(1..).filter(|bare| bare.starts_with("sym-")) {
+                    if !public {
+                        private_names.insert(bare.to_owned());
+                    } else if foreign && name.starts_with('-') {
+                        stock_cards.push((
+                            bare.to_owned(),
+                            hash.clone(),
+                            foreign_subject(&artifact, &hash),
+                        ));
+                    }
+                    if public && !name.starts_with('-') {
+                        public_adds.push((bare.to_owned(), hash.clone()));
+                    }
+                }
                 if public && self.artifact_is_private(&target, work).await? {
                     return Err(StorageError::state(format!(
                         "the public control artifact {hash} names the private check-in {target}, so a push from this file would send that hash to a clone; stock fossil branch close and fossil branch reopen of a private branch write such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, then close or reopen the private branch with gos v branch close or gos v branch reopen, which keep the artifact private"
                     )));
                 }
+            }
+        }
+        // A stock `fossil branch new` cancels each tag of its basis by a `-sym-` card of
+        // the new check-in, so the rule also reads each public stock check-in whose parent
+        // has a tag of a private source, or whose own row of `tagxref` is a cancel.
+        // The refusal of the first row that SQL found covers each check-in from that row on.
+        for row in bounded_rows(
+            self,
+            "SELECT DISTINCT CAST(b.uuid AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) AND (EXISTS(SELECT 1 FROM plink l JOIN tagxref x ON x.rid=l.pid JOIN tag t ON t.tagid=x.tagid WHERE l.cid=e.objid AND t.tagname GLOB 'sym-*' AND x.srcid IN(SELECT rid FROM private)) OR EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.srcid=e.objid AND x.tagtype=0 AND t.tagname GLOB 'sym-*'))",
+            vec![Value::Integer(first_rid)],
+            usize::MAX,
+            4096,
+            work,
+        )
+        .await?
+        {
+            let hash = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            let (_, _, bytes) = self.recorded_content(principal, &hash, work).await?;
+            let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
+            for tag in artifact.tags() {
+                let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
+                if let Some(bare) = name.strip_prefix('-').filter(|bare| bare.starts_with("sym-")) {
+                    stock_cards.push((bare.to_owned(), hash.clone(), foreign_subject(&artifact, &hash)));
+                }
+            }
+        }
+        // A public stock cancel of a tag that only private artifacts name would
+        // send that name to a clone, as `fossil tag cancel` of a private tag does. A public
+        // add of such a name is a choice to publish the name, so the rule leaves it.
+        for (name, hash, subject) in &stock_cards {
+            let public_elsewhere = public_names.contains(name)
+                || public_adds
+                    .iter()
+                    .any(|(added, by)| added == name && by != hash);
+            if private_names.contains(name)
+                && !public_elsewhere
+                && !self
+                    .public_checkin_adds(principal, name, work, parse)
+                    .await?
+            {
+                let bare = name.trim_start_matches("sym-");
+                return Err(StorageError::state(format!(
+                    "{} is public and cancels the private tag {bare:?}, so a push from this file would send that name to a clone; stock fossil tag cancel of a private tag, and stock fossil branch new from a check-in that has one, write such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, change private tags only with gos v tag add and gos v tag cancel, and start a branch from such a check-in with gos v branch new",
+                    subject
+                )));
             }
         }
         let Some(row) = first else {

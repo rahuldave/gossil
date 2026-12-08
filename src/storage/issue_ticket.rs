@@ -933,7 +933,7 @@ impl WriteTransaction<'_> {
     /// The ticket ID, native name and record of the issue.
     /// # Errors
     /// Refuses a row in one of the tables that must stay empty with `unsupported nonempty
-    /// catalog7 table:` and its name. Refuses an unknown ticket ID with `issue ticket not found`,
+    /// table:` and its name. Refuses an unknown ticket ID with `issue ticket not found`,
     /// and every difference with [`DIFFERS`] or `recording native projection differs`.
     /// Refuses a task without its project with [`NO_PROJECT`]. Also refuses an artifact
     /// that is not a canonical creation, exhausted ceilings and SQL failures.

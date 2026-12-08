@@ -803,6 +803,9 @@ The lock does not stop these:
 gos reads and writes the file as before. Run gos v unlock to let stock Fossil open it again.
 $ fossil timeline -R ~/demo/hello.gossil  # exit status 1
 not a valid repository: ~/demo/hello.gossil
+$ gos v lock --status --repository ~/demo/hello.gossil
+repository: "~/demo/hello.gossil"
+fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
 verified: 14 check-ins, 3 issues, 16 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
@@ -811,9 +814,10 @@ Stock Fossil can open this file again. Its reads show the private history, and s
 its commands drop the Gossil tables; docs/fossil.md says which commands are safe.
 ```
 
-Lock and unlock need only the repository, and no checkout. `gos v info` prints the state in its line
-`fossil-lock`. A backup keeps the lock state of the repository, and a restore keeps the lock state that the
-repository has. The page [Use Gossil with stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host)
+Lock and unlock need only the repository, and no checkout. `gos v lock --status` prints the state and
+changes nothing, so you can run it on a server too. `gos v info` prints the state in its line
+`fossil-lock`. A backup keeps the lock state of the repository, and a restore keeps the lock state that
+the repository has. The page [Use Gossil with stock Fossil](fossil.md#lock-the-gossil-file-on-a-server-or-an-agent-host)
 says what the lock does not stop. For example, `sqlite3` still reads every row of the file.
 
 ## If you know Git or Fossil

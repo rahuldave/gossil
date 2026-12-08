@@ -365,7 +365,7 @@ fn lock_and_unlock_in_every_form() {
 /// `-h` and `--help` print the usage line of each command. A write to a closed stdout
 /// exits with 1 and names the error, and the change stands, as in every write command.
 fn help_and_a_closed_stdout() {
-    for verb in ["lock", "unlock"] {
+    for (verb, usage) in [("lock", "lock [--status]"), ("unlock", "unlock")] {
         for flag in ["-h", "--help"] {
             let output = Command::new(env!("CARGO_BIN_EXE_gos"))
                 .args(["v", verb, flag])
@@ -374,7 +374,7 @@ fn help_and_a_closed_stdout() {
             assert_eq!(output.status.code(), Some(0), "{verb} {flag}");
             assert_eq!(
                 String::from_utf8(output.stdout).unwrap(),
-                format!("Usage: gossil vcs {verb} --repository REPO\n")
+                format!("Usage: gossil vcs {usage} --repository REPO\n")
             );
         }
     }
@@ -417,9 +417,22 @@ fn a_repository_without_a_checkout_locks() {
     let path = repo.to_str().unwrap();
     assert!(run(&["v", "init", path]).status.success());
     assert_eq!(locked(&repo), 0);
+    // `lock --status` prints the state with no checkout, and changes nothing.
+    let status = |want: &str| {
+        let before = std::fs::read(&repo).unwrap();
+        let out = run(&["v", "lock", "--status", "--repository", path]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("repository: {path:?}\nfossil-lock: {want}\n")
+        );
+        assert_eq!(std::fs::read(&repo).unwrap(), before);
+    };
+    status("unlocked");
     let out = run(&["v", "lock", "--repository", path]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(locked(&repo), 1);
+    status("locked");
     assert!(run(&["v", "verify", "--repository", path]).status.success());
     let out = run(&["v", "unlock", "--repository", path]);
     assert!(out.status.success(), "{out:?}");
@@ -427,12 +440,14 @@ fn a_repository_without_a_checkout_locks() {
     // A missing repository and a usage error fail without a change.
     let missing = run(&["v", "lock", "--repository", "absent.gossil"]);
     assert_eq!(missing.status.code(), Some(74), "{missing:?}");
+    let missing = run(&["v", "lock", "--status", "--repository", "absent.gossil"]);
+    assert_eq!(missing.status.code(), Some(74), "{missing:?}");
     assert!(!temp.path().join("absent.gossil").exists());
     let usage = run(&["v", "lock", "--repository", path, "--checkout", "work"]);
     assert_eq!(usage.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(usage.stderr).unwrap(),
-        "Usage: gossil vcs lock --repository REPO\n"
+        "Usage: gossil vcs lock [--status] --repository REPO\n"
     );
 }
 

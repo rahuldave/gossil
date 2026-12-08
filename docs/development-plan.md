@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.51.0:
+Done in 0.52.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -170,10 +170,13 @@ Done in 0.51.0:
   `fossil backup` does, so a commit of another process can run at the same time.
   `backup --restore` keeps a copy of the repository beside it, then writes the backup
   over it through SQLite. Each message that asks for a restore names this
-  command. `just backup-oracle` reads a backup with the pinned Fossil.
+  command. A restore removes the copies that a killed restore left, and `add`
+  never tracks a copy of the repository. `just backup-oracle` reads a backup with
+  the pinned Fossil.
 - **Lock against stock Fossil.** For a server or an agent host, `lock` adds a
   trigger that makes each stock command that opens the file as a repository
-  refuse it. `unlock` drops the trigger, and `info` prints the state. A backup keeps the lock,
+  refuse it. `unlock` drops the trigger, and `info` and `lock --status` print the
+  state. A backup keeps the lock,
   and a restore keeps the lock state of the repository.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
@@ -688,7 +691,7 @@ qualification.
 
 At the checkpoint, `Cargo.toml` set the version of the Gossil crate to 0.9.0,
 which was later released as `v0.9.0`. The current version of the crate is
-0.51.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
+0.52.0, and version 0.28.9 was released as `v0.28.9`. The `libsql-ffi`
 provider is at 0.10.0, and its version is separate
 from the version of the crate.
 

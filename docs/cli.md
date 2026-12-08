@@ -1086,6 +1086,17 @@ matches, even when its name is not UTF-8. The cases with a line are these:
 | A symlink, to a file or to a directory | `it is a symlink` |
 | A name that is not UTF-8 | `its name is not UTF-8` |
 | A path of more than 4096 bytes or 128 components, or with a backslash | `Gossil does not track its path` |
+| A copy of the repository that `gos v backup` made, such as `REPO.before-restore-20261207T101500Z` | `it is a copy of the repository that gos v backup made, which holds all private data` |
+
+`gos v backup` names its copies in these forms:
+
+- `REPO.before-restore-TIME`, with `-N` after it for a second restore in the same second
+- `.restore-PID-NANOS`
+- `.NAME.backup-PID-NANOS`
+
+Add also skips each of these names with `-wal`, `-shm` or `-journal` after it. Each copy holds all
+private data, so add never tracks one, even with `--dotfiles`. When an add names such a file by its
+own path, it refuses the whole add with `names a copy of the repository that gos v backup made`.
 
 The walk refuses the whole add, and tracks nothing, in these cases:
 
@@ -2611,6 +2622,10 @@ Gossil refuses these stock artifacts:
 - a stock check-in on a name that starts with `gossil-private/`
 - a public artifact that names a private check-in or a private file
 - a public ticket change or attachment that names the ticket ID of a private task or project
+- a public cancel of a private tag. Stock `fossil tag cancel` writes one, and so does stock
+  `fossil branch new` from a check-in with a private tag. Start a branch from such a check-in with
+  `gos v branch new`. Gossil accepts a stock `fossil tag add` of a private tag name on a public
+  check-in, and the add makes the name public.
 - a stock check-in that makes the bytes of a private file public, by a push, a pull or a stock
   commit, unless the file is empty
 - an artifact that stock `fossil publish` makes public, such as a private tag, task or file
@@ -3126,6 +3141,16 @@ When `--repository` names a symbolic link, the read follows the link to the
 file that it names. It looks for the log and its index beside that file, as
 SQLite does. A refusal then names that file.
 
+When another program, such as `sqlite3`, reads a file with no write bit, it leaves the log and its
+index beside the file, with the mode of the file. After `chmod u+w` of the repository file alone, SQLite
+still cannot write the repository. So a command that writes first checks each `-wal`, `-shm` and
+`-journal` file that exists. It refuses each one that the user may only read, with status 1, and
+changes nothing. The message names each such file and the fix:
+
+```text
+the repository file /home/me/demo/hello.gossil may be written, but its side files /home/me/demo/hello.gossil-wal and /home/me/demo/hello.gossil-shm are read-only, so SQLite cannot write the repository. A read of the file by another program, such as sqlite3, while the file was read-only leaves such files. Make them writable, as with chmod u+w /home/me/demo/hello.gossil-wal /home/me/demo/hello.gossil-shm, as the user who owns them, then run the command again
+```
+
 A stock `fossil rebuild` drops every table that Fossil does not know, so it
 drops each `g_` table. A repository that holds Fossil tables but no Gossil
 tables returns status 78 before any effect, with this message:
@@ -3577,7 +3602,8 @@ On a copy of that file, the proof took 10.2 seconds. The [capacity page](capacit
    that lost them to `fossil rebuild`, or that a command refuses, can be restored.
 4. It copies the repository file, as a backup does, to `REPO.before-restore-TIME` beside it.
    `TIME` is the UTC time to the second, such as `20261207T101500Z`. So a restore of the wrong backup
-   loses nothing.
+   loses nothing. A second restore in the same second adds a counter, such as
+   `REPO.before-restore-20261207T101500Z-2`.
 5. It writes every page of the copy of the backup into the repository with the online backup API of
    SQLite, in one write transaction.
 6. It checks the restored repository as each command that opens it does.
@@ -3604,8 +3630,28 @@ not from the backup file. So a backup file that another process replaces during 
 reach the repository.
 
 The restore removes the copy of the backup on success and on every failure, because it holds all
-private data. A restore that a signal kills, such as Ctrl-C, cannot remove it. Then remove the file
-whose name starts with `.restore-` in the folder of the repository.
+private data. A restore that a signal kills, such as Ctrl-C, cannot remove it. The next restore of a
+repository in that folder removes it, and prints
+`Removed PATH, a copy of a backup that a restore which stopped left behind`.
+
+The restore removes such a file only when it can prove that a stopped restore made it. The proof
+needs each of these facts:
+
+- The name is `.restore-PID-NANOS`, with or without `-wal`, `-shm` or `-journal` after it.
+- The file is a regular file of your user, with mode `0600`.
+- No process has the ID `PID`.
+
+The restore leaves each other file, such as the copy of a restore that still runs.
+
+When the repository file lies in the folder of a checkout of the restored repository, the copy from
+before the restore lies there too. The restore then prints a warning:
+
+```text
+Warning: the repository file is in the folder of the checkout at /home/me/demo, so the copy /home/me/demo/hello.gossil.before-restore-20261207T101500Z is there too. gos v add skips such a copy by its name, but keep the repository and its copies out of every checkout folder
+```
+
+The section [add every file under a directory](#add-every-file-under-a-directory) gives the names that
+add skips.
 
 A restore keeps the [lock against stock Fossil](#lock-a-repository-against-stock-fossil) of the
 repository, whatever the state of the backup. So a locked server stays locked after a restore of an
@@ -3667,9 +3713,10 @@ each commit is in the copy from before the restore, or comes after the restore. 
 the WAL of the repository first, if it is off, so that the copy can read the repository while the
 lock is held.
 
-When SQLite cannot write the pages, the message names its failure, such as `database is locked`. A
-`-wal` or `-shm` file that you may only read gives `attempt to write a readonly database`. In each
-case the repository keeps each of its bytes.
+When SQLite cannot write the pages, the message names its failure, such as `database is locked`. The
+restore refuses a `-wal` or `-shm` file that you may only read before it copies, and the message names
+the file, as the section [a read-only repository file](#a-read-only-repository-file) says. In each case
+the repository keeps each of its bytes.
 
 ### Open a backup at another path
 
@@ -3690,17 +3737,29 @@ lock that stays held for 15 seconds, the command runs once more, as the section
 
 ## Lock a repository against stock Fossil
 
-Make stock Fossil refuse the repository file, or let it open the file again:
+Make stock Fossil refuse the repository file, let it open the file again, or print the state of the
+lock:
 
 ```sh
 gos v lock --repository REPO
 gos v unlock --repository REPO
+gos v lock --status --repository REPO
 ```
 
-Each command takes `--repository` exactly once, and no other argument. It needs no checkout, so it runs
-on a server that holds only the repository file. The four forms `gossil vcs lock`, `gossil v lock`,
+Each command takes `--repository` exactly once. `lock` also takes `--status` once, and no command takes
+another argument. No command needs a checkout, so each runs on a server that holds only the repository
+file. The four forms `gossil vcs lock`, `gossil v lock`,
 `gos vcs lock` and `gos v lock` all run `lock`, and the same four forms run `unlock`. A lone `--help`
-or `-h` prints the usage line, such as `Usage: gossil vcs lock --repository REPO`.
+or `-h` prints the usage line, such as `Usage: gossil vcs lock [--status] --repository REPO`.
+
+`lock --status` reads the repository as a read command does, and changes nothing. It prints the path
+of the repository as a JSON string, and then the state of the lock in the words of the line
+`fossil-lock` of [`info`](#inspect-current-recorded-checkout-identity):
+
+```text
+repository: "/srv/hello.gossil"
+fossil-lock: locked
+```
 
 `lock` adds one trigger named `user` to the file. The trigger has the condition `WHEN 0`, so it runs
 on no write and changes no table. `unlock` drops the trigger.

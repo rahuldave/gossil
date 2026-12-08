@@ -721,8 +721,10 @@ stock clone with `fossil pull -R`. A stock command on the file, such as `fossil 
   merge that renames a file or uses `--integrate`
 - a new branch from `fossil branch new` or `fossil commit --branch`
 - a tag of a public check-in, the first check-in of the repository too
-- a close or a reopen of a public check-in other than the tip of `trunk`, and `fossil amend` of its
-  comment or its user
+- a close or a reopen of a public check-in other than the tip of `trunk`
+- `fossil amend` of the comment or the user of a public check-in other than the first check-in of
+  the repository. Gossil refuses such an amend of the first check-in, and `gos v verify` then says
+  `root event differs from canonical bytes`.
 - a wiki page and an unversioned file
 - a link such as `[1234abcd]` in the comment of a stock check-in or in a wiki page
 
@@ -797,13 +799,19 @@ other leaf. Merge the two leaves in a stock clone with
 `fossil merge` and `fossil commit`, and push the merge back. Gossil then reads the merge, and
 `gos v update` moves to it.
 
-Gossil refuses five kinds of stock artifact, because each one shows private data or breaks the line of
+Gossil refuses six kinds of stock artifact, because each one shows private data or breaks the line of
 private work:
 
 - a public artifact that names a private check-in or a private file, which stock `fossil branch close`
   and `fossil branch reopen` of a private branch write
 - a public ticket change that names the ticket ID of a private task or project, which stock
   `fossil ticket change` writes
+- a public cancel of a private tag, which stock `fossil tag cancel` of a private tag writes. Stock
+  `fossil branch new` from a check-in with a private tag writes one too, because its new check-in
+  cancels each tag of its basis. Start a branch from such a check-in with `gos v branch new`. A clone
+  would get the name of the tag. Gossil accepts the cancel of a tag name that a public check-in or
+  another public control artifact adds, because that name is not private. It also accepts a public
+  `fossil tag add` of a name that a private tag also has, because you chose to publish that name.
 - a public attachment on a private task or project, which the web pages of stock Fossil write, and
   whose A card holds the ticket ID
 - a public check-in on a branch whose name starts with `gossil-private/`
@@ -871,7 +879,7 @@ recovery.
 Each command admits a `backlink` row from a link in a stock check-in or a wiki page. Each command
 refuses any other `backlink` row, such as the rows that a stock `fossil configuration import` of the
 ticket settings writes from the text of a ticket. The message is
-`unsupported catalog7 table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
+`unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes`.
 Restore the backup of the Gossil repository file with `gos v backup --restore`.
 
 ## Features that Gossil lacks

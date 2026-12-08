@@ -2,8 +2,9 @@
 //!
 //! `gos v lock --repository REPO` adds the trigger that makes every stock Fossil
 //! command that opens REPO as a repository exit with `not a valid repository`.
-//! `gos v unlock --repository REPO` drops it. Both need only the repository, so they
-//! run on a server that holds no checkout. Both are writes, and each says what it did.
+//! `gos v unlock --repository REPO` drops it, and `gos v lock --status --repository REPO`
+//! prints the state and changes nothing. Each needs only the repository, so they
+//! run on a server that holds no checkout. Lock and unlock are writes, and each says what it did.
 //! A second call in the same state changes nothing and says so.
 //!
 //! ## Recommendations
@@ -53,6 +54,11 @@ enum Request {
         /// The repository file.
         repository: PathBuf,
     },
+    /// Print the lock state, for `lock --status`, and change nothing.
+    Status {
+        /// The repository file.
+        repository: PathBuf,
+    },
 }
 
 /// Give the usage line of the command.
@@ -62,7 +68,7 @@ enum Request {
 /// The usage line, without a final newline.
 fn usage(state: FossilLock) -> &'static str {
     match state {
-        FossilLock::Locked => "Usage: gossil vcs lock --repository REPO",
+        FossilLock::Locked => "Usage: gossil vcs lock [--status] --repository REPO",
         FossilLock::Unlocked => "Usage: gossil vcs unlock --repository REPO",
     }
 }
@@ -72,7 +78,8 @@ fn usage(state: FossilLock) -> &'static str {
 /// * `args` - The arguments after the command name.
 /// * `state` - The state that the command sets.
 /// # Returns
-/// Help, or the repository.
+/// Help, a request to set the state of the repository, or, for `lock --status`, a
+/// request to print that state.
 /// # Errors
 /// Refuses an unknown, repeated or missing option, a missing or empty value, and a
 /// value that is not UTF-8 or holds NUL.
@@ -81,8 +88,13 @@ fn request(args: &[OsString], state: FossilLock) -> Result<Request, String> {
         return Ok(Request::Help);
     }
     let mut repository = None;
+    let mut status = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if arg == "--status" && state == FossilLock::Locked && !status {
+            status = true;
+            continue;
+        }
         if arg != "--repository" || repository.is_some() {
             return Err(usage(state).into());
         }
@@ -93,8 +105,11 @@ fn request(args: &[OsString], state: FossilLock) -> Result<Request, String> {
         }
         repository = Some(PathBuf::from(text));
     }
-    Ok(Request::Set {
-        repository: repository.ok_or_else(|| usage(state).to_owned())?,
+    let repository = repository.ok_or_else(|| usage(state).to_owned())?;
+    Ok(if status {
+        Request::Status { repository }
+    } else {
+        Request::Set { repository }
     })
 }
 
@@ -181,6 +196,26 @@ async fn set(repository: PathBuf, state: FossilLock) -> Result<String, Failure> 
     })
 }
 
+/// Read the lock state of the repository, as `gos v info` gives it, and change nothing.
+/// # Arguments
+/// * `repository` - The repository file.
+/// # Returns
+/// Two lines: the repository as a JSON string, and `fossil-lock: locked` or
+/// `fossil-lock: unlocked`.
+/// # Errors
+/// Gives 74 for a refused open, and 78 for an older catalog or lost tables.
+async fn status(repository: PathBuf) -> Result<String, Failure> {
+    let limits = crate::vcs_open::limits();
+    let mut owner = LocalOwnerRepository::open_read_only(&repository, limits).await?;
+    let state = owner.fossil_lock(limits).await?;
+    // A string always serializes, and the parser took only a UTF-8 path.
+    let shown = serde_json::to_string(&repository.to_string_lossy()).unwrap_or_default();
+    Ok(format!(
+        "repository: {shown}\nfossil-lock: {}\n",
+        state.word()
+    ))
+}
+
 /// Run `vcs lock` or `vcs unlock` with the arguments after its name.
 /// # Arguments
 /// * `args` - The arguments after `lock` or `unlock`.
@@ -198,6 +233,15 @@ pub(crate) fn run(args: &[OsString], state: FossilLock) -> ExitCode {
         }),
         Ok(Request::Help) => Ok(format!("{}\n", usage(state))),
         Ok(Request::Set { repository }) => blocking(repository, state),
+        Ok(Request::Status { repository }) => tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(io_failure)
+            .and_then(|runtime| {
+                runtime.block_on(crate::vcs_open::retry_locked(
+                    || status(repository.clone()),
+                    |failure: &Failure| failure.status == 74 && failure.locked,
+                ))
+            }),
     };
     let result = result.and_then(|text| {
         std::io::stdout()
@@ -239,6 +283,22 @@ mod tests {
                 })
             );
             assert_eq!(request(&args(&["-h"]), state), Ok(Request::Help));
+            let status = request(&args(&["--status", "--repository", "r.fossil"]), state);
+            let after = request(&args(&["--repository", "r.fossil", "--status"]), state);
+            assert_eq!(status, after);
+            if state == FossilLock::Locked {
+                assert_eq!(
+                    status,
+                    Ok(Request::Status {
+                        repository: PathBuf::from("r.fossil")
+                    })
+                );
+                let twice = ["--status", "--status", "--repository", "r.fossil"];
+                assert!(request(&args(&twice), state).is_err());
+                assert!(request(&args(&["--status"]), state).is_err());
+            } else {
+                assert_eq!(status, Err(usage(state).to_owned()));
+            }
             assert_eq!(request(&args(&["--help"]), state), Ok(Request::Help));
             for bad in [
                 vec![],

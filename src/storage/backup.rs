@@ -60,6 +60,13 @@ pub struct RestoreSummary {
     pub locked: bool,
     /// Whether the backup is locked against stock Fossil.
     pub backup_locked: bool,
+    /// The copies of a backup that a restore which stopped left beside the repository,
+    /// and that this restore removed. The function `remove_stale_copies` says which
+    /// files it removes.
+    pub removed: Vec<PathBuf>,
+    /// The folder of a checkout of the restored repository that holds the repository
+    /// file, so that the copy from before the restore lies in that checkout too.
+    pub inside_checkout: Option<PathBuf>,
 }
 
 /// One connection of the vendored SQLite engine, closed on drop.
@@ -281,6 +288,79 @@ impl Raw {
             .map(|rows| rows.into_iter().flatten().collect())
             .unwrap_or_default()
     }
+
+    /// Give the folder of each registered checkout, or none for a file with no table
+    /// `g_checkout`.
+    /// # Returns
+    /// The root folders of `g_checkout`, sorted by path.
+    fn roots(&self) -> Vec<PathBuf> {
+        self.rows("SELECT root FROM g_checkout ORDER BY root", &[])
+            .map(|rows| rows.into_iter().flatten().map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Say whether a file name is that of a copy of a backup for a restore, and give the
+/// process ID in it.
+/// # Arguments
+/// * `name` - The file name, such as `.restore-123-456` or `.restore-123-456-wal`.
+/// # Returns
+/// The process ID of the restore that made the copy, or `None` for another name.
+fn restore_copy_pid(name: &str) -> Option<i32> {
+    let mut base = name.strip_prefix(".restore-")?;
+    for tail in ["-wal", "-shm", "-journal"] {
+        if let Some(rest) = base.strip_suffix(tail) {
+            base = rest;
+            break;
+        }
+    }
+    let (pid, nanos) = base.split_once('-')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (digits(pid) && digits(nanos))
+        .then(|| pid.parse().ok())
+        .flatten()
+}
+
+/// Remove each copy of a backup that a restore which stopped, such as one that was
+/// killed, left in the folder of the repository.
+///
+/// The function removes a file only when it can prove that a restore of this user made
+/// the file and stopped. The proof needs each of these facts:
+///
+/// - The name is `.restore-PID-NANOS`, with or without `-wal`, `-shm` or `-journal`.
+/// - The file is a regular file of this user, of mode 0600.
+/// - No process has the ID `PID`.
+///
+/// Each other file stays, also a copy of a restore that still runs.
+/// # Arguments
+/// * `folder` - The folder of the repository.
+/// # Returns
+/// The files that it removed, in name order.
+fn remove_stale_copies(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    // SAFETY: geteuid has no precondition and cannot fail.
+    let user = unsafe { libc::geteuid() };
+    let mut removed: Vec<PathBuf> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let pid = restore_copy_pid(name.to_str()?)?;
+            let facts = std::fs::symlink_metadata(entry.path()).ok()?;
+            let own = facts.file_type().is_file()
+                && facts.uid() == user
+                && facts.mode() & 0o7777 == 0o600;
+            // SAFETY: a signal of 0 only asks whether the process exists.
+            let gone = pid > 0
+                && pid != std::process::id() as i32
+                && unsafe { libc::kill(pid, 0) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            (own && gone && std::fs::remove_file(entry.path()).is_ok()).then(|| entry.path())
+        })
+        .collect();
+    removed.sort();
+    removed
 }
 
 /// A copy of a backup for one restore, which holds all private data and is removed on
@@ -630,17 +710,25 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// copy gets the lock state of the repository. The state is read from the copy from
 /// before the restore, under the write lock, so the one write of the restore keeps the
 /// lock. A missing repository file takes the state of the backup.
+///
+/// Before it copies the backup, the restore removes each copy of a backup that a
+/// restore which stopped left in the folder of the repository, as
+/// [`remove_stale_copies`] proves. When the repository file lies in the folder of a
+/// checkout of the restored repository, the summary names that folder, so that the
+/// command can warn that the copy from before the restore lies there too.
 /// # Arguments
 /// * `source` - The backup file.
 /// * `repository` - The repository file.
 /// * `limits` - The admission limits of the open checks.
 /// # Returns
 /// The project code, the checkouts that the backup lacks, the copy from before the
-/// restore, and the lock against stock Fossil of the backup and of the restored
-/// repository.
+/// restore, the lock against stock Fossil of the backup and of the restored
+/// repository, the stale copies that it removed and the checkout folder that holds
+/// the repository file.
 /// # Errors
 /// Refuses a backup that fails the open checks, a backup of another repository, a
-/// repository file that the process may only read, a repository file that SQLite
+/// repository file that the process may only read, a `-wal`, `-shm` or `-journal`
+/// file beside it that the process may only read, a repository file that SQLite
 /// cannot read and a leftover SQLite file beside a missing repository. Gives the failure of SQLite, such as a lock held past the busy timeout.
 pub(crate) async fn restore(
     source: &Path,
@@ -665,8 +753,12 @@ struct Prepared {
     repository_id: String,
     /// The checkouts that the copy registers.
     kept: BTreeSet<String>,
+    /// The folder of each checkout that the copy registers.
+    roots: Vec<PathBuf>,
     /// Whether the copy is locked against stock Fossil.
     backup_locked: bool,
+    /// The copies of earlier restores that stopped, which the restore removed.
+    removed: Vec<PathBuf>,
 }
 
 impl Prepared {
@@ -685,18 +777,22 @@ impl Prepared {
         folder: &Path,
         limits: AdmissionLimits,
     ) -> Result<Self, StorageError> {
+        let removed = remove_stale_copies(folder);
         let scratch = Scratch::copy(source, folder)?;
         drop(LocalOwnerRepository::open_read_only(&scratch.path, limits).await?);
         let backup = Raw::open(&scratch.path, ffi::SQLITE_OPEN_READONLY)?;
         let repository_id = backup.project_code()?;
         let kept = backup.checkouts();
+        let roots = backup.roots();
         let backup_locked = backup.locked()?;
         drop(backup);
         Ok(Self {
             scratch,
             repository_id,
             kept,
+            roots,
             backup_locked,
+            removed,
         })
     }
 }
@@ -721,7 +817,9 @@ async fn finish(
         scratch,
         repository_id,
         kept,
+        roots,
         backup_locked,
+        removed,
     } = prepared;
     let missing = match std::fs::symlink_metadata(repository) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
@@ -817,12 +915,18 @@ async fn finish(
     drop(target);
     drop(backup);
     drop(LocalOwnerRepository::open_read_only(repository, limits).await?);
+    // A checkout whose folder holds the repository file holds the copy from before the
+    // restore too. Add skips such a copy by its name, but the restore says so.
+    let file = std::fs::canonicalize(repository).unwrap_or_else(|_| repository.to_path_buf());
+    let inside_checkout = roots.into_iter().find(|root| file.starts_with(root));
     Ok(RestoreSummary {
         repository_id,
         lost_checkouts: lost.difference(&kept).cloned().collect(),
         kept: keep,
         locked,
         backup_locked,
+        removed,
+        inside_checkout,
     })
 }
 
@@ -830,12 +934,14 @@ async fn finish(
 ///
 /// The copy is named after the repository, with `.before-restore-` and the UTC time
 /// of the restore to the second, such as `work.gossil.before-restore-20261207T101500Z`.
+/// A later restore in the same second adds a counter, such as `-2`.
 /// # Arguments
 /// * `repository` - The repository file, which SQLite can read.
 /// # Returns
 /// The copy.
 /// # Errors
-/// Gives the failure of the copy, and refuses a copy of that name that exists.
+/// Gives the failure of the copy, and refuses the restore when 10,000 copies already
+/// have the name of this second.
 async fn before_restore(repository: &Path) -> Result<PathBuf, StorageError> {
     let mut name = repository
         .file_name()
@@ -847,7 +953,22 @@ async fn before_restore(repository: &Path) -> Result<PathBuf, StorageError> {
     let now = chrono::DateTime::from_timestamp(i64::try_from(seconds).unwrap_or(0), 0)
         .unwrap_or_default();
     name.push(now.format(".before-restore-%Y%m%dT%H%M%SZ").to_string());
-    let file = repository.with_file_name(name);
+    // A second restore in the same second takes the next free counter, such as `-2`.
+    // The restore holds the write lock of the repository, so no other restore of it
+    // takes the name between the check and the copy.
+    let mut file = repository.with_file_name(&name);
+    let mut counter = 1_u32;
+    while std::fs::symlink_metadata(&file).is_ok() {
+        counter = counter
+            .checked_add(1)
+            .filter(|counter| *counter <= 10_000)
+            .ok_or(StorageError::state(
+                "10,000 copies from before a restore already have the name of this second",
+            ))?;
+        let mut next = name.clone();
+        next.push(format!("-{counter}"));
+        file = repository.with_file_name(next);
+    }
     copy_to(repository, &file, false, None).await?;
     Ok(file)
 }
@@ -918,7 +1039,8 @@ impl<'a> Pages<'a> {
     /// Gives the failure of SQLite, named by the result code of the step or of the
     /// finish. A lock that stays held for the busy timeout gives `database is locked`,
     /// and a log that the process may only read gives
-    /// `attempt to write a readonly database`.
+    /// `attempt to write a readonly database`. A restore refuses such a log by name
+    /// before it copies, so this failure needs a log that turns read-only during the copy.
     fn copy(self) -> Result<(), StorageError> {
         let code = self.step(-1);
         let backup = self.backup;
@@ -1190,5 +1312,12 @@ mod tests {
         assert!(Scratch::copy(&temp.path().join("empty.db"), &folder).is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         assert!(Scratch::copy(&source, &temp.path().join("none")).is_err());
+    }
+
+    /// A folder that cannot be read gives no stale copy to remove.
+    #[test]
+    fn a_missing_folder_has_no_stale_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(remove_stale_copies(&temp.path().join("none")).is_empty());
     }
 }

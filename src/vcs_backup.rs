@@ -139,6 +139,19 @@ fn restored(
             kept.display()
         ));
     }
+    for removed in &summary.removed {
+        text.push_str(&format!(
+            "Removed {}, a copy of a backup that a restore which stopped left behind\n",
+            removed.display()
+        ));
+    }
+    if let (Some(root), Some(kept)) = (&summary.inside_checkout, &summary.kept) {
+        text.push_str(&format!(
+            "Warning: the repository file is in the folder of the checkout at {}, so the copy {} is there too. gos v add skips such a copy by its name, but keep the repository and its copies out of every checkout folder\n",
+            root.display(),
+            kept.display()
+        ));
+    }
     for checkout in &summary.lost_checkouts {
         text.push_str(&format!(
             "Checkout {checkout} is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository {repository} --checkout {checkout} --root . there\n"
@@ -306,6 +319,8 @@ mod tests {
                     kept,
                     locked,
                     backup_locked,
+                    removed: Vec::new(),
+                    inside_checkout: None,
                 },
                 std::path::Path::new("r.gossil"),
                 std::path::Path::new("b.gossil"),
@@ -350,5 +365,28 @@ mod tests {
             assert!(text.contains(line), "{text}");
             assert!(text.ends_with("to prove the history\n"), "{text}");
         }
+        // A restore names each stale copy that it removed, and warns when the
+        // repository lies in a checkout.
+        let text = restored(
+            &RestoreSummary {
+                repository_id: "abc".into(),
+                lost_checkouts: Vec::new(),
+                kept: Some("/w/r.gossil.before-restore-20261207T101500Z".into()),
+                locked: false,
+                backup_locked: false,
+                removed: vec!["/w/.restore-12-34".into()],
+                inside_checkout: Some("/w".into()),
+            },
+            std::path::Path::new("/w/r.gossil"),
+            std::path::Path::new("b.gossil"),
+        );
+        assert!(
+            text.contains("Removed /w/.restore-12-34, a copy of a backup"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Warning: the repository file is in the folder of the checkout at /w, so the copy /w/r.gossil.before-restore-20261207T101500Z is there too"),
+            "{text}"
+        );
     }
 }
