@@ -1,4 +1,4 @@
-DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)	unsupported recording checkout state
+DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Copy over the repository file a backup that gos v verify accepts, then make again each gos change that you made after that backup
 DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable

@@ -1097,9 +1097,11 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
             "INSERT INTO ticketchng(tkt_id,tkt_rid) VALUES(1,1)",
             differs,
         ),
+        // Fossil's ticket_rebuild numbers the tickets again, so the proof admits any
+        // tkt_id, and a gap too. The change row must still name the ticket row.
         (
-            "a gap in the ticket IDs",
-            "UPDATE ticket SET tkt_id=tkt_id+10 WHERE tkt_id=2; UPDATE ticketchng SET tkt_id=tkt_id+10 WHERE tkt_id=2",
+            "a ticket ID that its change row does not name",
+            "UPDATE ticket SET tkt_id=tkt_id+10 WHERE tkt_id=2",
             differs,
         ),
         (

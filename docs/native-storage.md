@@ -2007,12 +2007,50 @@ arrive admits them, or refuses to run. That write runs the full proof, the one t
 transaction. So a write accepts exactly what `verify` accepts of those artifacts.
 
 A stock command that rewrites rows of the file in place, and adds no artifact and
-no receive record, adds nothing past the mark. Examples are `fossil configuration
-pull ticket`, the ticket setup page and the debug command `fossil
-test-content-erase`. A write does not see such a change, and goes on. `gos v
-verify` sees it, as it sees any edit of the file in place, and so does the proof
-of the first write after stock artifacts next arrive. Do not run these commands on the Gossil file, and copy the
-backup over it if `verify` refuses it.
+no receive record, adds nothing past the mark. A write does not see it, and
+`gos v verify` does. The proof accepts the rows of the commands that write them
+again from the artifacts:
+
+- `fossil configuration pull ticket`, `fossil configuration import` of the
+  ticket settings, the ticket setup page and `fossil test-ticket-rebuild` run
+  Fossil's `ticket_rebuild`. It numbers the tickets again in the order of their
+  names. The proof finds the `ticket` row of an issue by its ticket ID, and
+  admits any `tkt_id`, which the artifact does not hold. The one `ticketchng` row
+  of the issue must name that `tkt_id`, and the counts of both tables must be the
+  count of the issues.
+- `ticket_rebuild` and `fossil test-crosslink` print the date of an `event` row
+  into SQL with 17 digits, and SQLite keeps 16. So the stored date can differ from
+  Gossil's in its last digit. The proof admits the date of the event of a ticket,
+  a control or a check-in that differs from the D card by up to 1e-8 of a day,
+  which is under a millisecond.
+  Fossil binds the dates of `tagxref` as SQL values, so those dates stay exact.
+
+The proof accepts a rebuild with the ticket settings that Gossil wrote.
+`ticket_rebuild` writes the comment of each ticket event from the settings
+`ticket-title-expr` and `ticket-status-column`. After a change of either, by
+`fossil configuration pull ticket` or the setup page, the comments differ.
+`gos v verify` then refuses the file, and a write goes on.
+
+`fossil test-content-erase` deletes the row of an artifact from `blob` and
+`delta`. When it deletes the newest artifact, the mark lies past the end of the
+file, and each command refuses the file with a message that names that command.
+When it deletes an older artifact, nothing that a write reads shows the change.
+`gos v verify` refuses the file, and a write goes on.
+
+No fact that costs the same to check on any size of history shows such a change.
+The file is in WAL mode, in which SQLite does not count the changes in the header
+of the file. Also, stock Fossil turns off the triggers of the schema.
+
+The measures that follow come from a release build, on a file of 4,160 check-ins and
+6,340 artifacts. A count of the
+rows of 12 tables finds a deleted artifact in 0.4 ms. But its cost grows with the
+history, and it misses a row that changes in place. The full proof finds each
+change, but took 5.2 s on that file. So a write runs neither.
+
+Do not change the ticket settings of the Gossil file, and do not run
+`fossil test-content-erase` on it. If `verify` refuses
+the file, copy over it a backup that `verify` accepts, and make again each `gos`
+change made after that backup.
 
 The table `g_admitted` of catalog 9 holds the mark of what the file admitted. It
 has one row, with the largest RID of `blob` and the largest ID of `rcvfrom` at the
@@ -2024,8 +2062,9 @@ mark. The receive record of an unversioned file counts too, though it has no blo
 Each write runs these steps in `check_recording_state`, before it writes:
 
 1. It checks that the mark names no RID and no receive ID past the file. Each
-   command, a read too, refuses a missing mark, or one past the file, as an edit
-   by hand.
+   command, a read too, refuses a missing mark as an edit by hand. It refuses a
+   mark past the file as a loss of the newest rows, which `fossil
+   test-content-erase` of the newest artifact gives, or an edit by hand.
 2. It runs `refuse_exposed`, the rule of the public artifacts, in full.
 3. It runs `admit_arrivals`. With nothing new, that compares the mark alone. With
    something new, it runs `full_proof`, the function that `verify` runs. On a
@@ -2038,9 +2077,14 @@ new.
 
 The proof is the same for every write, so a refusal names the same fault that
 `verify` names. When new artifacts have arrived, a refusal of the proof also names
-up to three of them, with the kind, the user and the date of each. The message
-then says that no gos write has run since they arrived, so the copy of a backup
-from before their arrival loses no gos work. A refusal for an artifact that shows
+up to three of them, with the kind, the user and the date of each.
+
+The message then says that no gos write has run since they arrived. It names a backup that
+`gos v verify` accepts, such as the one from before their arrival, which loses no
+gos work. If `verify` refuses that backup too, a stock command such as `fossil
+test-content-erase` changed the file in place before they arrived. The message
+then says to take an older backup, and to make again each gos change made after
+it. A refusal for an artifact that shows
 private data keeps its own recovery, which starts with `Do not push this file`.
 
 The mark is checked only for its place, not for what lies under it. So an edit of

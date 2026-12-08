@@ -1037,8 +1037,11 @@ impl WriteTransaction<'_> {
             let event = matches!(
                 (mtime, user, comment, rest),
                 (date_value, Value::Blob(user), Value::Blob(comment), [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null])
+                    // `fossil test-crosslink` writes the date of a control of Gossil
+                    // too by Fossil's own sums, so each control admits a date within
+                    // a millisecond of its D card.
                     if (*date_value == super::native_stored_date(julian)
-                        || (stock && super::recorded_history::near_date(date_value, julian)))
+                        || super::recorded_history::near_date(date_value, julian))
                         && *user == actor
                         && comment.as_slice() == expected_comment.as_bytes()
             );

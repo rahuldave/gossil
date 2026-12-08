@@ -3329,6 +3329,14 @@ compares each native and typed table with that replay. Open and the other comman
 do not. They check only the facts that each one reads, as
 [check a repository](native-storage.md#check-a-repository) says.
 
+The replay finds the `ticket` row of an issue by its ticket ID, and admits any
+`tkt_id`, because Fossil's `ticket_rebuild` numbers the tickets again. It admits the
+date of an `event` row within a millisecond of the D card. Fossil prints a date
+into SQL with 17 digits, and SQLite keeps 16. The section
+[public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds)
+lists the stock commands that rewrite rows in place, and the two changes that only
+`verify` sees.
+
 In one run, the first step of the proof decodes and hashes each stored artifact
 once. The replay then reads only the name and row of each file. The proof keeps nothing
 from one run to the next.

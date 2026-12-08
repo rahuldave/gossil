@@ -36,8 +36,9 @@ const ARRIVALS: &str = "SELECT CAST(b.uuid AS BLOB),coalesce(e.type,''),CAST(coa
 ///
 /// A refusal of the proof that names no artifact, such as a row of a projection that
 /// differs, then still names what arrived. No write of Gossil runs beside an artifact
-/// that the proof refuses, so the copy of a backup from before the arrival loses no
-/// work of Gossil.
+/// that the proof refuses. A stock command may have changed the file in place before
+/// the artifacts arrived, and a backup from before them then holds that change too, so
+/// the recovery names a backup that `gos v verify` accepts.
 /// # Arguments
 /// * `error` - The refusal of the proof.
 /// * `arrived` - The rows of [`ARRIVALS`].
@@ -47,6 +48,8 @@ fn name_arrivals(mut error: StorageError, arrived: &[Vec<Value>]) -> StorageErro
     if arrived.is_empty() {
         return error;
     }
+    let recovered = error.operation.contains("Do not push this file")
+        || error.operation.contains("Copy the backup");
     let text = |value: Option<&Value>| match value {
         Some(Value::Blob(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
         Some(Value::Text(text)) => text.clone(),
@@ -74,12 +77,10 @@ fn name_arrivals(mut error: StorageError, arrived: &[Vec<Value>]) -> StorageErro
         })
         .collect();
     let more = if arrived.len() > 3 { ", and more" } else { "" };
-    let recovery = if error.operation.contains("Do not push this file")
-        || error.operation.contains("Copy the backup")
-    {
+    let recovery = if recovered {
         String::new()
     } else {
-        " No gos write has run since they arrived, so copy the backup that you made before they arrived over the repository file. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos.".to_owned()
+        " No gos write has run since they arrived. Copy over the repository file a backup that gos v verify accepts, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos.".to_owned()
     };
     error.operation = format!(
         "{}. Stock Fossil added artifacts since the last write of Gossil: {}{more}.{recovery}",
@@ -414,7 +415,7 @@ mod tests {
         let error = name_arrivals(StorageError::state("refused"), &arrived);
         assert_eq!(
             error.operation,
-            "refused. Stock Fossil added artifacts since the last write of Gossil: abc (a ticket change),  (a file or another artifact). No gos write has run since they arrived, so copy the backup that you made before they arrived over the repository file. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos."
+            "refused. Stock Fossil added artifacts since the last write of Gossil: abc (a ticket change),  (a file or another artifact). No gos write has run since they arrived. Copy over the repository file a backup that gos v verify accepts, such as the one that you made before they arrived. If verify refuses that backup too, a stock command changed the file in place before they arrived, such as fossil test-content-erase does: take an older backup, then make again each gos change that you made after it. A stock clone that sent them still holds them: remove them there with fossil purge, or make the change again with gos."
         );
     }
 }

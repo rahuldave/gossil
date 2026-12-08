@@ -738,7 +738,6 @@ impl WriteTransaction<'_> {
                 {
                     return Err(StorageError::state(DIFFERS));
                 }
-                let tkt_id = Value::Integer(facts.len() as i64 + 1);
                 match creation.record {
                     IssueRecord::Task(_) => tasks += 1,
                     IssueRecord::Project(_) => projects += 1,
@@ -750,7 +749,6 @@ impl WriteTransaction<'_> {
                             &change_columns,
                             &creation,
                             *rid,
-                            tkt_id,
                             row_bytes,
                             work,
                         )
@@ -762,7 +760,7 @@ impl WriteTransaction<'_> {
                     let result = async {
                         let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
                         let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
-                        Ok(event == [issue.event] && tagxref == [issue.tagxref])
+                        Ok(matches!(event.as_slice(), [event] if event_matches(event, &issue.event)) && tagxref == [issue.tagxref])
                     }
                     .await;
                     rows = self.deferred(result, "recording native projection differs")?;
@@ -799,12 +797,18 @@ impl WriteTransaction<'_> {
 
     /// Say whether the `ticket`, `ticketchng` and typed rows of one issue are the rows
     /// that its creation gives.
+    ///
+    /// The `ticket` row is found by its ticket ID, which is unique. Its `tkt_id` is a
+    /// local key that the artifact does not hold: Gossil gives the next free one, and
+    /// Fossil's `ticket_rebuild`, which `fossil configuration pull ticket` runs, numbers
+    /// the tickets again in the order of their names. So any `tkt_id` is admitted, and
+    /// the one `ticketchng` row of the issue must name it. The counts of both tables,
+    /// which the caller compares with the count of issues, then leave no other row.
     /// # Arguments
     /// * `ticket_columns` - The `ticket` column names, in column order.
     /// * `change_columns` - The `ticketchng` column names, in column order.
     /// * `creation` - The derived creation.
     /// * `rid` - The RID of the artifact.
-    /// * `tkt_id` - The `tkt_id` that replay gives the ticket, its place in receipt order.
     /// * `row_bytes` - The ceiling of the bytes of one row.
     /// * `work` - The operation's content ledger.
     /// # Returns
@@ -812,30 +816,28 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a key with more rows than its ceiling, a row over `row_bytes`, exhausted
     /// work and SQL failures.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the comparison of one issue needs both column lists, the creation, its keys, the row ceiling and the ledger"
-    )]
     async fn issue_tables(
         &mut self,
         ticket_columns: &[String],
         change_columns: &[String],
         creation: &Creation,
         rid: i64,
-        tkt_id: Value,
         row_bytes: usize,
         work: &mut Budget,
     ) -> Result<bool, StorageError> {
-        let (ticket, change) = native_rows(ticket_columns, change_columns, creation, rid, &tkt_id);
         let held = bounded_rows(
             self,
-            "SELECT * FROM ticket WHERE tkt_id=?1",
-            vec![tkt_id.clone()],
+            "SELECT * FROM ticket WHERE tkt_uuid=?1",
+            vec![Value::Text(creation.ticket_id.clone())],
             2,
             row_bytes,
             work,
         )
         .await?;
+        let Some(tkt_id) = ticket_key(ticket_columns, &held) else {
+            return Ok(false);
+        };
+        let (ticket, change) = native_rows(ticket_columns, change_columns, creation, rid, &tkt_id);
         if held != [ticket] {
             return Ok(false);
         }
@@ -1014,7 +1016,8 @@ impl WriteTransaction<'_> {
         let issue = admitted(rid, &hash, tagid, &creation);
         let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
         let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
-        if event != vec![issue.event.clone()] || tagxref != vec![issue.tagxref.clone()] {
+        let same_event = matches!(event.as_slice(), [event] if event_matches(event, &issue.event));
+        if !same_event || tagxref != vec![issue.tagxref.clone()] {
             return Err(StorageError::state("recording native projection differs"));
         }
         work.count_comparison();
@@ -1520,6 +1523,64 @@ fn admitted(rid: i64, hash: &str, tagid: i64, creation: &Creation) -> AdmittedIs
             record: creation.record.clone(),
         },
     }
+}
+
+/// Give the `tkt_id` of the one `ticket` row of an issue.
+/// # Arguments
+/// * `ticket_columns` - The `ticket` column names, in column order.
+/// * `held` - The `ticket` rows whose ticket ID is that of the issue.
+/// # Returns
+/// The integer `tkt_id` of the one row, or `None` for no row, more rows or another type.
+fn ticket_key(ticket_columns: &[String], held: &[Vec<Value>]) -> Option<Value> {
+    let at = ticket_columns.iter().position(|name| name == "tkt_id")?;
+    match held {
+        [row] => match row.get(at) {
+            Some(Value::Integer(key)) => Some(Value::Integer(*key)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Say whether a stored `event` row of an issue is the row that its creation gives.
+///
+/// Each column must be equal, except the date. Fossil's `ticket_rebuild` writes the
+/// date again from the D card by its own sums and prints it with 17 digits, so the
+/// stored date can differ from Gossil's in the last bits. A date within a millisecond
+/// of the D card is the same date, as for a check-in of stock Fossil.
+/// # Arguments
+/// * `held` - The stored row, in the column order of [`AdmittedIssue::event`].
+/// * `expected` - The row that the creation gives.
+/// # Returns
+/// True when the rows match.
+fn event_matches(held: &[Value], expected: &[Value]) -> bool {
+    held.len() == expected.len()
+        && held
+            .iter()
+            .zip(expected)
+            .enumerate()
+            .all(|(index, (held, expected))| {
+                held == expected || (index == 1 && same_date(held, expected))
+            })
+}
+
+/// Say whether a stored date is within a millisecond of the date that replay gives.
+/// # Arguments
+/// * `held` - The stored date.
+/// * `expected` - The Julian day that replay gives, a real or an integer.
+/// # Returns
+/// True for a stored real or integer within 1e-8 of a day of `expected`.
+fn same_date(held: &Value, expected: &Value) -> bool {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a Julian day as an integer is far below 2^53"
+    )]
+    let julian = match expected {
+        Value::Real(julian) => *julian,
+        Value::Integer(julian) => *julian as f64,
+        _ => return false,
+    };
+    super::recorded_history::near_date(held, julian)
 }
 
 /// Build the `ticket` and `ticketchng` rows that one creation gives.
