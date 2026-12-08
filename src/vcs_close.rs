@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The usage line of `vcs close`.
-const USAGE: &str = "Usage: gossil vcs close --repository PATH --checkout ID [-f|--force]";
+const USAGE: &str = "Usage: gossil vcs close [--repository REPO] [--checkout ID] [-f|--force]";
 
 /// The refusal of a checkout with a change, in Fossil's words.
 const UNSAVED: &str = "there are unsaved changes in the current check-out";
@@ -63,9 +63,10 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
             return Err(USAGE.into());
         }
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Options {
-        repository: repository.ok_or("close requires --repository PATH")?,
-        checkout: checkout.ok_or("close requires --checkout ID")?,
+        repository,
+        checkout,
         force,
     })
 }

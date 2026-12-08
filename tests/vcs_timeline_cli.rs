@@ -648,10 +648,20 @@ fn strict_selectors_grammar_and_storage_free_help() {
     }
     let f = Fixture::new("Owner");
     let repo = f.repo.to_str().unwrap();
-    let cases: Vec<Vec<&str>> = vec![
+    // In the checkout, the locator gives each selection that the flags leave out.
+    for flags in [
         vec![],
         vec!["--repository", repo],
         vec!["--checkout", "work"],
+    ] {
+        let output = run(command(env!("CARGO_BIN_EXE_gossil"), f.temp.path())
+            .current_dir(&f.root)
+            .args(["vcs", "timeline"])
+            .args(&flags));
+        assert_eq!(output.status.code(), Some(0), "timeline {flags:?}");
+        assert!(!output.stdout.is_empty());
+    }
+    let cases: Vec<Vec<&str>> = vec![
         vec!["--repository"],
         vec!["--checkout"],
         vec![
@@ -986,7 +996,11 @@ fn locator_selection_failures_preserve_all_existing_state() {
             assert_eq!(output.status.code(), Some(1));
             assert!(output.stdout.is_empty());
             let diagnostic = String::from_utf8(output.stderr).unwrap();
-            assert!(diagnostic.contains("locator"), "{diagnostic}");
+            // A folder outside each checkout has no locator, so it holds no checkout.
+            assert!(
+                diagnostic.contains("locator") || diagnostic.contains("no checkout holds"),
+                "{diagnostic}"
+            );
         }
         assert_eq!(sql(snapshot(&f.repo)), before);
         assert_eq!(sql(snapshot(&other.repo)), other_before);
@@ -1003,7 +1017,7 @@ fn locator_selection_failures_preserve_all_existing_state() {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let diagnostic = String::from_utf8(output.stderr).unwrap();
-        assert!(diagnostic.contains("locator"), "{diagnostic}");
+        assert!(diagnostic.contains("no checkout.json"), "{diagnostic}");
         assert_eq!(sql(snapshot(&f.repo)), before);
         assert_eq!(tree(&f.root), missing_files);
         assert!(

@@ -44,9 +44,13 @@ The date of a check-in must come after the date of the empty check-in that
 `gos v init` made. Otherwise `gos v commit` exits with status 1 and prints
 a message that starts `private manifest date must follow all parents`. The dates are in UTC, and each
 check-in must also come after the one before it. So in your own run leave `--date-override` out, and
-each commit takes the time of the clock. `me` is
+each commit takes the time of the clock.
+
+`me` is
 the user name that `gos v init` prints as `admin-user`, so give `--user` your
-own user name:
+own user name. Without `--user`, the commit takes the default user, as the
+[CLI reference](cli.md#find-the-checkout-the-paths-and-the-user) says. In a checkout,
+`--repository` and `--checkout` may be left out too:
 
 ```text
 $ echo hello > README.txt

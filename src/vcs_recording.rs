@@ -19,7 +19,8 @@
 //!
 //! ## Recommendations
 //! Open the exact checkout, add files and select their scopes explicitly. Next,
-//! record with all tracked paths and an explicit actor and comment.
+//! record all tracked paths of the scope with a comment. Without `--user`, the commit
+//! takes the default user of [`crate::vcs_user`] and prints it on its last line.
 //! Run a shared commit with `--dry-run` first, because it cannot be taken back.
 use crate::storage::{PathScope, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
 use crate::vcs_open::tracking_limits as limits;
@@ -90,19 +91,20 @@ fn unsupported(flag: &str) -> Error {
         "gossil: commit does not support {flag} in this build{hint}"
     )))
 }
-/// Hold explicit caller selections without repository defaults from the current directory.
+/// Hold the selections of the command line, with the repository and the checkout from
+/// the locator of the current folder when the flags are absent.
 #[derive(Clone)]
 struct Options {
-    /// Native repository filename.
+    /// The repository, from `--repository` or the locator of the checkout.
     repository: PathBuf,
-    /// Exact registered checkout identity.
+    /// The checkout, from `--checkout` or the locator of the checkout.
     checkout: String,
     /// Required explicit scope.
     scope: PathScope,
     /// Explicit repeated scope-selection paths: tracked files, directories that hold
     /// tracked files, or `.` for the root.
     paths: Vec<String>,
-    /// Explicit actor for recording, absent for scope selection.
+    /// The actor of `--user`. A commit without it takes the default user.
     actor: Option<String>,
     /// Explicit comment for recording, from `--comment` or `--message-file`, absent for
     /// scope selection. It is shared, so a retry after a held lock does not copy it.
@@ -335,15 +337,20 @@ fn options(
             return Err(unknown_option(arg, commit).into());
         }
     }
-    if commit && (!all || actor.is_none() || comment.is_none()) {
+    // A commit records every tracked path of its scope, as `fossil commit` with no FILE
+    // does, so --all-tracked is the default and stays accepted.
+    if commit && comment.is_none() {
         return Err(MISSING_METADATA.into());
     }
     if !commit && paths.is_empty() {
         return Err("scope requires at least one --path PATH".into());
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
+    // Each path is relative to the current folder, as in Fossil and Git.
+    let paths = crate::vcs_open::tree_paths(paths)?;
     Ok(Options {
-        repository: repository.ok_or("recording requires --repository REPO")?,
-        checkout: checkout.ok_or("recording requires --checkout ID")?,
+        repository,
+        checkout,
         // A commit without --scope records the private scope. Scope selection names it.
         scope: match (scope, commit) {
             (Some(scope), _) => scope,
@@ -381,17 +388,17 @@ fn unknown_option(arg: &OsStr, commit: bool) -> String {
 }
 
 /// The usage line of commit.
-const COMMIT_USAGE: &str = "Usage: gos v commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]";
+const COMMIT_USAGE: &str = "Usage: gos v commit [--repository REPO] [--checkout ID] [--scope private|shared] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]";
 
 /// The usage line of scope.
-const SCOPE_USAGE: &str = "Usage: gos v scope --repository REPO --checkout ID --scope private|shared --path PATH [--path PATH ...]";
+const SCOPE_USAGE: &str = "Usage: gos v scope [--repository REPO] [--checkout ID] --scope private|shared --path PATH [--path PATH ...]";
 
 /// The refusal of more `--tag` options than one commit takes.
 const TOO_MANY_TAGS: &str = "commit takes at most 255 --tag options";
 
 /// The refusal of a commit that lacks one of its required options.
 const MISSING_METADATA: &str =
-    "commit requires --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE";
+    "commit requires a comment: give -m|--comment TEXT or -M|--message-file FILE";
 
 /// Read the comment of a commit from a file, as `fossil commit -M FILE` and
 /// `git commit -F FILE` do.
@@ -686,6 +693,10 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                 crate::vcs_open::admit_existing(options.repository, options.checkout).await?
             };
             if commit {
+                // Without --user, the commit takes the default user, and says so.
+                let (actor, source) =
+                    crate::vcs_user::choose(&mut owner, &view, options.actor.as_deref()).await?;
+                let user_note = crate::vcs_user::note(&actor, source.as_ref());
                 let tracked = owner
                     .tracked_paths(&view.checkout_id, crate::vcs_open::limits(), limits())
                     .await?;
@@ -706,11 +717,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     expected: &view,
                     paths: &paths,
                     scope: options.scope,
-                    actor: options
-                        .actor
-                        .as_deref()
-                        .ok_or("missing recording actor")?
-                        .as_bytes(),
+                    actor: actor.as_bytes(),
                     comment: options
                         .comment
                         .as_deref()
@@ -754,7 +761,7 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                         )
                         .await?
                 };
-                Ok::<_, Error>(match outcome {
+                let (mut message, warnings) = match outcome {
                     PrivateRecordingOutcome::Recorded {
                         native_name,
                         paired,
@@ -801,7 +808,12 @@ pub(crate) fn run(args: &[OsString], commit: bool) -> Result<(), Error> {
                     PrivateRecordingOutcome::NoChange { .. } => {
                         return Err(no_change(&mut owner, &view, options.scope).await?.into());
                     }
-                })
+                };
+                if !user_note.is_empty() {
+                    message.push('\n');
+                    message.push_str(&user_note);
+                }
+                Ok::<_, Error>((message, warnings))
             } else {
                 // A path that is not a tracked file selects every tracked path below it.
                 let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
@@ -1377,20 +1389,28 @@ mod tests {
         );
         let metadata_required = MISSING_METADATA;
         for (flag, width, diagnostic) in [
-            ("--repository", 2, "recording requires --repository REPO"),
-            ("--checkout", 2, "recording requires --checkout ID"),
-            ("--all-tracked", 1, metadata_required),
-            ("--user", 2, metadata_required),
+            ("--repository", 2, "no checkout holds"),
+            ("--checkout", 2, "no checkout holds"),
             ("--comment", 2, metadata_required),
         ] {
             let mut values = valid.clone();
             let start = values.iter().position(|value| *value == flag).unwrap();
             drop(values.drain(start..start + width));
-            assert_eq!(
-                options(&args(&values), true).err().unwrap().to_string(),
-                diagnostic,
+            assert!(
+                options(&args(&values), true)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .starts_with(diagnostic),
                 "omitted {flag}"
             );
+        }
+        // --all-tracked and --user are optional, as in `fossil commit`.
+        for (flag, width) in [("--all-tracked", 1), ("--user", 2)] {
+            let mut values = valid.clone();
+            let start = values.iter().position(|value| *value == flag).unwrap();
+            drop(values.drain(start..start + width));
+            assert!(options(&args(&values), true).is_ok(), "omitted {flag}");
         }
         let mut dangling = valid.clone();
         dangling.push("--comment");

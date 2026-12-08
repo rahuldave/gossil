@@ -13,7 +13,7 @@
 //! lacks exits 69.
 //!
 //! ## Recommendations
-//! Give each write an explicit user. Leave out `--date-override` to take the clock in
+//! Give a write `--user`, or let it take the default user of [`crate::vcs_user`]. Leave out `--date-override` to take the clock in
 //! UTC, or one millisecond after the newest check-in or control artifact when the clock
 //! does not pass it. Otherwise give a date later than every check-in and control
 //! artifact.
@@ -24,7 +24,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs tag add --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls --repository REPO --checkout ID [VERSION]\n       gossil vcs tag find --repository REPO --checkout ID [-n|--limit N] [-t|--type ci] NAME";
+const USAGE: &str = "Usage: gossil vcs tag add [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls [--repository REPO] [--checkout ID] [VERSION]\n       gossil vcs tag find [--repository REPO] [--checkout ID] [-n|--limit N] [-t|--type ci] NAME";
 
 /// The flags of each subcommand of `fossil tag` that this build refuses with status 69.
 const ADD_REFUSED: &[&str] = &["--propagate", "--raw", "--root", "--user-override"];
@@ -74,8 +74,8 @@ enum Subcommand {
         value: Option<String>,
         /// True for `--scope shared`.
         shared: bool,
-        /// The user.
-        user: String,
+        /// The `--user` of the command line; without it, the default user.
+        user: Option<String>,
         /// The date as given, or `None` for the clock.
         date: Option<String>,
         /// `--allow-future`: let a date more than one day after the clock pass. With no
@@ -316,7 +316,7 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
                 version: version.clone(),
                 value,
                 shared,
-                user: user.ok_or_else(|| format!("tag {name} requires --user USER\n{USAGE}"))?,
+                user,
                 date,
                 allow_future,
                 dry_run,
@@ -335,9 +335,10 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
             Err(_) => return Err(format!("tag find takes one NAME\n{USAGE}").into()),
         },
     };
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Some(Options {
-        repository: repository.ok_or("tag requires --repository REPO")?,
-        checkout: checkout.ok_or("tag requires --checkout ID")?,
+        repository,
+        checkout,
         subcommand,
     }))
 }
@@ -406,6 +407,10 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
             } else {
                 crate::vcs_open::admit_existing(options.repository, options.checkout).await?
             };
+            // Without --user, the write takes the default user, and says so.
+            let (user, source) =
+                crate::vcs_user::choose(&mut owner, &view, user.as_deref()).await?;
+            let user_note = crate::vcs_user::note(&user, source.as_ref());
             let request = TagRequest {
                 expected: &view,
                 name: &name,
@@ -429,6 +434,9 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
                     output.extend_from_slice(format!("PUBLISH tag {bare}\n").as_bytes());
                 }
                 output.extend_from_slice(&outcome.artifact);
+            }
+            if !user_note.is_empty() {
+                output.extend_from_slice(format!("{user_note}\n").as_bytes());
             }
             Ok(output)
         }
@@ -512,7 +520,7 @@ mod tests {
                 version: "trunk".into(),
                 value: Some("note".into()),
                 shared: true,
-                user: "u".into(),
+                user: Some("u".into()),
                 date: Some("2026-12-01T09:00:00".into()),
                 allow_future: false,
                 dry_run: true,
@@ -626,7 +634,7 @@ mod tests {
                 version: "tip".into(),
                 value: Some("-note".into()),
                 shared: false,
-                user: "u".into(),
+                user: Some("u".into()),
                 date: Some("2026-12-01T09:00:00".into()),
                 allow_future: false,
                 dry_run: true,
@@ -690,12 +698,14 @@ mod tests {
             write(&["--user", "u"]).unwrap().unwrap().subcommand,
             Subcommand::Write { date: None, .. }
         ));
-        assert!(
+        // A missing user takes the default user when the command runs.
+        assert!(matches!(
             write(&["--date-override", "2026-12-01T09:00:00"])
-                .unwrap_err()
-                .to_string()
-                .contains("requires --user USER")
-        );
+                .unwrap()
+                .unwrap()
+                .subcommand,
+            Subcommand::Write { user: None, .. }
+        ));
         assert!(
             write(&["--user", "u", "--date-override", "yesterday"])
                 .unwrap_err()
@@ -770,7 +780,7 @@ mod tests {
     }
 
     /// The grammar refuses a missing or unknown subcommand, a wrong count of
-    /// arguments, a missing user or date, a bad scope or limit, and a repeated option.
+    /// arguments, a bad scope or limit, and a repeated option.
     #[test]
     fn the_grammar_refuses_what_it_does_not_read() {
         let write = ["--user", "u", "--date-override", "2026-12-01T09:00:00"];
@@ -794,12 +804,8 @@ mod tests {
         assert!(with(&["add", "v1"]).contains("takes NAME VERSION [VALUE]"));
         assert!(with(&["add", "v1", "a", "b", "c"]).contains("takes NAME VERSION [VALUE]"));
         assert!(with(&["cancel", "v1", "a", "b"]).contains("takes NAME VERSION"));
-        assert!(
-            parse(&["add", "v1", "tip"])
-                .unwrap_err()
-                .to_string()
-                .contains("requires --user")
-        );
+        // A missing user takes the default user when the command runs.
+        assert!(parse(&["add", "v1", "tip"]).is_ok());
         assert!(with(&["add", "--scope", "public", "v1", "tip"]).contains("private or shared"));
         assert!(
             with(&["cancel", "--scope", "shared", "v1", "tip"]).contains("unknown or duplicate")

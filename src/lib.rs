@@ -847,6 +847,8 @@ mod vcs_timeline;
 mod vcs_tracking;
 /// Move a clean checkout to a version with `update` and `checkout`.
 mod vcs_update;
+/// Choose the user of a write, and run `user default`.
+mod vcs_user;
 /// Run the full proof of a repository, or of one issue, for `vcs verify`.
 mod vcs_verify;
 

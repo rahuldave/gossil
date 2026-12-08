@@ -359,18 +359,15 @@ fn cat_prints_each_version_through_every_alias() {
         std::fs::write(c.root.join("a"), b"edited\n").unwrap();
         assert_eq!(bytes(c.cat(&["--path", "a"])), b"one\n");
         assert_eq!(refused(c.cat(&["--path", "c"]), 1), "no such file: c\n");
-        // From a folder below the root, a path is still relative to the root, unlike
-        // Fossil, which reads it from the current folder.
+        // From a folder below the root, a path is relative to the current folder, as in
+        // Fossil, and an error names the path from the root.
         let below = |flags: &[&str]| {
             let mut command = c.command(&c.args("cat", flags));
             command.current_dir(c.root.join("d")).output().unwrap()
         };
-        assert_eq!(bytes(below(&["--path", "d/deep"])), b"deep\n");
-        assert_eq!(bytes(below(&["--path", "a"])), b"one\n");
-        assert_eq!(
-            refused(below(&["--path", "deep"]), 1),
-            "no such file: deep\n"
-        );
+        assert_eq!(bytes(below(&["--path", "deep"])), b"deep\n");
+        assert_eq!(bytes(below(&["--path", "../a"])), b"one\n");
+        assert_eq!(refused(below(&["--path", "a"]), 1), "no such file: d/a\n");
     }
 }
 
@@ -447,7 +444,9 @@ fn refusals_name_the_cause() {
     );
     // The help names the command.
     let help = ok(c.run(&["v", "cat", "--help"]));
-    assert!(help.starts_with("Usage: gossil vcs cat --repository REPO --checkout ID --path PATH"));
+    assert!(
+        help.starts_with("Usage: gossil vcs cat [--repository REPO] [--checkout ID] --path PATH")
+    );
 }
 
 /// Run one batch of SQL on a repository through its own connection.

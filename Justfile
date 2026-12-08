@@ -277,6 +277,17 @@ cat-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_cat_cli stock_fossil_cats_every_version -- --ignored --exact
 
+# Compare the paths of add, rm, revert, cat and status from a subfolder with the pinned Fossil reference; exit 5 means not-run.
+path-oracle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fossil="${GOSSIL_FOSSIL_REFERENCE:-{{justfile_directory()}}/.jlog/bin/fossil}"
+    if [ ! -x "$fossil" ]; then
+        echo "not-run: the pinned Fossil reference is absent at $fossil; run just setup" >&2
+        exit 5
+    fi
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test infer_selection_cli stock_fossil_takes_the_same_paths_from_a_subfolder -- --ignored --exact
+
 # Compare branch and tag names, gos v branch, the timeline fields, private branches and shared branches with the pinned Fossil reference; exit 5 means not-run.
 branch-oracle:
     #!/usr/bin/env bash

@@ -78,8 +78,12 @@ Opened checkout work at ~/demo/hello (repository 2970dbe50a97851ec0ffaa1b8a51b3f
 ```
 
 `gos v init` records an empty check-in, which every later check-in follows. `admin-user` is your user
-name. Each later `gos v` command names the repository with `--repository` and the checkout with
-`--checkout`.
+name. `gos v open` writes the file `.gossil/checkout.json`, which names the repository and the checkout.
+
+Each later `gos v` command that runs in the folder, or in a folder below it, reads that file to find
+the repository, as Git and Fossil do. It takes each path relative to the current folder. Outside a checkout,
+the command stops and names `gos v open`. `--repository` and `--checkout` also work, and each one
+must name what the file names.
 
 `--date-override` gives a fixed date, so that the output of this page stays the same in each run. In
 your own work, leave it out of `gos v init`.
@@ -94,11 +98,11 @@ Then add the folder, so that Gossil tracks each file in it. A new file has no sc
 $ mkdir agent-notes
 $ printf '# Plan\n\n- Write a greeting script\n' > agent-notes/plan.md
 $ printf 'Ask which names to greet\n' > agent-notes/questions.md
-$ gos v add --repository ~/demo/hello.gossil --checkout work --path agent-notes
+$ gos v add --path agent-notes
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	"agent-notes/plan.md"
 A	unselected	"agent-notes/questions.md"
-$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope private --path agent-notes
+$ gos v scope --scope private --path agent-notes
 Selected scopes: 2
 ```
 
@@ -109,12 +113,23 @@ path, as the section [publish a private file](#publish-a-private-file) shows.
 ## Commit privately
 
 `gos v commit` records the tracked files of one scope, and without `--scope` it records the private files.
-Like Fossil, Gossil has no staging area. A commit records each tracked file of its scope, and
-`--all-tracked` says so. `--user` gives your user name, and `--comment` says what the check-in changes:
+Like Fossil, Gossil has no staging area, so a commit records each tracked file of its scope.
+`--comment` says what the check-in changes. Without `--user`, the commit takes your user name from the
+environment variable `USER`, as Fossil does, and prints it on the last line:
 
 ```text
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Plan the greeting script" --date-override 2026-12-01T09:01:00
+$ gos v commit --comment "Plan the greeting script" --date-override 2026-12-01T09:01:00
 Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297
+User: me (from USER)
+```
+
+To record another name, give `--user NAME`, or set the default of the checkout with
+`gos v user default NAME`. `gos v user default -v` prints the name that the next commit takes, and
+where it comes from:
+
+```text
+$ gos v user default -v
+me (determined by USER)
 ```
 
 Each check-in must have a later date than every check-in of the repository, on any branch. In your
@@ -134,16 +149,27 @@ the edited file, and `R` marks a file that equals its last check-in. An edited f
 
 ```text
 $ printf -- '- Take the name from the command line\n' >> agent-notes/plan.md
-$ gos v status --repository ~/demo/hello.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 E	private	"agent-notes/plan.md"
 R	private	"agent-notes/questions.md"
 ```
 
+In a folder below the root, each path is relative to that folder, as in `fossil status`:
+
+```text
+$ cd agent-notes
+$ gos v status
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+E	private	"plan.md"
+R	private	"questions.md"
+$ cd ..
+```
+
 `gos v diff` shows what changed, as `fossil diff` does. A line that starts with `+` is new:
 
 ```text
-$ gos v diff --repository ~/demo/hello.gossil --checkout work
+$ gos v diff
 Index: agent-notes/plan.md
 ==================================================================
 --- agent-notes/plan.md
@@ -159,8 +185,9 @@ Index: agent-notes/plan.md
 Commit the edit:
 
 ```text
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Plan the argument" --date-override 2026-12-01T09:02:00
+$ gos v commit --comment "Plan the argument" --date-override 2026-12-01T09:02:00
 Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
+User: me (from USER)
 ```
 
 `gos v timeline`, or `gos v log`, prints one line of JSON for each check-in, the newest first, for a
@@ -170,16 +197,16 @@ such a check-in `*PRIVATE*`. `gos v info` prints the check-in of the checkout an
 lines:
 
 ```text
-$ gos v timeline --repository ~/demo/hello.gossil --checkout work
+$ gos v timeline
 {"hash":"dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
-$ gos v timeline --repository ~/demo/hello.gossil --checkout work --format text
+$ gos v timeline --format text
 === 2026-12-01 ===
 09:02:00 [dc798bd792] *PRIVATE* Plan the argument (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
 09:01:00 [e2cc946612] *PRIVATE* Plan the greeting script (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
 09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
-$ gos v info --repository ~/demo/hello.gossil --checkout work
+$ gos v info
 repository: "~/demo/hello.gossil"
 local-root: "~/demo/hello"
 checkout: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
@@ -195,7 +222,7 @@ before the current one, and a hash or its first digits names any check-in. `gos 
 returns to the tip. It lists each file of the tip:
 
 ```text
-$ gos v update --repository ~/demo/hello.gossil --checkout work prev
+$ gos v update prev
 UPDATE agent-notes/plan.md
 -------------------------------------------------------------------------------
 updated-from: dc798bd792a575f058278c9081e1d275e48ae3ee 2026-12-01 09:02:00 UTC
@@ -206,7 +233,7 @@ $ cat agent-notes/plan.md
 # Plan
 
 - Write a greeting script
-$ gos v checkout --repository ~/demo/hello.gossil --checkout work --latest
+$ gos v checkout --latest
 agent-notes/plan.md
 agent-notes/questions.md
 $ cat agent-notes/plan.md
@@ -227,7 +254,7 @@ file of a check-in, and changes nothing. `-r` names the check-in, as in `gos v u
 it prints the file of the check-in that the checkout is at:
 
 ```text
-$ gos v cat --repository ~/demo/hello.gossil --checkout work --path agent-notes/plan.md -r prev
+$ gos v cat --path agent-notes/plan.md -r prev
 # Plan
 
 - Write a greeting script
@@ -243,11 +270,11 @@ the edit. `gos v revert` drops the edit and writes the file of the current check
 
 ```text
 $ printf 'Delete everything\n' > agent-notes/plan.md
-$ gos v update --repository ~/demo/hello.gossil --checkout work prev  # exit status 1
+$ gos v update prev  # exit status 1
 there are unsaved changes in the current check-out:
   EDITED   agent-notes/plan.md
 Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.
-$ gos v revert --repository ~/demo/hello.gossil --checkout work --path agent-notes/plan.md
+$ gos v revert --path agent-notes/plan.md
 REVERT   agent-notes/plan.md
  "gos v undo" is available to undo changes to the working checkout.
 $ cat agent-notes/plan.md
@@ -262,11 +289,11 @@ writes them back, and `gos v redo` takes the undo back. Gossil keeps one level o
 and a commit clears it:
 
 ```text
-$ gos v undo --repository ~/demo/hello.gossil --checkout work
+$ gos v undo
 UNDO   agent-notes/plan.md
 $ cat agent-notes/plan.md
 Delete everything
-$ gos v redo --repository ~/demo/hello.gossil --checkout work
+$ gos v redo
 REDO   agent-notes/plan.md
 ```
 
@@ -276,12 +303,13 @@ The questions have answers now. `gos v rm`, or `gos v forget`, marks a file `D`.
 the file out, and the file stays on disk:
 
 ```text
-$ gos v rm --repository ~/demo/hello.gossil --checkout work --path agent-notes/questions.md
+$ gos v rm --path agent-notes/questions.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	private	"agent-notes/plan.md"
 D	private	"agent-notes/questions.md"
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Answer the questions" --date-override 2026-12-01T09:03:00
+$ gos v commit --comment "Answer the questions" --date-override 2026-12-01T09:03:00
 Recorded private check-in: 1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba
+User: me (from USER)
 $ ls agent-notes
 plan.md
 questions.md
@@ -300,21 +328,23 @@ lists each file and the comment that the check-in would make public, and it reco
 ```text
 $ printf 'import sys\n\nprint("Hello, " + sys.argv[1])\n' > hello.py
 $ printf '# Hello\n\nRun python3 hello.py NAME.\n' > README.md
-$ gos v add --repository ~/demo/hello.gossil --checkout work --path hello.py --path README.md
+$ gos v add --path hello.py --path README.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 A	unselected	"README.md"
 R	private	"agent-notes/plan.md"
 A	unselected	"hello.py"
-$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path hello.py --path README.md
+$ gos v scope --scope shared --path hello.py --path README.md
 Selected scopes: 2
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000 --dry-run
+$ gos v commit --scope shared --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000 --dry-run
 PUBLISH README.md
 PUBLISH hello.py
 Public comment: "Add the greeting script"
 Dry run, nothing recorded: the commit would record the shared check-in c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45 and the private check-in 4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000
+User: me (from USER)
+$ gos v commit --scope shared --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000
 Recorded shared check-in: c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45
 Recorded private check-in: 4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5
+User: me (from USER)
 ```
 
 The shared commit records two check-ins. The shared check-in is on trunk and holds the shared files only.
@@ -322,7 +352,7 @@ The private check-in follows your last private check-in, and holds the shared fi
 `--limit 3` keeps the three newest lines of the timeline:
 
 ```text
-$ gos v log --repository ~/demo/hello.gossil --checkout work --limit 3
+$ gos v log --limit 3
 {"hash":"4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false,"branch":"trunk","tags":["trunk"]}
 {"hash":"1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
@@ -333,7 +363,7 @@ private files, and no command shows the shared files alone yet. A stock Fossil c
 shared files, as the section on sharing shows:
 
 ```text
-$ gos v status --repository ~/demo/hello.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	shared	"README.md"
 R	private	"agent-notes/plan.md"
@@ -345,10 +375,10 @@ The public line is the branch `trunk`, and the private line is a private branch 
 checkout. `gos v branch current` prints the branch of the shared check-in of the checkout:
 
 ```text
-$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+$ gos v branch list
 #  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
  * trunk
-$ gos v branch current --repository ~/demo/hello.gossil --checkout work
+$ gos v branch current
 trunk
 ```
 
@@ -412,9 +442,10 @@ file does not store the clone as its remote:
 
 ```text
 $ printf '\nIt greets NAME.\n' >> README.md
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Say what the script does" --date-override 2026-12-01T09:05:00.000
+$ gos v commit --scope shared --comment "Say what the script does" --date-override 2026-12-01T09:05:00.000
 Recorded shared check-in: d84369414a86f616206bed26ee3ef3e05151fce763d707352ad4922e411ff41e
 Recorded private check-in: 945484c6db6f5b364a41f2ed351ed738669735370b3ebb962631cededc25a154
+User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 5  received: 0
 Push done, wire bytes sent: 831  received: 301  remote:
@@ -439,22 +470,24 @@ The next shared commit publishes the bytes of the file on disk. The older versio
 private. The push sends 2 artifacts, the shared check-in and the plan:
 
 ```text
-$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes  # exit status 1
+$ gos v scope --scope shared --path agent-notes  # exit status 1
 scope selection is immutable: "agent-notes/plan.md" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path agent-notes/plan.md
-$ gos v scope --repository ~/demo/hello.gossil --checkout work --scope shared --path agent-notes/plan.md
+$ gos v scope --scope shared --path agent-notes/plan.md
 Selected scopes: 1
-$ gos v status --repository ~/demo/hello.gossil --checkout work
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	shared	"README.md"
 R	private>shared	"agent-notes/plan.md"
 R	shared	"hello.py"
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000 --dry-run
+$ gos v commit --scope shared --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000 --dry-run
 PUBLISH agent-notes/plan.md
 Public comment: "Publish the plan"
 Dry run, nothing recorded: the commit would record the shared check-in 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0 and the private check-in beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000
+User: me (from USER)
+$ gos v commit --scope shared --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000
 Recorded shared check-in: 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0
 Recorded private check-in: beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
+User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 2  received: 0
 Push done, wire bytes sent: 412  received: 301  remote:
@@ -544,9 +577,10 @@ the branch reaches a clone. Change the script to greet each name, and commit it 
 
 ```text
 $ printf 'import sys\n\nfor name in sys.argv[1:]:\n    print("Hello, " + name)\n' > hello.py
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --all-tracked --user me --comment "Greet each name" --date-override 2026-12-01T09:07:00 --branch idea
+$ gos v commit --comment "Greet each name" --date-override 2026-12-01T09:07:00 --branch idea
 Recorded private check-in: 5cba225da36cd6d4afad5c817f53aeed26a16d4e06177bfed9102eecfe7cd215
-$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+User: me (from USER)
+$ gos v branch list
 #  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
 #* idea
    trunk
@@ -556,21 +590,21 @@ $ gos v branch list --repository ~/demo/hello.gossil --checkout work
 line, and the name of the branch returns to it:
 
 ```text
-$ gos v update --repository ~/demo/hello.gossil --checkout work tip
+$ gos v update tip
 UPDATE hello.py
 -------------------------------------------------------------------------------
 updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
 updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
-$ gos v update --repository ~/demo/hello.gossil --checkout work idea
+$ gos v update idea
 UPDATE hello.py
 -------------------------------------------------------------------------------
 updated-from: beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
 updated-to:   5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
-$ gos v update --repository ~/demo/hello.gossil --checkout work
+$ gos v update
 -------------------------------------------------------------------------------
 checkout:     5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
 changes:      None. Already up-to-date.
@@ -582,15 +616,17 @@ changes:      None. Already up-to-date.
 private check-in. Gossil keeps the record private:
 
 ```text
-$ gos v branch new --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:08:00 later trunk
+$ gos v branch new --date-override 2026-12-01T09:08:00 later trunk
 New branch: 1eaf494ebc6b29f073e3f33ab855a7d459457513cddc9aa938710f41b0588993
-$ gos v branch close --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:09:00 idea
+User: me (from USER)
+$ gos v branch close --date-override 2026-12-01T09:09:00 idea
 Saved new control artifact ca824eb1b37575112ad99ee71dfbc4edea77973b58568e91bab67e067ba5873f (RID 23).
-$ gos v branch list --repository ~/demo/hello.gossil --checkout work
+User: me (from USER)
+$ gos v branch list
 #  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
 #  later
    trunk
-$ gos v update --repository ~/demo/hello.gossil --checkout work tip
+$ gos v update tip
 UPDATE hello.py
 -------------------------------------------------------------------------------
 updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
@@ -613,17 +649,19 @@ private commit there records a private check-in. The push sends 3 artifacts, whi
 check-ins and the new readme:
 
 ```text
-$ gos v branch new --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:10:00.000 --scope shared docs trunk
+$ gos v branch new --date-override 2026-12-01T09:10:00.000 --scope shared docs trunk
 New branch: 63eb4421f20cb0ad4c81a4e2cfec77dbaf8812747b1921854496a5e637fcc78d
-$ gos v update --repository ~/demo/hello.gossil --checkout work docs
+User: me (from USER)
+$ gos v update docs
 -------------------------------------------------------------------------------
 checkout:     63eb4421f20cb0ad4c81a4e2cfec77dbaf881274 2026-12-01 09:10:00 UTC
 changes:      None. Already up-to-date.
  "gos v undo" is available to undo changes to the working checkout.
 $ printf '# Hello\n\nRun python3 hello.py NAME ...\n' > README.md
-$ gos v commit --repository ~/demo/hello.gossil --checkout work --scope shared --all-tracked --user me --comment "Explain the arguments" --date-override 2026-12-01T09:11:00.000
+$ gos v commit --scope shared --comment "Explain the arguments" --date-override 2026-12-01T09:11:00.000
 Recorded shared check-in: 2c55cd4da22c42e1ccb6c5ab0282295bf208768df280d534dc0a4cf28350ee71
 Recorded private check-in: 34f856bf98986433654ced5d4695870d1eb1d6e423b64d6c7d4685794784e793
+User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 3  received: 0
 Push done, wire bytes sent: 1009  received: 301  remote:
@@ -636,9 +674,10 @@ $ fossil branch list -R ~/demo/team.fossil
 push sends it too. `gos v update trunk` goes back to `trunk`, and keeps the private plan:
 
 ```text
-$ gos v branch close --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:12:00 docs
+$ gos v branch close --date-override 2026-12-01T09:12:00 docs
 Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 28).
-$ gos v update --repository ~/demo/hello.gossil --checkout work trunk
+User: me (from USER)
+$ gos v update trunk
 UPDATE README.md
 -------------------------------------------------------------------------------
 updated-from: 34f856bf98986433654ced5d4695870d1eb1d6e4 2026-12-01 09:11:00 UTC
@@ -657,14 +696,16 @@ a note, which `gos v tag list VERSION` prints after `=`. `gos v tag find` prints
 each check-in with the tag:
 
 ```text
-$ gos v tag add --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk "first release"
-$ gos v tag add --repository ~/demo/hello.gossil --checkout work --user me --date-override 2026-12-01T09:14:00.000 try-next trunk
-$ gos v tag list --repository ~/demo/hello.gossil --checkout work trunk
+$ gos v tag add --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk "first release"
+User: me (from USER)
+$ gos v tag add --date-override 2026-12-01T09:14:00.000 try-next trunk
+User: me (from USER)
+$ gos v tag list trunk
 branch=trunk
 trunk
 try-next
 v0.1=first release
-$ gos v tag find --repository ~/demo/hello.gossil --checkout work v0.1
+$ gos v tag find v0.1
 {"hash":"5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"]}
 ```
 
@@ -691,7 +732,7 @@ ADD hello.py
 updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
 updated-to:   5d27006855a1c117694c10b767234d7328429a87 2026-12-01 09:06:00 UTC
 changes:      3 files modified.
-$ gos v status --repository ~/demo/hello.gossil --checkout review
+$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	shared	"README.md"
 R	shared	"agent-notes/plan.md"
@@ -706,7 +747,7 @@ commit is refused as `would fork`. Run `gos v update` in that checkout first, to
 `gos v close` removes a checkout and keeps its files. Run it in the folder of the checkout:
 
 ```text
-$ gos v close --repository ~/demo/hello.gossil --checkout review
+$ gos v close
 Closed checkout review; its files stay in ~/demo/review
 $ cd ~/demo/hello
 ```
@@ -840,10 +881,12 @@ commands follows the parts.
   `gos v close` removes one. Gossil keeps the state of each checkout in the repository file. It writes
   only `.gossil/checkout.json` into the checkout, which names the repository.
 
-Git and Fossil find the repository from the current folder. Each `gos v` command must run inside the
-checkout, and it also needs `--repository` and `--checkout`. The exceptions are `init`, `verify`,
-`backup`, `lock` and `unlock`. `gos i` finds both through the checkout. Git reads your name from its settings, and takes the
-date from the clock. `gos v commit` needs `--user`, and takes the date from the clock too.
+Git, Fossil and Gossil find the repository from the current folder, and take each path relative to
+it. Each `gos v` command that needs a checkout reads `.gossil/checkout.json` in the current folder or
+the nearest folder above it. `init`, `open`, `verify`, `backup`, `lock` and `unlock` name the
+repository with `--repository` or a file name instead. Git reads your name from its settings. Fossil
+and Gossil take the default user of the checkout, then the default of the repository, then the
+environment variable `USER`. All three take the date from the clock.
 
 ### A commit with no staging area
 
@@ -853,8 +896,8 @@ date from the clock. `gos v commit` needs `--user`, and takes the date from the 
 - **Fossil** has no index. `fossil add` marks a path as tracked, and `fossil commit` records each changed
   tracked file. A file name after `fossil commit` limits the commit to that file.
 - **Gossil** has no index either. `gos v add` marks a path, and reads no byte of the file. A commit
-  records each tracked file of one scope, and `--all-tracked` says so. It refuses a file name with
-  status 69. An edit of a file of the other scope stays for a later commit.
+  records each tracked file of one scope, as `fossil commit` with no file name does. It refuses a file
+  name with status 69. An edit of a file of the other scope stays for a later commit.
 
 `git status` also lists the files that nobody tracks. `fossil status` and `gos v status` list only the
 tracked files. Fossil lists the others with `fossil extras`, and Gossil has no such command.
@@ -1014,20 +1057,20 @@ Gossil lacks some features of Git and Fossil, such as merge and renames. The sec
 
 ### Commands of Git, Fossil and Gossil
 
-The table maps each task of this page to its command in Git, in Fossil and in Gossil. Most `gos v`
-commands also need `--repository` and `--checkout`. `init` takes a file name, and `verify`, `backup`,
-`lock` and `unlock` take only `--repository`.
+The table maps each task of this page to its command in Git, in Fossil and in Gossil. Each `gos v`
+command of a checkout finds its repository and its checkout from the current folder. `init` takes a
+file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 
 | Task | Git | Fossil | Gossil |
 |---|---|---|---|
 | Make a repository | `git init` | `fossil init FILE` | `gos v init FILE` |
-| Open a checkout | Part of `git init` and `git clone` | `fossil open FILE` | `gos v open --root DIR` |
+| Open a checkout | Part of `git init` and `git clone` | `fossil open FILE` | `gos v open --repository FILE --checkout ID --root DIR` |
 | Track files | `git add` | `fossil add` | `gos v add --path PATH` |
 | Keep a file from the public history | No command; a file is shared or not tracked | `fossil commit --private`, for a whole branch | `gos v scope --scope private --path PATH` |
 | Publish a private file | No command | `fossil publish`, for whole check-ins or a branch | `gos v scope --scope shared --path FILE`, then `gos v commit --scope shared` |
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
-| Record the edits | `git commit -a` | `fossil commit` | `gos v commit --all-tracked` |
+| Record the edits | `git commit -a` | `fossil commit` | `gos v commit` |
 | Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private, or with `--scope shared` |
 | Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
 | Tag a version | `git tag NAME REV` | `fossil tag add NAME REV` | `gos v tag add NAME REV`, private, or with `--scope shared` |

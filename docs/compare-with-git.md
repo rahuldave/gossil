@@ -22,7 +22,8 @@ tickets, as the [issue ticket guide](issue-ticket.md) says.
 [Native checkout open](cli.md#open-a-native-checkout) registers or reopens an
 existing directory and publishes its lookup locator. The library can record
 the complete private tracked tree. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-expose that operation with explicit selections and metadata.
+expose that operation. They find the repository and the checkout from the current folder, and take
+the default user when `--user` is absent.
 
 The [`issue` group](cli.md#issue-commands) recognises the names of the Gest commands. It runs
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout), which creates the Gest project of an
@@ -157,7 +158,7 @@ The source library also reads [complete recorded ancestry](native-storage.md#rea
 through `recorded_timeline`. Its rows preserve full native hashes and exact
 metadata bytes of both lines, newest first and shared root last. The source
 [timeline and log commands](cli.md#read-recorded-ancestry) print those
-rows as compact NDJSON with explicit selectors and an existing matching locator,
+rows as compact NDJSON, from the checkout that the current folder names,
 20 at a time unless `--limit` and `--offset` choose another page.
 This bounded reader does not establish general Fossil timeline compatibility.
 

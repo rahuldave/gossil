@@ -531,18 +531,20 @@ impl WriteTransaction<'_> {
         width: usize,
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
-        // The racy stamp of a commit and the undo keys may stand beside the three
-        // native keys.
-        let vars = super::undo::without_undo_keys(super::edits::without_racy_stamp(
-            bounded_rows(
-                self,
-                "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-                vec![Value::Text(id.to_owned())],
-                8,
-                width,
-                budget,
-            )
-            .await?,
+        // The racy stamp, the default user and the undo keys may stand beside the
+        // three native keys.
+        let vars = super::undo::without_undo_keys(super::default_user::without_default_user(
+            super::edits::without_racy_stamp(
+                bounded_rows(
+                    self,
+                    "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
+                    vec![Value::Text(id.to_owned())],
+                    9,
+                    width,
+                    budget,
+                )
+                .await?,
+            )?,
         )?);
         let fingerprint = match vars.get(2).map(Vec::as_slice) {
             Some([Value::Text(name), Value::Text(value)]) if name == "fingerprint" => value.clone(),

@@ -75,9 +75,9 @@ fn unsupported(command: &str, flag: &str) -> Error {
 fn options(args: &[OsString], command: &str, limits: TrackingLimits) -> Result<Options, Error> {
     let revert = command == "revert";
     let usage = if revert {
-        "Usage: gos v revert --repository REPO --checkout ID [--path PATH ...] [-r VERSION]"
+        "Usage: gos v revert [--repository REPO] [--checkout ID] [--path PATH ...] [-r VERSION]"
     } else {
-        "Usage: gos v undo|redo --repository REPO --checkout ID [-n|--dry-run]"
+        "Usage: gos v undo|redo [--repository REPO] [--checkout ID] [-n|--dry-run]"
     };
     let (mut repository, mut checkout, mut revision) = (None, None, None);
     let (mut paths, mut dry_run) = (Vec::new(), false);
@@ -129,9 +129,12 @@ fn options(args: &[OsString], command: &str, limits: TrackingLimits) -> Result<O
             _ => return Err(usage.into()),
         }
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
+    // Each path is relative to the current folder, as in Fossil and Git.
+    let paths = crate::vcs_open::tree_paths(paths)?;
     Ok(Options {
-        repository: repository.ok_or_else(|| format!("{command} requires --repository REPO"))?,
-        checkout: checkout.ok_or_else(|| format!("{command} requires --checkout ID"))?,
+        repository,
+        checkout,
         paths,
         revision,
         dry_run,

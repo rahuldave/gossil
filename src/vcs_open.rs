@@ -328,6 +328,208 @@ pub(crate) fn marker(root: &Path) -> Result<Option<(PathBuf, Option<locator::Loc
     }
     Ok(None)
 }
+/// Give the refusal of a command that needs a checkout and runs outside of one.
+/// # Arguments
+/// * `here` - The current folder.
+/// # Returns
+/// The refusal, which names the folder and `gos v open`.
+fn not_in_checkout(here: &Path) -> String {
+    format!(
+        "no checkout holds {}, because neither it nor a folder above it holds .gossil/checkout.json. Run the command in the folder of a checkout, or open a checkout with gos v open --repository REPO --checkout ID --root .",
+        here.display()
+    )
+}
+
+/// Give the refusal of a checkout whose `.gossil` folder holds no locator.
+/// # Arguments
+/// * `root` - The folder that holds the `.gossil` folder.
+/// # Returns
+/// The refusal, which names the folder and the `gos v open` that writes the locator.
+fn no_locator(root: &Path) -> String {
+    format!(
+        "the folder {} has a .gossil folder with no checkout.json; run gos v open --repository REPO --checkout ID in it to write the file again",
+        root.display()
+    )
+}
+
+/// Select the repository and the checkout of a command, as Fossil and Git find them.
+///
+/// A flag that the command line gives wins. Each missing one comes from the locator
+/// `.gossil/checkout.json` of the nearest folder at or above the current folder, which
+/// `gos v open` wrote. Admission then compares a given flag with the locator and
+/// refuses a conflict, so a flag never selects a checkout other than the one that the
+/// folder holds.
+/// # Arguments
+/// * `repository` - The `--repository` of the command line, if any.
+/// * `checkout` - The `--checkout` of the command line, if any.
+/// # Returns
+/// The repository path and the checkout ID.
+/// # Errors
+/// Refuses a folder that no checkout holds, and names `gos v open`. Refuses a checkout
+/// whose `.gossil` folder holds no locator, and an unsafe or invalid locator.
+pub(crate) fn infer_selection(
+    repository: Option<PathBuf>,
+    checkout: Option<String>,
+) -> Result<(PathBuf, String), Error> {
+    if let (Some(repository), Some(checkout)) = (&repository, &checkout) {
+        return Ok((repository.clone(), checkout.clone()));
+    }
+    let here = std::fs::canonicalize(std::env::current_dir()?)?;
+    match marker(&here)? {
+        Some((_, Some(value))) => {
+            let repository = match repository {
+                Some(repository) => repository,
+                None => value.path()?,
+            };
+            Ok((repository, checkout.unwrap_or(value.checkout_id)))
+        }
+        Some((root, None)) => Err(no_locator(&root).into()),
+        None => Err(not_in_checkout(&here).into()),
+    }
+}
+
+/// Where the current folder lies in the checkout that holds it.
+/// # Returns
+/// The root of the checkout and the names of the folders from the root down to the
+/// current folder, or `None` when no complete locator holds the current folder.
+/// # Errors
+/// Refuses a current folder that cannot be read, an unsafe marker, and a folder name
+/// that is not UTF-8.
+fn here_in_checkout() -> Result<Option<(PathBuf, Vec<String>)>, Error> {
+    let here = std::fs::canonicalize(std::env::current_dir()?)?;
+    let Some((root, Some(_))) = marker(&here)? else {
+        return Ok(None);
+    };
+    let below = names(here.strip_prefix(&root)?)?;
+    Ok(Some((root, below)))
+}
+
+/// Split a relative path into the names of its parts.
+/// # Arguments
+/// * `path` - A path below the root of a checkout.
+/// # Returns
+/// Each name, in order.
+/// # Errors
+/// Refuses a name that is not UTF-8.
+fn names(path: &Path) -> Result<Vec<String>, Error> {
+    path.components()
+        .map(|part| {
+            part.as_os_str()
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::from("a folder name of the checkout is not UTF-8"))
+        })
+        .collect()
+}
+
+/// Turn each path of the command line, relative to the current folder, into the path
+/// from the root of the checkout, as Fossil's `file_tree_name` does.
+///
+/// In the root of the checkout, a relative path stays as written. Below
+/// the root, the command joins the path to the current folder and folds each `.` and
+/// `..` by name, without reading the disk. An absolute path must lie in the root.
+/// The root itself becomes `.`.
+/// # Arguments
+/// * `paths` - The paths as the person typed them.
+/// # Returns
+/// The paths from the root of the checkout, in the same order. Outside a checkout the
+/// paths stay as written, and admission then refuses the command.
+/// # Errors
+/// Refuses a path that leaves the checkout, in the words of `fossil add`, a current
+/// folder that cannot be read, and a folder name below the root that is not UTF-8.
+pub(crate) fn tree_paths(paths: Vec<String>) -> Result<Vec<String>, Error> {
+    if paths.is_empty() {
+        return Ok(paths);
+    }
+    let Some((root, below)) = here_in_checkout()? else {
+        return Ok(paths);
+    };
+    // The names of the root are read only for a path that needs them, so a root that
+    // is not UTF-8 keeps each relative path of the root as before.
+    let mut root_names: Option<Vec<String>> = None;
+    paths
+        .into_iter()
+        .map(|path| {
+            // An empty path would name the current folder, and with it every file below.
+            if path.is_empty() {
+                return Err(Error::from("an empty path names no file"));
+            }
+            if below.is_empty() && !path.starts_with('/') {
+                return Ok(path);
+            }
+            if root_names.is_none() {
+                root_names = Some(
+                    names(&root)?
+                        .into_iter()
+                        .filter(|name| name != "/")
+                        .collect(),
+                );
+            }
+            let root = root_names.as_deref().unwrap_or_default();
+            let mut folded: Vec<&str> = Vec::new();
+            let start: Vec<&str> = if path.starts_with('/') {
+                Vec::new()
+            } else {
+                root.iter().chain(&below).map(String::as_str).collect()
+            };
+            for part in start.into_iter().chain(path.split('/')) {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        folded.pop();
+                    }
+                    name => folded.push(name),
+                }
+            }
+            let skip = root.len();
+            let inside = folded.len() >= skip && root.iter().zip(&folded).all(|(a, b)| a == b);
+            if !inside {
+                return Err(Error::from(format!("file outside of the checkout: {path}")));
+            }
+            let tail = folded[skip..].join("/");
+            Ok(if tail.is_empty() {
+                ".".to_owned()
+            } else {
+                tail
+            })
+        })
+        .collect()
+}
+
+/// Give a path from the root of the checkout as a path from the current folder, as
+/// `fossil status` prints it with its setting `relative-paths`.
+/// # Arguments
+/// * `path` - The path from the root.
+/// * `below` - The names of the folders from the root down to the current folder.
+/// # Returns
+/// The path from the current folder, with `..` for each folder to climb.
+pub(crate) fn from_here(path: &str, below: &[String]) -> String {
+    let parts: Vec<&str> = path.split('/').collect();
+    let common = below
+        .iter()
+        .zip(&parts)
+        .take_while(|(a, b)| a.as_str() == **b)
+        .count()
+        .min(parts.len().saturating_sub(1));
+    let mut out: Vec<&str> = vec![".."; below.len() - common];
+    out.extend(&parts[common..]);
+    out.join("/")
+}
+
+/// The names of the folders from the root of the checkout down to the current folder.
+/// # Arguments
+/// * `root` - The registered root of the checkout.
+/// # Returns
+/// The names, or none when the current folder is the root or lies outside it.
+pub(crate) fn below_root(root: &Path) -> Vec<String> {
+    std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|here| here.strip_prefix(root).ok().map(Path::to_owned))
+        .and_then(|below| names(&below).ok())
+        .unwrap_or_default()
+}
+
 /// Native selections observed through the common invocation policy.
 struct Selection {
     /// Canonical existing database path.
@@ -533,14 +735,14 @@ async fn admit(
         found,
         ..
     } = selection(&options)?;
-    let Some((_, Some(existing))) = found else {
-        // The folder of the process; a folder that is gone prints as an empty name.
-        let here = std::env::current_dir().unwrap_or_default();
-        let here = here.display();
-        return Err(format!(
-            "checkout operation requires a complete checkout locator: no checkout holds {here}, because neither it nor a folder above it holds .gossil/checkout.json. Run the command in the folder of the checkout, or open a checkout here with gos v open --repository REPO --checkout ID --root ."
-        )
-        .into());
+    let existing = match found {
+        Some((_, Some(existing))) => existing,
+        Some((root, None)) => return Err(no_locator(&root).into()),
+        None => {
+            // The folder of the process; a folder that is gone prints as an empty name.
+            let here = std::env::current_dir().unwrap_or_default();
+            return Err(not_in_checkout(&here).into());
+        }
     };
     let mut owner = if read {
         LocalOwnerRepository::open_read_only(&repository, limits()).await?
@@ -855,6 +1057,26 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A path from the root prints from the current folder with a `..` for each folder
+    /// to climb, as `fossil status` prints it, and unchanged in the root.
+    #[test]
+    fn a_path_prints_from_the_current_folder() {
+        let below = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(from_here("top.txt", &[]), "top.txt");
+        assert_eq!(from_here("d/n.txt", &below(&["d"])), "n.txt");
+        assert_eq!(from_here("top.txt", &below(&["d"])), "../top.txt");
+        assert_eq!(from_here("d/e/m.txt", &below(&["d"])), "e/m.txt");
+        assert_eq!(from_here("d/n.txt", &below(&["d", "e"])), "../n.txt");
+        assert_eq!(from_here("x/y", &below(&["d", "e"])), "../../x/y");
+        // A file whose name equals the current folder keeps its name.
+        assert_eq!(from_here("d", &below(&["d"])), "../d");
+        assert_eq!(names(Path::new("a/b")).unwrap(), below(&["a", "b"]));
+    }
     /// A file of exactly 20,000,000 bytes gives no warning and one byte more gives one.
     /// A directory, a symbolic link and a missing path give none.
     /// # Panics

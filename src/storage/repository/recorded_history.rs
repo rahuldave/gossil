@@ -4416,18 +4416,20 @@ impl WriteTransaction<'_> {
                 parse,
             )
             .await?;
-        // The racy stamp of a commit or an update, and the undo keys, may stand beside
-        // the three native keys.
-        let vars = super::undo::without_undo_keys(super::edits::without_racy_stamp(
-            bounded_rows(
-                self,
-                "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
-                vec![Value::Text(checkout_id.to_owned())],
-                8,
-                width,
-                work,
-            )
-            .await?,
+        // The racy stamp, the default user and the undo keys may stand beside the
+        // three native keys.
+        let vars = super::undo::without_undo_keys(super::default_user::without_default_user(
+            super::edits::without_racy_stamp(
+                bounded_rows(
+                    self,
+                    "SELECT name,value FROM g_vvar WHERE checkout_id=?1 ORDER BY name",
+                    vec![Value::Text(checkout_id.to_owned())],
+                    9,
+                    width,
+                    work,
+                )
+                .await?,
+            )?,
         )?);
         // Admission at open refuses another count first, so this guards a changed database.
         ensure(vars.len() == 3, "recording native checkout keys")?;

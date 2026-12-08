@@ -655,6 +655,13 @@ pub fn entry() -> std::process::ExitCode {
     {
         return crate::vcs_verify::run(&args[2..]);
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "user")
+    {
+        return crate::vcs_user::run(&args[2..]).map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
     if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "lock")
     {
         return crate::vcs_lock::run(&args[2..], crate::storage::FossilLock::Locked);
@@ -846,6 +853,7 @@ mod tests {
             "backup",
             "lock",
             "unlock",
+            "user",
             "cat",
             "diff",
             "branch",
@@ -897,7 +905,7 @@ mod tests {
         }
         assert_eq!(
             help::command(OsStr::new("log")).unwrap(),
-            "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]\n\n\
+            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text]\n\n\
              Print recorded check-ins as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise.\nNames: timeline, log.\n"
         );
     }

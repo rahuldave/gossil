@@ -62,7 +62,8 @@ pub use repository::{
     ProjectInitRequest, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
     ScopeMove, ScopeOutcome, SharedView, SkippedPath, StockLeaf, TagEntry, TagOutcome, TagRequest,
     TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
-    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, VerifySummary, VersionStamp,
+    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
+    VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

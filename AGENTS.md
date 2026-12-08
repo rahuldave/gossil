@@ -72,6 +72,22 @@ The CLI also exposes `vcs init` and `vcs new` through `gossil` or `gos`, with
 `v` as the group alias. These create an empty repository without a checkout. See
 `docs/cli.md` for the separate native `vcs open` contract.
 
+Every other `gos v` command that needs a checkout finds it as Fossil does.
+`infer_selection` in `src/vcs_open.rs` reads the repository and the checkout from
+the nearest `.gossil/checkout.json` at or above the current folder. Admission
+refuses a given `--repository` or `--checkout` that disagrees with it. `tree_paths`
+there turns each `--path` relative to the current folder into a path from the root,
+and `status` prints each path from the current folder. `init`, `open`, `verify`,
+`backup`, `lock` and `unlock` keep their explicit repository.
+
+A write without `--user` takes the default user in the order of Fossil's
+`user_select`, through `src/vcs_user.rs` and `src/storage/repository/default_user.rs`.
+The order is the `g_vvar` row `default-user` that `gos v user default NAME` sets, the
+`config` row `default-user`, then `GOSSIL_USER`, `USER`, `LOGNAME` and `USERNAME` that
+name a login of the table `user`. It prints `User: NAME (from SOURCE)`. A commit no
+longer needs `--all-tracked`. `tests/infer_selection_cli.rs` checks each command, and
+`just path-oracle` compares the paths from a subfolder with the pinned Fossil.
+
 The private `src/product/help.rs` table gives product, group and command help.
 It must list every command that `src/product.rs` dispatches. Unknown names exit 2.
 
@@ -125,7 +141,7 @@ proof of the history.
 ID and exact-root views authenticate the folder of one registration;
 the library methods publish no locator. The source `vcs open` adapter registers
 or reopens a checkout and publishes or reconstructs its owner-local locator.
-It requires explicit repository and checkout selection, with `--root` for first
+It requires `--repository` and `--checkout`, with `--root` for first
 registration. A first registration refuses an ID or a root that overlaps
 another checkout, then updates to the tip of trunk or to `VERSION`, as
 `fossil open` does, through `MaterializeKind::Open` in `update.rs`. It carries no
@@ -180,11 +196,11 @@ admission accepts beside the three native keys. Each command that writes
 `g_vfile.mtime` must store the stamp.
 
 Both executable and group aliases accept `rm`, with the alias `forget`, `scope`
-and `commit` with explicit repository, checkout and scope selections. `rm`
+and `commit`, and `scope` takes an explicit `--scope`. `rm`
 marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file.
 
-Commit requires a scope for each tracked path, and explicit actor and comment.
+Commit requires a scope for each tracked path, and a comment.
 Without `--date-override`, or with `now`, a commit, a branch or a tag takes its
 date in its write transaction, through `clock_date` in `recording.rs` and
 `after_newest` in `src/date_option.rs`. The date is the clock in UTC, or one
@@ -505,8 +521,8 @@ reads no working-file contents and
 makes no durable mutation.
 
 The source CLI exposes `timeline` and `log` through
-both executable and group aliases. It requires explicit repository and checkout
-selections and an existing matching locator, then prints one page of ordered
+both executable and group aliases. It reads the repository and the checkout from
+the locator of the current folder, then prints one page of ordered
 NDJSON, or of the text of `fossil timeline` with `--format text`. The page holds 20 entries, or the entries that `-n`/`--limit` and
 `--offset` choose, as in Fossil. `recorded_timeline_page` reads only the
 manifests up to the end of the page, each under the ceilings of one artifact,
@@ -771,7 +787,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.52.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.53.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

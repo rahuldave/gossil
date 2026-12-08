@@ -147,7 +147,8 @@ fn fresh_process_tracking_is_persistent_and_requires_complete_binding() {
         assert!(!result.status.success());
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
-            stderr.contains("no checkout holds") && stderr.contains("gos v open --repository REPO"),
+            stderr.contains("with no checkout.json")
+                && stderr.contains("gos v open --repository REPO"),
             "{stderr}"
         );
         assert!(!locator.exists());

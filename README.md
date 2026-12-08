@@ -172,11 +172,11 @@ private. It reads each file whose size or time differs from its checkout record,
 as Fossil does, so it finds edits made without re-adding.
 It writes a private check-in and leaves the shared line as it is.
 
-Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) with explicit
-repository and checkout selections to inspect the current recorded checkout.
+Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) in a checkout
+to inspect the current recorded checkout.
 It prints complete shared and private heads, and whether the file is locked against
-stock Fossil. It preserves the supplied repository path spelling as a JSON string, and
-requires a complete existing locator.
+stock Fossil. It prints the repository path as the locator or `--repository` spells it, as a JSON
+string, and requires a complete existing locator.
 This bounded current-checkout command does not offer timeline or revision selection.
 
 The source CLI offers [add and status](docs/cli.md#add-explicit-paths-and-inspect-pending-additions).
@@ -185,8 +185,11 @@ pending removal or a missing file, and prints its actual scope. [`rm`](docs/cli.
 or `forget`, stops tracking a file at the next commit and leaves it on disk.
 
 Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)
-with explicit repository, checkout and scope choices. Commit also requires
-`--all-tracked`, `--user`, and `--comment` or `--message-file`. Without
+in a checkout. Each command reads the repository and the checkout from the locator
+`.gossil/checkout.json` of the current folder, and takes each path relative to that
+folder. Scope needs `--scope`, and commit needs `--comment` or `--message-file`.
+Without `--user`, a commit takes the default user in the order of Fossil, which
+[`vcs user default`](docs/cli.md#find-the-checkout-the-paths-and-the-user) sets. Without
 `--date-override`, the commit takes the time of the clock in UTC. When the
 clock does not pass the date of the newest check-in or control artifact, the
 commit takes one millisecond after that date.
@@ -202,7 +205,7 @@ through `LocalOwnerRepository::recorded_timeline` and `RecordedCheckin`.
 It returns full native identities and exact metadata bytes of both lines, newest
 first from their tips and shared root last, within explicit operation limits. The source
 [`vcs timeline` and `vcs log` commands](docs/cli.md#read-recorded-ancestry)
-print that ancestry as compact NDJSON with explicit repository and checkout selections,
+print that ancestry as compact NDJSON, for the checkout that holds the current folder,
 20 check-ins at a time unless `--limit` and `--offset` choose another page. With
 `--format text`, they print the same page in the form of `fossil timeline`, for a person to read.
 Timeline and log were first released in `v0.8.0`.

@@ -37,8 +37,8 @@ Gest is a task and artifact tracker. The converters in the module table use its 
 
 Use [`vcs info`](cli.md#inspect-current-recorded-checkout-identity) to show the
 current recorded checkout, its shared and private heads, and whether the file is
-locked against stock Fossil. Explicit repository
-and checkout selections and a complete locator are required. The source
+locked against stock Fossil. It reads the repository and the checkout from the
+complete locator of the current folder. The source
 [`vcs timeline` and `vcs log` commands](cli.md#read-recorded-ancestry)
 print recorded ancestry as compact NDJSON, or as text with `--format text`, one
 page at a time, with Fossil's `--limit` and `--offset`. Historical revision selection
@@ -120,7 +120,8 @@ Add alone chooses neither shared nor private scope and stores no file bytes.
 The [private recording library](native-storage.md#private-recording-library)
 requires an explicit scope for every tracked path. A commit captures the current
 bytes and executable modes of the files of its scope. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-require explicit repository, checkout, scope and recording metadata. Try the
+read the repository and the checkout from the locator of the current folder, and need
+a scope and a comment. Try the
 [private recording walkthrough](getting-started.md#record-private-files-from-source).
 Scope and commit were first released in `v0.6.0`.
 [Development](development-plan.md#current-scope) lists what remains.

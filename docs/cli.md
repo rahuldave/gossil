@@ -35,6 +35,67 @@ number of paths shown. Each diagnostic requires the `vcs` or `v` group.
 The [help section](#get-help) says how to list the commands.
 File data comes from paths and goes to paths. Stdin and stdout do not carry it.
 
+## Find the checkout, the paths and the user
+
+A `vcs` command that needs a checkout finds it as Fossil and Git do. It reads the
+locator `.gossil/checkout.json` of the current folder, or of the nearest folder above
+it, which `vcs open` wrote. The locator names the repository and the checkout, so
+`--repository` and `--checkout` are optional. A flag that is given must name what the
+locator names, and a conflict exits 1. Outside a checkout the command exits 1 with
+`no checkout holds FOLDER`, and names `gos v open`.
+
+A `.gossil` folder with no `checkout.json` exits 1 too, and names the `gos v open` that
+writes the file again. The command first resolves each symbolic link in the path of the current folder.
+
+| Commands | Repository and checkout |
+|---|---|
+| `info`, `add`, `rm`, `status`, `scope`, `commit`, `update`, `checkout`, `revert`, `undo`, `redo`, `timeline`, `log`, `cat`, `diff`, `branch`, `tag`, `close`, `user` | From the locator, or from `--repository` and `--checkout` that agree with it |
+| `open` | `--repository` and `--checkout`, always |
+| `init` | The file name of the new repository |
+| `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
+
+Each `--path` of `add`, `rm`, `scope`, `revert`, `cat` and `diff` is relative to the
+current folder, as a file name of `fossil add` is. Below the root, the command joins the
+path to the current folder and folds each `.` and `..` by name, as Fossil's
+`file_tree_name` does. An absolute path must lie in the root of the checkout. A path
+that leaves the checkout exits 1 with `file outside of the checkout: PATH`. In the
+root, the command uses a relative path as written. When a folder name between the root
+and the current folder is not UTF-8, a `--path` exits 1 with
+`a folder name of the checkout is not UTF-8`, and the command changes nothing.
+
+`status` prints each path from
+the current folder, as `fossil status` does with its default setting
+`relative-paths`. `add`, `rm`, `revert`, `cat` and `diff` name each path from the
+root, as `fossil add`, `fossil rm`, `fossil revert` and `fossil diff` do.
+`just path-oracle` compares these paths with the pinned Fossil.
+
+A command that writes an artifact, `commit`, `branch new`, `branch close`,
+`branch reopen`, `tag add` and `tag cancel`, takes its user from `--user USER`. Without
+it, the command takes the first of these, in the order of Fossil's `user_select`:
+
+1. The default user of the checkout, which `gos v user default USER` sets. It is the
+   row `default-user` of `g_vvar`, as Fossil keeps it in the table `vvar` of the
+   checkout.
+2. The default user of the repository, the row `default-user` of `config`, which
+   `fossil user default -R REPO USER` sets.
+3. The first of the environment variables `GOSSIL_USER`, `USER`, `LOGNAME` and
+   `USERNAME` whose value is a login of the table `user`, as `gos v init` reads them.
+   `GOSSIL_USER` takes the place of `FOSSIL_USER`. A name that the table lacks is
+   skipped, as in Fossil.
+
+With none, the command exits 1 with `cannot tell who you are`, and writes nothing. A
+command that took the default prints `User: NAME (from SOURCE)` as its last line of
+standard output, where `SOURCE` is `local check-out`, `repository` or the name of the
+variable. A stored default, like `--user`, need not be a login of the table `user`,
+because Gossil has no `user new`. Fossil requires one.
+
+`gos v user default [-v|--verbose] [USER]` works as `fossil user default` does in a
+checkout. With `USER` it sets the default of the checkout, and an empty name or
+`nobody` clears it. A `USER` over 4096 bytes exits 1 and stores no default. With no
+`USER`, or with `-v`, it prints the user that a write would
+take, and `-v` adds `(determined by SOURCE)`. Each other subcommand of `fossil user`
+exits 69.
+
 ## Get help
 
 Both executables print help. The help lists the groups and commands that this
@@ -864,10 +925,12 @@ Then run these commands from the registered checkout root or one of its descenda
 /path/to/gos v status --repository /absolute/history.gossil --checkout work
 ```
 
-Both `--repository` and `--checkout` are required exactly once. Repeat `--path PATH` for each file
-or directory. The path `.` names the registered root.
-There are no positional path lists. Paths are exact UTF-8 names relative to the
-registered root, regardless of the invocation directory.
+`--repository` and `--checkout` may each be given at most once, and each one left out comes from
+the locator, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says. Repeat `--path PATH` for each file
+or directory. There are no positional path lists. Each path is UTF-8 and relative to the
+current folder, as a file name of `fossil add` is, so `.` names the current folder, and
+the registered root when the command runs there. Add and rm print each path from the
+registered root, and status prints each path from the current folder.
 
 Status accepts no paths. It takes `--hash` at most once, with no value, as `fossil status --hash` does.
 
@@ -1042,7 +1105,7 @@ edited after add.
 A path that names a directory makes add walk it, as `fossil add DIR` does. The
 walk enters each directory below it, and tracks each regular file that it finds.
 The new rows take the order of their paths, as in Fossil. Paths that the walk
-finds are relative to the registered root, as other paths are.
+finds are stored relative to the registered root, as every tracked path is.
 
 The walk leaves out these entries without a line on stderr, as Fossil does:
 
@@ -1176,8 +1239,8 @@ check-in, with and without `--dotfiles`.
 /path/to/gos v rm --repository /absolute/history.gossil --checkout work --path notes/review.md
 ```
 
-`rm` takes the grammar of `add`, with `--repository` and `--checkout` exactly once
-and `--path PATH` once for each file. It prints the status table, as `add` does.
+`rm` takes the grammar of `add`, with `--repository` and `--checkout` at most once
+and `--path PATH`, relative to the current folder, once for each file. It prints the status table, as `add` does.
 Both executable names and both group aliases accept `rm` and `forget`.
 
 | Path | What `rm` does |
@@ -1247,7 +1310,8 @@ of this section says.
 
 `vcs checkout`, or `co`, moves a clean checkout to VERSION or to `--latest`, as
 `fossil checkout` does. In both commands `--latest` names `tip`. Both commands
-take `--repository` and `--checkout` exactly once.
+take `--repository` and `--checkout` at most once, and read each one left out from the
+locator, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says.
 
 | Command | Options |
 |---|---|
@@ -1492,7 +1556,8 @@ does. The [next section](#revert-undo-and-redo) describes undo.
 `vcs revert` drops the edits of a checkout, as `fossil revert` does. `vcs undo`
 takes the last revert or update back, and `vcs redo` takes the last undo back,
 as `fossil undo` and `fossil redo` do. Each takes `--repository` and
-`--checkout` exactly once.
+`--checkout` at most once, and reads each one left out from the locator. Each `--path`
+of revert is relative to the current folder.
 
 ```sh
 /path/to/gos v revert --path src/a.c --repository /absolute/history.gossil --checkout work
@@ -1636,8 +1701,9 @@ test runs `gos`. The table holds the cases of both files:
 ## Print a recorded file
 
 `vcs cat` prints the recorded bytes of files of one version, as `fossil cat` does.
-It takes `--repository` and `--checkout` exactly once, `--path PATH` once for each
-file, and `-r` or `--revision VERSION` at most once:
+It takes `--repository` and `--checkout` at most once, and reads each one left out from
+the locator. It takes `--path PATH` once for each file, and `-r` or
+`--revision VERSION` at most once:
 
 ```sh
 /path/to/gos v cat --repository /absolute/history.gossil --checkout work --path notes/plan.md -r prev
@@ -1650,9 +1716,9 @@ checkout, and `prev` and `next` count from it. As in `update`, `tip` names the t
 of the private line. So after a shared commit, it differs from the `tip` of
 `fossil cat`.
 
-Run cat from the registered root or a folder below it. From any of those folders,
-a path is the exact recorded name of a file, relative to the registered root. A
-directory is not a file. But `fossil cat` takes a path relative to the current folder.
+Run cat from the registered root or a folder below it. A path is relative to the
+current folder, as in `fossil cat`, and must name a recorded file. A directory is not
+a file.
 
 Cat prints the bytes of each file in the order of the `--path` options, with
 nothing between them, and adds no newline. It reads no working file, so an edit on
@@ -1703,8 +1769,8 @@ the private tip, and `fossil cat` reads `tip` as the shared tip and knows no
 ## Show the changes of files
 
 `vcs diff` shows the changes of tracked files, as `fossil diff` does. It takes
-`--repository` and `--checkout` exactly once, and `--path PATH` once for each file
-or folder to show:
+`--repository` and `--checkout` at most once, and reads each one left out from the
+locator. It takes `--path PATH` once for each file or folder to show:
 
 ```sh
 /path/to/gos v diff --repository /absolute/history.gossil --checkout work --path notes
@@ -1716,7 +1782,7 @@ that the checkout is at with the working files. `--from` and `--to` take the ver
 [update](#update-or-check-out-a-version), as `cat` does. `--to` needs `--from`, as in
 Fossil.
 
-A path is relative to the registered root, as in `cat`. A folder shows the files
+A path is relative to the current folder, as in `cat`. A folder shows the files
 below it, and `.` shows every file. With no `--path`, diff shows every file. As in
 Fossil, a path may end in `/` or start with `./`, so `d/` names the folder `d` and
 `./a` names the file `a`. The options `--path`, `--from`, `--to` and `--context`
@@ -1968,7 +2034,9 @@ the only propagating tag that Gossil writes is a branch. The cards of `branch ne
 tagged basis differ from Fossil, so that the first check-in of a shared branch
 never names a private tag.
 
-`new`, `close` and `reopen` need `--user USER`. `--date-override DATE` and
+`new`, `close` and `reopen` take `--user USER`, or the default user, as the
+section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user)
+says. `--date-override DATE` and
 `--allow-future` work as for a commit. Without a date, or with `now`, the command
 takes the time of the clock in UTC. When the clock does not pass the date of the newest
 check-in or control artifact, it takes one millisecond after that date, as a commit does.
@@ -2016,7 +2084,7 @@ check-in of a private branch has.
 | A close of `trunk`, of the private line, or of a check-in of either | 1 |
 | A control date that Gossil does not read, such as `tomorrow`, a date more than one day after the clock without `--allow-future`, a date that does not follow each check-in and control artifact, or no date when the newest check-in or control artifact is more than one day after the clock, without `--allow-future` | 1 |
 | A commit at a closed tip | 1 |
-| `new`, `close` or `reopen` with no `--user` | 1 |
+| `new`, `close` or `reopen` with no `--user` and no default user | 1 |
 | `--bgcolor`, `--nosign` or `--user-override`, and `new -c` | 69 |
 | `--allow-fork` of `commit` | 69 |
 
@@ -2149,9 +2217,10 @@ or `-h` before `--` prints the usage.
 
 ### Add and cancel a tag
 
-`add` and `cancel` need `--user USER`, and take `--date-override DATE` and
-`--allow-future` as `branch close` does. The date must follow each check-in and
-control artifact of the repository, as for `branch close`. They print nothing, as Fossil does. With `-n` or `--dry-run`, they print
+Like `branch close`, `add` and `cancel` take `--user USER` or the default user,
+and they take `--date-override DATE` and `--allow-future`. The date must follow each check-in and
+control artifact of the repository, as for `branch close`. They print nothing, as Fossil does, except the line of the default user when they took
+it. With `-n` or `--dry-run`, they print
 the control artifact and write nothing. A dry run of a public artifact prints the
 line `PUBLISH tag NAME` first.
 
@@ -2234,10 +2303,10 @@ tags and no private hash, tag name, value or comment.
 
 ## Select scopes and record private files
 
-Run `scope` and `commit` from the registered root or a descendant. Both require
-`--repository PATH` and `--checkout ID` exactly once, plus a complete matching
-locator. Use `vcs open` first to publish or recover that locator. Neither command
-infers a repository, checkout or scope. The configuration, marker and identity
+Run `scope` and `commit` from the registered root or a descendant. Both take
+`--repository PATH` and `--checkout ID` at most once, and read each one left out from
+the complete locator of the current folder, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says. Use `vcs open`
+first to publish or recover that locator. Neither command infers a scope. The configuration, marker and identity
 checks described for open also apply.
 
 ### Select path scopes
@@ -2247,7 +2316,7 @@ checks described for open also apply.
 ```
 
 `--scope shared|private` is required exactly once. Give at least one
-`--path PATH`, relative to the registered root, and repeat that option for each
+`--path PATH`, relative to the current folder, and repeat that option for each
 path. The one chosen scope applies to every path in this request.
 
 `PATH` names a tracked file, a directory or `.`:
@@ -2336,12 +2405,13 @@ included, and so later than the root date. These examples assume a repository ma
 
 | Required option | Meaning |
 |---|---|
-| `--all-tracked` | Include the complete tracked set; no path subset is accepted |
-| `--user ACTOR` | Explicit nonempty actor text, at most 4096 UTF-8 bytes |
 | `-m`/`--comment TEXT` or `-M`/`--message-file FILE` | Explicit nonempty comment, at most 999,994,880 UTF-8 bytes; give one of the two |
 
 | Optional option | Meaning |
 |---|---|
+| `--repository REPO`, `--checkout ID` | Must agree with the locator of the current folder, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says |
+| `--all-tracked` | Accepted and changes nothing. The commit records the complete tracked set of its scope, as `fossil commit` with no file name does; no path subset is accepted |
+| `--user ACTOR` | Nonempty actor text, at most 4096 UTF-8 bytes. Without it, the default user, which the commit prints on its last line |
 | `--date-override DATE` | The date of the check-in, at most 64 UTF-8 bytes. Without it, or with `now`, the date is the time of the clock in UTC, to the millisecond, or one millisecond after the newest check-in or control artifact when the clock does not pass it. A date with a space for the `T`, or with an offset such as `+05:30`, `-0800` or `+05`, is converted to UTC |
 | `--allow-future` | Let a date pass that is more than one day after the clock. Without it, such a date exits 1, because each later check-in would need a later date too. With no `--date-override`, it lets the commit take the millisecond after the newest date of the repository when that date is more than one day after the clock |
 | `--scope private` | Record the files of the private scope. This is the default |
@@ -3190,7 +3260,7 @@ Run `info` from the registered root or a descendant with a complete checkout loc
 ```
 
 Both executable names accept both `vcs` and `v`. Repository and checkout selections
-are required exactly once. The command accepts no revision argument, hash prefix,
+are optional, at most once each, and each one left out comes from the locator. The command accepts no revision argument, hash prefix,
 tag, `--root` or `--json`. Standalone `--help` or `-h` succeeds without reading a checkout.
 
 Success prints exactly six lines in this order:
@@ -3206,8 +3276,9 @@ fossil-lock: locked_OR_unlocked
 
 Each line has one ASCII space after the colon and ends with LF, including the
 last line. Both paths are standard JSON strings with escaping for special
-characters. `repository` preserves the supplied UTF-8 spelling, including relative
-paths and symlink aliases, after successful admission. Non-UTF-8 repository input
+characters. `repository` preserves the UTF-8 spelling of `--repository`, including relative
+paths and symlink aliases, after successful admission. Without `--repository`, it is
+the path that the locator names. Non-UTF-8 repository input
 is rejected without lossy conversion. `local-root` is the authenticated canonical
 registered root.
 
@@ -3265,7 +3336,9 @@ just gossil v log --checkout ID --repository REPO -n 50 --offset 20
 ```
 
 Replace `REPO` and `ID` with the existing database and exact checkout identity.
-Both selectors are required, each once, with separate values in any order.
+Both selectors are optional, each at most once, with separate values in any order.
+Each one left out comes from the locator of the current folder.
+
 Repository text is bounded to 4096 UTF-8 bytes and checkout text to 1024 bytes.
 Empty values, NUL, invalid UTF-8, duplicate or unknown options, positional
 arguments and `--name=value` forms fail. There are no filters, revision selectors

@@ -66,7 +66,9 @@ fn covers_every_feature(steps: &[Step]) {
         "fossil push ",
     ] {
         assert!(
-            steps.iter().any(|step| step.command.starts_with(verb)),
+            steps
+                .iter()
+                .any(|step| step.command.starts_with(verb) || step.command == verb.trim_end()),
             "the guide runs no {verb}"
         );
     }

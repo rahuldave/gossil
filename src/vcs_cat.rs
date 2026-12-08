@@ -1,7 +1,8 @@
 //! Adapt `cat`, which prints recorded files of a version on standard output.
 //!
-//! `cat` takes explicit repository and checkout selections, as the other `vcs`
-//! commands do, and a `--path PATH` for each file, relative to the registered root.
+//! `cat` reads the repository and the checkout from the locator of the current folder,
+//! as the other `vcs` commands do, and a `--path PATH` for each file, relative to the
+//! current folder, as in `fossil cat`.
 //! It prints the bytes of each file one after the other, with nothing between them,
 //! as `fossil cat` does. With no `-r`, it reads the version that the checkout is at.
 //! The read runs in the one read snapshot of a read command, takes no write lock and
@@ -16,8 +17,7 @@ use std::{cell::Cell, ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str =
-    "Usage: gos v cat --repository REPO --checkout ID --path PATH [--path PATH ...] [-r VERSION]";
+const USAGE: &str = "Usage: gos v cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r VERSION]";
 
 /// The flags of `fossil cat` that this build refuses with status 69.
 const REFUSED: &[&str] = &["-o", "--out", "-R"];
@@ -107,9 +107,12 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
     if paths.is_empty() {
         return Err(format!("cat requires --path PATH\n{USAGE}").into());
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
+    // Each path is relative to the current folder, as in Fossil and Git.
+    let paths = crate::vcs_open::tree_paths(paths)?;
     Ok(Options {
-        repository: repository.ok_or("cat requires --repository REPO")?,
-        checkout: checkout.ok_or("cat requires --checkout ID")?,
+        repository,
+        checkout,
         paths,
         version,
     })
