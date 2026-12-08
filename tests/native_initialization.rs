@@ -129,7 +129,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         )
         .await,
         vec![vec![
-            Value::Integer(9),
+            Value::Integer(10),
             Value::Integer(1),
             Value::Integer(0)
         ]]
@@ -139,7 +139,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*' ORDER BY name",
     )
     .await;
-    assert_eq!(names.len(), 61);
+    assert_eq!(names.len(), 77);
     for row in names {
         let Value::Text(table) = &row[0] else {
             panic!("table name");
@@ -151,6 +151,8 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
                 "g_public_receipt",
                 "g_receive",
                 "g_admitted",
+                // The `main` compartment of the host (CMP-T01).
+                "g_compartment",
             ]
             .contains(&table.as_str()),
         );
@@ -476,7 +478,8 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11",
         "UPDATE g_storage SET checkout_count=1",
     ] {
         // Open checks the schema, the owner, the marker and the counter itself.

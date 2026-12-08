@@ -1,4 +1,4 @@
--- Catalog9 checkout namespace, as in catalogs 7 and 8: the catalog1 checkout tables, and the inode and the
+-- Catalog10 checkout namespace, as in catalogs 7 to 9: the catalog1 checkout tables, and the inode and the
 -- change time (ctime, in nanoseconds) of each file in g_vfile and g_undo_vfile.
 -- g_undo_vfile also keeps the chosen scope of each saved pending addition.
 -- Native fields retain spelling, affinity, defaults and nullable behavior.

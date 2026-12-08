@@ -1,4 +1,4 @@
-//! Run the full proof of a catalog 9 repository, or the proof of one issue, on demand.
+//! Run the full proof of a catalog 10 repository, or the proof of one issue, on demand.
 //!
 //! [`LocalOwnerRepository::verify`] replays each check-in and each issue artifact,
 //! and compares each native and typed table with that replay.
@@ -241,7 +241,9 @@ impl LocalOwnerRepository {
             // check stays out of the full proof, which a write runs on a stock arrival, so
             // that `gos v roles set` can always replace the row.
             tx.agentic_roles().await?;
-            let tags = "SELECT count(*) FROM tag WHERE tagname GLOB 'tkt-*'";
+            // An artifact entity of the source registry is no issue.
+            let tags =
+                "SELECT (SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";
             let issues = scalar_i64(&tx.query_bound(tags, vec![]).await?)?;
             Ok(VerifySummary {
                 checkins: history.map_or(0, |history| history.checkins),

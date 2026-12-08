@@ -10,7 +10,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 9, the newest catalog of Gossil storage.
+project. The repository must be at catalog 10, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 

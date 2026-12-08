@@ -190,7 +190,7 @@ pub(crate) fn tasks(tickets: &[IssueTicket]) -> Vec<Task<'_>> {
                 values,
                 order,
             }),
-            IssueRecord::Project(_) => None,
+            IssueRecord::Project(_) | IssueRecord::Artifact(_) => None,
         })
         .collect()
 }

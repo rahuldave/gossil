@@ -76,6 +76,11 @@ impl Limits {
     };
 }
 
+/// The most commits that [`GitRepository::anchor_commits`] reads at registration, by SRC-04.
+///
+/// `source add` passes this value, so it refuses a history of more commits before any effect.
+pub const ANCHOR_WALK_LIMIT: usize = 1_000_000;
+
 /// The hash algorithm of a Git repository, from `extensions.objectFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectFormat {
@@ -390,6 +395,191 @@ pub struct RepositoryConfig {
     pub unread_includes: bool,
 }
 
+/// The values of the process environment that decide which global and system configuration
+/// files Git reads.
+///
+/// The caller fills it, for example with [`HookConfigEnv::from_process`], so a test can pass
+/// explicit values. Each field holds the variable as it is, or `None` when it is unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HookConfigEnv {
+    /// `HOME`, the folder of `~/.gitconfig` and of the default XDG folder.
+    pub home: Option<PathBuf>,
+    /// `XDG_CONFIG_HOME`, whose `git/config` is a global file. Git ignores an empty value.
+    pub xdg_config_home: Option<PathBuf>,
+    /// `GIT_CONFIG_GLOBAL`, the only global file when it is set.
+    pub git_config_global: Option<PathBuf>,
+    /// `GIT_CONFIG_SYSTEM`, the system file in place of `/etc/gitconfig`.
+    pub git_config_system: Option<PathBuf>,
+    /// True when `GIT_CONFIG_NOSYSTEM` is a true value of Git, so Git reads no system file.
+    pub git_config_nosystem: bool,
+}
+
+impl HookConfigEnv {
+    /// Read the five variables from the environment of this process.
+    ///
+    /// `GIT_CONFIG_NOSYSTEM` is true for `true`, `yes`, `on` or a nonzero integer, in any case.
+    /// A value that Git does not read as a boolean counts as false, so the system file is still
+    /// read, and the check can only find more settings.
+    ///
+    /// # Returns
+    /// The values of this process.
+    pub fn from_process() -> Self {
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        Self {
+            home: var("HOME"),
+            xdg_config_home: var("XDG_CONFIG_HOME"),
+            git_config_global: var("GIT_CONFIG_GLOBAL"),
+            git_config_system: var("GIT_CONFIG_SYSTEM"),
+            git_config_nosystem: std::env::var_os("GIT_CONFIG_NOSYSTEM")
+                .is_some_and(|value| git_true(value.as_encoded_bytes())),
+        }
+    }
+
+    /// List the system and global files that Git reads, in the order that Git reads them.
+    ///
+    /// # Returns
+    /// The level and the path of each file. A file may not exist.
+    fn files(&self) -> Vec<(ConfigLevel, PathBuf)> {
+        let mut files = Vec::new();
+        if !self.git_config_nosystem {
+            let system = self
+                .git_config_system
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/etc/gitconfig"));
+            files.push((ConfigLevel::System, system));
+        }
+        if let Some(global) = &self.git_config_global {
+            files.push((ConfigLevel::Global, global.clone()));
+            return files;
+        }
+        let xdg = match (&self.xdg_config_home, &self.home) {
+            (Some(xdg), _) if !xdg.as_os_str().is_empty() => Some(xdg.join("git")),
+            (_, Some(home)) => Some(home.join(".config").join("git")),
+            _ => None,
+        };
+        files.extend(xdg.map(|dir| (ConfigLevel::Global, dir.join("config"))));
+        files.extend(
+            self.home
+                .as_ref()
+                .map(|home| (ConfigLevel::Global, home.join(".gitconfig"))),
+        );
+        files
+    }
+}
+
+/// Report whether `value` is a true value of Git's `git_parse_maybe_bool`.
+///
+/// # Arguments
+/// * `value` - Raw value of an environment variable.
+///
+/// # Returns
+/// True for `true`, `yes`, `on` or a nonzero integer, in any case. False for anything else.
+fn git_true(value: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(value).to_ascii_lowercase();
+    match text.as_str() {
+        "true" | "yes" | "on" => true,
+        _ => text.parse::<i64>().is_ok_and(|number| number != 0),
+    }
+}
+
+/// A level of Git configuration, in the order in which Git reads the levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ConfigLevel {
+    /// The system file, `/etc/gitconfig` or `GIT_CONFIG_SYSTEM`.
+    System,
+    /// A global file of the user, which is `GIT_CONFIG_GLOBAL`, or the XDG file and
+    /// `~/.gitconfig`.
+    Global,
+    /// The `config` file of the common directory.
+    Local,
+    /// The `config.worktree` file of the worktree, when `extensions.worktreeConfig` is true.
+    Worktree,
+}
+
+/// What [`GitRepository::hooks_path_any_level`] found for `core.hooksPath` (GIT-05).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HooksPathCheck {
+    /// No file that Git reads sets the key, and no file has an include.
+    NotSet,
+    /// A file sets the key. It is the last file that sets it, so its value is the one Git uses.
+    Set {
+        /// Level of the file.
+        level: ConfigLevel,
+        /// Path of the file.
+        file: PathBuf,
+        /// Raw value of the key.
+        value: Vec<u8>,
+    },
+    /// A file at or after the last file that sets the key has an `include` or `includeIf`
+    /// section, which the reader did not follow. The key may be set, so the caller refuses.
+    MaybeSet {
+        /// Level of the file.
+        level: ConfigLevel,
+        /// Path of the file.
+        file: PathBuf,
+    },
+}
+
+/// What one configuration file says about `core.hooksPath`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HooksFacts {
+    /// Level of the file.
+    level: ConfigLevel,
+    /// Path of the file.
+    file: PathBuf,
+    /// Raw `core.hooksPath` of the file, the last one when the file sets it twice.
+    hooks_path: Option<Vec<u8>>,
+    /// True when the file has an `include` or `includeIf` section.
+    includes: bool,
+}
+
+impl HooksFacts {
+    /// Take the facts of a parsed file.
+    ///
+    /// # Arguments
+    /// * `level` - Level of the file.
+    /// * `file` - Path of the file.
+    /// * `config` - Parsed contents of the file.
+    ///
+    /// # Returns
+    /// The facts.
+    fn of(level: ConfigLevel, file: &Path, config: &gix_config::File) -> Self {
+        Self {
+            level,
+            file: file.to_path_buf(),
+            hooks_path: config.string("core.hooksPath").map(|v| v.to_vec()),
+            includes: has_includes(Some(config)),
+        }
+    }
+}
+
+/// Combine the facts of each file, in the order in which Git reads the files.
+///
+/// # Arguments
+/// * `facts` - Facts of each file that exists, in Git's order.
+///
+/// # Returns
+/// The last file that sets the key, unless the same or a later file has an include.
+fn combine_hooks_facts(facts: &[HooksFacts]) -> HooksPathCheck {
+    let mut check = HooksPathCheck::NotSet;
+    for fact in facts {
+        if let Some(value) = &fact.hooks_path {
+            check = HooksPathCheck::Set {
+                level: fact.level,
+                file: fact.file.clone(),
+                value: value.clone(),
+            };
+        }
+        if fact.includes {
+            check = HooksPathCheck::MaybeSet {
+                level: fact.level,
+                file: fact.file.clone(),
+            };
+        }
+    }
+    check
+}
+
 /// `GitReadError` names each reason why the reader refuses or fails, with what the user must know.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitReadError {
@@ -559,6 +749,23 @@ pub enum GitReadError {
         /// Limit that applied.
         limit: usize,
     },
+    /// `HEAD` names a branch with no commit, so the repository has no root commit (SRC-04).
+    UnbornHead {
+        /// Full name of the unborn branch, such as `refs/heads/main`.
+        name: Vec<u8>,
+    },
+    /// `HEAD` resolves to an object that is not a commit, so no history starts there.
+    HeadNotACommit {
+        /// ID that `HEAD` resolves to.
+        id: GitObjectId,
+        /// Its actual type.
+        kind: ObjectKind,
+    },
+    /// The history reachable from `HEAD` has more commits than the walk may read (SRC-04).
+    HistoryTooLong {
+        /// Most commits that the walk may read.
+        limit: usize,
+    },
 }
 
 impl fmt::Display for GitReadError {
@@ -665,6 +872,22 @@ impl fmt::Display for GitReadError {
             Self::TooManyParents { id, limit } => {
                 write!(f, "commit {id} has more than {limit} parents")
             }
+            Self::UnbornHead { name } => write!(
+                f,
+                "HEAD names {}, which has no commit, so the repository has no root commit; make a commit first",
+                lossy(name)
+            ),
+            Self::HeadNotACommit { id, kind } => {
+                write!(
+                    f,
+                    "HEAD names {id}, which is a {}, not a commit",
+                    kind.name()
+                )
+            }
+            Self::HistoryTooLong { limit } => write!(
+                f,
+                "the history reachable from HEAD has more than {limit} commits, more than Gossil reads"
+            ),
         }
     }
 }
@@ -1175,6 +1398,10 @@ fn read_config(
         own_bare: None,
         own_worktree: None,
         worktree_config: false,
+        hooks_facts: local
+            .iter()
+            .map(|file| HooksFacts::of(ConfigLevel::Local, &path, file))
+            .collect(),
     };
     let worktree_config = file
         .boolean("extensions.worktreeConfig")
@@ -1193,6 +1420,9 @@ fn read_config(
             hooks_path = Some(value.to_vec());
         }
         if let Some(file) = worktree.as_ref() {
+            layout
+                .hooks_facts
+                .push(HooksFacts::of(ConfigLevel::Worktree, &path, file));
             layout.own_bare = file
                 .boolean("core.bare")
                 .map_err(|error| config_error(&path, error))?;
@@ -1225,6 +1455,8 @@ struct Layout {
     own_worktree: Option<Vec<u8>>,
     /// `extensions.worktreeConfig`, which makes the common values apply to each worktree.
     worktree_config: bool,
+    /// What `config` and, when it applies, `config.worktree` say about `core.hooksPath`.
+    hooks_facts: Vec<HooksFacts>,
 }
 
 /// Make the canonical absolute form of `path`.
@@ -1257,6 +1489,8 @@ pub struct GitRepository {
     objects: gix_odb::Handle,
     /// Canonical object folders, the repository's own folder first and then each alternate.
     object_dirs: Vec<PathBuf>,
+    /// What the repository's own configuration files say about `core.hooksPath`, in Git's order.
+    hooks_facts: Vec<HooksFacts>,
 }
 
 impl fmt::Debug for GitRepository {
@@ -1453,6 +1687,7 @@ impl GitRepository {
             limits,
             objects,
             object_dirs,
+            hooks_facts: layout.hooks_facts,
         })
     }
 
@@ -1502,6 +1737,118 @@ impl GitRepository {
     /// The keys of the repository's own configuration files.
     pub fn config(&self) -> &RepositoryConfig {
         &self.config
+    }
+
+    /// Return the folder of the hooks, `hooks` in the common directory (GIT-05).
+    ///
+    /// Each worktree of a repository runs the hooks of this folder, so a hook placed from any
+    /// worktree runs in all of them. The folder may not exist. The value ignores `core.hooksPath`;
+    /// see [`Self::hooks_path_any_level`].
+    ///
+    /// # Returns
+    /// `<common dir>/hooks`.
+    pub fn hooks_dir(&self) -> PathBuf {
+        self.common_dir.join("hooks")
+    }
+
+    /// Find whether `core.hooksPath` is set at any level of the configuration (GIT-05).
+    ///
+    /// Unlike [`Self::open`], this call reads the system and global files, which `env` names,
+    /// as Git does. It reads the system file, `GIT_CONFIG_SYSTEM` or `/etc/gitconfig`, unless
+    /// `GIT_CONFIG_NOSYSTEM` is true. It reads `GIT_CONFIG_GLOBAL` alone when that is set, and
+    /// else `$XDG_CONFIG_HOME/git/config`, or `$HOME/.config/git/config`, and `$HOME/.gitconfig`.
+    /// It then takes the repository files that the open read. A missing file, or a symbolic link
+    /// whose target is missing, sets nothing. It follows no include.
+    ///
+    /// # Arguments
+    /// * `env` - The variables that name the system and global files.
+    ///
+    /// # Returns
+    /// The last file that sets the key, a file with an include that may set it, or
+    /// [`HooksPathCheck::NotSet`].
+    ///
+    /// # Errors
+    /// Returns [`GitReadError::TooLarge`] for a file over `config_bytes`, [`GitReadError::NotAFile`]
+    /// for a folder or a special file, [`GitReadError::Config`] for a file that cannot be parsed,
+    /// and [`GitReadError::Io`], also for a file that the process may not read.
+    pub fn hooks_path_any_level(
+        &self,
+        env: &HookConfigEnv,
+    ) -> Result<HooksPathCheck, GitReadError> {
+        let mut facts = Vec::new();
+        for (level, path) in env.files() {
+            let source = match level {
+                ConfigLevel::System => gix_config::Source::System,
+                _ => gix_config::Source::User,
+            };
+            let file = match load_config(&path, source, self.limits.config_bytes) {
+                Err(GitReadError::NotAFile {
+                    kind: "dangling symbolic link",
+                    ..
+                }) => None,
+                other => other?,
+            };
+            facts.extend(file.map(|file| HooksFacts::of(level, &path, &file)));
+        }
+        facts.extend(self.hooks_facts.iter().cloned());
+        Ok(combine_hooks_facts(&facts))
+    }
+
+    /// Return every root commit that `HEAD` reaches, the anchors of a registry entry (SRC-04).
+    ///
+    /// The walk reads each commit with [`Self::read_commit`], so it follows the raw parents,
+    /// with no replace refs and no grafts, and it checks the hash of each commit. It reads each
+    /// commit once, with no recursion, so a long history cannot overflow the stack. Its memory
+    /// grows with the number of commits that it reads.
+    ///
+    /// # Arguments
+    /// * `max_commits` - Most commits to read; `source add` passes [`ANCHOR_WALK_LIMIT`].
+    ///
+    /// # Returns
+    /// The IDs of the root commits, sorted and without duplicates. The list is never empty.
+    ///
+    /// # Errors
+    /// Returns [`GitReadError::UnbornHead`] when `HEAD` names a branch with no commit,
+    /// [`GitReadError::HeadNotACommit`] when `HEAD` names another type of object, and
+    /// [`GitReadError::HistoryTooLong`] when the walk would read more than `max_commits` commits.
+    /// Returns [`GitReadError::ObjectMissing`] for a commit that a partial clone lacks, and the
+    /// other errors of [`Self::head`] and [`Self::read_commit`].
+    pub fn anchor_commits(&self, max_commits: usize) -> Result<Vec<GitObjectId>, GitReadError> {
+        let start = match self.head()? {
+            Head::Branch { tip: Some(tip), .. } | Head::Detached(tip) => tip,
+            Head::Branch { name, tip: None } => return Err(GitReadError::UnbornHead { name }),
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = Vec::new();
+        let mut roots = std::collections::BTreeSet::new();
+        // A commit enters `seen` when it is first found, so the stack never holds it twice.
+        let mut visit = |id: GitObjectId, stack: &mut Vec<GitObjectId>| {
+            if seen.contains(&id) {
+                return Ok(());
+            }
+            if seen.len() == max_commits {
+                return Err(GitReadError::HistoryTooLong { limit: max_commits });
+            }
+            seen.insert(id.clone());
+            stack.push(id);
+            Ok(())
+        };
+        visit(start.clone(), &mut stack)?;
+        while let Some(id) = stack.pop() {
+            let commit = match self.read_commit(&id) {
+                Err(GitReadError::NotACommit { id, kind }) if id == start => {
+                    return Err(GitReadError::HeadNotACommit { id, kind });
+                }
+                other => other?,
+            };
+            if commit.parents.is_empty() {
+                roots.insert(commit.id);
+            }
+            for parent in commit.parents {
+                visit(parent, &mut stack)?;
+            }
+        }
+        Ok(roots.into_iter().collect())
     }
 
     /// Read `HEAD` of this worktree and resolve the ref that it names.
@@ -2302,6 +2649,23 @@ mod tests {
                 },
                 "more than 2 parents",
             ),
+            (
+                GitReadError::UnbornHead {
+                    name: b"refs/heads/main".to_vec(),
+                },
+                "HEAD names refs/heads/main, which has no commit",
+            ),
+            (
+                GitReadError::HeadNotACommit {
+                    id: id.clone(),
+                    kind: ObjectKind::Tree,
+                },
+                "which is a tree, not a commit",
+            ),
+            (
+                GitReadError::HistoryTooLong { limit: 7 },
+                "more than 7 commits",
+            ),
         ];
         for (error, expected) in cases {
             let text = error.to_string();
@@ -2491,6 +2855,109 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink("target", &link).unwrap();
         assert_eq!(kind(&link), "special file");
+    }
+
+    /// `GIT_CONFIG_NOSYSTEM` is true for the true words and nonzero integers of Git, in any case.
+    #[test]
+    fn git_true_reads_booleans_as_git_does() {
+        for value in ["true", "YES", "On", "1", "-2", "10"] {
+            assert!(git_true(value.as_bytes()), "{value}");
+        }
+        for value in ["false", "no", "off", "0", "", "maybe", "1.5"] {
+            assert!(!git_true(value.as_bytes()), "{value}");
+        }
+    }
+
+    /// The last file that sets `core.hooksPath` wins, and an include in it or after it makes the
+    /// key only possibly set.
+    #[test]
+    fn hooks_facts_combine_in_the_order_of_git() {
+        let fact = |level, name: &str, value: Option<&str>, includes| HooksFacts {
+            level,
+            file: PathBuf::from(name),
+            hooks_path: value.map(|v| v.as_bytes().to_vec()),
+            includes,
+        };
+        assert_eq!(combine_hooks_facts(&[]), HooksPathCheck::NotSet);
+        let set = combine_hooks_facts(&[
+            fact(ConfigLevel::System, "s", Some("/a"), false),
+            fact(ConfigLevel::Global, "g", None, true),
+            fact(ConfigLevel::Local, "l", Some("/b"), false),
+        ]);
+        assert_eq!(
+            set,
+            HooksPathCheck::Set {
+                level: ConfigLevel::Local,
+                file: PathBuf::from("l"),
+                value: b"/b".to_vec(),
+            }
+        );
+        let maybe = combine_hooks_facts(&[
+            fact(ConfigLevel::Local, "l", Some("/b"), false),
+            fact(ConfigLevel::Worktree, "w", None, true),
+        ]);
+        assert_eq!(
+            maybe,
+            HooksPathCheck::MaybeSet {
+                level: ConfigLevel::Worktree,
+                file: PathBuf::from("w"),
+            }
+        );
+    }
+
+    /// The files of the environment follow Git's order and its rules for empty and unset values.
+    #[test]
+    fn hook_config_env_lists_the_files_of_git() {
+        let p = PathBuf::from;
+        let files = |env: HookConfigEnv| env.files();
+        let home = HookConfigEnv {
+            home: Some(p("/h")),
+            ..Default::default()
+        };
+        assert_eq!(
+            files(home.clone()),
+            vec![
+                (ConfigLevel::System, p("/etc/gitconfig")),
+                (ConfigLevel::Global, p("/h/.config/git/config")),
+                (ConfigLevel::Global, p("/h/.gitconfig")),
+            ]
+        );
+        // Git ignores an empty `XDG_CONFIG_HOME`.
+        let empty_xdg = HookConfigEnv {
+            xdg_config_home: Some(p("")),
+            ..home.clone()
+        };
+        assert_eq!(files(empty_xdg), files(home.clone()));
+        let xdg_only = HookConfigEnv {
+            xdg_config_home: Some(p("/x")),
+            git_config_system: Some(p("/sys")),
+            ..Default::default()
+        };
+        assert_eq!(
+            files(xdg_only),
+            vec![
+                (ConfigLevel::System, p("/sys")),
+                (ConfigLevel::Global, p("/x/git/config")),
+            ]
+        );
+        let global = HookConfigEnv {
+            git_config_global: Some(p("/g")),
+            git_config_nosystem: true,
+            ..home
+        };
+        assert_eq!(files(global), vec![(ConfigLevel::Global, p("/g"))]);
+        assert_eq!(files(HookConfigEnv::default()).len(), 1);
+    }
+
+    /// `from_process` takes the five variables of this process.
+    #[test]
+    fn hook_config_env_reads_the_process() {
+        let env = HookConfigEnv::from_process();
+        assert_eq!(env.home, std::env::var_os("HOME").map(PathBuf::from));
+        assert_eq!(
+            env.xdg_config_home,
+            std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+        );
     }
 
     /// An empty `packed-refs` holds no ref, and a record of another ref without a hex ID is refused.

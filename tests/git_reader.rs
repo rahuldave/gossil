@@ -3,7 +3,8 @@
 //! Each test needs `git` 2.46 or later. Without it, a test fails with the status
 //! `not-run`, so a missing tool never counts as a pass.
 use gossil::git_reader::{
-    GitObjectId, GitReadError, GitRepository, Head, Limits, ObjectFormat, ObjectKind,
+    ANCHOR_WALK_LIMIT, ConfigLevel, GitObjectId, GitReadError, GitRepository, Head, HookConfigEnv,
+    HooksPathCheck, Limits, ObjectFormat, ObjectKind,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -531,6 +532,17 @@ fn git_t06_full_exercise_leaves_git_directories_unchanged() {
                 .is_err()
         );
         let _ = reader.config();
+        assert_eq!(reader.anchor_commits(ANCHOR_WALK_LIMIT).unwrap().len(), 1);
+        assert!(reader.hooks_dir().ends_with("hooks"));
+        let env = HookConfigEnv {
+            home: Some(scratch.path("home")),
+            git_config_nosystem: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            reader.hooks_path_any_level(&env).unwrap(),
+            HooksPathCheck::NotSet
+        );
     }
     assert_eq!(tree_hash(&root_refs), before);
 }
@@ -2905,6 +2917,37 @@ fn packed_refs_parse_as_in_git() {
     }
 }
 
+/// `HookConfigEnv::from_process` reads `GIT_CONFIG_NOSYSTEM` as Git does. A child
+/// process runs the check, because the variables belong to the whole process.
+#[test]
+fn from_process_reads_git_config_nosystem() {
+    if let Some(expected) = std::env::var_os("GOSSIL_GIT_READER_NOSYSTEM_CHILD") {
+        assert_eq!(
+            HookConfigEnv::from_process().git_config_nosystem,
+            expected == "true"
+        );
+        return;
+    }
+    for (value, expected) in [("yes", "true"), ("0", "false"), ("maybe", "false")] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "from_process_reads_git_config_nosystem",
+                "--nocapture",
+            ])
+            .env("GIT_CONFIG_NOSYSTEM", value)
+            .env("GOSSIL_GIT_READER_NOSYSTEM_CHILD", expected)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value}: the child fails: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 /// The open works when the current folder of the process has been removed, because the
 /// reader gives gix the folder to resolve against. A child process shows it, because the
 /// current folder belongs to the whole process.
@@ -3015,4 +3058,430 @@ fn folder_with_a_garbage_head_is_not_a_worktree() {
         matches!(error, GitReadError::NotAWorktree { .. }),
         "{error:?}"
     );
+}
+
+/// Return the root commits that Git reaches from `HEAD` on the raw graph, sorted.
+fn git_roots(scratch: &Scratch, repo: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = scratch
+        .git(
+            repo,
+            &[
+                "--no-replace-objects",
+                "rev-list",
+                "--max-parents=0",
+                "HEAD",
+            ],
+        )
+        .lines()
+        .map(str::to_string)
+        .collect();
+    roots.sort();
+    roots
+}
+
+/// Return the hex IDs of the anchors that the reader finds in `repo`.
+fn reader_roots(repo: &Path, max_commits: usize) -> Result<Vec<String>, GitReadError> {
+    let reader = GitRepository::open(repo, limits()).unwrap();
+    let anchors = reader.anchor_commits(max_commits)?;
+    Ok(anchors.iter().map(GitObjectId::to_hex).collect())
+}
+
+/// SRC-04: a linear history has one anchor, two merged roots give two sorted anchors, a root that
+/// two paths reach appears once, and the walk refuses a history over its limit.
+#[test]
+fn anchor_commits_are_the_root_commits_of_head() {
+    let scratch = Scratch::new();
+    let repo = scratch.init("repo", &[]);
+    let first = scratch.commit(&repo, "a.txt", "one");
+    scratch.commit(&repo, "a.txt", "two");
+    scratch.commit(&repo, "a.txt", "three");
+    assert_eq!(
+        reader_roots(&repo, ANCHOR_WALK_LIMIT),
+        Ok(vec![first.clone()])
+    );
+    assert_eq!(git_roots(&scratch, &repo), vec![first.clone()]);
+    // The walk reads three commits, so a limit of 3 passes and a limit of 2 is refused.
+    assert_eq!(reader_roots(&repo, 3), Ok(vec![first.clone()]));
+    let error = reader_roots(&repo, 2).unwrap_err();
+    assert_eq!(error, GitReadError::HistoryTooLong { limit: 2 });
+    assert!(error.to_string().contains("more than 2 commits"), "{error}");
+
+    // A second root, merged twice, so two paths reach each root.
+    scratch.git(&repo, &["switch", "-q", "--orphan", "other"]);
+    let second = scratch.commit(&repo, "b.txt", "other root");
+    scratch.git(&repo, &["switch", "-q", "main"]);
+    scratch.git(
+        &repo,
+        &[
+            "merge",
+            "-q",
+            "--allow-unrelated-histories",
+            "-m",
+            "join",
+            "other",
+        ],
+    );
+    scratch.git(&repo, &["switch", "-q", "other"]);
+    scratch.commit(&repo, "b.txt", "other two");
+    scratch.git(&repo, &["switch", "-q", "main"]);
+    scratch.commit(&repo, "a.txt", "four");
+    scratch.git(&repo, &["merge", "-q", "-m", "join again", "other"]);
+    branchy_history(&scratch, &repo);
+    let mut expected = vec![first, second.clone()];
+    expected.sort();
+    assert_eq!(git_roots(&scratch, &repo), expected);
+    assert_eq!(reader_roots(&repo, ANCHOR_WALK_LIMIT), Ok(expected.clone()));
+
+    // A detached HEAD walks from its own commit, which reaches only the second root.
+    scratch.git(&repo, &["switch", "-q", "--detach", "other"]);
+    assert_eq!(git_roots(&scratch, &repo), vec![second.clone()]);
+    assert_eq!(reader_roots(&repo, ANCHOR_WALK_LIMIT), Ok(vec![second]));
+}
+
+/// SRC-04 and SRC-T13: an empty repository, a `HEAD` at a tree and a missing commit are refused
+/// by name.
+#[test]
+fn anchor_commits_refuse_an_empty_repository_and_a_bad_head() {
+    let scratch = Scratch::new();
+    let empty = scratch.init("empty", &[]);
+    let error = reader_roots(&empty, ANCHOR_WALK_LIMIT).unwrap_err();
+    assert_eq!(
+        error,
+        GitReadError::UnbornHead {
+            name: b"refs/heads/main".to_vec()
+        }
+    );
+    assert!(error.to_string().contains("no root commit"), "{error}");
+
+    let repo = scratch.init("repo", &[]);
+    let first = scratch.commit(&repo, "a.txt", "one");
+    let tip = scratch.commit(&repo, "a.txt", "two");
+    let tree = scratch.rev(&repo, "HEAD^{tree}");
+    fs::write(repo.join(".git/HEAD"), format!("{tree}\n")).unwrap();
+    let error = reader_roots(&repo, ANCHOR_WALK_LIMIT).unwrap_err();
+    assert_eq!(
+        error,
+        GitReadError::HeadNotACommit {
+            id: id(ObjectFormat::Sha1, &tree),
+            kind: ObjectKind::Tree,
+        }
+    );
+    assert!(error.to_string().contains("not a commit"), "{error}");
+
+    // A partial clone can lack a commit; the walk gives the missing-object error.
+    fs::write(repo.join(".git/HEAD"), format!("{tip}\n")).unwrap();
+    let loose = repo
+        .join(".git/objects")
+        .join(&first[..2])
+        .join(&first[2..]);
+    fs::remove_file(loose).unwrap();
+    assert_eq!(
+        reader_roots(&repo, ANCHOR_WALK_LIMIT),
+        Err(GitReadError::ObjectMissing {
+            id: id(ObjectFormat::Sha1, &first)
+        })
+    );
+}
+
+/// SRC-04 and GIT-T03: anchors are those of the raw graph, so `git replace --graft` does not
+/// make a new root.
+#[test]
+fn anchor_commits_ignore_replace_refs() {
+    let scratch = Scratch::new();
+    let repo = scratch.init("repo", &[]);
+    let first = scratch.commit(&repo, "a.txt", "one");
+    let second = scratch.commit(&repo, "a.txt", "two");
+    scratch.commit(&repo, "a.txt", "three");
+    scratch.git(&repo, &["replace", "--graft", &second]);
+    let replaced = scratch.git(&repo, &["rev-list", "--max-parents=0", "HEAD"]);
+    assert_eq!(
+        replaced.trim(),
+        second,
+        "Git applies the graft without the flag"
+    );
+    assert_eq!(git_roots(&scratch, &repo), vec![first.clone()]);
+    assert_eq!(reader_roots(&repo, ANCHOR_WALK_LIMIT), Ok(vec![first]));
+}
+
+/// Check SRC-04 with GIT-T02 and GIT-T04. A SHA-256 repository gives 64-digit anchors, and a
+/// linked worktree on the same history gives the same anchors as the main worktree.
+#[test]
+fn anchor_commits_in_sha256_and_linked_worktrees() {
+    let scratch = Scratch::new();
+    let repo = scratch.init("repo", &["--object-format=sha256"]);
+    branchy_history(&scratch, &repo);
+    scratch.git(&repo, &["repack", "-q", "-a", "-d"]);
+    let roots = git_roots(&scratch, &repo);
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].len(), 64);
+    assert_eq!(reader_roots(&repo, ANCHOR_WALK_LIMIT), Ok(roots.clone()));
+    let reader = GitRepository::open(&repo, limits()).unwrap();
+    let anchors = reader.anchor_commits(ANCHOR_WALK_LIMIT).unwrap();
+    assert_eq!(anchors[0].format(), ObjectFormat::Sha256);
+
+    scratch.git(&repo, &["worktree", "add", "-q", "-b", "wt", "../linked"]);
+    let linked = scratch.path("linked");
+    scratch.commit(&linked, "w.txt", "in the worktree");
+    assert_eq!(git_roots(&scratch, &linked), roots);
+    assert_eq!(reader_roots(&linked, ANCHOR_WALK_LIMIT), Ok(roots));
+}
+
+/// GIT-05: the hooks folder is `hooks` of the common directory, from the main worktree and
+/// from a linked one, as `git rev-parse --git-path hooks` gives it.
+#[test]
+fn hooks_dir_is_in_the_common_directory() {
+    let scratch = Scratch::new();
+    let main = scratch.init("main", &[]);
+    scratch.commit(&main, "a.txt", "one");
+    scratch.git(&main, &["worktree", "add", "-q", "-b", "wt", "../linked"]);
+    let linked = scratch.path("linked");
+    let expected = fs::canonicalize(main.join(".git")).unwrap().join("hooks");
+    for worktree in [&main, &linked] {
+        let reader = GitRepository::open(worktree, limits()).unwrap();
+        assert_eq!(reader.hooks_dir(), expected);
+        let git = scratch.git(
+            worktree,
+            &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+        );
+        assert_eq!(fs::canonicalize(git.trim()).unwrap(), expected);
+    }
+}
+
+/// Return the value of `core.hooksPath` that Git reads in `repo` with the variables of `env`.
+fn git_hooks_path(repo: &Path, env: &HookConfigEnv) -> Option<String> {
+    let mut command = Command::new("git");
+    command
+        .args(["config", "core.hooksPath"])
+        .current_dir(repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+    let vars = [
+        ("HOME", &env.home),
+        ("XDG_CONFIG_HOME", &env.xdg_config_home),
+        ("GIT_CONFIG_GLOBAL", &env.git_config_global),
+        ("GIT_CONFIG_SYSTEM", &env.git_config_system),
+    ];
+    for (name, value) in vars {
+        if let Some(value) = value {
+            command.env(name, value);
+        }
+    }
+    if env.git_config_nosystem {
+        command.env("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    let output = command.output().unwrap();
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8(output.stdout).unwrap().trim().to_string())
+}
+
+/// GIT-05 and GIT-T10: `core.hooksPath` is found in the system file, each global file, the
+/// repository `config` and `config.worktree`, as Git reads them, and an include makes it
+/// possibly set.
+#[test]
+fn hooks_path_is_found_at_every_level() {
+    let scratch = Scratch::new();
+    let repo = scratch.init("repo", &[]);
+    scratch.commit(&repo, "a.txt", "one");
+    let home = scratch.path("user");
+    fs::create_dir_all(home.join(".config/git")).unwrap();
+    let hooks = "[core]\n\thooksPath = ";
+    let check = |env: &HookConfigEnv| {
+        let reader = GitRepository::open(&repo, limits()).unwrap();
+        reader.hooks_path_any_level(env).unwrap()
+    };
+    let set = |level, file: &Path, value: &str| HooksPathCheck::Set {
+        level,
+        file: file.to_path_buf(),
+        value: value.as_bytes().to_vec(),
+    };
+    // Each case is compared with what Git reads with the same variables.
+    let agree = |env: &HookConfigEnv, expected: HooksPathCheck| {
+        let git = git_hooks_path(&repo, env);
+        let value = match &expected {
+            HooksPathCheck::Set { value, .. } => Some(String::from_utf8(value.clone()).unwrap()),
+            _ => None,
+        };
+        assert_eq!(git, value, "Git reads {env:?}");
+        assert_eq!(check(env), expected, "{env:?}");
+    };
+    let base = HookConfigEnv {
+        home: Some(home.clone()),
+        git_config_nosystem: true,
+        ..Default::default()
+    };
+    agree(&base, HooksPathCheck::NotSet);
+
+    let gitconfig = home.join(".gitconfig");
+    fs::write(&gitconfig, format!("{hooks}/home-hooks\n")).unwrap();
+    agree(&base, set(ConfigLevel::Global, &gitconfig, "/home-hooks"));
+
+    // `$HOME/.gitconfig` is read after the XDG file, so it wins over it.
+    let default_xdg = home.join(".config/git/config");
+    fs::write(&default_xdg, format!("{hooks}/xdg-default\n")).unwrap();
+    agree(&base, set(ConfigLevel::Global, &gitconfig, "/home-hooks"));
+    fs::remove_file(&gitconfig).unwrap();
+    agree(
+        &base,
+        set(ConfigLevel::Global, &default_xdg, "/xdg-default"),
+    );
+
+    let xdg = scratch.path("xdg");
+    fs::create_dir_all(xdg.join("git")).unwrap();
+    fs::write(xdg.join("git/config"), format!("{hooks}/xdg-hooks\n")).unwrap();
+    let with_xdg = HookConfigEnv {
+        xdg_config_home: Some(xdg.clone()),
+        ..base.clone()
+    };
+    agree(
+        &with_xdg,
+        set(ConfigLevel::Global, &xdg.join("git/config"), "/xdg-hooks"),
+    );
+
+    // `GIT_CONFIG_GLOBAL` replaces both global files.
+    let global = scratch.path("global.cfg");
+    let with_global = HookConfigEnv {
+        git_config_global: Some(global.clone()),
+        ..with_xdg.clone()
+    };
+    agree(&with_global, HooksPathCheck::NotSet);
+    fs::write(&global, format!("{hooks}/global-hooks\n")).unwrap();
+    agree(
+        &with_global,
+        set(ConfigLevel::Global, &global, "/global-hooks"),
+    );
+
+    // The system file is read only without `GIT_CONFIG_NOSYSTEM`, and a global file wins over it.
+    let system = scratch.path("system.cfg");
+    fs::write(&system, format!("{hooks}/system-hooks\n")).unwrap();
+    let empty = scratch.path("empty.cfg");
+    fs::write(&empty, "").unwrap();
+    let with_system = HookConfigEnv {
+        git_config_system: Some(system.clone()),
+        git_config_global: Some(empty.clone()),
+        git_config_nosystem: false,
+        ..base.clone()
+    };
+    agree(
+        &with_system,
+        set(ConfigLevel::System, &system, "/system-hooks"),
+    );
+    let no_system = HookConfigEnv {
+        git_config_nosystem: true,
+        ..with_system.clone()
+    };
+    agree(&no_system, HooksPathCheck::NotSet);
+    let both = HookConfigEnv {
+        git_config_global: Some(global.clone()),
+        ..with_system.clone()
+    };
+    agree(&both, set(ConfigLevel::Global, &global, "/global-hooks"));
+
+    // The repository `config` wins over the global file, as Husky sets it.
+    scratch.git(&repo, &["config", "core.hooksPath", ".husky"]);
+    let local = fs::canonicalize(repo.join(".git")).unwrap().join("config");
+    agree(&both, set(ConfigLevel::Local, &local, ".husky"));
+
+    // `config.worktree` wins over `config` when `extensions.worktreeConfig` is true.
+    scratch.git(&repo, &["config", "extensions.worktreeConfig", "true"]);
+    scratch.git(
+        &repo,
+        &["config", "--worktree", "core.hooksPath", ".wt-hooks"],
+    );
+    let worktree = fs::canonicalize(repo.join(".git"))
+        .unwrap()
+        .join("config.worktree");
+    agree(&both, set(ConfigLevel::Worktree, &worktree, ".wt-hooks"));
+    scratch.git(
+        &repo,
+        &["config", "--worktree", "--unset", "core.hooksPath"],
+    );
+    scratch.git(&repo, &["config", "--unset", "core.hooksPath"]);
+    scratch.git(&repo, &["config", "--unset", "extensions.worktreeConfig"]);
+    agree(&both, set(ConfigLevel::Global, &global, "/global-hooks"));
+
+    // An include that the reader does not follow, after the system file that sets the key,
+    // makes the key only possibly set, even when the include names a file that sets nothing.
+    let included = scratch.path("included.cfg");
+    fs::write(&included, "[user]\n\tname = x\n").unwrap();
+    fs::write(
+        &global,
+        format!("[include]\n\tpath = {}\n", included.display()),
+    )
+    .unwrap();
+    assert_eq!(
+        git_hooks_path(&repo, &both).as_deref(),
+        Some("/system-hooks")
+    );
+    assert_eq!(
+        check(&both),
+        HooksPathCheck::MaybeSet {
+            level: ConfigLevel::Global,
+            file: global.clone(),
+        }
+    );
+    fs::write(
+        &system,
+        format!(
+            "[includeIf \"gitdir:/\"]\n\tpath = {}\n",
+            included.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        check(&with_system),
+        HooksPathCheck::MaybeSet {
+            level: ConfigLevel::System,
+            file: system.clone(),
+        }
+    );
+}
+
+/// GIT-05: a missing file or a link to a missing file sets nothing, and a global file that is a
+/// folder, too large or not valid configuration is an error.
+#[test]
+fn hooks_path_files_are_bounded_and_checked() {
+    let scratch = Scratch::new();
+    let repo = scratch.init("repo", &[]);
+    scratch.commit(&repo, "a.txt", "one");
+    let reader = GitRepository::open(&repo, limits()).unwrap();
+    let global = scratch.path("global");
+    let env = HookConfigEnv {
+        git_config_global: Some(global.clone()),
+        git_config_nosystem: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.hooks_path_any_level(&env),
+        Ok(HooksPathCheck::NotSet)
+    );
+    std::os::unix::fs::symlink(scratch.path("absent"), &global).unwrap();
+    assert_eq!(
+        reader.hooks_path_any_level(&env),
+        Ok(HooksPathCheck::NotSet)
+    );
+    fs::remove_file(&global).unwrap();
+
+    fs::create_dir(&global).unwrap();
+    assert!(matches!(
+        reader.hooks_path_any_level(&env),
+        Err(GitReadError::NotAFile { kind: "folder", .. })
+    ));
+    fs::remove_dir(&global).unwrap();
+
+    let limit = limits().config_bytes;
+    let mut big = String::from("[core]\n\thooksPath = /x\n");
+    big.push_str(&"#".repeat(usize::try_from(limit).unwrap()));
+    fs::write(&global, big).unwrap();
+    assert!(matches!(
+        reader.hooks_path_any_level(&env),
+        Err(GitReadError::TooLarge { .. })
+    ));
+
+    fs::write(&global, "[core\n").unwrap();
+    assert!(matches!(
+        reader.hooks_path_any_level(&env),
+        Err(GitReadError::Config { .. })
+    ));
 }

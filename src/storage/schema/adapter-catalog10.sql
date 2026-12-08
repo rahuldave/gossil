@@ -1,12 +1,16 @@
--- Catalog9: catalog 8, with g_receive, the receive records that Gossil wrote, and
--- g_admitted, the mark of what the repository admitted. New repositories start here, and no migration reaches it. Catalog 8 added the generations
--- of closed checkouts in g_storage, so that several checkouts can share the repository.
--- Existing native artifacts and entity/file wire versions are unchanged.
+-- Catalog10: catalog 9, with the tables of the compartment addressing amendment: the
+-- change records, the compartments, the source registry locations, the current change of
+-- each location, the lines of each checkout, the purged artifacts, the compartment of each
+-- path and the Gest field gossil_declaration. New repositories start here, and no
+-- migration reaches it. Catalog 9 added g_receive, the receive records that Gossil wrote,
+-- and g_admitted, the mark of what the repository admitted. Catalog 8 added the
+-- generations of closed checkouts in g_storage, so that several checkouts can share the
+-- repository. Existing native artifacts and entity/file wire versions are unchanged.
 PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=9),
+ storage_version INTEGER NOT NULL CHECK(storage_version=10),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -29,6 +33,8 @@ CREATE TABLE g_path_scope(
  checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
  path TEXT NOT NULL,
  scope TEXT NOT NULL CHECK(scope IN('shared','private')),
+ -- The compartment of the path: NULL for main, else the ID of an added native compartment.
+ compartment TEXT CHECK(compartment IS NULL OR (length(compartment)=32 AND compartment NOT GLOB '*[^k-z]*')),
  PRIMARY KEY(checkout_id,path)
 ) WITHOUT ROWID;
 -- The scope of a path of a private branch check-in, where it differs from the rule
@@ -188,6 +194,44 @@ CREATE TABLE g_command_audit(
  transaction_id TEXT NOT NULL UNIQUE REFERENCES transactions(id),
  owner_id TEXT NOT NULL REFERENCES g_local_owner(owner_id)
 );
+-- The local path map of the source registry (SRC-09) and the current change of each
+-- location (COMP-07, SRC-11). Local durable.
+CREATE TABLE g_source_location(
+ owner_id TEXT NOT NULL REFERENCES g_local_owner(owner_id),
+ location_id TEXT NOT NULL,
+ registry_id TEXT NOT NULL,
+ root_path_hex TEXT NOT NULL,
+ common_dir_hex TEXT NOT NULL,
+ device TEXT NOT NULL,
+ inode TEXT NOT NULL,
+ PRIMARY KEY(owner_id,location_id),
+ UNIQUE(owner_id,root_path_hex)
+) WITHOUT ROWID;
+CREATE TABLE g_current_change(
+ owner_id TEXT NOT NULL REFERENCES g_local_owner(owner_id),
+ location_id TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ change_ticket TEXT NOT NULL,
+ PRIMARY KEY(owner_id,location_id)
+) WITHOUT ROWID;
+-- The line and head of each native compartment in each checkout, its saved undo head,
+-- and the agentic compartment of the checkout (agentic=1 on at most one row). Local durable.
+CREATE TABLE g_checkout_compartment(
+ checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
+ compartment_id TEXT NOT NULL,
+ line_id TEXT CHECK(line_id IS NULL OR (length(line_id)=32 AND line_id NOT GLOB '*[^k-z]*')),
+ head TEXT,
+ undo_head TEXT,
+ agentic INTEGER NOT NULL DEFAULT 0 CHECK(agentic IN(0,1)),
+ PRIMARY KEY(checkout_id,compartment_id)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX g_checkout_agentic ON g_checkout_compartment(checkout_id) WHERE agentic=1;
+-- Each artifact that gos v purge removed, with its path and the time. Local durable.
+CREATE TABLE g_purged(
+ artifact_hash TEXT PRIMARY KEY NOT NULL,
+ path TEXT NOT NULL,
+ purged_at TEXT NOT NULL
+) WITHOUT ROWID;
 -- Derived tables below are wholly replaceable in a rebuild transaction.
 CREATE TABLE g_contributor(
  scope_key TEXT NOT NULL, ticket_k TEXT NOT NULL, native_hash TEXT NOT NULL,
@@ -225,3 +269,127 @@ CREATE UNIQUE INDEX g_command_checkout_sequence
 CREATE INDEX g_command_checkout_pending
  ON g_local_command(owner_id,checkout_id,undone,stack_sequence DESC)
  WHERE command_kind='checkout_file';
+
+-- The compartment addressing amendment: derived change and compartment indexes. Each
+-- row carries scope_key, and a rebuild derives every row again from the retained
+-- tickets, carriers and payloads.
+CREATE TABLE g_compartment(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ compartment_id TEXT NOT NULL,
+ name TEXT NOT NULL,
+ role TEXT NOT NULL,
+ store TEXT NOT NULL,
+ backend TEXT,
+ object_format TEXT,
+ registry_ticket TEXT,
+ declaration_payload TEXT,
+ PRIMARY KEY(scope_key,compartment_id)
+) WITHOUT ROWID;
+CREATE TABLE g_change(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ change_key TEXT NOT NULL,
+ ticket_uuid TEXT NOT NULL,
+ declaration_heads TEXT NOT NULL,
+ PRIMARY KEY(scope_key,change_key)
+) WITHOUT ROWID;
+CREATE TABLE g_change_record(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64),
+ record_kind TEXT NOT NULL,
+ target_k TEXT NOT NULL,
+ carrier_hash TEXT NOT NULL CHECK(length(carrier_hash)=64),
+ change_key TEXT,
+ status TEXT NOT NULL CHECK(status IN('valid','invalid','unsupported','unresolved','conflict')),
+ diagnostic TEXT,
+ PRIMARY KEY(scope_key,payload_hash,record_kind,target_k,carrier_hash)
+) WITHOUT ROWID;
+CREATE INDEX g_change_record_change ON g_change_record(scope_key,change_key,record_kind);
+CREATE TABLE g_change_supersedes(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ successor TEXT NOT NULL,
+ predecessor TEXT NOT NULL,
+ PRIMARY KEY(scope_key,successor,predecessor)
+) WITHOUT ROWID;
+CREATE INDEX g_change_supersedes_reverse ON g_change_supersedes(scope_key,predecessor);
+CREATE TABLE g_change_edge(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ relation_id TEXT NOT NULL,
+ role TEXT NOT NULL,
+ target_change TEXT NOT NULL,
+ active INTEGER NOT NULL CHECK(active IN(0,1)),
+ enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),
+ PRIMARY KEY(scope_key,payload_hash)
+) WITHOUT ROWID;
+CREATE TABLE g_change_resolution(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ declaration_payload TEXT NOT NULL,
+ expected TEXT NOT NULL,
+ bindings TEXT NOT NULL,
+ PRIMARY KEY(scope_key,payload_hash)
+) WITHOUT ROWID;
+CREATE TABLE g_change_lineage(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ side TEXT NOT NULL CHECK(side IN('source','result')),
+ version_payload TEXT NOT NULL,
+ PRIMARY KEY(scope_key,payload_hash,side,version_payload)
+) WITHOUT ROWID;
+CREATE TABLE g_change_issue(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ relation_id TEXT NOT NULL,
+ role TEXT NOT NULL,
+ issue_key TEXT NOT NULL,
+ issue_ticket TEXT NOT NULL,
+ active INTEGER NOT NULL CHECK(active IN(0,1)),
+ PRIMARY KEY(scope_key,payload_hash)
+) WITHOUT ROWID;
+CREATE INDEX g_change_issue_issue ON g_change_issue(scope_key,issue_key);
+CREATE TABLE g_change_commit(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ backend TEXT NOT NULL,
+ repository_id TEXT NOT NULL,
+ algorithm TEXT NOT NULL,
+ oid TEXT NOT NULL,
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ PRIMARY KEY(scope_key,backend,repository_id,algorithm,oid,payload_hash)
+) WITHOUT ROWID;
+CREATE INDEX g_change_commit_record ON g_change_commit(scope_key,payload_hash);
+CREATE TABLE g_change_point(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ relation_id TEXT NOT NULL,
+ active INTEGER NOT NULL CHECK(active IN(0,1)),
+ member_kind TEXT NOT NULL,
+ compartment_id TEXT,
+ compartment_store TEXT,
+ member_ref TEXT NOT NULL,
+ PRIMARY KEY(scope_key,payload_hash,member_kind,member_ref)
+) WITHOUT ROWID;
+CREATE INDEX g_change_point_member ON g_change_point(scope_key,member_kind,member_ref);
+CREATE TABLE g_change_done(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ versions TEXT NOT NULL,
+ PRIMARY KEY(scope_key,payload_hash)
+) WITHOUT ROWID;
+CREATE TABLE g_change_landing(
+ scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
+ payload_hash TEXT NOT NULL,
+ change_key TEXT NOT NULL,
+ destination_ref TEXT NOT NULL,
+ destination_oid TEXT NOT NULL,
+ method TEXT NOT NULL,
+ PRIMARY KEY(scope_key,payload_hash)
+) WITHOUT ROWID;
+-- The Gest field of a source-registry entry (SRC-04), a creation field of the ticket.
+ALTER TABLE ticket ADD COLUMN "gossil_declaration" TEXT;
+ALTER TABLE ticketchng ADD COLUMN "gossil_declaration" TEXT;

@@ -90,7 +90,7 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
 /// That repository, or the one that the locator of the nearest checkout names.
 /// # Errors
 /// Refuses a folder that no checkout holds, with a pointer to `--repository`.
-fn repository_of(repository: Option<PathBuf>) -> Result<PathBuf, Error> {
+pub(crate) fn repository_of(repository: Option<PathBuf>) -> Result<PathBuf, Error> {
     if let Some(repository) = repository {
         return Ok(repository);
     }

@@ -1414,10 +1414,11 @@ impl WriteTransaction<'_> {
         let shared = Value::Integer(tables.shared_rid);
         let n = tables.replay.checkins.len();
         let extra = issues.len();
+        // Each record carrier has one `event` row, and no tag.
+        let carriers = admitted.records.len();
         let mut checkins: Vec<i64> = tables.replay.checkins.iter().map(|(rid, _)| *rid).collect();
         checkins.sort_unstable();
-        let mut issue_rids: Vec<i64> = issues.iter().map(|issue| issue.rid).collect();
-        issue_rids.sort_unstable();
+        let issue_rids = admitted.owned_rids();
         distinct_owners(&checkins, &issue_rids)?;
         let plink = self
             .count_rows("SELECT count(*) FROM plink NOT INDEXED", vec![], work)
@@ -1456,6 +1457,7 @@ impl WriteTransaction<'_> {
         let is_wiki = |rid: i64| wiki.rids.binary_search(&rid).is_ok();
         if events
             != n.saturating_add(extra)
+                .saturating_add(carriers)
                 .saturating_add(controls.rids.len())
                 .saturating_add(wiki.rids.len())
         {
@@ -1520,10 +1522,7 @@ impl WriteTransaction<'_> {
             return Err(differs());
         }
         work.count_comparison();
-        let issue_rows: BTreeMap<i64, (&str, i64)> = issues
-            .iter()
-            .map(|issue| (issue.rid, (issue.hash.as_str(), issue.receipt)))
-            .collect();
+        let issue_rows: BTreeMap<i64, (&str, i64)> = admitted.named();
         let member = |rid: i64, file: &Value| {
             rid == tables.shared_rid
                 || checkins.binary_search(&rid).is_ok()
@@ -1743,7 +1742,7 @@ impl WriteTransaction<'_> {
         let owners: Vec<i64> = paired
             .into_iter()
             .chain(unversioned.iter().copied())
-            .chain(issues.iter().map(|issue| issue.receipt))
+            .chain(admitted.receipts())
             .chain(clusters.receipts.iter().copied())
             .chain(controls.receipts.iter().copied())
             .chain(wiki.foreign.iter().map(|(_, receipt)| *receipt))

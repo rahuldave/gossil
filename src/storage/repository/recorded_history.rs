@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 9 boundary.
+//! Admit this family only together with the immutable catalog 10 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -2380,7 +2380,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 9 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -4124,7 +4124,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 9 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -4183,9 +4183,7 @@ impl WriteTransaction<'_> {
         let clusters = self.admit_clusters(principal, width, work, parse).await?;
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
-        let mut issue_rids: Vec<i64> = issues.facts.iter().map(|issue| issue.rid).collect();
-        issue_rids.sort_unstable();
-        let facts = replay.finish(&clusters.rids, &issue_rids)?;
+        let facts = replay.finish(&clusters.rids, &issues.owned_rids())?;
         // Each card `T +closed *` or `T +sym-NAME *` of a check-in gives the row of its
         // tag, unless a later control artifact replaced it. Each newest control
         // artifact of a check-in and a tag gives the row of its card, as Fossil's
@@ -4282,7 +4280,7 @@ impl WriteTransaction<'_> {
             .checkins
             .iter()
             .map(|(_, receipt)| *receipt)
-            .chain(issues.facts.iter().map(|issue| issue.receipt))
+            .chain(issues.receipts())
             .chain(clusters.receipts.iter().copied())
             .chain(controls.receipts.iter().copied())
             .collect();

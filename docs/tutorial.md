@@ -812,6 +812,42 @@ only to a path that an add tracks for the first time. To publish one agentic fil
 `gos v scope --scope shared`. The list stays in your repository file, so each person keeps a list of
 their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
 
+## Keep the code in Git
+
+Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
+of the checkout a Git worktree, and commit the code there:
+
+```text
+$ git init -q -b main
+$ git add README.md hello.py
+$ git -c user.name=me -c user.email=me@example.com commit -q -m "Add the greeting script"
+```
+
+Then register the Git repository in the source registry of the Gossil repository. `gos v source add`
+reads the Git repository, writes nothing into it, and prints the registry ID of the new entry. It then
+prints the lines that keep the files of Gossil out of Git:
+
+```text
+$ gos v source add --backend git --path .
+qmvsznrwtyoxlpkukouxsvptyzqrlmkn
+Add these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:
+.gossil/
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+$ printf '.gossil/\n.agents/*\n.claude/*\n.jlog/*\n.agent/*\n' >> .git/info/exclude
+$ git status --short
+?? agent-notes/
+$ gos v source list
+qmvsznrwtyoxlpkukouxsvptyzqrlmkn	hello	git	sha1	~/demo/hello
+```
+
+Git no longer sees the files of Gossil and of the agents. It still sees `agent-notes/`, a plain folder of
+the checkout, until you commit it to Git or ignore it. The entry is private, so a stock clone does not get it. This release only
+registers the repository. A later release binds a Git commit to the trace check-in and the task of the
+work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1232,6 +1268,8 @@ The features below are planned, and this build does not have them. Look for them
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
+- **The binding of a Git commit to a trace and a task.** `gos v source add` registers a Git repository.
+  The commands that bind a commit, `gos v change`, come in a later release.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

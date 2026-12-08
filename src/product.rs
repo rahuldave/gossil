@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 mod help;
-mod issue;
+pub(crate) mod issue;
 mod issue_read;
 
 /// Adapter failures retain their original I/O or allocation cause.
@@ -669,6 +669,11 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
+    if args.first().is_some_and(|arg| arg == "vcs")
+        && args.get(1).is_some_and(|arg| arg == "source")
+    {
+        return crate::vcs_source::run(&args[2..]);
+    }
     if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "lock")
     {
         return crate::vcs_lock::run(&args[2..], crate::storage::FossilLock::Locked);
@@ -862,6 +867,7 @@ mod tests {
             "unlock",
             "user",
             "roles",
+            "source",
             "cat",
             "diff",
             "branch",
