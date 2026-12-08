@@ -1746,6 +1746,17 @@ date in a row of stock Fossil can differ from the value of Gossil in the last
 bits. The proof takes a date of a stock row as equal when it is within <code>1e-8</code> of a
 day. A date at noon UTC is a whole Julian day, which SQLite stores as an integer.
 The proof compares that integer with the same tolerance.</p>
+<p>A stock check-in dated less than two seconds after its parent, or at or before it,
+makes Fossil write the <code>mtime</code> of the parent again. Fossil does this in
+<code>time_fudge</code>, at the end of a crosslink, for example in a push or a pull. The new
+value is Fossil’s own sum of the date of the D card. When the child is dated at or
+before the parent, Fossil moves the date of the parent down to 25 ms before the
+child. A clock that runs behind can date a child so. Fossil repeats these steps in
+at most 30 rounds, so that the parent comes first, and it leaves <code>omtime</code> as it was.</p>
+<p>So the check of a check-in event, the root included, takes an <code>mtime</code> within
+<code>1e-8</code> of a day of the D card. It also takes an <code>mtime</code> below the D card by no more
+than those 30 rounds, through <code>fudged_date</code> in <code>recorded_history.rs</code>. The check of
+the root still requires <code>omtime</code> to equal the D card exactly.</p>
 <p>Three kinds of stock artifact would show private data, and one would break the
 private line. <code>refuse_exposed</code> in <code>recorded_history.rs</code> holds the one rule for the
 first three, and <code>verify</code> and each write run that same function. The rule refuses:</p>
@@ -1849,7 +1860,8 @@ count of the issues.</li>
 into SQL with 17 digits, and SQLite keeps 16. So the stored date can differ from
 Gossil’s in its last digit. The proof admits the date of the event of a ticket,
 a control or a check-in that differs from the D card by up to 1e-8 of a day,
-which is under a millisecond.
+which is under a millisecond. The <code>mtime</code> of a check-in may also be lower, by
+the rounds of <code>time_fudge</code> that the section “Stock artifacts” describes.
 Fossil binds the dates of <code>tagxref</code> as SQL values, so those dates stay exact.</li>
 </ul>
 <p>The proof accepts a rebuild with the ticket settings that Gossil wrote.
