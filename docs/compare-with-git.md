@@ -145,8 +145,10 @@ The [private recorder](native-storage.md#private-recording-library) saves a
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs an explicit scope choice before recording, and a commit
-records the paths of one scope.
+Each path needs a stored scope before recording, and a commit
+records the paths of one scope. Add stores the private scope of a new agentic path,
+which is a path for the work of an agent, such as a file under `.agents/`.
+`gos v scope` stores the scope of each other path.
 
 A private commit creates owner-local file history. A commit with `--scope shared`
 records public check-ins on `trunk` or on a shared branch, beside the private ones, as

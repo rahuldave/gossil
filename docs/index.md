@@ -114,8 +114,11 @@ The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
 `--hash` or when the size, time, inode and change time of the file do not show
 that it is unchanged.
+
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
-Add alone chooses neither shared nor private scope and stores no file bytes.
+Add stores no file bytes, and it gives the private scope to a new agentic path, such as
+a file under `.agents/`. It chooses no scope for each other new path.
+[`gos v roles`](cli.md#choose-the-agentic-paths) sets the patterns of the agentic paths.
 
 The [private recording library](native-storage.md#private-recording-library)
 requires an explicit scope for every tracked path. A commit captures the current

@@ -65,6 +65,11 @@ setting. JSON rendering remains a follow-up.
 `--ignore` and `--clean`. Each list holds at most 1 MiB and 65,536 patterns. See
 [Add every file under a directory](cli.md#add-every-file-under-a-directory).
 
+Each `gos v add` also uses `glob_create` and `glob_match` for the path roles, the list
+in the config row `gossil-agentic-glob`. A new path that a pattern of that list matches
+gets the private scope. That list has the same ceilings. See
+[Choose the agentic paths](cli.md#choose-the-agentic-paths).
+
 Unix arguments retain their exact bytes. On other platforms, the adapter
 accepts Unicode arguments as UTF-8 and rejects arguments that cannot be
 represented as Unicode. It does not replace invalid characters. The historical qualification used Unix targets only. Non-Unix conversion has

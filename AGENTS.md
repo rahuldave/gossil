@@ -357,7 +357,7 @@ guide is the section "Public artifacts that stock Fossil adds" of `docs/vcs.md`.
 in `Pass::walk` of `src/storage/repository/tracking/capture.rs`. It reads the
 settings `ignore-glob`, `clean-glob` and `dotfiles`, and takes `--dotfiles`,
 `--ignore` and `--clean`. Add reads no byte of a file. New paths stay
-unselected. `just add-oracle` compares the walk with `fossil add DIR`.
+unselected, except agentic paths, which get the private scope. `just add-oracle` compares the walk with `fossil add DIR`.
 
 Every command reads content that Fossil stores as a delta, through the one chain
 reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
@@ -583,6 +583,22 @@ restore to a missing file takes the state of the backup. `restored` in
 `src/vcs_backup.rs` prints the state when it differs from the backup or the
 file was missing.
 
+Path roles: `src/storage/repository/path_roles.rs` holds the config row
+`gossil-agentic-glob` of COMP-09, an ordered Fossil glob list. `gos v init` writes
+`.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, and an absent row is an empty list.
+`add_paths` in `tracking.rs` gives each new path that a pattern matches a private row of
+`g_path_scope` in the same transaction, and then advances the pending version twice, once
+for the add and once for the scope. `gos v roles show` and `gos v roles set`, in
+`src/vcs_roles.rs`, take `--repository` or the repository of the locator, and need no
+checkout.
+
+`verify`, `roles show` and `add` refuse a value that `encode` would not write, and
+`roles set` replaces it. Keep the check out of `full_proof`, which a write runs when stock
+Fossil added an artifact, or `roles set` could not repair the row. The row needs no new
+catalog. `tests/path_roles_cli.rs` holds the cases. Its ignored tests, which
+`just tutorial-fossil` runs, check a rebuild, both clone forms and a repair after a stock
+arrival with the pinned Fossil.
+
 The source CLI also exposes `verify` through both executable and group aliases.
 It runs the full proof of an explicit repository, or with `--issue` the proof of
 one issue, and changes nothing. See the "Verify a repository" section of `docs/cli.md`.
@@ -787,7 +803,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.53.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.54.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

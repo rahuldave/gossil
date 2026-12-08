@@ -56,14 +56,14 @@ pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
     CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
-    DiffRequest, FileAction, FileChange, FossilLock, InitializeOptions, IssueLimits, IssueMatch,
-    IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind, PathScope, PathScopeSelection,
-    PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest,
-    ProjectInitRequest, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
-    ScopeMove, ScopeOutcome, SharedView, SkippedPath, StockLeaf, TagEntry, TagOutcome, TagRequest,
-    TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
-    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
-    VersionStamp,
+    DEFAULT_AGENTIC_GLOB, DiffRequest, FileAction, FileChange, FossilLock, InitializeOptions,
+    IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind,
+    PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest, PrivateRecordingOutcome,
+    PrivateRecordingRequest, ProjectInitRequest, RecordedCheckin, RevertAction, RevertLine,
+    RevertOutcome, RevertRequest, ScopeMove, ScopeOutcome, SharedView, SkippedPath, StockLeaf,
+    TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits, UndoAction,
+    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
+    UserSource, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, UNMETERED};
 #[cfg(test)]

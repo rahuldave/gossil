@@ -1530,6 +1530,16 @@ fn actions() -> Vec<Action> {
             private: &[],
         },
         Action {
+            key: "An add of an agentic file, such as `.agents/trace.md`, then a private commit",
+            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && gv add --path .agents/b12trace.md && gv commit --all-tracked --user me --comment "B12PRIV trace" --date-override 2026-12-02T10:00:00"#,
+            private: &["B12PRIV", "b12trace"],
+        },
+        Action {
+            key: "`gos v roles set`",
+            script: r#"cd "$CK" && gos v roles set "b13roles/*""#,
+            private: &[],
+        },
+        Action {
             key: "A second checkout from `gos v open`, and `gos v close` of it",
             script: r#"mkdir "$RUN/two" && gos v open --repository "$R" --checkout two --root "$RUN/two" && cd "$RUN/two" && gos v close --repository "$R" --checkout two"#,
             private: &[],

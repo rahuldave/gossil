@@ -190,6 +190,10 @@ read the tasks. The other commands for these records remain separate work.
 
 Tracking and scope are separate choices. `add_files` enrolls paths without
 staging their bytes. An absent scope row means unselected, not shared or private.
+`add_files` leaves each new path unselected, except a new agentic path, which a pattern of
+the config row `gossil-agentic-glob` matches. It gives an agentic path the private scope in
+the same transaction, as [choose the agentic paths](cli.md#choose-the-agentic-paths) says.
+
 `select_path_scopes` persists a `PathScope::Shared` or
 `PathScope::Private` choice for an already tracked path. Repeating an equal
 choice is a checked no-op.

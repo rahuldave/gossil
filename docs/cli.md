@@ -53,6 +53,7 @@ writes the file again. The command first resolves each symbolic link in the path
 | `open` | `--repository` and `--checkout`, always |
 | `init` | The file name of the new repository |
 | `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
+| `roles` | `--repository`, or the repository that the locator names; it needs no checkout |
 
 Each `--path` of `add`, `rm`, `scope`, `revert`, `cat` and `diff` is relative to the
 current folder, as a file name of `fossil add` is. Below the root, the command joins the
@@ -1025,7 +1026,7 @@ files that it reads. If any bound is exceeded, the command returns an error.
 
 Add persists tracking metadata only. Earlier additions remain tracked across
 batches and reopen. A successful batch with new paths advances `pending_version`
-once. An existing-only batch validates and rechecks its inputs without changing
+once, or twice when it gives an agentic path the private scope. An existing-only batch validates and rechecks its inputs without changing
 rows or counters. A failed batch rolls back its metadata changes.
 
 Add writes no working file. It creates no stored content snapshot, no check-in
@@ -1092,8 +1093,12 @@ A symlink, a directory or a special file at a tracked path is `E`, and commit
 refuses such a path. Fossil shows such a path as `NOT_A_FILE`.
 An output failure returns status 1, and an add may already have committed.
 
-New paths have unselected scope, and so does each file that a directory add finds. Add grants no
-recording or sync authority. After a directory add, give the same directory to
+A new path has unselected scope, and so does each file that a directory add finds. The
+exception is a new agentic path, which is a path that a pattern of the path roles matches. Add
+gives such a path the private scope in the same transaction. The section
+[choose the agentic paths](#choose-the-agentic-paths) gives the patterns. A path that add tracks again after `rm` keeps its scope.
+
+Add grants no recording or sync authority. After a directory add, give the same directory to
 the scope command, as [Select path scopes](#select-path-scopes) says.
 The [library API](native-storage.md#private-recording-library) can persist explicit
 scopes and record all tracked files when every scope is private.
@@ -1257,7 +1262,8 @@ the checkout is then as it was at registration.
 
 `add` of a path that is `D` tracks it again, with its scope, as `fossil add`
 does. After the commit that removed a path, its scope is gone. An `add` then
-makes the path `unselected` again, and you choose its scope before the next commit.
+makes the path `unselected` again, and you choose its scope before the next commit. An agentic
+path gets the private scope again, even if you had shared it.
 
 While a path is `D`, `add` also tracks a path that differs from it only in
 letter case, such as `A` for `a`. It also tracks a path below it, such as `a/x`
@@ -2376,12 +2382,12 @@ A refusal that suggests a command writes each path as one shell word. A path
 with a space, a quote or another character that the shell reads is in single
 quotes, such as `gos v revert --path 'my notes'`.
 
-Use `--scope shared` on a directory with care. Gossil does not yet know which
-paths are agent files, such as `.agents/plan.md`. So `--scope shared --path .`
-gives the shared scope to each agent file that has no scope yet. Check status
-first, and give each agent file the private scope. After that,
-`--scope shared --path .` refuses, because `.` selects the private paths too.
-Name the directories and files to share instead.
+Use `--scope shared` on a directory with care. Add gives an agentic file, such as
+`.agents/plan.md`, the private scope. A directory never changes a stored scope, so
+`--scope shared --path .` refuses when `.` holds an agentic file. When `.` holds none,
+the command gives the shared scope to each other file with no scope yet. Such a file
+can be an agent file that no pattern of the path roles matches. Check status first,
+and name the directories and files to share.
 
 A checkout can reopen with some scopes unselected or with both shared and private
 choices. A checkout with both scopes records each of them in its own commit. See
@@ -2391,6 +2397,80 @@ Success prints `Selected scopes: N` followed by a newline. `N` is the number of
 tracked paths that the command selected, including choices already stored
 unchanged. Before 0.28.0, the command took tracked files only, and refused a
 directory as a path that is not tracked.
+
+### Choose the agentic paths
+
+```sh
+gos v roles show [--repository REPO]
+gos v roles set [--repository REPO] [--] PATTERN [PATTERN ...]
+```
+
+An agentic path is a path that holds the work of an agent, such as a log, a plan or a
+transcript. The path roles of a repository are an ordered list of patterns. A path that a
+pattern matches is agentic, and each other path is a code path. When `add` first tracks an
+agentic path, it gives the path the private scope. A code path starts with no scope, as the
+section on add says, and needs a scope from `gos v scope` before a commit records it.
+
+`gos v init` and `gos v new` write the default list `.agents/*`, `.claude/*`, `.jlog/*` and
+`.agent/*`, in that order. `gos v roles show` prints the list, one pattern on each line.
+`gos v roles set` replaces the whole list with the patterns that it names, in their order,
+and prints the new list:
+
+```text
+$ gos v roles set '.agents/*' 'traces/*'
+.agents/*
+traces/*
+```
+
+Each pattern uses the glob grammar of the setting `ignore-glob`, as the
+[glob section](#inspect-a-fossil-glob-list) says. A `*` also matches `/`, so `.agent/*` and
+`.agent/**` match the same paths. A pattern matches the whole path from the root of the
+checkout, and the case of each letter must match. So `.agent/*` matches `.agent/a/b.md`, but
+matches neither `.agent` nor `x/.agent/y`.
+
+When one pattern is not valid, `set` refuses the whole list and changes nothing. A valid
+pattern has these properties:
+
+- It is not empty, and is at most 4096 bytes long.
+- It has no control character, such as NUL, a tab or a newline. So `show` prints one pattern
+  on each line.
+- It does not start or end with `/`. No part of it between two `/` is `.`, `..` or empty,
+  because no tracked path has such a part. So write `.agents/*`, and not `.agents/` or
+  `./.agents/*`.
+
+The list is at most 1 MiB and at most 65,536 patterns long. Give `--` before a pattern that
+starts with `-`.
+
+Gossil stores the list in the format of a Fossil glob list, in the row `gossil-agentic-glob`
+of the table `config`. It puts a pattern in quotes when the pattern holds a comma or a space,
+or starts with a quote. Gossil cannot store such a pattern when it holds both `'` and `"`, so
+`set` refuses it. `show` prints each pattern as `set` received it.
+
+A change of the list changes no stored scope. A path that is already tracked keeps its scope,
+or stays unselected. The list gives the scope of a path only when an add first tracks it. To
+share an agentic file, give its exact path, as in `gos v scope --scope shared --path .agents/howto.md`.
+
+The roles need only the repository. `roles show` and `roles set` each take
+`--repository REPO`. Without it, the command reads the repository from the locator of the
+current checkout.
+
+A repository with no row has an empty list, so every new path is a code path. A repository
+made before Gossil 0.54.0 has no row. To get the default list there, run
+`gos v roles set '.agents/*' '.claude/*' '.jlog/*' '.agent/*'`. `gos v roles set` needs at
+least one pattern.
+
+Without `--dotfiles`, a walk of `.` skips each folder whose name starts with a dot, such as
+`.agents`. To track the files of such a folder, name the folder in `--path`.
+
+The row is local to the repository file. Stock Fossil does not know its name, so
+`fossil settings` neither shows nor changes it. For the same reason, a clone or a sync over the
+network does not send it. A stock `fossil rebuild` keeps it. `fossil clone FILE` keeps the table `config`, so that
+clone keeps the row.
+
+`gos v verify`, `roles show` and `add` refuse a row that `roles set` would not write, such as a
+row that an edit by hand changed. To recover, run `gos v roles set`, which replaces the row. A
+write checks the row only when it reads the list. So a bad row by itself never blocks `set`,
+even after stock Fossil added an artifact. A backup with `--overwrite` runs the proof of `verify`, so it refuses such a row too.
 
 ### Record the complete private tree
 
@@ -2648,8 +2728,8 @@ the times of the files that it read and the racy stamp. Before 0.49.0 it printed
 `No changes` on standard output and exited with status 0, so a script that read
 that line as a success now sees status 1.
 
-A later add creates unselected paths again. Select their private scope before
-recording the expanded tree.
+A later add creates unselected paths again, but it gives agentic paths the private scope.
+Select the private scope of the unselected paths before recording the expanded tree.
 
 ### Record shared check-ins on trunk
 
@@ -3323,7 +3403,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 scope/commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock and unlock. Rename, sync and Gest record associations remain unsupported.
+verify, backup, lock, unlock and roles. Rename, sync and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

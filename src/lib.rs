@@ -839,6 +839,8 @@ mod vcs_open;
 mod vcs_recording;
 /// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.
 mod vcs_revert;
+/// Show and replace the path roles with `roles show` and `roles set`.
+mod vcs_roles;
 /// Add, cancel, list and find the tags of check-ins, for `gos v tag`.
 mod vcs_tag;
 /// Print complete recorded checkout ancestry as bounded native-metadata NDJSON.

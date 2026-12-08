@@ -413,6 +413,33 @@ and the private check-in keeps it. Each earlier shared check-in, and each clone 
 file. Until the shared commit, `gos v update` refuses the change as unsaved. To drop the change, run
 `gos v scope` again with the old scope.
 
+## Keep the files of agents private
+
+An agent writes logs, plans and transcripts beside your code. Gossil calls such a file an agentic
+file. The path roles of the repository are a list of patterns, and a path that a pattern matches is
+agentic. When `gos v add` first tracks an agentic file, it gives the file the private scope, so you
+need no `gos v scope` for it. A private commit records it, and no shared check-in holds it. Each other
+new file still needs a scope.
+
+`gos v init` writes the patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. Show them, or
+replace them with your own list:
+
+```sh
+gos v roles show
+gos v roles set '.agents/*' '.claude/*' 'traces/*'
+```
+
+A new list changes no stored scope. It gives the scope only to a path that an add tracks for the
+first time.
+
+To publish one agentic file, name it in `gos v scope --scope shared`, as for any other
+file. A directory never changes a stored scope, so `gos v scope --scope shared --path .` refuses
+while `.` holds an agentic file. Name the files and directories to share instead.
+
+The list stays in your repository file. A clone over the network does not get it, so each person
+keeps a list of their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the
+patterns.
+
 ## Work on a branch
 
 A branch is a named line of check-ins. Gossil has two kinds. A private branch keeps work in progress on
