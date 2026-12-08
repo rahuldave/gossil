@@ -1,8 +1,8 @@
 //! Adapt `diff`, which shows the changes of tracked files as `fossil diff` does.
 //!
-//! `diff` takes explicit repository and checkout selections, as the other `vcs`
-//! commands do, and a `--path PATH` for each file or directory to show, relative to
-//! the registered root. With no `--from`, it compares the version that the checkout
+//! `diff` reads the repository and the checkout from the locator of the current
+//! folder, as the other `vcs` commands do, and a `--path PATH` for each file or
+//! directory to show, relative to the current folder. With no `--from`, it compares the version that the checkout
 //! is at with the working files. `-r`/`--from` names the old version, and `--to` the
 //! new one in place of the working files. The output is Fossil's unified diff. The
 //! diff runs in the one read snapshot of a read command, takes no write lock and
@@ -17,7 +17,7 @@ use std::{cell::Cell, ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gos v diff --repository REPO --checkout ID [--path PATH ...] \
+const USAGE: &str = "Usage: gos v diff [--repository REPO] [--checkout ID] [--path PATH ...] \
 [-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose]";
 
 /// The flags of `fossil diff` that this build refuses with status 69.
@@ -185,9 +185,12 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
             _ => return Err(format!("unknown or duplicate diff option {text}\n{USAGE}").into()),
         }
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
+    // Each path is relative to the current folder, as in Fossil and Git.
+    let paths = crate::vcs_open::tree_paths(paths)?;
     Ok(Options {
-        repository: repository.ok_or("diff requires --repository REPO")?,
-        checkout: checkout.ok_or("diff requires --checkout ID")?,
+        repository,
+        checkout,
         paths,
         from,
         to,

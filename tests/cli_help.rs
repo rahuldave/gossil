@@ -7,7 +7,7 @@ fn binaries() -> [&'static str; 2] {
 }
 
 /// Every vcs command and alias that the help lists and the entry dispatches.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "init",
     "new",
     "open",
@@ -20,6 +20,7 @@ const COMMANDS: [&str; 16] = [
     "timeline",
     "log",
     "verify",
+    "user",
     "test-delta-create",
     "test-delta-apply",
     "test-delta",
@@ -181,11 +182,11 @@ fn command_help_text_matches_each_grammar() {
         ("new", "Usage: gossil vcs init ?OPTIONS? FILENAME\n"),
         (
             "info",
-            "Usage: gossil vcs info --repository REPO --checkout ID\n",
+            "Usage: gossil vcs info [--repository REPO] [--checkout ID]\n",
         ),
         (
             "log",
-            "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]\n",
+            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text]\n",
         ),
         (
             "open",
@@ -193,23 +194,23 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "close",
-            "Usage: gossil vcs close --repository PATH --checkout ID [-f|--force]\n",
+            "Usage: gossil vcs close [--repository REPO] [--checkout ID] [-f|--force]\n",
         ),
         (
             "add",
-            "Usage: gossil vcs add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]\n",
+            "Usage: gossil vcs add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]\n",
         ),
         (
             "status",
-            "Usage: gossil vcs status --repository REPO --checkout ID [--hash]\n",
+            "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash]\n",
         ),
         (
             "scope",
-            "Usage: gossil vcs scope --repository REPO --checkout ID --scope shared|private --path PATH [--path PATH ...]\n",
+            "Usage: gossil vcs scope [--repository REPO] [--checkout ID] --scope shared|private --path PATH [--path PATH ...]\n",
         ),
         (
             "commit",
-            "Usage: gossil vcs commit --repository REPO --checkout ID [--scope private|shared] --all-tracked --user ACTOR -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
+            "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--scope private|shared] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
         ),
         (
             "test-delta-apply",

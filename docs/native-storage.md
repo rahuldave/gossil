@@ -561,6 +561,15 @@ finds no change. An update stores a stamp too, as the section
 [update journal](#update-journal) says. The stamp is the row `racy-stamp` of
 `g_vvar`, and its value is the decimal text of the second.
 
+A checkout can also hold the row `default-user` of `g_vvar`, which
+`LocalOwnerRepository::set_default_user` writes for `gos v user default NAME`. Admission
+checks that its value is nonempty text of at most 4096 bytes with no NUL. It then
+takes the row out, with the racy stamp and the undo keys, and compares the rows that are
+left with the checkout keys that it expects. `LocalOwnerRepository::default_user` reads that row,
+then the row `default-user` of `config`, then the first environment value that names a
+login of the table `user`, in the order of Fossil's `user_select`. The
+[CLI reference](cli.md#find-the-checkout-the-paths-and-the-user) gives the rules.
+
 A commit reads only the files of its own scope. So before it stores the stamp, it
 calls `forget_racy_times_of` for the other scope. That call sets `g_vfile.mtime`
 to 0 on each record of the other scope that is racy under the old stamp. An edit

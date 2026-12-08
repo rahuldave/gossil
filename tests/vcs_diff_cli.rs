@@ -462,9 +462,10 @@ fn diff_shows_changes_through_every_alias() {
             text(c.diff(&["--brief", "--path", "."])),
             text(c.diff(&["--brief"]))
         );
-        // From a folder below the root, a path is still relative to the root.
+        // From a folder below the root, a path is relative to the current folder, as
+        // in Fossil, and the output names the path from the root.
         std::fs::create_dir_all(c.root.join("sub")).unwrap();
-        let mut below = c.command(&c.args("diff", &["--brief", "--path", "a"]));
+        let mut below = c.command(&c.args("diff", &["--brief", "--path", "../a"]));
         let below = text(below.current_dir(c.root.join("sub")).output().unwrap());
         assert_eq!(below, "CHANGED  a\n");
     }
@@ -806,7 +807,7 @@ fn refusals_name_the_cause() {
     ]);
     assert!(!refused(elsewhere, 1).is_empty());
     let help = ok(c.run(&["v", "diff", "--help"]));
-    assert!(help.starts_with("Usage: gossil vcs diff --repository REPO --checkout ID"));
+    assert!(help.starts_with("Usage: gossil vcs diff [--repository REPO] [--checkout ID]"));
 }
 
 #[test]

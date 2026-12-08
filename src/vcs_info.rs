@@ -2,27 +2,29 @@
 //! against stock Fossil, without changing either.
 //!
 //! ## Recommendations
-//! Use explicit repository and checkout selections from a complete opened checkout.
+//! Run it in the folder of an opened checkout, or a folder below it, which gives the
+//! repository and the checkout through its locator.
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
 /// Preserve original admission, serialization and output errors.
 type Error = Box<dyn std::error::Error>;
 /// Exact bounded command grammar shared by help and usage errors.
-const USAGE: &str = "Usage: gossil vcs info --repository REPO --checkout ID";
-/// Explicit selections, retaining the supplied UTF-8 repository spelling.
+const USAGE: &str = "Usage: gossil vcs info [--repository REPO] [--checkout ID]";
+/// The selections, from the flags or the locator, with the UTF-8 spelling of the repository.
 struct Options {
     /// Supplied repository path, before canonical admission.
     repository: String,
     /// Exact checkout registration selection.
     checkout: String,
 }
-/// Parse required unique selectors without reading the filesystem.
+/// Parse unique selectors, and take each missing one from the locator of the current folder.
 /// # Arguments
 /// * `args` - Arguments after the info subcommand.
 /// # Returns
-/// Explicit UTF-8 repository and checkout selections.
+/// UTF-8 repository and checkout selections.
 /// # Errors
-/// Reject missing values, duplicate or unsupported options and non-UTF-8 selections.
+/// Reject missing values, duplicate or unsupported options and non-UTF-8 selections,
+/// and a missing selection outside a checkout.
 fn options(args: &[OsString]) -> Result<Options, Error> {
     let mut repository = None;
     let mut checkout = None;
@@ -48,9 +50,15 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
             return Err(USAGE.into());
         }
     }
+    let (repository, checkout) =
+        crate::vcs_open::infer_selection(repository.map(PathBuf::from), checkout)?;
     Ok(Options {
-        repository: repository.ok_or("info requires --repository REPO")?,
-        checkout: checkout.ok_or("info requires --checkout ID")?,
+        // The flag was checked above and the locator holds text, so this never refuses.
+        repository: repository
+            .to_str()
+            .ok_or("repository path must be UTF-8")?
+            .to_owned(),
+        checkout,
     })
 }
 /// Admit the existing checkout before writing its five current identity fields and

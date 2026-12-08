@@ -1,7 +1,7 @@
 //! Adapt `update` and `checkout`, which move a clean checkout to a version.
 //!
-//! Both commands take explicit repository and checkout selections, as the other
-//! `vcs` commands do. They print the lines of Fossil. `update` prints `ADD`,
+//! Both commands read the repository and the checkout from the locator of the
+//! current folder, as the other `vcs` commands do. They print the lines of Fossil. `update` prints `ADD`,
 //! `UPDATE` and `REMOVE` lines and a summary, and `checkout` prints each path of the
 //! version. A Fossil flag that this build lacks exits 69 and names the flag.
 //!
@@ -129,9 +129,10 @@ fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
     if latest {
         version = Some("tip".to_owned());
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Options {
-        repository: repository.ok_or_else(|| format!("{command} requires --repository REPO"))?,
-        checkout: checkout.ok_or_else(|| format!("{command} requires --checkout ID"))?,
+        repository,
+        checkout,
         version,
         dry_run,
         verbose,

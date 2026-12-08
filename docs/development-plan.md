@@ -41,7 +41,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.52.0:
+Done in 0.53.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
@@ -166,6 +166,12 @@ Done in 0.52.0:
   commands also read a repository file that the user may not write, and make no
   file beside it. `timeline --format text` prints the check-ins in the form of
   `fossil timeline`.
+- **Checkout from the current folder.** Each command that needs a checkout reads the
+  repository and the checkout from the locator of the current folder, and takes each
+  path relative to that folder, as Fossil and Git do. A write without `--user` takes the
+  default user in the order of Fossil, and `gos v user default` sets it. A commit no
+  longer needs `--all-tracked`. `just path-oracle` compares the paths of a subfolder
+  with `fossil add`, `fossil rm`, `fossil revert`, `fossil cat` and `fossil changes`.
 - **Backup.** `backup` copies the repository with `VACUUM INTO`, as
   `fossil backup` does, so a commit of another process can run at the same time.
   `backup --restore` keeps a copy of the repository beside it, then writes the backup

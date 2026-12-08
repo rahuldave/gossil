@@ -38,11 +38,11 @@ impl Verb {
 /// Explicit selections and bounded UTF-8 relative paths.
 #[derive(Clone)]
 struct Options {
-    /// Explicit existing database path.
+    /// The repository, from `--repository` or the locator of the checkout.
     repository: PathBuf,
-    /// Explicit exact registered identity.
+    /// The checkout, from `--checkout` or the locator of the checkout.
     checkout: String,
-    /// Exact caller paths, retained only within finite ceilings.
+    /// The paths from the root of the checkout, within finite ceilings.
     paths: Vec<String>,
     /// The options of a directory walk, which only `add` takes.
     walk: crate::storage::AddOptions,
@@ -131,10 +131,12 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
     if add && paths.is_empty() {
         return Err(format!("{} requires at least one --path PATH", verb.name()).into());
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Options {
-        repository: repository.ok_or("tracking requires --repository REPO")?,
-        checkout: checkout.ok_or("tracking requires --checkout ID")?,
-        paths,
+        repository,
+        checkout,
+        // Each path is relative to the current folder, as in Fossil and Git.
+        paths: crate::vcs_open::tree_paths(paths)?,
         walk,
         hash,
     })
@@ -147,12 +149,12 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
 fn usage(verb: Verb) -> &'static str {
     match verb {
         Verb::Add => {
-            "Usage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
+            "Usage: gos v add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
         }
         Verb::Remove => {
-            "Usage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
+            "Usage: gos v rm [--repository REPO] [--checkout ID] --path PATH [--path PATH ...]"
         }
-        Verb::Status => "Usage: gos v status --repository REPO --checkout ID [--hash]",
+        Verb::Status => "Usage: gos v status [--repository REPO] [--checkout ID] [--hash]",
     }
 }
 
@@ -407,14 +409,16 @@ where
             } else {
                 Vec::new()
             };
-            Ok::<_, Error>((changes, (scopes, moves, stock), warnings))
+            let root = view.registered_root.clone();
+            Ok::<_, Error>((changes, (scopes, moves, stock), (warnings, root)))
         }
     };
-    let (changes, (scopes, moves, stock), warnings) = tokio::runtime::Builder::new_current_thread()
-        .build()?
-        .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-            crate::vcs_open::is_locked(&**error)
-        }))?;
+    let (changes, (scopes, moves, stock), (warnings, root)) =
+        tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
+                crate::vcs_open::is_locked(&**error)
+            }))?;
     for warning in warnings {
         eprintln!("{warning}");
     }
@@ -431,14 +435,22 @@ where
         .iter()
         .map(|change| (change.path.as_str(), change.recorded))
         .collect();
+    // Status names each path from the current folder, as `fossil status` does. Add and
+    // rm name it from the root of the checkout, as `fossil add` and `fossil rm` do.
+    let below = if verb == Verb::Status {
+        crate::vcs_open::below_root(&root)
+    } else {
+        Vec::new()
+    };
     for change in changes {
+        let shown = crate::vcs_open::from_here(&change.path, &below);
         let path = change.path;
         let state = letter(change.state);
         let scope = scope_column(
             chosen.get(path.as_str()).copied(),
             moved.get(path.as_str()).copied(),
         );
-        writeln!(output, "{state}\t{scope}\t{path:?}")?;
+        writeln!(output, "{state}\t{scope}\t{shown:?}")?;
     }
     for leaf in stock {
         writeln!(output, "{}", stock_line(&leaf))?;
@@ -687,7 +699,7 @@ mod tests {
         extra.extend(["--path", "a"]);
         assert_eq!(
             options(&args(&extra), false).err().unwrap().to_string(),
-            "status does not know the option --path\nUsage: gos v status --repository REPO --checkout ID [--hash]"
+            "status does not know the option --path\nUsage: gos v status [--repository REPO] [--checkout ID] [--hash]"
         );
         // A positional file of status, add and rm names what the command takes.
         let mut file = base.to_vec();
@@ -749,7 +761,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string(),
-            "rm does not know the option --root\nUsage: gos v rm --repository REPO --checkout ID --path PATH [--path PATH ...]"
+            "rm does not know the option --root\nUsage: gos v rm [--repository REPO] [--checkout ID] --path PATH [--path PATH ...]"
         );
         assert_eq!(
             [Verb::Add, Verb::Remove, Verb::Status].map(Verb::name),
@@ -845,7 +857,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string(),
-            "add does not know the option --bad\nUsage: gos v add --repository REPO --checkout ID --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
+            "add does not know the option --bad\nUsage: gos v add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]"
         );
     }
     /// A command names as many paths as the ceiling, and one more is refused with a

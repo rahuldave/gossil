@@ -79,6 +79,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v tag add ",
         "gos v tag list ",
         "gos v tag find ",
+        "gos v user default",
         "gos i init",
         "gos i task create ",
         "gos i task list",
@@ -89,7 +90,9 @@ fn covers_every_feature(steps: &[Step]) {
     ];
     for verb in verbs {
         assert!(
-            steps.iter().any(|step| step.command.starts_with(verb)),
+            steps
+                .iter()
+                .any(|step| step.command.starts_with(verb) || step.command == verb.trim_end()),
             "the tutorial runs no {verb}"
         );
     }

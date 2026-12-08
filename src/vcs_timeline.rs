@@ -9,7 +9,8 @@
 //! otherwise, as in `fossil timeline`.
 //!
 //! ## Recommendations
-//! Open the checkout first, then select its repository and identity explicitly.
+//! Open the checkout first, then run the command in its folder, which gives the
+//! repository and the checkout through its locator.
 use crate::storage::RecordedCheckin;
 use serde::Serialize;
 use std::{ffi::OsString, io::Write, path::PathBuf};
@@ -17,7 +18,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 /// Preserve original grammar, UTF-8, storage, allocation, serialization and I/O causes.
 type Error = Box<dyn std::error::Error>;
 /// Exact supported grammar, shared by standalone help and option failures.
-const USAGE: &str = "Usage: gossil vcs timeline|log --repository REPO --checkout ID [-n|--limit N] [--offset P] [--format json|text]";
+const USAGE: &str = "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text]";
 /// The entries of a page when no limit is given, as `fossil timeline` prints 20 lines.
 const DEFAULT_LIMIT: usize = 20;
 /// The refusal of a limit that is not a decimal integer.
@@ -25,11 +26,12 @@ const BAD_LIMIT: &str = "timeline --limit requires an integer";
 /// The refusal of an offset that is not a nonnegative decimal integer.
 const BAD_OFFSET: &str = "timeline --offset requires a nonnegative integer";
 
-/// Parsed storage-free help or complete explicit checkout selections.
+/// Parsed storage-free help or complete checkout selections.
 enum Request {
     /// Standalone help requires no storage observation.
     Help,
-    /// Complete explicit selectors for existing locator admission, and the page.
+    /// Complete selectors, from the flags or the locator, for existing locator admission,
+    /// and the page.
     Read {
         /// Supplied existing repository filename.
         repository: PathBuf,
@@ -69,7 +71,7 @@ fn count(text: &str, signed: bool) -> Option<usize> {
 /// # Arguments
 /// * `args` - Suffix after either timeline or log.
 /// # Returns
-/// Standalone help or complete bounded explicit selections in any order.
+/// Standalone help or complete bounded selections, each from its flag or the locator.
 /// # Errors
 /// Refuses missing/duplicate/unknown options, positional/filter/equals forms,
 /// non-UTF-8/NUL/empty selectors, excessive argument or selector lengths, and a
@@ -128,9 +130,10 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
             _ => return Err(USAGE.into()),
         }
     }
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Request::Read {
-        repository: repository.ok_or("timeline requires --repository REPO")?,
-        checkout: checkout.ok_or("timeline requires --checkout ID")?,
+        repository,
+        checkout,
         offset: offset.unwrap_or(0),
         limit: limit.unwrap_or(DEFAULT_LIMIT),
         text: text_format.unwrap_or(false),
@@ -477,23 +480,16 @@ mod tests {
                 matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false } if repository == std::path::Path::new("../repo") && checkout == "work")
             );
         }
+        // Outside a checkout, a missing flag is taken from no locator, so it is refused.
         for (values, expected) in [
-            (vec![], "timeline requires --repository REPO"),
+            (vec![], "no checkout holds"),
             (vec!["--repository"], "timeline option requires a value"),
             (vec!["--checkout"], "timeline option requires a value"),
-            (
-                vec!["--repository", "repo"],
-                "timeline requires --checkout ID",
-            ),
-            (
-                vec!["--checkout", "work"],
-                "timeline requires --repository REPO",
-            ),
+            (vec!["--repository", "repo"], "no checkout holds"),
+            (vec!["--checkout", "work"], "no checkout holds"),
         ] {
-            assert_eq!(
-                request(&arguments(&values)).err().unwrap().to_string(),
-                expected
-            );
+            let error = request(&arguments(&values)).err().unwrap().to_string();
+            assert!(error.starts_with(expected), "{values:?}: {error}");
         }
         for values in [
             vec!["--repository", "repo", "--repository", "other"],

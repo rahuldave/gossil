@@ -5,8 +5,8 @@
 //! private branch, or a shared one with `--scope shared`. `close` and `reopen` mark the
 //! leaves of both scopes.
 //!
-//! Each subcommand takes explicit repository and checkout selections, as the other
-//! `vcs` commands do, and prints the lines of `fossil branch`. As in Fossil, the options
+//! Each subcommand reads the repository and the checkout from the locator of the
+//! current folder, as the other `vcs` commands do, and prints the lines of `fossil branch`. As in Fossil, the options
 //! may come before or after the subcommand. With no subcommand, `branch` lists the open
 //! branches. `list` marks the branch of the checkout with `*` and a private branch with
 //! `#`.
@@ -20,7 +20,8 @@
 //! `--date-override`, or with `now`, or one millisecond after the newest check-in or
 //! control artifact when the clock does not pass it. The write transaction chooses that
 //! date, through [`crate::storage::ClockDate`]. A date more than one day after the clock
-//! needs `--allow-future`.
+//! needs `--allow-future`. Without `--user`, a write takes the default user, through
+//! [`crate::vcs_user`], and prints `User: NAME (from SOURCE)`.
 //!
 //! ## Recommendations
 //! Keep the output lines of Fossil, so that a person who knows Fossil reads them.
@@ -33,7 +34,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gossil vcs branch list|ls --repository REPO --checkout ID [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current --repository REPO --checkout ID\n       gossil vcs branch info --repository REPO --checkout ID NAME ...\n       gossil vcs branch new --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen --repository REPO --checkout ID --user USER [--date-override DATE] [--allow-future] [-n|--dry-run] [-v|--verbose] NAME ...";
+const USAGE: &str = "Usage: gossil vcs branch list|ls [--repository REPO] [--checkout ID] [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current [--repository REPO] [--checkout ID]\n       gossil vcs branch info [--repository REPO] [--checkout ID] NAME ...\n       gossil vcs branch new [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [-n|--dry-run] [-v|--verbose] NAME ...";
 
 /// The flags of `fossil branch list` that this build refuses with status 69.
 const REFUSED: &[&str] = &[
@@ -315,9 +316,6 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
     if closed {
         state = BranchState::Closed;
     }
-    if writes && write.user.is_none() {
-        return Err(format!("branch {name} requires --user USER\n{USAGE}").into());
-    }
     let subcommand = match name {
         "current" if positional.is_empty() => Subcommand::Current,
         "current" => return Err(format!("branch current takes no name\n{USAGE}").into()),
@@ -352,9 +350,10 @@ fn options(args: &[OsString]) -> Result<Option<Options>, Error> {
             glob: positional.pop(),
         },
     };
+    let (repository, checkout) = crate::vcs_open::infer_selection(repository, checkout)?;
     Ok(Some(Options {
-        repository: repository.ok_or("branch requires --repository REPO")?,
-        checkout: checkout.ok_or("branch requires --checkout ID")?,
+        repository,
+        checkout,
         subcommand,
         write,
     }))
@@ -433,7 +432,7 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
     let limits = crate::vcs_open::limits();
     let mut output = String::new();
     let mut warnings = Vec::new();
-    let user = options.write.user.as_deref().unwrap_or_default();
+    let mut user_note = String::new();
     let date = crate::date_option::resolve(
         options.write.date.as_deref(),
         options.write.allow_future,
@@ -461,6 +460,10 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
             } else {
                 crate::vcs_open::admit_existing(options.repository, options.checkout).await?
             };
+            // Without --user, the write takes the default user, and says so.
+            let (user, source) =
+                crate::vcs_user::choose(&mut owner, &view, options.write.user.as_deref()).await?;
+            user_note = crate::vcs_user::note(&user, source.as_ref());
             let request = BranchNewRequest {
                 expected: &view,
                 name,
@@ -498,6 +501,10 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
             } else {
                 crate::vcs_open::admit_existing(options.repository, options.checkout).await?
             };
+            // Without --user, the write takes the default user, and says so.
+            let (user, source) =
+                crate::vcs_user::choose(&mut owner, &view, options.write.user.as_deref()).await?;
+            user_note = crate::vcs_user::note(&user, source.as_ref());
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let request = BranchMarkRequest {
                 expected: &view,
@@ -573,6 +580,10 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
                 output.push_str(&info_line(name, info));
             }
         }
+    }
+    if !user_note.is_empty() {
+        output.push_str(&user_note);
+        output.push('\n');
     }
     Ok((output, warnings))
 }
@@ -692,14 +703,9 @@ mod tests {
             assert!(error.to_string().contains(words), "{values:?}: {error}");
         }
         for (values, words) in [
-            (
-                &["list", "--repository", "r"][..],
-                "branch requires --checkout ID",
-            ),
-            (
-                &["list", "--checkout", "c"][..],
-                "branch requires --repository REPO",
-            ),
+            // Outside a checkout, no locator gives the missing flag.
+            (&["list", "--repository", "r"][..], "no checkout holds"),
+            (&["list", "--checkout", "c"][..], "no checkout holds"),
             (&["list", "--checkout"][..], "--checkout requires ID"),
             (&["list", "--repository"][..], "--repository requires REPO"),
             (&["list", "--checkout", ""][..], "checkout identity limit"),

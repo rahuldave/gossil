@@ -74,6 +74,8 @@ pub use update::{
     FileAction, FileChange, MaterializeKind, UpdateOutcome, UpdateRequest, VersionStamp,
 };
 /// Read, add and drop the lock against stock Fossil.
+mod default_user;
+pub use default_user::UserSource;
 mod fossil_lock;
 mod initialization;
 pub use fossil_lock::FossilLock;

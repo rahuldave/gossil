@@ -451,19 +451,44 @@ fn grammar_locator_configuration_and_corruption_refusals() {
                 command.args(suffix);
                 fixture.refuse(command, "Usage:");
             }
-            for args in [
-                vec![],
-                vec!["--repository"],
-                vec!["--checkout"],
-                vec!["--checkout", "work"],
-                vec!["--repository", "missing"],
+            // In the checkout, a flag with no value is refused, and a repository that
+            // the locator does not name is refused as a conflict.
+            for (args, cause) in [
+                (vec!["--repository"], "requires"),
+                (vec!["--checkout"], "requires"),
+                (vec!["--repository", "missing"], "is gone"),
+                (
+                    vec!["--checkout", "other"],
+                    "conflicts with checkout locator",
+                ),
             ] {
                 let mut command = command(binary, fixture.temp.path());
                 command
                     .current_dir(&fixture.root)
                     .args([group, "info"])
                     .args(args);
-                fixture.refuse(command, "requires");
+                fixture.refuse(command, cause);
+            }
+            // Outside a checkout, the selection cannot be inferred.
+            let mut outside = command(binary, fixture.temp.path());
+            outside
+                .current_dir(fixture.temp.path())
+                .args([group, "info"]);
+            fixture.refuse(outside, "no checkout holds");
+            // In the checkout, the locator gives both selections.
+            for args in [vec![], vec!["--checkout", "work"]] {
+                let mut inferred = command(binary, fixture.temp.path());
+                inferred
+                    .current_dir(&fixture.root)
+                    .args([group, "info"])
+                    .args(args);
+                let output = inferred.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(output.stdout.starts_with(b"repository:"));
             }
             // The group alone prints the group help and reads no checkout.
             let mut parent = command(binary, fixture.temp.path());
@@ -527,13 +552,13 @@ fn grammar_locator_configuration_and_corruption_refusals() {
             .unwrap();
             let mut nearest = fixture.operation(binary, group, "info");
             nearest.current_dir(&nested);
-            fixture.refuse(nearest, "complete checkout locator");
+            fixture.refuse(nearest, "a .gossil folder with no checkout.json");
             let locator = fixture.root.join(".gossil/checkout.json");
             let original = std::fs::read(&locator).unwrap();
             std::fs::remove_file(&locator).unwrap();
             fixture.refuse(
                 fixture.operation(binary, group, "info"),
-                "complete checkout locator",
+                "a .gossil folder with no checkout.json",
             );
             std::fs::write(&locator, b"corrupt locator").unwrap();
             std::fs::set_permissions(&locator, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -581,7 +606,7 @@ fn help_needs_no_checkout_and_creates_nothing() {
                 );
                 assert_eq!(
                     output.stdout,
-                    b"Usage: gossil vcs info --repository REPO --checkout ID\n"
+                    b"Usage: gossil vcs info [--repository REPO] [--checkout ID]\n"
                 );
                 assert!(output.stderr.is_empty());
                 assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);

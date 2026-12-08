@@ -537,21 +537,6 @@ fn name_refusals_name_the_cause() {
             "takes the prefix private: or shared:",
         ),
         (&["info", "private:"][..], 1, "this one is empty"),
-        (
-            &["new", "x", "trunk"][..],
-            1,
-            "branch new requires --user USER\n",
-        ),
-        (
-            &["close", "x"][..],
-            1,
-            "branch close requires --user USER\n",
-        ),
-        (
-            &["reopen", "x"][..],
-            1,
-            "branch reopen requires --user USER\n",
-        ),
         (&["hide", "x"][..], 69, "branch hide is not supported"),
         (&["unhide", "x"][..], 69, "branch unhide is not supported"),
         (&["lsh"][..], 69, "branch lsh is not supported"),
@@ -646,11 +631,9 @@ fn name_refusals_name_the_cause() {
         let error = refused(c.branch(flags), code);
         assert!(error.contains(words), "{flags:?}: {error}");
     }
-    let error = refused(c.run(&["v", "branch", "list"]), 1);
-    assert!(
-        error.contains("branch requires --repository REPO"),
-        "{error}"
-    );
+    // In the checkout, the locator gives the repository and the checkout.
+    let listed = c.run(&["v", "branch", "list"]);
+    assert!(listed.status.success(), "{listed:?}");
     assert_eq!(snapshot(&c), before);
 }
 
