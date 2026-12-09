@@ -433,7 +433,7 @@ entry. Then it prints the lines to add to `.gitignore` or `.git/info/exclude`, s
 see the files of Gossil. The entry is private, so a stock clone does not get it. The
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
-Gossil 0.56.0 only registers the repository. Later releases bind a Git commit to a trace check-in and
+This build only registers the repository. A later release will bind a Git commit to a trace check-in and
 a task. Until then, `gos v add` refuses every path in a working copy whose root holds `.git`, because Git
 holds the code there.
 

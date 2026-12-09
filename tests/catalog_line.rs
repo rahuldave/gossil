@@ -41,7 +41,7 @@ const CATALOG10_MARKER: &str =
 /// working copy `work`, and a scope of a path of a check-in.
 const CATALOG10_SCOPE_ROWS: &str = "INSERT INTO g_path_scope VALUES('work','file','private',NULL); INSERT INTO g_checkin_scope VALUES((SELECT uuid FROM blob WHERE rid=1),'file','private')";
 
-/// The registered fingerprint of catalog 9, of Gossil 0.46.0 to 0.54.0, which every
+/// The registered fingerprint of catalog 9, of Gossil 0.46.0 to 0.55.0, which every
 /// command now refuses.
 const CATALOG9_FINGERPRINT: &str =
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
@@ -674,7 +674,7 @@ fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Check CAT-T03 at catalog 11 with the schema of catalog 9, of Gossil 0.46.0 to 0.54.0.
+/// Check CAT-T03 at catalog 11 with the schema of catalog 9, of Gossil 0.46.0 to 0.55.0.
 /// That schema has none of the tables of the compartment addressing amendment. Every
 /// command family refuses it before any effect, with exit 78 and the message of CAT-07.
 fn the_catalog_9_of_an_earlier_release_is_refused_with_exit_78() {

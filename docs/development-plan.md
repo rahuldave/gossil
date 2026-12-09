@@ -42,19 +42,26 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.56.3:
+Done in 0.57.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
   roles in the row `gossil-agentic-glob`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
-  open` binds a moved checkout folder or repository file again.
+  open` binds a moved checkout folder or repository file again. A new
+  repository is at catalog 11, which keeps one head for each working copy and no
+  scope for a path. Each command refuses a repository at catalog 10 or older with
+  exit 78, and there is no migration.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
-  a path for removal. `status` prints each tracked path and its state,
-  and finds an edited file by its size, time, inode and change time, as Git does,
-  or by its hash with `--hash`.
+  a path for removal. `status` prints each tracked path and its state. It finds
+  an edited file by its size, time, inode and change time, as Git does, or by its
+  hash with `--hash`. Until compartments come in a later step, a temporary guard
+  limits `add` in two ways. On a shared branch, `add .`
+  adds new working files only below the tracked top-level folders. It prints each
+  other new top-level name and exits 3. In a working copy
+  whose root holds `.git`, `add` refuses every path with exit 1.
 - **Path roles.** `roles show` and `roles set` read and replace the patterns of
   the agentic paths, such as `.agents/*`. Until compartments come in a later
   step, `add` refuses a named path that they match, and a walk leaves such a
@@ -184,8 +191,13 @@ Done in 0.56.3:
   and a restore keeps the lock state of the repository.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
   read private Gest tasks beside the check-ins, as Fossil tickets.
-- **Library only.** The check-in graph paths and common ancestors, and the
-  read-only Git reader, have no command yet.
+- **Source registry.** `source add` registers a Git repository in a private
+  entry of the SQLite file. It reads the Git repository through the read-only
+  [Git reader](git-reader.md), and writes nothing into it. `source list` proves
+  and prints each entry, and `just record-oracle` checks an entry with stock
+  Fossil.
+- **Library only.** The check-in graph paths and common ancestors have no
+  command yet.
 
 Remains:
 

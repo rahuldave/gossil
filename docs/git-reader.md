@@ -9,8 +9,9 @@ three keys of the configuration. The section
 [The guards against writes](#the-guards-against-writes) gives the checks that keep
 the module from writing.
 
-The module is a library only. No command uses it yet. The bind command, the
-hooks and the storage of the source registry are separate work.
+`gos v source add` uses the module to find the object format and the
+[anchor commits](#anchor-commits) of a Git worktree that it registers. The bind
+command and the hooks are separate work.
 
 ## Open a worktree
 
