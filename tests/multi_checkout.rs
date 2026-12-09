@@ -416,6 +416,27 @@ fn two_checkouts_that_commit_meet_would_fork() {
     assert!(branch.contains("agent-a"), "{branch}");
 }
 
+#[test]
+/// A commit on `trunk` in one checkout gives status in the other checkout the `NOTE:`
+/// line that names the new tip, as for a stock commit, and no `WARNING:` line.
+fn status_notes_a_commit_of_another_checkout() {
+    let r = Repo::new();
+    ok(r.open("a", &[]));
+    ok(r.open("b", &[]));
+    r.add("a", "x.txt", b"1\n");
+    ok(r.commit("a", &[]));
+    ok(r.v("b", &["update"]));
+    std::fs::write(r.root("a").join("x.txt"), b"2\n").unwrap();
+    ok(r.commit("a", &[]));
+    let tip = r.version("a");
+    let status = ok(r.v("b", &["status"]));
+    assert!(
+        status.contains(&format!("NOTE: trunk moved to {tip}")),
+        "{status}"
+    );
+    assert!(!status.contains("WARNING:"), "{status}");
+}
+
 /// Make checkout a stop in the middle of an update from the tip back to the first
 /// check-in, with f still at the bytes of the tip, beside checkout b at the tip.
 /// # Returns

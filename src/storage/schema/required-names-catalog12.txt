@@ -85,7 +85,7 @@ g_message_thread
 g_project_binding
 g_project_workspaces
 g_project_workspaces_path
-g_public_receipt
+g_private_ledger
 g_receive
 g_admitted
 g_source_location

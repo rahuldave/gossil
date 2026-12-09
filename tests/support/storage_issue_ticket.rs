@@ -494,7 +494,7 @@ async fn verify_refuses_each_changed_issue_row() {
         ("a changed tag row", format!("UPDATE tagxref SET tagtype=2 WHERE tagid={tag}"), PROJECTION),
         ("a renamed tag", format!("UPDATE tag SET tagname='tkt-x' WHERE tagid={tag}"), DIFFERS),
         ("an unrelated tag", "INSERT INTO tag(tagname) VALUES('unrelated')".to_owned(), PROJECTION),
-        ("a public ticket", format!("DELETE FROM private WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), "was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does"),
+        ("a public ticket", format!("DELETE FROM private WHERE rid=(SELECT rid FROM tagxref WHERE tagid={tag})"), "is in the private ledger, as private content that Gossil wrote, and it is no longer in the table private of Fossil, as after a stock fossil publish"),
         ("a changed task row", "UPDATE g_gest_tasks SET title='other'".to_owned(), DIFFERS),
         ("a changed project row", "UPDATE g_gest_projects SET archived_at='2026-11-19T00:00:00Z'".to_owned(), DIFFERS),
         ("a missing project row", "DELETE FROM g_gest_projects".to_owned(), DIFFERS),
@@ -790,6 +790,7 @@ async fn verify_refuses_a_project_that_reuses_a_task_gest_id() {
             ("g_receive", "rcvid=4"),
             ("blob", "rid=4"),
             ("private", "rid=4"),
+            ("g_private_ledger", "rid=4"),
             ("tag", tag.as_str()),
             ("tagxref", "rid=4"),
             ("ticket", "tkt_id=3"),
@@ -1292,11 +1293,10 @@ async fn the_issue_proof_refuses_each_row_that_names_its_artifact() {
             empty("plink"),
         ),
         (
-            format!(
-                "INSERT INTO g_public_receipt(native_hash,supporting_root,validation_class) SELECT uuid,uuid,'local-explicit-publication' FROM blob WHERE rid={rid}"
-            ),
+            format!("DELETE FROM g_private_ledger WHERE rid={rid}"),
             DIFFERS.to_owned(),
-            // Open admits several receipts, and the proof refuses one of a private blob.
+            // Gossil wrote the private issue, so the proof refuses it with no row of the
+            // private ledger.
             "recording native projection differs".to_owned(),
         ),
     ] {

@@ -2,15 +2,15 @@
 //! Gossil repository. They are the public artifacts of stock Fossil that are neither
 //! check-ins nor control artifacts.
 //!
-//! Gossil writes no wiki page, so each page is a public artifact of stock Fossil with
-//! no receipt of publication. The proof reads each one, checks that it is public and
+//! Gossil writes no wiki page, so each page is a public artifact of stock Fossil. The
+//! proof reads each one, checks that it is public and
 //! holds a wiki page, and gives the rows of `event`, `tag`, `tagxref` and `plink` that
 //! Fossil's crosslink gives it. The proof refuses each other kind of artifact that stock Fossil
 //! can add, such as a technote, a forum post or an attachment, and names it.
 //!
-//! It also holds [`LocalOwnerRepository::stock_leaves`](super::LocalOwnerRepository::stock_leaves),
-//! which names the open leaves of the branch of a checkout that stock Fossil added, for
-//! the `NOTE:` and `WARNING:` lines of `status`.
+//! It also holds [`LocalOwnerRepository::other_leaves`](super::LocalOwnerRepository::other_leaves),
+//! which names the other open leaves of the branch of a working copy, for the `NOTE:`
+//! and `WARNING:` lines of `status`.
 //!
 //! ## Recommendations
 //! Admit a new kind here only with the rows that Fossil's `manifest_crosslink` gives it.
@@ -128,7 +128,7 @@ impl WriteTransaction<'_> {
     /// Admit each wiki page of the repository, and refuse each other kind of artifact
     /// that only stock Fossil writes.
     ///
-    /// A page version is public and has no receipt of publication. Its `event` row has
+    /// A page version is public. Its `event` row has
     /// the type `w` and the date and user of its cards. Its comment is the one of Fossil,
     /// which is `+` and the title for a new page, `:` for a later version, and `-` for an
     /// empty one. Its
@@ -144,7 +144,7 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// The pages.
     /// # Errors
-    /// Refuses a private page, a page with a receipt, a row that differs, an `event`
+    /// Refuses a private page, a row that differs, an `event`
     /// row of a kind that Gossil does not read, and SQL failures.
     pub(super) async fn admit_wiki(
         &mut self,
@@ -157,7 +157,7 @@ impl WriteTransaction<'_> {
         // `refuse_exposed` refused an event of a kind that this build does not read.
         let rows = bounded_rows(
             self,
-            "SELECT e.objid,CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid),e.mtime,CAST(e.user AS BLOB),CAST(e.comment AS BLOB),b.rcvid,EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid),e.tagid IS NULL AND e.uid IS NULL AND e.bgcolor IS NULL AND e.euser IS NULL AND e.ecomment IS NULL AND e.brief IS NULL AND e.omtime IS NULL FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='w' ORDER BY e.objid",
+            "SELECT e.objid,CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid),e.mtime,CAST(e.user AS BLOB),CAST(e.comment AS BLOB),b.rcvid,e.tagid IS NULL AND e.uid IS NULL AND e.bgcolor IS NULL AND e.euser IS NULL AND e.ecomment IS NULL AND e.brief IS NULL AND e.omtime IS NULL FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='w' ORDER BY e.objid",
             vec![],
             limits.parser.entries.saturating_add(1),
             width,
@@ -179,7 +179,6 @@ impl WriteTransaction<'_> {
                 user,
                 comment,
                 Value::Integer(receipt),
-                Value::Integer(published),
                 Value::Integer(plain),
             ] = row.as_slice()
             else {
@@ -194,9 +193,9 @@ impl WriteTransaction<'_> {
                 artifact.artifact_type() == crate::artifact::ArtifactType::Wiki,
                 DIFFERS,
             )?;
-            if *private != 0 || *published != 0 {
+            if *private != 0 {
                 return Err(StorageError::state(format!(
-                    "{} is a wiki page that is private or has a receipt of publication, which Gossil never writes. {FOREIGN_RECOVERY}",
+                    "{} is a private wiki page, which Gossil never writes. {FOREIGN_RECOVERY}",
                     foreign_subject(&artifact, &hash)
                 )));
             }
@@ -316,9 +315,9 @@ impl WriteTransaction<'_> {
 /// check-ins after it.
 const FOLLOWS: &str = "WITH RECURSIVE head(rid,mtime) AS (SELECT e.objid,e.mtime FROM blob b JOIN event e ON e.objid=b.rid WHERE b.uuid=?2), up(rid) AS (SELECT b.rid FROM blob b WHERE b.uuid=?1 UNION SELECT p.pid FROM plink p JOIN up ON p.cid=up.rid JOIN event e ON e.objid=p.pid, head WHERE e.mtime>=head.mtime) SELECT EXISTS(SELECT 1 FROM up,head WHERE up.rid=head.rid)";
 
-/// A leaf of the shared branch of the checkout that stock Fossil added.
+/// An open leaf of the shared branch of the working copy, other than its head.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StockLeaf {
+pub struct OtherLeaf {
     /// The full hash of the leaf.
     pub hash: String,
     /// The name of its branch, such as `trunk`.
@@ -335,16 +334,17 @@ pub struct StockLeaf {
 }
 
 impl super::LocalOwnerRepository {
-    /// Name each open leaf of the shared branch of the checkout that stock Fossil
-    /// added, for `status`.
+    /// Name each open leaf of the shared branch of the working copy other than its
+    /// head, for `status`.
     ///
-    /// The head of the checkout is on a branch, `trunk` or a shared branch. A
-    /// public open leaf of that branch with no receipt of publication is one that a
-    /// push, a pull or a `fossil commit` in the file added. When the head is a
-    /// leaf too, the two leaves are a fork. Otherwise the first leaf that follows the
-    /// head is where the branch moved, and each other leaf is a fork. The queries read
-    /// the leaves, the head and the check-ins after the head only, so their cost does
-    /// not grow with the older history.
+    /// The head of the working copy is on a branch, `trunk` or a shared branch. Another
+    /// public open leaf of that branch is one that another writer added. It comes from a
+    /// commit in another working copy, a push, a pull or a `fossil commit` in the SQLite
+    /// file. When
+    /// the head is a leaf too, the two leaves are a fork. Otherwise the first leaf that
+    /// follows the head is where the branch moved, and each other leaf is a fork. The
+    /// queries read the leaves, the head and the check-ins after the head only, so their
+    /// cost does not grow with the older history.
     /// # Arguments
     /// * `checkout` - The ID of the checkout.
     /// * `limits` - Native ceilings of one artifact and one row.
@@ -356,17 +356,17 @@ impl super::LocalOwnerRepository {
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError};
     /// async fn leaves(owner: &mut LocalOwnerRepository, limits: AdmissionLimits) -> Result<(), StorageError> {
-    ///     for leaf in owner.stock_leaves("work", limits).await? {
+    ///     for leaf in owner.other_leaves("work", limits).await? {
     ///         println!("{} was added by {}", leaf.hash, leaf.user);
     ///     }
     ///     Ok(())
     /// }
     /// ```
-    pub async fn stock_leaves(
+    pub async fn other_leaves(
         &mut self,
         checkout: &str,
         limits: AdmissionLimits,
-    ) -> Result<Vec<StockLeaf>, StorageError> {
+    ) -> Result<Vec<OtherLeaf>, StorageError> {
         let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
         let mut tx = self.store.begin_read().await?;
         let result = async {
@@ -377,7 +377,7 @@ impl super::LocalOwnerRepository {
                 .await?;
             let rows = bounded_rows(
                 &mut tx,
-                "WITH head AS (SELECT b.rid,coalesce((SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),'trunk') AS branch FROM blob b WHERE b.uuid=?1) SELECT CAST(b.uuid AS BLOB),CAST(head.branch AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),EXISTS(SELECT 1 FROM leaf h WHERE h.rid=head.rid) FROM head,leaf l JOIN blob b ON b.rid=l.rid JOIN event e ON e.objid=l.rid JOIN tagxref x ON x.rid=l.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=head.branch WHERE l.rid<>head.rid AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid) AND NOT EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid AND r.supporting_root=b.uuid) ORDER BY l.rid",
+                "WITH head AS (SELECT b.rid,coalesce((SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),'trunk') AS branch FROM blob b WHERE b.uuid=?1) SELECT CAST(b.uuid AS BLOB),CAST(head.branch AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),EXISTS(SELECT 1 FROM leaf h WHERE h.rid=head.rid) FROM head,leaf l JOIN blob b ON b.rid=l.rid JOIN event e ON e.objid=l.rid JOIN tagxref x ON x.rid=l.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=head.branch WHERE l.rid<>head.rid AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid) AND NOT EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0) ORDER BY l.rid",
                 vec![Value::Text(view.head.clone())],
                 limits.parser.entries.saturating_add(1),
                 limits.parser.input_bytes,
@@ -403,7 +403,7 @@ impl super::LocalOwnerRepository {
                     .await?
                         == 0;
                 moved |= !fork;
-                leaves.push(StockLeaf {
+                leaves.push(OtherLeaf {
                     hash,
                     branch: text_value(branch, DIFFERS)?,
                     user: text_value(user, DIFFERS)?,

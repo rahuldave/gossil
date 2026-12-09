@@ -889,9 +889,10 @@ impl LocalOwnerRepository {
     /// Tell whether stock Fossil made public the private check-in that a working copy is at.
     ///
     /// Open and the reads do not run the rule of the public artifacts, whose cost grows
-    /// with the history. They read only one fact of fixed cost. The head is public, Gossil
-    /// received it, and no receipt of publication names it. A stock `fossil publish` of a
-    /// private head leaves this state. `gos v verify` and each write refuse it by name.
+    /// with the history. They read only one fact of fixed cost. The head is in the
+    /// private ledger, as private work that Gossil wrote, and no longer in the table
+    /// `private`. A stock `fossil publish` of a private head leaves this state. `gos v
+    /// verify` and each write refuse it by name.
     /// # Arguments
     /// * `head` - The hash of the check-in that the working copy is at.
     /// # Returns
@@ -902,7 +903,7 @@ impl LocalOwnerRepository {
         let mut tx = self.store.begin_read().await?;
         let rows = tx
             .query_bound(
-                "SELECT EXISTS(SELECT 1 FROM blob b WHERE b.uuid=?1 AND b.rid NOT IN(SELECT rid FROM private) AND b.rcvid IN(SELECT rcvid FROM g_receive) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid))",
+                "SELECT EXISTS(SELECT 1 FROM blob b JOIN g_private_ledger g ON g.rid=b.rid WHERE b.uuid=?1 AND b.rid NOT IN(SELECT rid FROM private))",
                 vec![Value::Text(head.to_owned())],
             )
             .await;
@@ -1167,43 +1168,31 @@ impl Line {
             }
             starts.push((first + count - 1, left));
         }
-        for (start, left) in starts {
-            let parent = versions.iter().position(|version| version.hash == left);
-            // A read leaves out a public check-in of stock Fossil on a reserved name,
-            // which `verify` and each write refuse, so a stock branch that grows from it
-            // starts with no parent in a read.
-            if parent.is_none() && tx.lenient {
-                continue;
+        // Each fork follows, from its leaf back to a version, so that plain `update`
+        // moves a working copy on the fork to its leaf, as in Fossil.
+        for fork in &walk.forks {
+            let first = join_side(tx, &mut versions, fork, width, work).await?;
+            for version in &mut versions[first..] {
+                version.branch_tip = Some(first);
             }
-            versions[start].prev = Some(parent.ok_or(StorageError::state("update branch parent"))?);
         }
-        // After a merge of stock Fossil from its own leaf, the S that the working copy is
-        // at can be the side of the merge, on no branch. It joins the versions with its
-        // first parent, so that plain `update` moves on to the leaf of `trunk`.
+        for (start, left) in starts {
+            // A branch can start from a check-in of a fork, which `trunk` does not hold,
+            // or from a public check-in on a reserved name, which a read leaves out. The
+            // versions of either join back through first parents.
+            let parent = match versions.iter().position(|version| version.hash == left) {
+                Some(parent) => parent,
+                None => join_side(tx, &mut versions, &left, width, work).await?,
+            };
+            versions[start].prev = Some(parent);
+        }
+        // The working copy can be at a check-in of a fork, or at the side of a merge,
+        // on no branch. It joins the versions with its first parents, so that plain
+        // `update` moves on to the leaf of `trunk`.
         if let Some(hash) = walk.current.clone()
             && !versions.iter().any(|version| version.hash == hash)
         {
-            let rows = bounded_rows(
-                tx,
-                "SELECT b.rid,(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=b.rid AND p.isprim=1) FROM blob b WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)",
-                vec![Value::Text(hash.clone())],
-                1,
-                width,
-                work,
-            )
-            .await?;
-            // The query gives two columns.
-            let row = exactly_one(&rows, "update side version")?;
-            let (rid, parent) = (&row[0], &row[1]);
-            let parent = text_value(parent, "update side version")?;
-            let prev = versions.iter().position(|version| version.hash == parent);
-            versions.push(LineVersion {
-                rid: integer_value(rid, "update side version")?,
-                hash,
-                prev,
-                next: None,
-                branch_tip: None,
-            });
+            join_side(tx, &mut versions, &hash, width, work).await?;
         }
         let current_hash = walk
             .current
@@ -1361,6 +1350,64 @@ impl Line {
     }
 }
 
+/// Add the public check-ins of a side, from `hash` back through first parents, until
+/// one has a parent that is a version already.
+///
+/// A side is the leaf of a fork, the public check-in that a branch starts from when
+/// the versions lack it, or the check-in that the working copy is at when it is on no
+/// branch, such as the side of a merge. A read leaves out a public check-in on a
+/// reserved name, so a branch that starts there joins through it.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `versions` - The versions, which gain the check-ins of the side.
+/// * `hash` - The first check-in of the side to add.
+/// * `width` - The ceiling of one value.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The index of the version of `hash`.
+/// # Errors
+/// Refuses a check-in on the way that is private or has no first parent, and SQL
+/// failures. The public check-ins of a side do not count against the generation, as in
+/// the walk.
+async fn join_side(
+    tx: &mut WriteTransaction<'_>,
+    versions: &mut Vec<LineVersion>,
+    hash: &str,
+    width: usize,
+    work: &mut Budget,
+) -> Result<usize, StorageError> {
+    const SIDE: &str = "update side version";
+    let first = versions.len();
+    let mut next = hash.to_owned();
+    loop {
+        let rows = bounded_rows(
+            tx,
+            "SELECT b.rid,CAST(c.uuid AS BLOB) FROM blob b JOIN plink p ON p.cid=b.rid AND p.isprim=1 JOIN blob c ON c.rid=p.pid WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)",
+            vec![Value::Text(next.clone())],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        // A private check-in, or one with no first parent, joins no version.
+        let [rid, parent] = columns(exactly_one(&rows, SIDE)?, SIDE)?;
+        let parent = text_value(parent, SIDE)?;
+        let index = versions.len();
+        let prev = versions.iter().position(|version| version.hash == parent);
+        versions.push(LineVersion {
+            rid: integer_value(rid, SIDE)?,
+            hash: next,
+            prev: Some(prev.unwrap_or(index + 1)),
+            next: index.checked_sub(1).filter(|newer| *newer >= first),
+            branch_tip: None,
+        });
+        if prev.is_some() {
+            return Ok(first);
+        }
+        next = parent;
+    }
+}
+
 /// Join `trunk` and the root into one list of versions, with the first parent and the
 /// next version of each.
 /// # Arguments
@@ -1420,16 +1467,16 @@ async fn chain(
         line.push((rid, hash));
         let rows = bounded_rows(
             tx,
-            "SELECT p.pid,CAST(b.uuid AS BLOB),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+            "SELECT p.pid,CAST(b.uuid AS BLOB),NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
             vec![Value::Integer(rid)],
             1,
             width,
             work,
         )
         .await?;
-        let [parent, hash, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
-        // Only the check-ins that Gossil wrote count against the generation.
-        if *foreign != Value::Integer(1) {
+        let [parent, hash, public] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        // Only the private check-ins count against the generation, as in the walk.
+        if *public != Value::Integer(1) {
             *budget -= 1;
         }
         ensure(*budget >= 0, "update branch length")?;
@@ -1471,16 +1518,16 @@ async fn branch_chain(
     loop {
         let rows = bounded_rows(
             tx,
-            "SELECT p.pid,CAST(b.uuid AS BLOB),CAST(c.uuid AS BLOB),EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=p.cid AND x.tagid=8 AND x.srcid=p.cid),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid JOIN blob c ON c.rid=p.cid WHERE p.cid=?1 AND p.isprim=1",
+            "SELECT p.pid,CAST(b.uuid AS BLOB),CAST(c.uuid AS BLOB),EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=p.cid AND x.tagid=8 AND x.srcid=p.cid),NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) FROM plink p JOIN blob b ON b.rid=p.pid JOIN blob c ON c.rid=p.cid WHERE p.cid=?1 AND p.isprim=1",
             vec![Value::Integer(next)],
             1,
             width,
             work,
         )
         .await?;
-        let [parent, hash, own, start, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
-        // Only the check-ins that Gossil wrote count against the generation.
-        if *foreign != Value::Integer(1) {
+        let [parent, hash, own, start, public] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        // Only the private check-ins count against the generation, as in the walk.
+        if *public != Value::Integer(1) {
             *budget -= 1;
         }
         ensure(*budget >= 0, "update branch length")?;

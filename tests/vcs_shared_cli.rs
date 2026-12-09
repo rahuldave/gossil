@@ -395,7 +395,7 @@ fn snapshot(repo: &Path) -> Vec<String> {
         "SELECT rid FROM unclustered ORDER BY rid",
         "SELECT rid FROM unsent ORDER BY rid",
         "SELECT rid FROM leaf ORDER BY rid",
-        "SELECT * FROM g_public_receipt ORDER BY 1,2,3",
+        "SELECT rid FROM g_private_ledger ORDER BY rid",
         "SELECT checkout_id,head,generation,pending_version FROM g_checkout",
         "SELECT pathname,rid,deleted FROM g_vfile ORDER BY pathname",
     ]
@@ -423,7 +423,7 @@ fn shared_commits_move_trunk_through_every_alias() {
         assert_eq!(c.info("checkout: "), hashes[2]);
         assert_eq!(
             c.verify(),
-            "verified: 3 check-ins, 0 issues, 16 tables compared\n"
+            "verified: 3 check-ins, 0 issues, 15 tables compared\n"
         );
         let status = ok(c.verb("status", &[]));
         for path in ["a", "c", "d/e", "x"] {
@@ -519,14 +519,14 @@ fn a_dry_run_names_what_it_would_publish_and_writes_nothing() {
         .to_owned();
     let recorded = ok(c.commit(1, &[]));
     assert_eq!(recorded, format!("Recorded shared check-in: {named}\n"));
-    // Each artifact that the check-in made public has one receipt of the check-in.
-    let receipts = rows(
+    // No artifact that the check-in made public keeps a row of the private ledger.
+    let listed = rows(
         &c.repo,
         &format!(
-            "SELECT count(*) FROM g_public_receipt WHERE supporting_root='{named}' AND validation_class='local-explicit-publication'"
+            "SELECT count(*) FROM g_private_ledger g, blob b WHERE b.uuid='{named}' AND (g.rid=b.rid OR g.rid IN(SELECT fid FROM mlink WHERE mid=b.rid))"
         ),
     );
-    assert_eq!(receipts, ["4"]);
+    assert_eq!(listed, ["0"]);
     // A dry run of the first check-in of a private branch, on a fresh repository,
     // prints no PUBLISH line.
     let p = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
@@ -881,7 +881,7 @@ fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
     );
     assert_eq!(
         c.verify(),
-        "verified: 1 check-ins, 2 issues, 16 tables compared\n"
+        "verified: 1 check-ins, 2 issues, 15 tables compared\n"
     );
     ok(c.run(&[
         "v",
@@ -923,7 +923,7 @@ fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
     );
     assert_eq!(
         c.verify(),
-        "verified: 2 check-ins, 2 issues, 16 tables compared\n"
+        "verified: 2 check-ins, 2 issues, 15 tables compared\n"
     );
     let listed = ok(c.run(&["i", "task", "list"]));
     assert!(listed.contains("Hold my bytes"), "{listed}");
@@ -978,9 +978,9 @@ fn sql(repo: &Path, statements: &str) {
 }
 
 #[test]
-/// `verify` proves the rules of shared history. It refuses a public artifact with no
-/// receipt, a receipt whose check-in does not hold its artifact, a public artifact
-/// out of `unclustered`, a shared check-in or file in `private`, and a `leaf` row that
+/// `verify` proves the rules of shared history. It refuses a public file or check-in
+/// with a row of the private ledger, a row of the private ledger that names no
+/// artifact, a public artifact out of `unclustered`, a shared check-in or file in `private`, and a `leaf` row that
 /// is not the tip. It refuses a changed native row of a shared check-in: a `tagxref`,
 /// `plink`, `event` or `mlink` row. Each refusal changes no byte.
 fn verify_refuses_each_broken_rule_of_shared_history() {
@@ -991,23 +991,16 @@ fn verify_refuses_each_broken_rule_of_shared_history() {
     let second = format!("(SELECT rid FROM blob WHERE uuid='{}')", hashes[1]);
     for (case, statements) in [
         (
-            "a file with no receipt",
-            format!(
-                "DELETE FROM g_public_receipt WHERE native_hash=(SELECT uuid FROM blob WHERE rid={file})"
-            ),
+            "a public file in the private ledger",
+            format!("INSERT INTO g_private_ledger(rid) SELECT {file}"),
         ),
         (
-            "a check-in with no receipt",
-            format!(
-                "DELETE FROM g_public_receipt WHERE native_hash='{}'",
-                hashes[1]
-            ),
+            "a public check-in in the private ledger",
+            format!("INSERT INTO g_private_ledger(rid) SELECT {second}"),
         ),
         (
-            "a receipt of the root for a file",
-            format!(
-                "UPDATE g_public_receipt SET supporting_root=(SELECT uuid FROM blob WHERE rid=1) WHERE native_hash=(SELECT uuid FROM blob WHERE rid={file})"
-            ),
+            "a row of the private ledger with no artifact",
+            "INSERT INTO g_private_ledger(rid) VALUES(99999)".to_owned(),
         ),
         (
             "a public file out of unclustered",
@@ -1114,7 +1107,7 @@ fn verify_refuses_each_broken_rule_of_a_private_branch() {
     for (case, message, statements) in [
         (
             "a private check-in with a later receipt",
-            "recording exact receipt sequence",
+            "recording first-use receipt mismatch",
             format!("UPDATE blob SET rcvid=rcvid+1 WHERE rid={w1}"),
         ),
         (
@@ -1146,7 +1139,7 @@ fn verify_refuses_each_broken_rule_of_a_private_branch() {
         ),
         (
             "a private file out of private",
-            "was private content that Gossil wrote",
+            "is in the private ledger, as private content that Gossil wrote",
             format!("DELETE FROM private WHERE rid={secret}"),
         ),
         (
@@ -1174,6 +1167,11 @@ fn verify_refuses_each_broken_rule_of_a_private_branch() {
             "recording native projection differs",
             format!("UPDATE event SET mtime=mtime+1.0/86400 WHERE objid={s2}"),
         ),
+        (
+            "a private check-in out of the private ledger",
+            "recording native projection differs",
+            format!("DELETE FROM g_private_ledger WHERE rid={w1}"),
+        ),
     ] {
         let copy = c.home.join("tampered.fossil");
         std::fs::copy(&c.repo, &copy).unwrap();
@@ -1187,6 +1185,24 @@ fn verify_refuses_each_broken_rule_of_a_private_branch() {
         assert_eq!(std::fs::read(&copy).unwrap(), before, "{case}");
         std::fs::remove_file(&copy).unwrap();
     }
+    c.verify();
+    // A read does not run the full proof, so it still shows the history of a private
+    // check-in that lost its ledger row; verify refuses it.
+    sql(
+        &c.repo,
+        &format!("DELETE FROM g_private_ledger WHERE rid={w1}"),
+    );
+    let timeline = ok(c.verb("timeline", &["-n", "100"]));
+    assert!(timeline.contains(&log[1].0[..10]), "{timeline}");
+    assert!(
+        !c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()])
+            .status
+            .success()
+    );
+    sql(
+        &c.repo,
+        &format!("INSERT INTO g_private_ledger(rid) VALUES({w1})"),
+    );
     c.verify();
 }
 
@@ -1302,23 +1318,25 @@ fn refused_at_both(c: &Checkout, case: &str, words: &str) {
 }
 
 #[test]
-/// One public check-in that names a private file and also lost its receipt breaks two
-/// parts of the rule of the public artifacts. Verify and each write name the private
-/// file, the fault that would send a private hash, before the missing receipt.
+/// One public check-in that names a private file and also has a row of the private
+/// ledger breaks two parts of the rule of the public artifacts. Verify and each write
+/// name the private file, the fault that would send a private hash, before the ledger.
 fn an_artifact_that_breaks_two_rules_is_refused_for_the_private_file() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.branch_beside_trunk();
     let shared = "(SELECT b.rid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND b.rid NOT IN(SELECT rid FROM private) ORDER BY e.mtime DESC LIMIT 1)";
-    let receipt = format!(
-        "DELETE FROM g_public_receipt WHERE native_hash=(SELECT uuid FROM blob WHERE rid={shared})"
-    );
+    let receipt = format!("INSERT INTO g_private_ledger(rid) SELECT {shared}");
     let link = format!(
         "INSERT INTO mlink(mid,fid,pmid,pid,fnid,mperm,isaux) SELECT {shared},(SELECT fid FROM mlink WHERE fid IN(SELECT rid FROM private) LIMIT 1),0,0,(SELECT fnid FROM filename WHERE name='secret/plan'),0,0"
     );
     let pristine = c.home.join("pristine.fossil");
     std::fs::copy(&c.repo, &pristine).unwrap();
     for (case, statements, words) in [
-        ("the receipt alone", receipt.clone(), "was private content"),
+        (
+            "the ledger alone",
+            receipt.clone(),
+            "is in the private ledger",
+        ),
         ("the file alone", link.clone(), "names the private file"),
         (
             "both",
@@ -1386,14 +1404,12 @@ fn a_receive_record_of_gossil_with_another_user_is_refused() {
 }
 
 #[test]
-/// A cluster artifact has no receipt of publication, so the rule of the public
-/// artifacts admits one only under a receive record of stock Fossil. Under a receive
-/// record that Gossil wrote, as `fossil publish` of private content and a hand edit to
-/// the user ID 0 leave it, verify and a commit refuse it as content of Gossil made
-/// public. A receive record with the user ID 0 that `g_receive` lacks is refused as an
-/// edit by hand. A real cluster, under the user ID 1, passes at both, as
-/// `verify_admits_the_cluster_of_a_stock_pull` shows.
-fn a_cluster_under_a_receive_record_of_gossil_is_refused() {
+/// A public cluster with no row of the private ledger shows nothing private, so verify
+/// admits it also under a receive record that Gossil wrote. A receive record with the
+/// user ID 0 that `g_receive` lacks is refused as an edit by hand. A real cluster,
+/// under the user ID 1, passes at both, as `verify_admits_the_cluster_of_a_stock_pull`
+/// shows.
+fn a_cluster_under_a_receive_record_of_gossil_is_admitted() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.history();
     let names = unclustered(&c.repo);
@@ -1406,24 +1422,23 @@ fn a_cluster_under_a_receive_record_of_gossil_is_refused() {
         1,
     );
     assert_ne!(gossil, all);
-    for (case, statements, words) in [
-        (
-            "a cluster under a receive record of Gossil",
-            format!(
-                "{gossil} INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom);"
-            ),
-            "was private content that Gossil wrote",
+    // A public cluster with no row of the private ledger shows nothing private, so
+    // verify admits it under any receive record.
+    std::fs::copy(&pristine, &c.repo).unwrap();
+    sql(
+        &c.repo,
+        &format!(
+            "{gossil} INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom);"
         ),
-        (
-            "a cluster under the user ID 0 that g_receive lacks",
-            gossil.clone(),
-            "the receive records of Gossil in g_receive differ from rcvfrom",
-        ),
-    ] {
-        std::fs::copy(&pristine, &c.repo).unwrap();
-        sql(&c.repo, &statements);
-        refused_at_both(&c, case, words);
-    }
+    );
+    c.verify();
+    std::fs::copy(&pristine, &c.repo).unwrap();
+    sql(&c.repo, &gossil);
+    refused_at_both(
+        &c,
+        "a cluster under the user ID 0 that g_receive lacks",
+        "the receive records of Gossil in g_receive differ from rcvfrom",
+    );
     std::fs::copy(&pristine, &c.repo).unwrap();
     sql(&c.repo, &all);
     c.verify();
@@ -1470,11 +1485,8 @@ fn verify_admits_the_cluster_of_a_stock_pull() {
             format!("{all} INSERT INTO private(rid) SELECT {cluster};"),
         ),
         (
-            "a cluster with a receipt",
-            format!(
-                "{all} INSERT INTO g_public_receipt SELECT uuid,'local-explicit-publication','{}' FROM blob WHERE rid={cluster};",
-                hashes[2]
-            ),
+            "a cluster in the private ledger",
+            format!("{all} INSERT INTO g_private_ledger(rid) SELECT {cluster};"),
         ),
         (
             "a cluster tag row with another source",

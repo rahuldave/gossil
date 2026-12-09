@@ -3,7 +3,7 @@
 [API: `LocalOwnerRepository`](api/storage.qmd#LocalOwnerRepository) gives the exact contract.
 
 The storage API creates an empty native repository without a checkout. After
-registration, its catalog 11 library can track paths and record the complete
+registration, its catalog 12 library can track paths and record the complete
 tracked tree on the branch of the working copy, through one owned libSQL transaction.
 A working copy is on one branch. A commit there records a public check-in on `trunk`
 or on a shared branch, as the section [shared recording](#shared-recording) says, or a
@@ -11,9 +11,9 @@ private check-in on a private branch. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog 11 starts without a checkout
+and supports bounded private content bytes. Catalog 12 starts without a checkout
 and supports any number of later registrations. Generic catalog1 content writes remain
-separate from catalog 11 recording.
+separate from catalog 12 recording.
 
 ## Initialize without a checkout
 
@@ -24,7 +24,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 [`vcs init` CLI adapter](cli.md#initialize-a-repository) supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog 11 contract; it does not bind a checkout.
+environment. It uses this strict catalog 12 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
@@ -39,11 +39,12 @@ init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.
 
-This constructor installs catalog 11 with `checkout_count=0`. Its only nonempty
-`g_*` tables are `g_storage`, `g_local_owner`, `g_public_receipt`, `g_receive`,
-`g_admitted` and `g_compartment`, which holds the row `main`.
+This constructor installs catalog 12 with `checkout_count=0`. Its only nonempty
+`g_*` tables are `g_storage`, `g_local_owner`, `g_receive`, `g_admitted` and
+`g_compartment`, which holds the row `main`. The private ledger `g_private_ledger`
+starts empty.
 [Check a repository](#check-a-repository) says what open, each command and
-`gos v verify` check in a catalog 11 repository.
+`gos v verify` check in a catalog 12 repository.
 
 The full proof of `gos v verify` authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
@@ -60,14 +61,14 @@ the repository.
 
 No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the `storage_version` value of `g_storage`, names catalog2,
-catalog4, catalog5, catalog6, catalog7, catalog8, catalog9 or catalog10. The message names the catalog found and catalog 11, and the CLI exits 78.
+catalog4, catalog5, catalog6, catalog7, catalog8, catalog9, catalog10 or catalog11. The message names the catalog found and catalog 12, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.
 
-Open refuses an unknown marker, such as 3 or 12, and a missing marker
+Open refuses an unknown marker, such as 3 or 13, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog 11.
+Generic private content writes through this handle refuse catalog 12.
 
 The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
@@ -80,7 +81,7 @@ Templates, global preferences and project display fields are outside this API.
 
 After checkout-free initialization, call
 `LocalOwnerRepository::register_checkout(checkout_id, root, limits)` to register
-one existing directory against the shared root. A repository at catalog 11 holds
+one existing directory against the shared root. A repository at catalog 12 holds
 any number of checkouts. The API refuses catalog1, an ID that is already
 registered, and a root that is, holds or lies inside the root of another
 checkout, including an alias of the same root.
@@ -133,7 +134,7 @@ with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.
 
-Reopen accepts any number of catalog 11 registrations. It checks the
+Reopen accepts any number of catalog 12 registrations. It checks the
 checkout and owner rows against `checkout_count`, and the three native keys of
 each checkout against its head. It reads no folder. The view of one checkout
 then checks the canonical root, device and inode of that checkout only, so a
@@ -148,7 +149,7 @@ with a check-in other than its shared root. A task or a tag does not count.
 the new root, device and inode, and refuses when the old folder still
 authenticates. The [CLI guide](cli.md#close-a-checkout) gives the commands. The full proof of `gos v verify` checks the
 supported recording history. Generic private content writes still refuse
-catalog 11.
+catalog 12.
 
 ## Track native pending additions
 
@@ -232,7 +233,7 @@ paths, marked or not.
 `PendingAdd::executable` records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.
 
-Only this producer's exact catalog 11 state is admitted. New `g_vfile` rows use
+Only this producer's exact catalog 12 state is admitted. New `g_vfile` rows use
 the head of the working copy as their `vid`. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
@@ -490,7 +491,7 @@ card, which Fossil accepts.
 head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.
 
-Catalog1 stores loose private content bytes without a file tree. Catalog 11
+Catalog1 stores loose private content bytes without a file tree. Catalog 12
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
@@ -711,7 +712,7 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog 11 recording stores each new version in full. Then it stores the old
+Catalog 12 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 [delta storage](#delta-storage) gives the rules.
 
@@ -758,16 +759,14 @@ a check-in of another shared branch.
 
 The commit writes each new artifact in full, with a row in `unclustered` and in
 `unsent`, and no row in `private`, as `content_put` of Fossil does. The new
-check-in replaces its parent in `leaf`. Each artifact that the check-in makes public
-gets one receipt in `g_public_receipt`, with the class
-`local-explicit-publication` and the check-in as its supporting root. The check-in
-gets a receipt of itself. The commit then stores old versions as deltas, as
+check-in replaces its parent in `leaf`. A public artifact gets no row of the private
+ledger. The commit then stores old versions as deltas, as
 [deltas at a commit](#deltas-at-a-commit) says, with no merge parent.
 
 A shared file may have the bytes of an existing private artifact. The commit
 publishes such an artifact only when it is the version of a file. It deletes its
-`private` row and adds it to `unclustered`, as `content_make_public` and
-`fossil rebuild` of Fossil do. When the stored artifact is a delta of a private
+`private` row and its row of the private ledger, and adds it to `unclustered`, as
+`content_make_public` and `fossil rebuild` of Fossil do. When the stored artifact is a delta of a private
 source, the commit stores it in full first and reads it back. Fossil leaves such
 a delta, and its own `test-integrity` then refuses the repository. The commit
 refuses to publish any other private artifact, such as an issue.
@@ -804,26 +803,25 @@ Update, checkout, revert, undo and redo set the head to the version whose tree
 they write. The journal of an update keeps one old and one new head.
 
 Open finds the root as the one artifact with rid 1, no parent in `plink`, no
-`private` row and a receipt of itself. So open checks no shared check-in, and its
-cost does not grow with the history. The head must be the root or a check-in. A
-stock check-in has no receipt, and a working copy can be at one after
-`gos v update`. Open admits several receipts.
+`private` row and the first receive record. So open checks no shared check-in, and its
+cost does not grow with the history. The head must be the root or a check-in, public
+or private, whoever wrote it.
 
 `verify` replays the history of every branch. It also proves these rules:
 
-- Each public check-in that Gossil wrote has a receipt. It names one parent, a
-  public check-in or the root.
+- Fossil's rules check each public check-in, whoever wrote it, as the section
+  [public artifacts](#stock-artifacts) says. Gossil does not tell its own public
+  check-ins from those of stock Fossil.
 - Each check-in W of a private branch names one parent. The first W of a branch
   has the T cards of a new branch, as the section [private branches](#private-branches)
   says. The parent of a first W is the root or a check-in that some branch reads.
-- A check-in has a later receipt and a later date than its parent.
+- A private check-in has a later receive record and a later date than its parent.
 - The head of each working copy is a check-in of the history.
 - The `private` table holds exactly each private check-in, each private file
-  version and each private ticket.
-- Each public artifact that Gossil wrote has a receipt. Each receipt names a public
-  artifact that is the check-in of the receipt or a file of its tree. A public
-  artifact that stock Fossil wrote has none, as the section
-  [stock artifacts](#stock-artifacts) says.
+  version and each private ticket. The private ledger holds each private check-in
+  and each private ticket.
+- Each row of the private ledger names an artifact that is still in `private`, as
+  the section [the private ledger](#the-private-ledger) says.
 - `unclustered` holds each public artifact that no cluster names, and no private
   artifact.
 - `leaf` holds exactly the tip of each branch, and the root when `trunk` has
@@ -875,7 +873,7 @@ do not extend the supported public graph or implement their corresponding
 product operations.
 
 `AdmissionLimits` bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog 11 open checks only the facts
+validates its root. Catalog 12 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -886,14 +884,23 @@ ID is a binding, and callers cannot turn an ID string into permission.
 `shared_view()` returns a restricted local view with no owner operations.
 Network authentication and team principals remain unimplemented.
 
-The shared view reads the initial public root only. An absent name and a
-private file name return the same unavailable error. A private association with
-already public root bytes preserves their public classification. A receipt for
-an unsupported general graph cannot grant shared access.
+In catalog1, the shared view reads the initial public root only. A private
+association with already public root bytes preserves their public
+classification. A receipt for an unsupported general graph cannot grant shared
+access.
+
+In catalog 12, the shared view reads a public check-in or control artifact,
+whoever wrote it. The artifact must be stored whole, not as a delta. The view
+never reads an artifact that the [private ledger](#the-private-ledger) lists. So
+when a stock `fossil publish` takes a private check-in out of the table `private`,
+the view still refuses it.
+
+In both catalogs, an absent name and the name of a private artifact return the
+same unavailable error.
 
 ## Check a repository
 
-Gossil checks a catalog 11 repository in three places, which are open, each
+Gossil checks a catalog 12 repository in three places, which are open, each
 command and `gos v verify`.
 
 1. **Open** checks only the facts whose cost does not grow with the history.
@@ -971,8 +978,8 @@ Gossil file. The cluster lists each artifact of `unclustered` in an M card. Foss
 takes those rows out of `unclustered` and puts the cluster in their place. It gives
 the cluster a new receive record and a `tagxref` row of the tag `cluster`.
 
-`verify` admits each such cluster. The cluster must be public, must have no receipt
-of publication, and must parse as a cluster. Its `tagxref` row must be as Fossil
+`verify` admits each such cluster. The cluster must be public, must have no row of
+the private ledger, and must parse as a cluster. Its `tagxref` row must be as Fossil
 writes it. Each name in it must be a public artifact of the repository. A shared
 file whose bytes are those of a cluster reuses the cluster artifact as its version,
 as `fossil commit` does. That file version keeps the receive record of the
@@ -1138,7 +1145,7 @@ same point. So each phase of the proof still reports in the order of the earlier
 proof:
 
 1. a defect of a manifest or of the chain, newest first
-2. a history of more check-ins that Gossil wrote than the bound of the walk, a generation above 0
+2. a history of more private check-ins than the bound of the walk, a generation above 0
    with no check-in, or a head that is on no branch that the walk reads
 3. a defect of an issue or of the project binding
 4. a first use of a file artifact under another receipt, or a user or comment
@@ -1168,7 +1175,7 @@ page, besides the page cache.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Each catalog 11 command
+the `blob` row of the target holds the compressed delta. Each catalog 12 command
 reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
@@ -1413,7 +1420,7 @@ Open makes none of these checks, so its cost does not grow with the history.
 ## Read recorded checkout ancestry
 
 `LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)`
-returns one page of the ancestry of an explicit existing catalog 11 checkout, as a
+returns one page of the ancestry of an explicit existing catalog 12 checkout, as a
 `Vec<RecordedCheckin>`. The page skips the newest `offset` entries and then holds
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
@@ -1670,7 +1677,7 @@ no auxiliary row.
 On the first W, its `tagxref` rows set `branch` and `sym-NAME` and cancel
 `sym-OLD`. Each later W has copies of the first two.
 `unsent` and `private` hold each artifact of W, and `unclustered` holds none.
-W gets no row of `g_public_receipt`. After a commit at W, the head of the working
+The private ledger holds each artifact of W that the commit wrote. After a commit at W, the head of the working
 copy is W.
 
 A branch has at most one open leaf. So `branch reopen` refuses a closed leaf when
@@ -1682,25 +1689,24 @@ private branches. It holds a D card, a T card `+closed HASH` or `-closed HASH` f
 hash, a U card and a Z card. Its `event` row has the type `g` and the comment that
 Fossil writes, such as `Edit [HASH16|HASH10]: Mark "Closed".` The tip gets a
 `tagxref` row of the tag `closed`, with the control artifact as its source. The
-artifact is private. It is in `unsent` and not in `unclustered`, and it has no
-receipt. Stock Fossil writes the same artifact public, so a clone holds a phantom
+artifact is private. It is in `unsent`, in the private ledger and not in
+`unclustered`. Stock Fossil writes the same artifact public, so a clone holds a phantom
 of the private tip.
 
 `verify` admits each control artifact before the walk. It checks the canonical
 bytes, the `event` row, and the newest `closed` row of each tip. It refuses a
 control artifact that sets a tag other than `closed` and `sym-NAME`, and names
 the tag. It refuses a public control artifact that names a private check-in,
-because a clone would hold that hash. A public control artifact with no receipt,
-such as one of stock `fossil tag add` on a public check-in, is a stock artifact,
-which the section [stock artifacts](#stock-artifacts) describes.
+because a clone would hold that hash. Fossil's rules check each public control
+artifact, such as one of stock `fossil tag add` on a public check-in, as the section
+[public artifacts](#stock-artifacts) describes.
 
 ## Shared branches
 
 A check-in of a shared branch other than `trunk` is a public manifest, written as
 `fossil commit --branch NAME` or `fossil branch new` writes one. It holds the
 tracked files as public content. Its P card names one parent, a public check-in. Its native
-rows, its `unclustered` and `unsent` rows and its receipts are those of a shared
-check-in of trunk. Its tag rows are those of a check-in W of a private branch.
+rows and its `unclustered` and `unsent` rows are those of a shared check-in of trunk. Its tag rows are those of a check-in W of a private branch.
 The first check-in sets `branch` and `sym-NAME` and cancels `sym-OLD`, and each
 later one copies the first two.
 
@@ -1716,9 +1722,8 @@ open leaf of a name in each scope, which a stock write can make. A reopen refuse
 leaf whose name an open leaf of either scope holds.
 
 `branch close` and `branch reopen` write one control artifact for the leaves of
-each scope. The artifact of the shared leaves is public. It is in `unclustered` and `unsent`, and it gets a
-receipt of itself in `g_public_receipt`, with the class of the check-ins. The
-artifact of the private leaves is private, as the previous section says.
+each scope. The artifact of the shared leaves is public. It is in `unclustered` and
+`unsent`. The artifact of the private leaves is private, as the previous section says.
 
 `verify` admits a public control artifact only when each hash that it names is a
 check-in of a shared branch other than `trunk`. It proves the `closed` row of
@@ -1738,10 +1743,10 @@ the value, and the date of the control artifact. The D card of each control
 artifact, of a tag or of `branch close` or `branch reopen`, must use the native
 date grammar, as the date of a commit does, so that each rebuild reads one date.
 
-A private tag has a private control artifact, which is in `unsent` and not in
-`unclustered`, and has no receipt. A public tag has a public control artifact,
-in `unclustered` and `unsent`, with a receipt of itself in `g_public_receipt`. A
-tag of a private check-in is always private.
+A private tag has a private control artifact, which is in `unsent` and in the
+private ledger, and not in `unclustered`. A public tag has a public control
+artifact, in `unclustered` and `unsent`. A tag of a private check-in is always
+private.
 
 `commit --tag NAME` adds the card `T +sym-NAME *` to the new check-in, after
 the cards of the branch and `+closed`, and before the cancel of a branch. The
@@ -1763,19 +1768,21 @@ including the plain tags, though a plain tag never reaches the new check-in.
 
 ## Stock artifacts
 
-A stock artifact is a public artifact that stock Fossil wrote into the Gossil file.
-It has no row of `g_public_receipt` that names it as its own root. A check-in or a
-control artifact of Gossil always has one. The walk and the proof read the rows of
-a stock artifact as Fossil's crosslink writes them for a received artifact. The
+Stock Fossil can write public artifacts into the Gossil file, by a push back, a pull
+or a stock command on the file. Catalog 12 keeps no receipt of publication, and
+Gossil does not tell them from the public artifacts that it wrote. So the walk and the proof
+read the rows of each public artifact as Fossil's crosslink writes them for a received
+artifact, and check it by Fossil's rules. The
 code is in `recorded_history.rs`, `history_proof.rs` and `stock_artifacts.rs` of
 `src/storage/repository/`.
 
 - **Check-ins.** The walk reads a stock check-in on `trunk` or a shared branch on
   its line. The proof replays its `mlink` rows with Fossil's rules for a merge, a
   cherry-pick and a rename. The rule for a rename gives the old name in `pfnid`.
-  The proof also replays the rows of `cherrypick` from each Q card. A stock leaf
-  beside the tip that Gossil wrote is a fork. The walk reads the check-ins of the
-  fork as a side line that ends at the first check-in of a line.
+  The proof also replays the rows of `cherrypick` from each Q card. The tip of a
+  branch is its newest open leaf by date, which `fossil update trunk` selects. Each
+  other open leaf is a fork, as in Fossil. The walk reads the check-ins of the fork as a side line that ends at the
+  first check-in of a line.
 - **Branch cards.** A first check-in of `fossil branch new` cancels each `sym-`
   tag of its basis, so the proof admits more than one cancel on a stock check-in.
   The rule of the public artifacts below refuses such a check-in when it cancels
@@ -1859,7 +1866,8 @@ first three, and `verify` and each write run that same function. The rule refuse
   adds, or that another public control artifact adds, because that name is public.
   It also accepts a public stock add of a private name, because the add publishes
   that name.
-- a public artifact with no receipt under a receive record that Gossil wrote
+- a row of the private ledger whose artifact is no longer in `private`, or that
+  names no artifact
 
 Gossil writes a row of `attachment` only in `gos v source add`, and that row is a private attachment
 that carries a record on a [Gest artifact](gest-ticket.md). Each write and `verify` refuse a file that
@@ -1872,23 +1880,27 @@ push this file`, as the rule does for a ticket change.
 The walk refuses the third kind, a public check-in on a name that starts with
 `gossil-private/`. A write refuses it when the walk reaches it, and `verify` refuses it too.
 
-The third part of the rule reads the table `g_receive`, which catalog 9 adds.
-Each command of Gossil that writes a receive record also writes its ID and its
-time to `g_receive`, in the same transaction. Stock Fossil writes no `g_` table,
-so a receive record of stock Fossil is never in `g_receive`.
+### The private ledger
 
-Gossil writes a private artifact or a published one under its own records, and
-each published one has a receipt. So a public artifact with no receipt under a
-record of Gossil was private content, which stock Fossil made public. `fossil
-publish` of a private tag, task or file does this, because it keeps the receive
-record of the artifact. A stock check-in of the bytes of a private file does it
-too, because Fossil's crosslink of a public check-in removes the private mark of
-each of its files. A cluster of a stock server comes under a stock record, so the
-rule admits it. When a stock check-in holds such a file, the message names that
-check-in, its user and its date.
+The last part of the rule reads the table `g_private_ledger`, which catalog 12 adds.
+Each private artifact that Gossil writes gets a row there, with its RID, in the
+transaction that writes it. Such an artifact is file content, a manifest, a control
+artifact, a ticket, or a payload or carrier of the record store. When Gossil makes a private artifact
+public, in `make_public`, it deletes the row in the same transaction. Stock Fossil
+writes no `g_` table.
+
+So a row of the private ledger whose artifact is no longer in `private` is private
+content that stock Fossil made public. `fossil publish` of a private tag, task or
+file does this. A stock check-in of the bytes of a private file does it too, because
+Fossil's crosslink of a public check-in removes the private mark of each of its
+files. When a public check-in names such a file, the message names that check-in,
+its user and its date.
+
+The rule also refuses a row that names no artifact. Gossil removes no private
+artifact, so only an edit of the file by hand or a stock `fossil purge` leaves one.
 
 The rule admits one such file, the empty file, by any route, because it has no
-bytes. It refuses each other file by any route. Fossil makes public each file
+bytes, and a phantom, which holds none. It refuses each other file by any route. Fossil makes public each file
 that a public check-in names, even when the sender held only its hash. So a
 crafted check-in that names the hash of a private file or of a private task
 makes it public on a push, and no fact of the file tells that apart from a
@@ -1899,14 +1911,15 @@ accepts it with no row there.
 `tagxref` keeps only the newest card of each tag, so the rule parses the T cards
 of each control artifact. It reads them up to the first artifact that the
 SQL part of the rule finds, and the first refusal by RID wins. For one artifact, a refusal
-that names a private hash comes before the refusal of its receive record.
+that names a private hash comes before the refusal of its row of the private ledger.
 
-Last, the rule checks `g_receive` against `rcvfrom`. Each row of `g_receive` needs
+Last, the rule checks `g_receive` against `rcvfrom`. `g_receive`, which catalog 9
+adds, holds the ID and the time of each receive record that Gossil writes, in the
+same transaction. Each row of `g_receive` needs
 a row of `rcvfrom` with the same ID and time and the user ID 0, which Gossil
 writes, and each row of `rcvfrom` with the user ID 0 needs a row of `g_receive`.
-Only an edit of the file by hand breaks this match. A hand edit that gives a record of
-Gossil another user ID does not hide a publish, because `g_receive` still holds the
-record.
+Only an edit of the file by hand breaks this match. `g_receive` also serves
+[admission at arrival](#admission-at-arrival).
 
 A read command runs the rule only when the check of a checkout registration
 refuses. Otherwise a read shows each check-in that the rule would refuse, or
@@ -1918,12 +1931,15 @@ Fossil puts each Q card. Each refusal names the artifact and gives the recovery.
 Each write runs the rule in `check_recording_state`, after the checks that open
 also runs, so a commit, an update, a revert, an add, a tag and a task creation all
 refuse such an artifact before they write. Open and the reads run it only when the
-check of a checkout registration refuses, as the paragraph after next says. The
-cost of the rule grows with the history. It reads each row of `blob` and looks up
-each public blob under a record of Gossil in `g_public_receipt`. It reads the rows
-of `plink`, `cherrypick` and `mlink` that name a private artifact through their
-indexes. On a file of 300,000 blobs, half of them public with a receipt, the rule
-took about 315 ms, and a revert took about 330 ms where `status` took 10 ms.
+check of a checkout registration refuses, as the paragraph after next says.
+
+The cost of the rule grows with the history. It reads each row of the private ledger and
+looks up its artifact in `blob` and `private`. It reads the rows of `plink`,
+`cherrypick` and `mlink` that name a private artifact through their indexes. Up to
+catalog 11 the rule read each row of `blob` and the receipts of publication. On a
+file of 300,000 blobs, half of them public, that rule took about 315 ms, and a revert
+took about 330 ms where `status` took 10 ms. The rule of catalog 12 has not been
+measured.
 
 The rule also parses each control artifact, which costs about 0.75 ms each in a
 release build. With 3,000 stock tags, a write such as the former `gos v scope` took
@@ -2071,12 +2087,12 @@ costs about one `verify`. The next commit took 0.037 s again.
 
 ## Schema and remaining work
 
-Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 11
-substitutes `adapter-catalog11.sql` for the catalog1 adapter. That file adds the
+Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 12
+substitutes `adapter-catalog12.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
 which stay empty in this build.
 
-Catalog 11 also substitutes `checkout-catalog11.sql` for `checkout.sql`. It adds the
+Catalog 12 also substitutes `checkout-catalog12.sql` for `checkout.sql`. It adds the
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
 of each working file and its change time in nanoseconds, as the status of the working
 file gives them, and a row holds both or neither. A repository at catalog 6 has neither
@@ -2108,7 +2124,7 @@ local tables `g_source_location`, `g_current_change`, `g_checkout_compartment` a
 the other `g_change_` tables. It also added the column `compartment` to
 `g_path_scope`, and the ticket column `gossil_declaration`.
 
-Catalog 11 is catalog 10 with one head for each working copy. It drops the tables
+Catalog 11, the catalog of 0.57.0, is catalog 10 with one head for each working copy. It drops the tables
 `g_path_scope`, `g_checkin_scope` and `g_pending_path`, which held a scope for a path,
 and the selector tables `g_selector`, `g_selector_revision` and `g_selector_member`.
 It drops the column `combined_head` of `g_checkout` and renames `shared_head` to
@@ -2117,10 +2133,16 @@ of the four columns `old_shared`, `old_combined`, `new_shared` and `new_combined
 the column `undo_head` of `g_checkout_compartment`. It keeps every other table of
 catalog 10.
 
+Catalog 12 is catalog 11 with the private ledger. It drops the table
+`g_public_receipt`, the receipts of publication, and adds
+`g_private_ledger(rid INTEGER PRIMARY KEY)`, as the section
+[the private ledger](#the-private-ledger) says. It keeps every other table of
+catalog 11.
+
 Initialization writes the `g_compartment` row `main`, and `issue init` the row `issues`.
 `gos v source add` writes the rows of a Git entry. Each other new table stays empty in
 this build, and each write and `verify` refuse a row there. Each command refuses a
-repository at catalog 7, 8, 9 or 10 with exit 78, by its marker or by the fingerprint
+repository at catalog 7, 8, 9, 10 or 11 with exit 78, by its marker or by the fingerprint
 of its schema, and there is no migration. A later change can add another catalog.
 
 `gos v source list` proves the ticket of each entry as `gos v verify --issue` does. It then
@@ -2141,7 +2163,7 @@ it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.
 
 The [issue ticket writer](issue-ticket.md) stores one private task or project
-ticket in a catalog 11 repository. `open` admits a repository that holds such
+ticket in a catalog 12 repository. `open` admits a repository that holds such
 tickets beside private check-ins, and the project binding that `issue init` writes.
 
 `LocalOwnerRepository::verify` runs the full proof on demand, and
@@ -2176,13 +2198,11 @@ The inventory leaves out only the objects of SQLite itself. They are the tables
 counts, also one whose name starts with `sqlite_`.
 
 Dynamic ticket templates, extension schemas and their registry transitions
-remain unimplemented. A shared commit writes the public receipts of the artifacts
-that it publishes. Other public receipts, a publication outside a shared commit,
-native and typed rebuild and retained-dependency administration remain
+remain unimplemented. A publication outside a shared commit, native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
-for the record readers of catalog 11. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
+for the record readers of catalog 12. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
 
 ## Recommendations
 

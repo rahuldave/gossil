@@ -1,8 +1,9 @@
--- Turn the schema of a new catalog 11 repository into the schema of catalog 10, of
--- Gossil 0.56.0 to 0.56.3, so that a test can check that every command refuses it.
+-- Turn the schema of a catalog 11 repository into the schema of catalog 10, of Gossil
+-- 0.56.0 to 0.56.3, so that a test can check that every command refuses it. Apply it
+-- after catalog11-from-12.sql, which turns a new catalog 12 repository into catalog 11.
 -- The tables below are the catalog 10 DDL that catalog 11 drops, kept for that test
 -- only. The statements after them write the catalog 10 text of the five tables that
--- catalog 11 changed. The marker of g_storage stays 11, so that the fingerprint alone
+-- catalog 11 changed. The marker of g_storage stays 12, so that the fingerprint alone
 -- names the catalog. The test of the fixture checks that the result has the registered
 -- fingerprint of catalog 10.
 CREATE TABLE g_path_scope(

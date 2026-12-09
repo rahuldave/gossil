@@ -59,7 +59,7 @@ mod update;
 /// Read the name of a version, which is a keyword, a hash prefix, or a branch or tag name.
 mod version_name;
 pub use recording::{ClockDate, CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest};
-pub use stock_artifacts::StockLeaf;
+pub use stock_artifacts::OtherLeaf;
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, HeldPath, PendingAdd, SkippedPath, TrackingLimits,
 };
@@ -109,7 +109,7 @@ pub use verification::{IssueMatch, VerifySummary};
 /// Fixed scalar predicates bound returned data, not total SQLite scan work.
 /// The admitted root cannot produce other artifact types or a current file/merge selection.
 /// Catalog1 historical rows, diagnostics, opaque content and target-only references retain no root authority.
-/// Catalog 11 admission separately requires a checkout count equal to its registrations and one native root.
+/// Catalog 12 admission separately requires a checkout count equal to its registrations and one native root.
 const ROOT_PROJECTION_CONFLICTS: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM plink WHERE pid=?1 OR cid=?1 OR baseid=?1),",
     "EXISTS(SELECT 1 FROM mlink WHERE mid=?1 OR fid=?1 OR pmid=?1 OR pid=?1),",
@@ -139,14 +139,14 @@ const ROOT_PROJECTION_FLAGS: usize = 21;
 /// Finite content and parser bounds for complete supported repository admission.
 #[derive(Clone, Copy)]
 pub struct AdmissionLimits {
-    /// Envelope, reconstruction and cumulative work bounds, including catalog 11 metadata and history.
+    /// Envelope, reconstruction and cumulative work bounds, including catalog 12 metadata and history.
     pub content: Limits,
-    /// Structural parser bounds, shared across root and private manifest validation in catalog 11.
+    /// Structural parser bounds, shared across root and private manifest validation in catalog 12.
     pub parser: crate::artifact::ParseLimits,
 }
 /// What a later command checks against the admission of the open.
 ///
-/// For catalog 11, only `content_limits` is set. Each catalog 11 command checks the facts
+/// For catalog 12, only `content_limits` is set. Each catalog 12 command checks the facts
 /// that it reads in its own transaction, so it needs no snapshot. Catalog1 keeps the
 /// snapshot and the counters. Its private content operations check only the
 /// principal, so the snapshot refuses a repository that changed after the open.
@@ -157,12 +157,12 @@ struct AdmissionProof {
     total_changes: u64,
     /// Exact durable policy, checkout and supported root authority rows, for catalog1.
     authority: Vec<Vec<Vec<Value>>>,
-    /// The caller's content limits, set only for catalog 11.
+    /// The caller's content limits, set only for catalog 12.
     content_limits: Option<Limits>,
 }
 
 impl AdmissionProof {
-    /// Give the admission of a catalog 11 repository.
+    /// Give the admission of a catalog 12 repository.
     /// # Arguments
     /// * `limits` - The caller's content limits.
     /// # Returns
@@ -214,16 +214,19 @@ pub struct LocalOwnerRepository {
 /// A restricted shared view selected by a trusted local caller.
 /// This conveys no network authentication and has no route back to owner scope.
 pub struct SharedView<'a> {
-    /// Borrowed owner restricted to the supported public root read API.
+    /// Borrowed owner restricted to the public read of [`SharedView::read_content`].
     repository: &'a mut LocalOwnerRepository,
 }
 impl SharedView<'_> {
-    /// Read only content with supported committed public closure.
+    /// Read the bytes of one public artifact that the shared view may serve.
+    /// A catalog1 repository serves its initial public root only. A repository of the
+    /// newest catalog serves a public check-in or control artifact that is stored whole, not as a
+    /// delta, and never one that the private ledger lists.
     /// # Arguments
     /// * `native_name` - Full native identity, with no private lookup authority.
     /// * `limits` - Explicit finite envelope, output and work ceilings.
     /// # Returns
-    /// Owned verified bytes from the supported public initial-root closure.
+    /// Owned verified bytes of the public artifact.
     /// # Examples
     /// ```no_run
     /// async fn shared(owner: &mut gossil::storage::LocalOwnerRepository, hash: &str, limits: gossil::storage::Limits) {
@@ -247,7 +250,15 @@ impl SharedView<'_> {
         };
         let result = async {
             if let Some(work)=&mut c4_work {tx.check_admission_budgeted(&self.repository.principal, work).await?;} else {tx.check_admission(&self.repository.principal,&self.repository.admission).await?;}
-            let rows = tx.query_bound("SELECT b.uuid FROM blob b JOIN g_public_receipt p ON p.native_hash=b.uuid AND p.supporting_root=b.uuid WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private x WHERE x.rid=b.rid) AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=b.rid)",vec![Value::Text(native_name.into())]).await?;
+            // Catalog 1 reads a root that a receipt names. The newest catalog reads a public
+            // check-in or control artifact, whoever wrote it, and never one that the
+            // private ledger lists, which a stock fossil publish left out of private.
+            let shared = if c4_work.is_some() {
+                "SELECT b.uuid FROM blob b WHERE b.uuid=?1 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=b.rid AND e.type IN('ci','g')) AND NOT EXISTS(SELECT 1 FROM private x WHERE x.rid=b.rid) AND NOT EXISTS(SELECT 1 FROM g_private_ledger g WHERE g.rid=b.rid) AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=b.rid)"
+            } else {
+                "SELECT b.uuid FROM blob b JOIN g_public_receipt p ON p.native_hash=b.uuid AND p.supporting_root=b.uuid WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private x WHERE x.rid=b.rid) AND NOT EXISTS(SELECT 1 FROM delta d WHERE d.rid=b.rid)"
+            };
+            let rows = tx.query_bound(shared,vec![Value::Text(native_name.into())]).await?;
             if rows.is_empty() { return Err(StorageError::state("shared content unavailable")); }
             if let Some(work)=&mut c4_work {tx.read_recording_content_budget(&self.repository.principal,native_name,work).await} else {tx.read_owner_content(&self.repository.principal,native_name,limits).await}
         }.await;
@@ -397,7 +408,7 @@ impl LocalOwnerRepository {
     /// * `path` - New literal native filename; keep its namespace stable through engine cleanup.
     /// * `options` - Explicit administrator, password, date, hash policy and finite limits.
     /// # Returns
-    /// An admitted owner of the canonical empty catalog 11 repository.
+    /// An admitted owner of the canonical empty catalog 12 repository.
     /// Initialization stores no file tree. [`Self::register_checkout`] can register one
     /// existing directory. Then track paths explicitly before
     /// [`Self::commit_private_tracked_files`].
@@ -466,11 +477,11 @@ impl LocalOwnerRepository {
         )
         .await
     }
-    /// Construct either the existing bound catalog1 or the unbound native catalog 11.
+    /// Construct either the existing bound catalog1 or the unbound native catalog 12.
     /// # Arguments
     /// * `path` - Exclusively created literal destination.
     /// * `options` - Canonical root fields and optional bound checkout fields.
-    /// * `native` - Implemented native settings, selecting unbound catalog 11 when present.
+    /// * `native` - Implemented native settings, selecting unbound catalog 12 when present.
     /// # Returns
     /// A complete admitted owner.
     /// # Errors
@@ -577,7 +588,11 @@ impl LocalOwnerRepository {
             tx.crosslink_supported_checkin(1, &parsed).await?;
             #[cfg(test)]
             if failure == Some("crosslink") { return Err(StorageError::state("injected initialization phase failure")); }
+            // Catalog 1 keeps the receipt of the root. The newest catalog has no receipts:
+            // the root is the first artifact.
+            if native.is_none() {
             tx.execute_bound("INSERT INTO g_public_receipt VALUES(?1,'local-explicit-publication',?1)", vec![Value::Text(hash.clone())]).await?;
+            }
             #[cfg(test)]
             if failure == Some("receipt") { return Err(StorageError::state("injected initialization phase failure")); }
             if let Some((root, metadata)) = &binding {
@@ -628,9 +643,9 @@ impl LocalOwnerRepository {
     ///
     /// The durable repository and owner identities are read from this file rather
     /// than accepted as caller-selected capability strings.
-    /// Supports bound catalog1 and the exact catalog 11 initialized, tracked and private recorded-history family with any number of checkout registrations, without migration.
-    /// A marker of an older Gossil catalog (2, or 4 to 10) is refused before any effect, with the three-line message of CAT-07 that names `path`.
-    /// Catalog 11 requires the immutable shared root and exact supported registration, tracking and native history projections; unrelated local tables remain empty.
+    /// Supports bound catalog1 and the exact catalog 12 initialized, tracked and private recorded-history family with any number of checkout registrations, without migration.
+    /// A marker of an older Gossil catalog (2, or 4 to 11) is refused before any effect, with the three-line message of CAT-07 that names `path`.
+    /// Catalog 12 requires the immutable shared root and exact supported registration, tracking and native history projections; unrelated local tables remain empty.
     /// # Arguments
     /// * `path` - Existing local database under operating-system owner authority.
     /// * `admission_limits` - Explicit finite root decode and parser budgets.
@@ -828,7 +843,7 @@ impl LocalOwnerRepository {
     /// ```
     /// # Errors
     /// Rejects policy, hash, size, codec and limit errors, or required unresolved crosslinks.
-    /// Private writes are unsupported for the empty-root catalog 11 scope.
+    /// Private writes are unsupported for the empty-root catalog 12 scope.
     pub async fn put_private_file_content(
         &mut self,
         native_name: &str,
@@ -966,7 +981,7 @@ const GOSSIL_RECEIVE: &str = "INSERT INTO g_receive(rcvid,mtime) SELECT rcvid,mt
 ///
 /// Each is refused before any effect (CAT-07). Catalog 3 was never defined, so its
 /// marker is unknown, as is every marker above [`NEWEST_CATALOG`].
-const OLDER_CATALOGS: [i64; 8] = [2, 4, 5, 6, 7, 8, 9, 10];
+const OLDER_CATALOGS: [i64; 9] = [2, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /// Decode the fixed-size supported-catalog aggregate without owning raw markers.
 /// # Arguments
@@ -1013,7 +1028,7 @@ impl super::WriteTransaction<'_> {
 
     /// Capture durable authority metadata without reading any content envelope.
     /// # Returns
-    /// Owned exact durable authority rows, including catalog 11 checkout keys and native receive records.
+    /// Owned exact durable authority rows, including catalog 12 checkout keys and native receive records.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors.
     async fn authority_snapshot(&mut self) -> Result<Vec<Vec<Vec<Value>>>, StorageError> {
@@ -1060,12 +1075,12 @@ impl super::WriteTransaction<'_> {
     }
     /// Capture authority and connection counters after successful validation.
     /// # Arguments
-    /// * `limits` - Finite admission ceilings for the bounded catalog 11 authority snapshot.
+    /// * `limits` - Finite admission ceilings for the bounded catalog 12 authority snapshot.
     /// # Returns
     /// The sealed authority snapshot and current connection counters.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors while capturing authority.
-    /// For catalog 11, also rejects invalid limits, exhausted work, invalid authority
+    /// For catalog 12, also rejects invalid limits, exhausted work, invalid authority
     /// metadata, allocation failures and failed provider observations.
     async fn capture_admission(
         &mut self,
@@ -1086,7 +1101,7 @@ impl super::WriteTransaction<'_> {
     }
     /// Check the owner before each operation, by the rule of its catalog.
     ///
-    /// Catalog 11 runs the checks of each command, which read nothing that grows with
+    /// Catalog 12 runs the checks of each command, which read nothing that grows with
     /// the history. Catalog 1 keeps its snapshot of the authority rows and the change
     /// counters. Its operations do not check what they read, so they rely on the
     /// full proof at open, and any later change requires explicit readmission.
@@ -1158,7 +1173,7 @@ impl super::WriteTransaction<'_> {
         }.await;
         self.record(result)
     }
-    /// Refuse every unimplemented local/native state in the unregistered catalog 11 scope.
+    /// Refuse every unimplemented local/native state in the unregistered catalog 12 scope.
     ///
     /// The repository holds the native empty root at RID 1 and receipt 1, and any
     /// number of private issue creations. Every other row is refused.
@@ -1199,7 +1214,7 @@ impl super::WriteTransaction<'_> {
         /// Complete local and native table inventory that must be empty for catalog7 admission.
         const EMPTY_TABLES: &[(&str, &str)] = &[
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 11 that this build does not write yet.
+            // The tables of catalog 12 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",
@@ -1954,13 +1969,13 @@ mod tests {
         let cases = [
             (vec![], None),
             (vec![(Value::Integer(1), Value::Integer(1))], Some(1)),
-            (vec![(Value::Integer(1), Value::Integer(11))], Some(11)),
+            (vec![(Value::Integer(1), Value::Integer(12))], Some(12)),
             (vec![(Value::Integer(1), Value::Text("7".into()))], None),
             (vec![(Value::Integer(1), Value::Blob(b"7".to_vec()))], None),
             (vec![(Value::Integer(1), Value::Real(7.0))], None),
             (vec![(Value::Integer(1), Value::Null)], None),
             (vec![(Value::Integer(1), Value::Integer(3))], None),
-            (vec![(Value::Integer(1), Value::Integer(12))], None),
+            (vec![(Value::Integer(1), Value::Integer(13))], None),
             (vec![(Value::Integer(1), Value::Text("4".into()))], None),
             (vec![(Value::Integer(0), Value::Integer(7))], None),
             (vec![(Value::Integer(0), Value::Integer(4))], None),
@@ -3799,7 +3814,7 @@ mod tests {
     /// Catalog dispatch refuses malformed aggregate shapes without inspecting raw identities.
     #[test]
     fn catalog_scalar_decoder_accepts_only_one_supported_marker() {
-        for version in [1, 11] {
+        for version in [1, 12] {
             assert_eq!(
                 supported_catalog_from_rows(&[vec![
                     Value::Integer(1),
@@ -3811,7 +3826,7 @@ mod tests {
             );
         }
         // One marker of an older Gossil catalog is an older-catalog refusal (CAT-07).
-        for version in [2, 4, 5, 6, 7, 8, 9, 10] {
+        for version in [2, 4, 5, 6, 7, 8, 9, 10, 11] {
             let error = supported_catalog_from_rows(&[vec![
                 Value::Integer(1),
                 Value::Integer(1),
@@ -3824,13 +3839,13 @@ mod tests {
             );
             assert_eq!(
                 error.operation,
-                format!("repository is at catalog {version}, and this build needs catalog 11")
+                format!("repository is at catalog {version}, and this build needs catalog 12")
             );
             let named = error.naming_repository(Path::new("/r/old.gossil"));
             assert_eq!(
                 named.operation,
                 format!(
-                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 11.\n\
+                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 12.\n\
                      Gossil has no upgrade path before its first real release.\n\
                      Create a new repository with gos v init."
                 )
@@ -3853,7 +3868,7 @@ mod tests {
             vec![vec![
                 Value::Integer(1),
                 Value::Integer(1),
-                Value::Integer(12),
+                Value::Integer(13),
             ]],
             vec![vec![
                 Value::Integer(2),

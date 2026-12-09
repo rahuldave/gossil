@@ -13,9 +13,9 @@
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
 //!
-//! Catalog 11 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Catalog 12 supports native initialization, any number of checkout registrations and exact private recorded history.
 //! Bound catalog1 retains private writes.
-//! A marker of an older Gossil catalog (2, or 4 to 10) is refused before any effect, without migration.
+//! A marker of an older Gossil catalog (2, or 4 to 11) is refused before any effect, without migration.
 //!
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
@@ -58,10 +58,10 @@ pub use repository::{
     CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
     DEFAULT_AGENTIC_GLOB, DefaultLocation, DiffRequest, FileAction, FileChange, FossilLock,
     HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
-    LocalOwnerRepository, MaterializeKind, PendingAdd, PrivateIssueRequest, PrivateRecordWrite,
-    PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest, RecordReference,
-    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView,
-    SkippedPath, SourceEntry, SourceLocation, StockLeaf, TagEntry, TagOutcome, TagRequest,
+    LocalOwnerRepository, MaterializeKind, OtherLeaf, PendingAdd, PrivateIssueRequest,
+    PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
+    RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
+    SharedView, SkippedPath, SourceEntry, SourceLocation, TagEntry, TagOutcome, TagRequest,
     TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
     UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
     VersionStamp,

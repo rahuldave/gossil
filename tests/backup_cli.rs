@@ -376,7 +376,7 @@ fn a_backup_beside_a_running_writer_verifies() {
     }
     assert_eq!(
         r.verify(&r.repo),
-        "verified: 13 check-ins, 0 issues, 16 tables compared\n"
+        "verified: 13 check-ins, 0 issues, 15 tables compared\n"
     );
 }
 
@@ -415,7 +415,7 @@ fn a_restore_with_several_checkouts() {
     assert_eq!(r.verify(&kept), after);
     assert_eq!(
         r.verify(&r.repo),
-        "verified: 1 check-ins, 0 issues, 16 tables compared\n"
+        "verified: 1 check-ins, 0 issues, 15 tables compared\n"
     );
     assert_eq!(r.version("a"), before);
     assert_eq!(r.status("a"), "E\t\"notes.txt\"\n");
@@ -472,7 +472,7 @@ fn a_restore_beside_an_open_log_keeps_the_file_whole() {
     drop(held);
     assert_eq!(
         r.verify(&r.repo),
-        "verified: 1 check-ins, 0 issues, 16 tables compared\n"
+        "verified: 1 check-ins, 0 issues, 15 tables compared\n"
     );
     assert_eq!(r.status("a"), "E\t\"notes.txt\"\n");
 }

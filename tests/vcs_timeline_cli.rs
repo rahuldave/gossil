@@ -347,7 +347,7 @@ fn initial_timeline_reports_root_and_preserves_state() {
         .arg(&repo)
         .args(["--checkout", "work", "--root"])
         .arg(&root)));
-    let hash = sql(identity(&repo, "SELECT native_hash FROM g_public_receipt"));
+    let hash = sql(identity(&repo, "SELECT uuid FROM blob WHERE rid=1"));
     let native = sql(manifest(&repo, &hash));
     assert_eq!(card(&native, b'D'), b"2026-11-20T00:00:00.000");
     assert_eq!(card(&native, b'U'), b"Timeline Owner");
@@ -554,10 +554,7 @@ fn assert_output(output: Output, expected: &str) {
 /// Panics on missing/extra ancestry, metadata normalization, alias mismatch or mutation.
 fn all_aliases_report_complete_native_history_after_dirty_deleted_pending_and_reopen() {
     let f = Fixture::new("Róot 雪");
-    let shared = sql(identity(
-        &f.repo,
-        "SELECT native_hash FROM g_public_receipt",
-    ));
+    let shared = sql(identity(&f.repo, "SELECT uuid FROM blob WHERE rid=1"));
     let root_native = sql(manifest(&f.repo, &shared));
     assert_eq!(card(&root_native, b'U'), "Róot 雪".as_bytes());
     assert_eq!(card(&root_native, b'D'), b"2026-11-20T00:00:00.000");
@@ -768,7 +765,7 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
             // A read goes on at a private head that is no longer private, with a note.
             // The full proof of verify refuses it, and names the working file that the
             // change made public.
-            "was private content before the check-in"
+            "is in the private ledger, as private content that Gossil wrote, and the public check-in"
         } else if mutation.contains("generation") {
             "unsupported recording checkout state"
         } else if mutation.contains("phantom") {
@@ -888,10 +885,7 @@ fn closed_stdout_retains_io_cause_and_preserves_existing_commits() {
     let f = Fixture::new("Owner");
     f.add_file("first", b"recorded bytes");
     let head = f.commit("Owner", "durable before read", "2026-11-20T00:00:01");
-    let shared = sql(identity(
-        &f.repo,
-        "SELECT native_hash FROM g_public_receipt",
-    ));
+    let shared = sql(identity(&f.repo, "SELECT uuid FROM blob WHERE rid=1"));
     let expected = ndjson(
         &head,
         "2026-11-20T00:00:01",

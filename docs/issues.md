@@ -238,7 +238,7 @@ forms and their exit statuses:
 
 ```text
 $ gos v verify --repository ~/demo/demo.gossil
-verified: 2 check-ins, 4 issues, 16 tables compared
+verified: 2 check-ins, 4 issues, 15 tables compared
 $ gos v verify --repository ~/demo/demo.gossil --issue zs
 verified issue zsoopoorkotyulsvmpsmzwkyurrvnlzz: ticket e3faa7a638bcd39e3b0cb02489be6026b357236b
 ```

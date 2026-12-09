@@ -173,7 +173,8 @@ The fourth is for the case long-history-shared:
 - **The repository after 4,000 check-ins on trunk.** Before a working copy held one branch, the case
   made 2,000 shared and 2,000 private check-ins. Its repository was 2.2 times the size of the Fossil
   repository with the same 2,000 edits, over the limit of 1.5. In 0.55.0 it was 4.3 times.
-  A commit on trunk now writes one check-in, as Fossil does, and a row of `g_public_receipt`. A run
+  In 0.57.0 a commit on trunk wrote one check-in, as Fossil does, and a row of `g_public_receipt`.
+  Catalog 12 drops that table. A run
   of this case alone on 2026-12-09 used a release build of the change on top of `10f1ccb`. After the
   same 4,000 commits, the SQLite file of `gos` was 7.75 MB and that of Fossil 5.42 MB, 1.43 times.
   So the condition `repository-within-1.5x-fossil` is no longer an expected failure. Its record is in
@@ -591,8 +592,9 @@ Three changes give these values:
   the rule four times, and now runs it twice.
 - The rule read the public check-ins of stock Fossil with a query that read every row of `tagxref`
   of a `sym-` tag for each check-in. A shared commit after 2,000 others spent 3 s in that query,
-  twice. The query now takes first the public check-ins with no receipt, which stock Fossil wrote. A
-  build with only the first change took 4,647 s for the 2,000 commits.
+  twice. The query then took first the public check-ins with no receipt, which stock Fossil wrote. A
+  build with only the first change took 4,647 s for the 2,000 commits. Catalog 12 has no receipts,
+  so the query now takes first every public check-in. No run has measured that cost yet.
 
 The update by name at 1,000 branches spent 0.4 s to 1.2 s in the sync of the 100 files that it wrote.
 Each of the two checks of the rule took about 0.05 s. Gest task `tunsqyup` follows up the sync.

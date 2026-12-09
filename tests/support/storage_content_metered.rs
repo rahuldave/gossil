@@ -172,6 +172,18 @@ async fn snapshot(tx: &mut WriteTransaction<'_>) -> Vec<Vec<Vec<Value>>> {
     ] {
         state.push(tx.query_bound(query, vec![]).await.unwrap());
     }
+    // Catalog 1 has no private ledger.
+    let ledger = tx
+        .query_bound(
+            "SELECT 1 FROM sqlite_schema WHERE name='g_private_ledger'",
+            vec![],
+        )
+        .await
+        .unwrap();
+    if !ledger.is_empty() {
+        let query = "SELECT rid FROM g_private_ledger ORDER BY rid";
+        state.push(tx.query_bound(query, vec![]).await.unwrap());
+    }
     state
 }
 
@@ -196,8 +208,8 @@ async fn policy_cost(path: &Path) -> SqlWork {
     spent(work(), sql)
 }
 
-/// CONTENT-01: a private put reads back after reopen with its exact size and private
-/// membership, and the product admission of catalog 9 opens no shared view of it.
+/// CONTENT-01: a private put reads back after reopen with its exact size, its private
+/// membership and its row of the private ledger, and the product admission of catalog 9 opens no shared view of it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_private_put_reads_back_after_reopen_and_opens_no_shared_view() {
     let temp = tempfile::tempdir().unwrap();
@@ -239,12 +251,16 @@ async fn a_private_put_reads_back_after_reopen_and_opens_no_shared_view() {
     );
     assert_eq!(
         tx.query_bound(
-            "SELECT b.size,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b WHERE b.rid=?1",
+            "SELECT b.size,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM g_private_ledger g WHERE g.rid=b.rid) FROM blob b WHERE b.rid=?1",
             vec![Value::Integer(rid)]
         )
         .await
         .unwrap(),
-        vec![vec![Value::Integer(BASE.len() as i64), Value::Integer(1)]]
+        vec![vec![
+            Value::Integer(BASE.len() as i64),
+            Value::Integer(1),
+            Value::Integer(1)
+        ]]
     );
     tx.rollback().await.unwrap();
     drop(store);
@@ -621,7 +637,7 @@ async fn an_older_catalog_is_refused_before_any_effect() {
     };
     drop(LocalOwnerRepository::create(&path, options).await.unwrap());
     let before = snapshot_of(&path).await;
-    let message = "repository catalog 1 is not the newest catalog 11";
+    let message = "repository catalog 1 is not the newest catalog 12";
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let refused = tx
@@ -1244,7 +1260,8 @@ async fn full_bytes_fulfill_a_phantom_with_a_stale_delta_row() {
     tx.rollback().await.unwrap();
 }
 
-/// CONTENT-08: putting public bytes privately deduplicates and adds no private row.
+/// CONTENT-08: putting public bytes privately deduplicates, and adds no private row and
+/// no row of the private ledger.
 #[tokio::test(flavor = "current_thread")]
 async fn public_content_stays_public_when_put_privately() {
     let temp = tempfile::tempdir().unwrap();
@@ -1252,7 +1269,7 @@ async fn public_content_stays_public_when_put_privately() {
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let roots = tx
-        .query_bound("SELECT native_hash FROM g_public_receipt", vec![])
+        .query_bound("SELECT uuid FROM blob WHERE rid=1", vec![])
         .await
         .unwrap();
     let [row] = roots.as_slice() else {
@@ -1283,6 +1300,12 @@ async fn public_content_stays_public_when_put_privately() {
     let mut tx = store.begin_write().await.unwrap();
     assert!(
         tx.query_bound("SELECT rid FROM private", vec![])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        tx.query_bound("SELECT rid FROM g_private_ledger", vec![])
             .await
             .unwrap()
             .is_empty()
@@ -1716,8 +1739,8 @@ async fn delta_and_required_typed_dependents_block_fulfillment() {
     }
 }
 
-/// Full bytes fulfill a phantom that a public receipt names, and the put adds no
-/// private row for them.
+/// Full bytes fulfill a public phantom, the shared root, and the put adds no private row
+/// and no row of the private ledger for them.
 #[tokio::test(flavor = "current_thread")]
 async fn fulfilling_a_public_phantom_adds_no_private_row() {
     let temp = tempfile::tempdir().unwrap();
@@ -1725,10 +1748,7 @@ async fn fulfilling_a_public_phantom_adds_no_private_row() {
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let roots = tx
-        .query_bound(
-            "SELECT b.rid,b.uuid FROM g_public_receipt r JOIN blob b ON b.uuid=r.native_hash",
-            vec![],
-        )
+        .query_bound("SELECT b.rid,b.uuid FROM blob b WHERE b.rid=1", vec![])
         .await
         .unwrap();
     let [row] = roots.as_slice() else {
@@ -1772,6 +1792,12 @@ async fn fulfilling_a_public_phantom_adds_no_private_row() {
     );
     assert!(
         tx.query_bound("SELECT rid FROM phantom", vec![])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        tx.query_bound("SELECT rid FROM g_private_ledger", vec![])
             .await
             .unwrap()
             .is_empty()

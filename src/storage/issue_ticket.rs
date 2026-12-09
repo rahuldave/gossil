@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 11 repository.
+//! Store and replay private Gest task and project tickets in a catalog 12 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -110,13 +110,14 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 /// Counts the rows of one issue that its proof reads by index, and the rows that may not name it.
 ///
 /// The result is 1, 1, 1 and 0 for an issue whose tag `?1` with ID `?2` has one
-/// `tagxref` row and whose artifact `?3` is private. The last count adds the rows of
+/// `tagxref` row and whose artifact `?3` is private, with its row of the private
+/// ledger. The last count adds the rows of
 /// the `unclustered`, `leaf`, `phantom`, `orphan`, `backlink` and `cherrypick` tables
 /// that name the artifact. It also adds the `attachment` rows whose target is the ticket
 /// ID `?4`. It leaves out a private attachment on an artifact entity, which may be the
 /// carrier of a record that the full proof admits. It leaves out a `backlink` row of a wiki page, whose source is a tag ID. It also
-/// adds the `mlink` rows whose `mid` is the artifact, the `plink` rows whose `pid` or
-/// `cid` is the artifact, and the `g_public_receipt` rows of its hash `?5`.
+/// adds the `mlink` rows whose `mid` is the artifact, and the `plink` rows whose `pid`
+/// or `cid` is the artifact.
 ///
 /// A private file may hold the bytes of the artifact. A commit then uses the artifact
 /// as the version of the file, as `fossil commit` does. An `mlink` row of the private
@@ -130,7 +131,7 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 ///
 /// Each lookup uses an index or a primary key. No index reaches `mlink.pmid` or
 /// `plink.baseid`, so only the full proof refuses a row that names the artifact there.
-const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)+(SELECT count(*) FROM g_public_receipt WHERE native_hash=?5)";
+const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private p JOIN g_private_ledger g ON g.rid=p.rid WHERE p.rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)";
 
 /// The refusal of every ticket shape other than one private task or project creation.
 const UNSUPPORTED: &str =
@@ -1467,7 +1468,6 @@ impl WriteTransaction<'_> {
                 Value::Integer(tagid),
                 Value::Integer(rid),
                 Value::Text(ticket_id.into()),
-                Value::Text(hash.clone()),
             ],
             1,
             128,

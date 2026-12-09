@@ -11,7 +11,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 11, the newest catalog of Gossil storage.
+project. The repository must be at catalog 12, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 
@@ -158,8 +158,8 @@ private blob with a local receive record. The proof does not look for another bl
 receipt, because no index reaches such a blob. The full proof refuses a shared receipt.
 
 No row of the `unclustered`, `leaf`, `phantom`, `orphan` or `backlink` table may name that blob. The
-same holds for an `attachment` row whose target is K, and for a `g_public_receipt` row with the hash of
-the blob. No `mlink` row may have the blob as its `mid`, and no `plink` row may have it as its `pid` or
+same holds for an `attachment` row whose target is K. The blob must also have its row of the private
+ledger, `g_private_ledger`. No `mlink` row may have the blob as its `mid`, and no `plink` row may have it as its `pid` or
 `cid`. No index reaches `mlink.pmid` or `plink.baseid`, so the proof does not check them.
 
 A private file may hold the bytes of the issue artifact. A private commit then uses the artifact as the
@@ -205,7 +205,8 @@ ticket row without an artifact. It does not see a typed row in another scope eit
 The writer adds these rows in one exclusive transaction:
 
 - **rcvfrom** gets one local receipt, with `uid` 0, a NULL nonce and a NULL IP address.
-- **blob** gets the artifact, with `rcvid` set to that receipt, and **private** marks it.
+- **blob** gets the artifact, with `rcvid` set to that receipt, and **private** and
+  **g_private_ledger**, the private ledger, mark it.
 - **tag** gets `tkt-K` with the next free `tagid`, and **tagxref** gets
   `(tagid, 1, rid, rid, NULL, mtime, rid)`.
 - **ticket** and **ticketchng** get the decoded J fields as text, as Fossil `ticket_insert` writes them.
@@ -370,7 +371,7 @@ that names the artifact makes the proof of the task refuse with `stored issue ro
 artifact`, and the full proof with `recording native projection differs`.
 An `mlink` row with the artifact as its `mid`, or as its `fid` or `pid` under the root check-in, makes the
 proof of the task refuse with `stored issue rows differ from the ticket artifact`. So does a `plink` row with the artifact as its `pid` or `cid`. So do a
-`g_public_receipt` row with the hash of the artifact and a `combined` project row with the Gest ID of the task.
+missing row of the private ledger for the artifact and a `combined` project row with the Gest ID of the task.
 
 One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.
@@ -398,7 +399,7 @@ The unit test `a_per_artifact_parser_ledger_does_not_accumulate` in
 parse, and still refuses one artifact over its ceiling.
 
 `tests/vcs_verify_cli.rs` checks `gos v verify` in all four forms. It checks the exact summary
-`verified: 1 check-ins, 4 issues, 16 tables compared`. It proves one task by its full ID and by a prefix,
+`verified: 1 check-ins, 4 issues, 15 tables compared`. It proves one task by its full ID and by a prefix,
 and the project by a prefix. It checks the usage line and the status of a usage error. It also checks the statuses of an invalid,
 missing or ambiguous prefix, and the exact count of an ambiguous prefix.
 
@@ -413,7 +414,7 @@ at open, before their own work, and print the same message, and neither changes 
 message.
 
 `verify_counts_no_check_in_and_refuses_an_older_catalog` checks a repository without a commit. It prints
-`verified: 0 check-ins, 3 issues, 16 tables compared`. With stdout closed, the command exits with 1 and
+`verified: 0 check-ins, 3 issues, 15 tables compared`. With stdout closed, the command exits with 1 and
 prints `gossil: unable to write the summary: `. A repository at catalog 4 makes both forms exit with 78
 and print three lines. No case changes a byte of the repository.
 

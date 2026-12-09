@@ -2168,8 +2168,7 @@ names that leaf. A commit with `--branch NAME` there starts a private branch fro
 the shared check-in.
 
 `branch close` and `branch reopen` of a shared branch write a public control
-artifact, with the bytes of `fossil branch close`, and give it one row of
-`g_public_receipt`. A stock clone holds it.
+artifact, with the bytes of `fossil branch close`. A stock clone holds it.
 
 A branch is wholly shared or wholly private, so a new branch of either scope takes
 no name of an open branch. Such a name exits 1.
@@ -2244,8 +2243,8 @@ The scope of a tag follows these rules:
 - A tag of a private check-in is private. `--scope shared` there exits 1.
 - `cancel` takes the scope of the tag that it cancels. A check-in holds a tag in
   one scope only. A prefix, such as `private:v1`, checks that scope.
-- A tag of a shared check-in that `--scope shared` adds is public, and its
-  control artifact gets one row of `g_public_receipt`.
+- A tag of a shared check-in that `--scope shared` adds is public, and so is its
+  control artifact.
 
 A name follows the rules of a branch name, as the section
 [refusals of private branches](#refusals-of-private-branches) gives them. A value
@@ -2299,8 +2298,8 @@ The `tags` field of each line of `timeline` lists the tag names of the check-in.
 follow the name rules, and have the event row of Fossil. `gos v tag add` refuses
 the empty root, but `verify` admits a tag of the root that stock Fossil wrote.
 
-A public control artifact names only public check-ins. It has a receipt, unless stock Fossil
-wrote it. Each row of `tagxref`
+A public control artifact names only public check-ins. `verify` checks it by the rules of
+Fossil, whoever wrote it. Each row of `tagxref`
 of a tag must be the row of the newest card for that check-in and name. `verify`
 refuses a propagating tag, such as one from `fossil tag add --propagate`.
 
@@ -2674,8 +2673,10 @@ there. Each checkout of the repository prints the note
 until its own update. Until then, `gos v commit` in that checkout refuses a commit
 with `would fork`, and the message names the stock check-in.
 
-A stock leaf beside the tip that Gossil wrote is a fork, and `gos v status` prints a
-`WARNING:` line. Merge the fork in a stock clone.
+As in Fossil, the tip of a branch is its newest open leaf by date. Each other open leaf
+is a fork, whoever wrote it, and `gos v status` prints a `WARNING:` line for it. Gossil
+accepts a commit at the leaf of a fork, and plain `gos v update` on a fork moves to the
+leaf of that fork. Merge the fork in a stock clone.
 
 Gossil refuses these stock artifacts:
 
@@ -2733,8 +2734,8 @@ cards of a new shared branch.
 
 The commit writes the native rows that `fossil commit` writes. Each new artifact
 goes into `unclustered` and `unsent`, and none into `private`. The new check-in
-replaces its parent in `leaf`. Each artifact that the check-in makes public gets
-one row in `g_public_receipt` that names the check-in.
+replaces its parent in `leaf`. A private file version that the check-in makes public
+leaves `private` and the private ledger.
 
 After the commit, the head of the working copy is the new check-in.
 
@@ -2941,15 +2942,16 @@ the command name also returns status 2, with two lines on stderr.
 top-level path. That status is temporary, as the section [Temporary rules of add until
 compartments](#temporary-rules-of-add-until-compartments) says.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9
-or 10, returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 11, and say to create a new repository
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9,
+10 or 11, returns status 78 before any effect. The three lines on stderr name the
+repository, the catalog found and catalog 12, and say to create a new repository
 with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message.
 
-A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, gives the same message, with or
-without the lock of `gos v lock`. The check uses the fingerprint of its schema.
+A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, or at catalog 11, of Gossil
+0.57.0, gives the same message, with or without the lock of `gos v lock`. The check uses
+the fingerprint of its schema.
 
 The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.
@@ -3485,7 +3487,7 @@ details, and the order in which the proof reports a defect.
 On success the command prints one line and exits 0:
 
 ```text
-verified: 1 check-ins, 4 issues, 16 tables compared
+verified: 1 check-ins, 4 issues, 15 tables compared
 ```
 
 The first count gives the check-ins of every branch. It

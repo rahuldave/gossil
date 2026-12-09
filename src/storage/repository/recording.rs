@@ -439,19 +439,23 @@ impl LocalOwnerRepository {
                     (Some(BranchCommit { name: name.clone(), first, cancel: None }), None)
                 }
                 None if head_branch == "trunk" => {
-                    if head.hash != trunk_tip.hash {
+                    // As in Fossil, a commit at any open leaf makes no new fork, so one
+                    // at the leaf of a fork of `trunk` is not refused.
+                    if head.hash != trunk_tip.hash && !tx.open_public_leaf(head.rid, &mut work).await? {
                         let tip = BranchTip { rid: trunk_tip.rid, hash: trunk_tip.hash.clone(), name: String::new(), closed: false, private: false };
-                        let note = tx.stock_note(&tip.hash, &mut work).await?;
-                        return Err(StorageError::state(would_fork(&head.hash, &tip, "branch trunk", None) + &note));
+                        return Err(StorageError::state(would_fork(&head.hash, &tip, "branch trunk", None)));
                     }
                     (None, None)
                 }
                 None => {
                     let name = &head_branch;
-                    let tip = tx.own_leaf(&walk, &head.hash, name, false, width, &mut work).await?;
+                    let mut tip = tx.own_leaf(&walk, &head.hash, name, false, width, &mut work).await?;
+                    // A commit at the open leaf of a fork of the branch makes no new fork.
+                    if tip.hash != head.hash && tx.open_public_leaf(head.rid, &mut work).await? {
+                        tip = BranchTip { rid: head.rid, hash: head.hash.clone(), name: name.clone(), closed: false, private: false };
+                    }
                     if tip.hash != head.hash {
-                        let note = tx.stock_note(&tip.hash, &mut work).await?;
-                        return Err(StorageError::state(would_fork(&head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk)) + &note));
+                        return Err(StorageError::state(would_fork(&head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk))));
                     }
                     if tip.closed {
                         return Err(StorageError::state(closed_leaf(&head.hash, &tip, &walk)));
@@ -560,7 +564,7 @@ impl LocalOwnerRepository {
             let mut files = Vec::new();
             let mut receipt = None;
             let mut stored = Vec::new();
-            // Each artifact that a shared commit makes public, for its receipt.
+            // Each artifact that a shared commit makes public.
             let mut published = Vec::new();
             let mut plan = DeltaPlan::default();
             // The racy stamp is the second at which the last command that wrote the
@@ -762,11 +766,6 @@ impl LocalOwnerRepository {
                 ready: prepared.as_ref().map(|prepared| prepared as &dyn crate::storage::content::deltify::ReadyDeltas),
             };
             let (rid, name, _) = tx.write_check_in(&self.principal, commit, public.then_some(&mut published), plan, limits, &mut work, &mut parse, PHASES).await?;
-            // Each artifact that a shared commit made public, and the check-in itself, gets
-            // one receipt that names the check-in.
-            for hash in &published {
-                tx.recording_execute("INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?2)",vec![Value::Text(hash.clone()),Value::Text(name.clone())],&mut work).await?;
-            }
             let generation = i64::try_from(before.generation).ok().and_then(|n|n.checked_add(1)).ok_or_else(||StorageError::state("recording generation exhausted"))?;
             let pending = i64::try_from(before.pending_version).ok().and_then(|n|n.checked_add(1)).ok_or_else(||StorageError::state("recording pending exhausted"))?;
             // Fossil checkin.c sets vid on every row in one statement, then changes the rows
@@ -1185,15 +1184,31 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        // New public content enters `unclustered`, as `content_put` of Fossil does.
-        let class = if let Some(published) = published {
+        // New public content enters `unclustered`, as `content_put` of Fossil does. New
+        // private content enters `private` and the private ledger, which lists each
+        // private artifact that Gossil wrote.
+        if let Some(published) = published {
             published.push(name.to_owned());
-            "INSERT INTO unclustered(rid) VALUES(?1)"
-        } else {
-            "INSERT INTO private(rid) VALUES(?1)"
-        };
-        self.recording_execute(class, vec![Value::Integer(rid)], work)
+            self.recording_execute(
+                "INSERT INTO unclustered(rid) VALUES(?1)",
+                vec![Value::Integer(rid)],
+                work,
+            )
             .await?;
+        } else {
+            self.recording_execute(
+                "INSERT INTO private(rid) VALUES(?1)",
+                vec![Value::Integer(rid)],
+                work,
+            )
+            .await?;
+            self.recording_execute(
+                "INSERT INTO g_private_ledger(rid) VALUES(?1)",
+                vec![Value::Integer(rid)],
+                work,
+            )
+            .await?;
+        }
         self.recording_execute(
             "INSERT INTO unsent(rid) VALUES(?1)",
             vec![Value::Integer(rid)],
@@ -1322,6 +1337,32 @@ fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
     }
 }
 
+impl WriteTransaction<'_> {
+    /// Tell whether a public check-in is an open leaf, which Fossil commits on with no
+    /// new fork.
+    /// # Arguments
+    /// * `rid` - The RID of the check-in.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True for a public leaf with no `closed` tag.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn open_public_leaf(
+        &mut self,
+        rid: i64,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        Ok(bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM leaf WHERE rid=?1) AND NOT EXISTS(SELECT 1 FROM private WHERE rid=?1) AND NOT EXISTS(SELECT 1 FROM tagxref WHERE rid=?1 AND tagid=9 AND tagtype>0)",
+            vec![Value::Integer(rid)],
+            work,
+        )
+        .await?
+            == 1)
+    }
+}
+
 /// Refuse a commit from a version that is not the tip that it must start from.
 /// # Arguments
 /// * `current` - The hash of the version that the working copy is at.
@@ -1349,7 +1390,8 @@ pub(super) fn would_fork(current: &str, tip: &BranchTip, line: &str, open: Optio
          Each chain of commits needs a name: commit with --branch NAME to start a new branch here. \
          Or run gos v update to move to the tip, then commit. \
          To keep an edit made here, copy the working file aside, drop the edit with gos v revert --path PATH, \
-         update, copy the working file back and commit."
+         update, and make the edit again in the new version of the working file, \
+         instead of copying your copy back, which would undo each change of the new tip. Then commit."
     )
 }
 

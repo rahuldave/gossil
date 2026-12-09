@@ -466,10 +466,10 @@ where
                     limits(),
                 )
                 .await?;
-            // Status names each leaf of the branch of the checkout that stock Fossil added.
+            // Status names each other open leaf of the branch of the working copy.
             let stock = if verb == Verb::Status {
                 owner
-                    .stock_leaves(&view.checkout_id, crate::vcs_open::limits())
+                    .other_leaves(&view.checkout_id, crate::vcs_open::limits())
                     .await?
             } else {
                 Vec::new()
@@ -502,7 +502,7 @@ where
         writeln!(output, "{state}\t{shown:?}")?;
     }
     for leaf in stock {
-        writeln!(output, "{}", stock_line(&leaf))?;
+        writeln!(output, "{}", leaf_line(&leaf))?;
     }
     Ok(if held {
         std::process::ExitCode::from(HELD_STATUS)
@@ -532,22 +532,22 @@ fn letter(state: crate::storage::TrackedState) -> &'static str {
     }
 }
 
-/// Give the line of `status` for a leaf that stock Fossil added.
+/// Give the line of `status` for another open leaf of the branch of the working copy.
 /// # Arguments
 /// * `leaf` - The leaf.
 /// # Returns
 /// A `NOTE` that the branch moved on, with the update that follows it, or a `WARNING`
 /// of a fork, with the merge in a stock clone that joins it, as `docs/vcs.md` says.
-fn stock_line(leaf: &crate::storage::StockLeaf) -> String {
+fn leaf_line(leaf: &crate::storage::OtherLeaf) -> String {
     let who = format!("by {}, {}", leaf.user, leaf.date);
     if leaf.fork {
         format!(
-            "WARNING: {} has a second open leaf, {} ({who}), which stock Fossil added. Gossil has no merge yet: merge the two leaves in a stock clone, as the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md says.",
+            "WARNING: {} has a second open leaf, {} ({who}). Gossil has no merge yet: merge the two leaves in a stock clone, as the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md says.",
             leaf.branch, leaf.hash
         )
     } else {
         format!(
-            "NOTE: stock Fossil moved {} to {} ({who}). Run gos v update to move the checkout there.",
+            "NOTE: {} moved to {} ({who}). Run gos v update to move the working copy there.",
             leaf.branch, leaf.hash
         )
     }
@@ -557,6 +557,28 @@ fn stock_line(leaf: &crate::storage::StockLeaf) -> String {
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
+    /// The line of another open leaf names its branch, its hash, its user and its date,
+    /// whoever wrote it: a note where the branch moved, and a warning for a fork.
+    #[test]
+    fn the_leaf_line_names_a_move_and_a_fork() {
+        let mut leaf = crate::storage::OtherLeaf {
+            hash: "abc".into(),
+            branch: "trunk".into(),
+            user: "ann".into(),
+            date: "2026-12-02 09:00:00".into(),
+            fork: false,
+        };
+        assert_eq!(
+            leaf_line(&leaf),
+            "NOTE: trunk moved to abc (by ann, 2026-12-02 09:00:00). Run gos v update to move the working copy there."
+        );
+        leaf.fork = true;
+        assert!(
+            leaf_line(&leaf).starts_with(
+                "WARNING: trunk has a second open leaf, abc (by ann, 2026-12-02 09:00:00). Gossil has no merge yet"
+            )
+        );
+    }
     /// The held line quotes each command for a POSIX shell, and its pattern matches
     /// only the held name, even when the name holds a glob character.
     #[test]

@@ -50,8 +50,9 @@ Done in 0.57.0:
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 11, which keeps one head for each working copy and no
-  scope for a path. Each command refuses a repository at catalog 10 or older with
+  repository is at catalog 12, which keeps one head for each working copy, no
+  scope for a path and a ledger of its private artifacts. Each command refuses a
+  repository at catalog 11 or older with
   exit 78, and there is no migration.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks

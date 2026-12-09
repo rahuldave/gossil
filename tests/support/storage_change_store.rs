@@ -781,8 +781,9 @@ async fn verify_refuses_each_changed_record_row() {
         ("the artifact title", "UPDATE g_gest_artifacts SET title='other'".to_owned(), "differ"),
         ("no artifact row", "DELETE FROM g_gest_artifacts".to_owned(), "differ"),
         ("a public carrier", "DELETE FROM private WHERE rid=(SELECT attachid FROM attachment)".to_owned(), "Do not push this file"),
-        ("a public payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}')"), "stock Fossil made it public"),
-        ("a deleted payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which the repository does not hold"),
+        ("a public payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}')"), "no longer in the table private"),
+        ("a deleted payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM g_private_ledger WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which the repository does not hold"),
+        ("a purged payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which no artifact holds"),
         ("a carrier on a project ticket", format!("UPDATE attachment SET target='{PROJECT_K}'"), attachment),
         ("no carrier", "DELETE FROM event WHERE objid=(SELECT attachid FROM attachment);DELETE FROM g_change_record;DELETE FROM attachment".to_owned(), "names a declaration that no carrier"),
         ("a relative root", format!("UPDATE g_source_location SET root_path_hex='{}'", to_hex(b"src")), "g_source_location"),
@@ -961,16 +962,16 @@ async fn verify_refuses_each_broken_carrier() {
             "is not the carrier of a Gossil record: cards are not exactly A, D, U and Z",
         ),
         (
-            "a public payload with a receipt",
+            "a public payload with no ledger row",
             format!(
-                "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');INSERT INTO g_public_receipt VALUES('{payload}','local-explicit-publication','{payload}')"
+                "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM g_private_ledger WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}')"
             ),
             "is public",
         ),
         (
             "a carrier before its ticket",
             format!(
-                "CREATE TEMP TABLE e AS SELECT ({entity_rid}) AS old,(SELECT max(rid)+10 FROM blob) AS new;UPDATE blob SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE private SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE tagxref SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE event SET objid=(SELECT new FROM e) WHERE objid=(SELECT old FROM e);UPDATE ticketchng SET tkt_rid=(SELECT new FROM e) WHERE tkt_rid=(SELECT old FROM e);UPDATE g_admitted SET rid=(SELECT max(rid) FROM blob);DROP TABLE e"
+                "CREATE TEMP TABLE e AS SELECT ({entity_rid}) AS old,(SELECT max(rid)+10 FROM blob) AS new;UPDATE blob SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE private SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE g_private_ledger SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE tagxref SET rid=(SELECT new FROM e) WHERE rid=(SELECT old FROM e);UPDATE event SET objid=(SELECT new FROM e) WHERE objid=(SELECT old FROM e);UPDATE ticketchng SET tkt_rid=(SELECT new FROM e) WHERE tkt_rid=(SELECT old FROM e);UPDATE g_admitted SET rid=(SELECT max(rid) FROM blob);DROP TABLE e"
             ),
             "comes before the ticket",
         ),

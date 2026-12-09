@@ -46,7 +46,7 @@ pub struct Limits {
     /// Total compressed envelope bytes consumed by the operation; positive.
     pub max_total_stored_bytes: u64,
     /// Total decoded content and reconstructed intermediates; positive.
-    /// Catalog 11 operations also charge metadata, parser, capture and retained SQL work.
+    /// Catalog 12 operations also charge metadata, parser, capture and retained SQL work.
     pub max_total_decoded_bytes: u64,
 }
 impl Limits {
@@ -479,8 +479,14 @@ const SHUN_ROW: &str = "SELECT 1 FROM shun WHERE uuid=?1";
 const IDENTITY_ROW: &str = "SELECT rid,size FROM blob WHERE uuid=?1";
 /// The RID of one name.
 const RID_ROW: &str = "SELECT rid FROM blob WHERE uuid=?1";
-/// Private membership for one RID, unless a public receipt names its content.
+/// Private membership for one RID of catalog 1, unless a public receipt names its content.
 const PRIVATE_INSERT: &str = "INSERT OR IGNORE INTO private(rid) SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM g_public_receipt WHERE native_hash=?2)";
+/// Private membership for one RID of the newest catalog, when the put wrote its row.
+/// `?2` is 1 for a new row. A row that held a phantom or an unavailable delta keeps its scope.
+const LEDGER_PRIVATE_INSERT: &str = "INSERT OR IGNORE INTO private(rid) SELECT ?1 WHERE ?2";
+/// The row of the private ledger for one private RID that the put wrote, so that the
+/// proof refuses it when stock Fossil makes it public.
+const LEDGER_INSERT: &str = "INSERT OR IGNORE INTO g_private_ledger(rid) SELECT ?1 WHERE EXISTS(SELECT 1 FROM private WHERE rid=?1)";
 /// Every orphan, delta or required typed dependent of one RID and name.
 const DEPENDENT_ROWS: &str = "SELECT 1 FROM orphan WHERE baseline=?1 UNION ALL SELECT 1 FROM delta WHERE srcid=?1 UNION ALL SELECT 1 FROM g_dependency WHERE target_hash=?2 AND required=1";
 
@@ -885,7 +891,9 @@ impl WriteTransaction<'_> {
     /// The method follows the rules of [`Self::put_private_file_content`]. Public identities
     /// stay public, identical bytes deduplicate, and full bytes replace a phantom or an
     /// unavailable delta target unless a required dependent waits on it. The route admits
-    /// only the newest catalog, through [`Self::validate_principal_with_sql`].
+    /// only the newest catalog, through [`Self::validate_principal_with_sql`]. A new row
+    /// enters `private`, and each private row that the put writes gets a row of the
+    /// private ledger. A row that held a phantom or an unavailable delta keeps its scope.
     /// # Arguments
     /// * `principal` - Sealed local repository and owner binding.
     /// * `name` - Full native content hash to verify.
@@ -989,12 +997,12 @@ impl WriteTransaction<'_> {
             let rows = self
                 .query_bound_work(RID_ROW, named(), 1, sql, budget)
                 .await?;
+            let new = Value::Integer(i64::from(rid.is_none()));
             let rid = stored_rid(&rows)?;
-            self.execute_bound(
-                PRIVATE_INSERT,
-                vec![Value::Integer(rid), Value::Text(name.into())],
-            )
-            .await?;
+            self.execute_bound(LEDGER_PRIVATE_INSERT, vec![Value::Integer(rid), new])
+                .await?;
+            self.execute_bound(LEDGER_INSERT, vec![Value::Integer(rid)])
+                .await?;
             Ok(rid)
         }
         .await;

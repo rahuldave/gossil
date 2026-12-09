@@ -14,8 +14,8 @@
 //! `branch close` and `branch reopen` write a control artifact with a card `+closed`
 //! or `-closed` for each leaf. Fossil stores that artifact public, and so a clone holds
 //! the hash of a private check-in. Gossil writes one artifact for each scope. The
-//! public one, with a receipt, is for the leaves of shared branches, and the private
-//! one is for the leaves W of private branches.
+//! public one is for the leaves of shared branches, and the private one, with its row
+//! of the private ledger, is for the leaves W of private branches.
 //!
 //! ## Recommendations
 //! Check each new name through [`new_branch_name`], so that a name never reads as a
@@ -366,7 +366,8 @@ pub struct BranchMarkOutcome {
 /// # Arguments
 /// * `hash` - The hash of the control artifact.
 /// * `name` - The name of the card, such as `+sym-v1` or `+closed`.
-/// * `foreign` - True for a public control artifact with no receipt, one of stock Fossil.
+/// * `foreign` - True for a public control artifact, which the proof checks by the rules
+///   of Fossil, whoever wrote it.
 /// # Returns
 /// Success for a card of a symbolic tag, of `closed`, or of a stock `fossil amend` of
 /// the comment or the user.
@@ -700,8 +701,8 @@ impl WriteTransaction<'_> {
     /// Store one control artifact with its `event` row and the `tagxref` row of each
     /// card, as Fossil's `manifest_crosslink` writes them.
     ///
-    /// A public control artifact enters `unclustered` and gets a receipt of
-    /// publication, as a shared check-in does. A private one gets a row of `private`.
+    /// A public control artifact enters `unclustered`, as a shared check-in does. A
+    /// private one gets a row of `private` and of the private ledger.
     /// Each card replaces the row of its tag on its check-in, with the artifact as its
     /// source.
     /// # Arguments
@@ -770,14 +771,6 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await?;
-        for hash in &published {
-            self.recording_execute(
-                "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?1)",
-                vec![Value::Text(hash.clone())],
-                work,
-            )
-            .await?;
-        }
         self.recording_execute(
             "INSERT INTO event(type,mtime,objid,user,comment) VALUES('g',?1,?2,?3,?4)",
             vec![
@@ -821,8 +814,8 @@ impl WriteTransaction<'_> {
     /// tag names any check-in, the shared root too, and an amend any check-in but the
     /// shared root. The name of a tag of this build follows the rules of a new tag. A
     /// tag of stock Fossil may take a name that those rules refuse, but never one with
-    /// the reserved prefix `gossil-private/`. A public control artifact with no receipt
-    /// is one of stock Fossil. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
+    /// the reserved prefix `gossil-private/`. Fossil's rules check each public control
+    /// artifact, whoever wrote it. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
     /// public control artifact that names a private check-in (rule 6 of the branch and
     /// tag amendment), a public stock cancel of a tag name that only private artifacts
     /// name, a propagating tag and any other card.
@@ -872,23 +865,15 @@ impl WriteTransaction<'_> {
             if artifact.artifact_type() != crate::artifact::ArtifactType::Control {
                 return Err(StorageError::state(DIFFERS));
             }
-            // A public control artifact with no receipt of publication is one that stock
-            // Fossil added, such as by `fossil tag add` or `fossil branch close` in a clone.
-            // Fossil's `fossil branch close` and `reopen` write a public artifact even for a
-            // private check-in, where `tag add` and `amend` write a private one.
-            let foreign = *private != 1
-                && bounded_scalar(
-                    self,
-                    "SELECT count(*) FROM g_public_receipt WHERE native_hash=?1",
-                    vec![Value::Text(hash.clone())],
-                    work,
-                )
-                .await?
-                    == 0;
-            // A private control artifact has no receipt either, so stock Fossil can have
-            // written it, as `fossil tag add` does for a private check-in. Its tag name
-            // and its dates take the rules of stock Fossil; it stays private.
-            let stock = foreign || *private == 1;
+            // The proof checks each public control artifact by the rules of Fossil,
+            // whoever wrote it: Gossil, or stock Fossil, such as by `fossil tag add` or
+            // `fossil branch close` in a clone. Fossil's `fossil branch close` and `reopen`
+            // write a public artifact even for a private check-in, where `tag add` and
+            // `amend` write a private one.
+            let public = *private != 1;
+            // Stock Fossil can also write a private control artifact, as `fossil tag add`
+            // does for a private check-in. So each tag name and each date takes the rules
+            // of stock Fossil.
             let mut cards = Vec::new();
             for tag in artifact.tags() {
                 let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
@@ -899,13 +884,12 @@ impl WriteTransaction<'_> {
                 let symbolic = name.starts_with("+sym-") || name.starts_with("-sym-");
                 // `fossil amend --comment` and `--user` in a stock clone set the comment
                 // and the user that Fossil shows for a public check-in.
-                let amend = foreign && (name == "+comment" || name == "+user");
+                let amend = public && (name == "+comment" || name == "+user");
                 // `refuse_exposed` refused a card that this build does not read before
                 // the proof reads the control artifacts.
                 // Gossil reads a tag name of stock Fossil that it would refuse to
                 // make, but never one of the reserved `gossil-private/` prefix.
-                if symbolic && !(stock && !bare.is_empty() && !bare.starts_with("gossil-private/"))
-                {
+                if symbolic && (bare.is_empty() || bare.starts_with("gossil-private/")) {
                     new_tag_name(&bare)?;
                 }
                 let target = tag
@@ -951,12 +935,9 @@ impl WriteTransaction<'_> {
                 });
             }
             ensure(!cards.is_empty(), DIFFERS)?;
-            if *private != 1 {
-                // Rule 5 of the amendment: a public control artifact has a receipt, or
-                // stock Fossil added it, and it names only public check-ins.
-                if foreign {
-                    facts.foreign.push((*rid, receipt));
-                }
+            if public {
+                // A public control artifact names only public check-ins.
+                facts.public_records.push((*rid, receipt));
                 facts.public.push(*rid);
             } else {
                 facts.private_receipts.push(receipt);
@@ -1002,16 +983,15 @@ impl WriteTransaction<'_> {
                     .iter()
                     .all(|(_, _, known)| *known != tagname)
                 {
-                    // The tags of stock Fossil within one receipt may take any order.
-                    let order = if stock { *rid } else { 0 };
-                    facts.first_use.push((receipt, order, tagname.clone()));
+                    // The tags of one receipt may take any order, as stock Fossil writes
+                    // them, so each is keyed by its control artifact.
+                    facts.first_use.push((receipt, *rid, tagname.clone()));
                 }
                 let newer = ControlTag {
                     control: *rid,
                     tagtype: i64::from(card.tag.starts_with('+')),
                     value: card.value,
                     julian,
-                    foreign: stock,
                 };
                 match facts.newest.get(&(target_rid, tagname.clone())) {
                     Some(known) if known.julian == julian => {
@@ -1041,12 +1021,9 @@ pub(super) struct ControlTag {
     pub(super) tagtype: i64,
     /// The value of an add, if it has one.
     pub(super) value: Option<String>,
-    /// The date of the control artifact.
+    /// The date of the control artifact. Its stored dates can differ from the Julian
+    /// day of Gossil in the last bits, as stock Fossil sums them.
     pub(super) julian: f64,
-    /// True for a control artifact that stock Fossil may have written: a public one
-    /// with no receipt, or a private one. Its stored dates can differ from the Julian
-    /// day of Gossil in the last bits.
-    pub(super) foreign: bool,
 }
 
 /// The control artifacts that [`WriteTransaction::admit_controls`] admitted.
@@ -1065,12 +1042,11 @@ pub(super) struct ControlFacts {
     /// `closed` or `sym-v1`.
     pub(super) newest: BTreeMap<(i64, String), ControlTag>,
     /// The receipt of the first control artifact that names each tag, in receipt
-    /// order, with its RID when stock Fossil may have written it, or else 0. The
-    /// receipt and the RID give the order of the new rows of `tag`.
+    /// order, with the RID of that control artifact, of any writer. The receipt and the
+    /// RID give the order of the new rows of `tag`.
     pub(super) first_use: Vec<(i64, i64, String)>,
-    /// The RID and receipt of each public control artifact that stock Fossil added,
-    /// which has no receipt of publication.
-    pub(super) foreign: Vec<(i64, i64)>,
+    /// The RID and receipt of each public control artifact, of any writer.
+    pub(super) public_records: Vec<(i64, i64)>,
     /// The receive record of each private control artifact. Stock Fossil writes its
     /// own record for a private tag of `fossil tag add`, which need not be local.
     pub(super) private_receipts: Vec<i64>,
@@ -1226,8 +1202,8 @@ impl LocalOwnerRepository {
     /// Make a shared branch whose first check-in S holds the tree of a public basis, as
     /// `fossil branch new NAME BASIS` does.
     ///
-    /// The basis is the root or an S of any shared branch. The new S is public, with a
-    /// receipt of publication, and its basis manifest becomes a delta of it. The
+    /// The basis is the root or an S of any shared branch. The new S is public, with no row
+    /// of the private ledger, and its basis manifest becomes a delta of it. The
     /// checkout does not move. The command adds 1 to the generation and to the pending
     /// version of the checkout, and keeps its heads and its native keys.
     /// # Arguments
@@ -1253,25 +1229,58 @@ impl LocalOwnerRepository {
         };
         let mut tx = self.store.begin_write().await?;
         let result = async {
-            tx.check_admission_budgeted(&self.principal, &mut work).await?;
+            tx.check_admission_budgeted(&self.principal, &mut work)
+                .await?;
             tx.require_native_checkout().await?;
-            tx.check_recording_state(&self.principal, limits, &mut work).await?;
-            let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
+            let before = tx
+                .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
+                .await?;
             ensure(&before == request.expected, "branch checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
-            let index = line.select(&mut tx, Some(request.basis), limits.parser.input_bytes, &mut work).await?;
+            let line = Line::read(
+                &mut tx,
+                &self.principal,
+                checkout,
+                limits,
+                &mut work,
+                &mut parse,
+            )
+            .await?;
+            let index = line
+                .select(
+                    &mut tx,
+                    Some(request.basis),
+                    limits.parser.input_bytes,
+                    &mut work,
+                )
+                .await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
-            let start = tx.shared_branch_start(&self.principal, walk, &basis, request.name, limits, &mut work, &mut parse).await?;
+            let start = tx
+                .shared_branch_start(
+                    &self.principal,
+                    walk,
+                    &basis,
+                    request.name,
+                    limits,
+                    &mut work,
+                    &mut parse,
+                )
+                .await?;
             let comment = format!("Create new branch named \"{}\"", htmlize(request.name));
             let cancel = start.cancel.as_deref();
             let latest = latest_checkin(&mut tx, &mut work).await?;
             let after = latest.max(start.parent.julian);
             // A branch dated by the clock takes its date after the newest check-in and
             // control artifact.
-            let newest = if request.clock.is_some() { tx.latest_event_date(&mut work).await? } else { latest };
+            let newest = if request.clock.is_some() {
+                tx.latest_event_date(&mut work).await?
+            } else {
+                latest
+            };
             let chosen = super::recording::clock_date(request.clock, newest)?;
             let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
@@ -1306,23 +1315,26 @@ impl LocalOwnerRepository {
                     }),
                 },
                 after,
-                receipt, ready: None,
+                receipt,
+                ready: None,
             };
             let mut published = Vec::new();
             let (_, hash, _) = tx
-                .write_check_in(&self.principal, commit, Some(&mut published), DeltaPlan::default(), limits, &mut work, &mut parse, PHASES)
-                .await?;
-            // The new S gets one receipt of publication, which names itself.
-            for name in &published {
-                tx.recording_execute(
-                    "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?2)",
-                    vec![Value::Text(name.clone()), Value::Text(hash.clone())],
+                .write_check_in(
+                    &self.principal,
+                    commit,
+                    Some(&mut published),
+                    DeltaPlan::default(),
+                    limits,
                     &mut work,
+                    &mut parse,
+                    PHASES,
                 )
                 .await?;
-            }
-            tx.advance_branch_counters(checkout, &before, &mut work).await?;
-            tx.check_recording_state(&self.principal, limits, &mut work).await?;
+            tx.advance_branch_counters(checkout, &before, &mut work)
+                .await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
             Ok(BranchNewOutcome { hash })
         }
         .await;

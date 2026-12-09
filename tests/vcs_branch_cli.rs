@@ -617,7 +617,7 @@ fn name_refusals_name_the_cause() {
 
 #[test]
 /// A shared leaf whose branch has the reserved prefix `gossil-private/` is refused by
-/// name. A shared leaf of another name is the tip of a shared branch, and a shared leaf
+/// name in `verify`, and a read leaves it out. A shared leaf of another name is the tip of a shared branch, and a shared leaf
 /// with no branch is refused.
 fn a_leaf_of_another_branch_is_refused() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
@@ -630,7 +630,17 @@ fn a_leaf_of_another_branch_is_refused() {
             "UPDATE tagxref SET value='{line}' WHERE rid=(SELECT rid FROM blob WHERE uuid='{shared}') AND tagid=(SELECT tagid FROM tag WHERE tagname='branch')"
         ),
     );
+    // A read leaves out a public leaf on a private name, so the head of the working copy
+    // is on no branch that it reads. `verify` names the leaf.
     let error = refused(c.verb("timeline", &[]), 1);
+    assert!(
+        error.contains("recording checkout head is not a check-in of the history"),
+        "{error}"
+    );
+    let error = refused(
+        c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+        74,
+    );
     assert!(
         error.contains(&format!(
             "the shared check-in {shared} is a leaf of the branch \"{line}\", which no shared check-in may have"
@@ -1131,7 +1141,7 @@ fn a_private_branch_has_one_parent() {
         ]
     );
     assert_eq!(cards(&text, 'F').len(), 1);
-    // W is private, with no receipt of publication.
+    // W is private, with its row of the private ledger.
     assert_eq!(
         c.value(&format!(
             "SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid='{w1}'"
@@ -1140,9 +1150,9 @@ fn a_private_branch_has_one_parent() {
     );
     assert_eq!(
         c.value(&format!(
-            "SELECT count(*) FROM g_public_receipt WHERE supporting_root='{w1}' OR native_hash='{w1}'"
+            "SELECT count(*) FROM g_private_ledger g JOIN blob b ON b.rid=g.rid WHERE b.uuid='{w1}'"
         )),
-        "0"
+        "1"
     );
     assert_eq!(c.value("SELECT head FROM g_checkout"), w1);
     assert_eq!(ok(c.branch(&["current"])), "feat\n");
@@ -3159,9 +3169,9 @@ fn close_and_reopen_of_both_scopes() {
     );
     assert_eq!(
         c.value(&format!(
-            "SELECT count(*) FROM g_public_receipt WHERE native_hash='{public}'"
+            "SELECT count(*) FROM g_private_ledger g JOIN blob b ON b.rid=g.rid WHERE b.uuid='{public}'"
         )),
-        "1"
+        "0"
     );
     verified(&c);
     // trunk, and a check-in of trunk, are refused.
@@ -3245,7 +3255,7 @@ fn verify_refuses_changed_shared_branch_rows() {
                  INSERT INTO g_receive SELECT rcvid,mtime FROM rcvfrom WHERE rcvid=(SELECT max(rcvid) FROM rcvfrom);
                  UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE uuid='{hash}';
                  INSERT INTO unclustered(rid) SELECT rid FROM blob WHERE uuid='{hash}';
-                 INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES('{hash}','local-explicit-publication','{hash}');
+                 DELETE FROM g_private_ledger WHERE rid=(SELECT rid FROM blob WHERE uuid='{hash}');
                  REPLACE INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid)
                  SELECT 9,{tagtype},(SELECT rid FROM blob WHERE uuid='{hash}'),rid,NULL,julianday('2026-11-20T00:00:09'),rid FROM blob WHERE uuid='{target}';"
             ),
@@ -3289,22 +3299,24 @@ fn verify_refuses_changed_shared_branch_rows() {
         error.contains("recording shared branch shape"),
         "{feat}: {error}"
     );
-    // Two open leaves of one shared branch.
+    // A second open leaf of one shared branch is a fork, as in Fossil. This one is
+    // the first check-in of the branch fork2 with its branch row changed, so verify
+    // refuses its shape.
     let (c, fork) = fresh();
     ok(c.verb("update", &["trunk"]));
     std::fs::write(c.root.join("s"), b"fork again\n").unwrap();
     ok(shared_with(&c, &["--branch", "fork2"], 4));
-    refuses(
-        &c,
+    sql(
+        &c.repo,
         &format!(
             "UPDATE tagxref SET tagtype=0 WHERE tagid=9 AND rid=(SELECT rid FROM blob WHERE uuid='{fork}'); UPDATE tagxref SET value='fork' WHERE tagid=8 AND value='fork2'"
         ),
     );
-    let error = refused(c.verb("timeline", &[]), 1);
-    assert!(
-        error.contains("recording shared branch \"fork\" has two open leaves"),
-        "{error}"
+    let error = refused(
+        c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+        74,
     );
+    assert!(error.contains("recording shared branch shape"), "{error}");
 }
 
 #[test]
@@ -3749,9 +3761,9 @@ fn tags_take_a_scope_and_read_back() {
     );
     assert_eq!(
         c.value(&format!(
-            "SELECT count(*) FROM g_public_receipt WHERE native_hash='{v1}'"
+            "SELECT count(*) FROM g_private_ledger g JOIN blob b ON b.rid=g.rid WHERE b.uuid='{v1}'"
         )),
-        "1"
+        "0"
     );
     // A private tag on the same S, and a tag on a private check-in, which is private.
     ok(tag_at(&c, &["add", "note", "trunk"], 4));
@@ -4128,8 +4140,8 @@ fn verify_refuses_changed_tags() {
             format!("D 2026-11-20T00:00:09\nT +sym-v2 {shared}\nU tester\n"),
             true,
             format!("{} Add tag \"v2\".", edit(&shared)),
-            // A public tag with no receipt is one of stock Fossil, which verify admits
-            // only with the rows of tagxref that Fossil writes for it.
+            // Fossil's rules check a public tag, so verify admits it only with the rows
+            // of tagxref that Fossil writes for it.
             "differs",
         ),
         (

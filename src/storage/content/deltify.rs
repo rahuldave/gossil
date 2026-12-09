@@ -555,8 +555,8 @@ impl WriteTransaction<'_> {
         Ok(Deltified::Made)
     }
 
-    /// Make one private artifact public, as `content_make_public` of Fossil does, and
-    /// put it in `unclustered`, as `fossil rebuild` does.
+    /// Make one private artifact public, as `content_make_public` of Fossil does, put it
+    /// in `unclustered`, as `fossil rebuild` does, and take it out of the private ledger.
     ///
     /// A public artifact must rebuild from public artifacts only. So when the artifact
     /// is a delta of a private source, it is stored in full first and read back. Fossil
@@ -593,6 +593,12 @@ impl WriteTransaction<'_> {
             }
             self.execute_bound(
                 "DELETE FROM private WHERE rid=?1",
+                vec![Value::Integer(rid)],
+            )
+            .await?;
+            // Gossil made the artifact public, so the private ledger no longer lists it.
+            self.execute_bound(
+                "DELETE FROM g_private_ledger WHERE rid=?1",
                 vec![Value::Integer(rid)],
             )
             .await?;
