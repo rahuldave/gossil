@@ -74,12 +74,19 @@ const CHANGE_RECORD: &str = "INSERT INTO g_change_record(scope_key,payload_hash,
 /// Insert the `g_compartment` row of a declared registry entry.
 const COMPARTMENT: &str = "INSERT INTO g_compartment(scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload) VALUES('combined',?1,?2,?3,?4,?5,?6,?7,?8)";
 
+/// Read the `g_compartment` row of one registry entry, in column order.
+const COMPARTMENT_ROW: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment WHERE compartment_id=?1 ORDER BY scope_key";
+
+/// The refusal of a `g_compartment` row that differs from the declaration and the ticket
+/// of its entry, which the full proof also gives.
+const COMPARTMENT_DIFFERS: &str = "stored compartment rows differ from the repository";
+
 /// Read the label of each registry entry.
 const LABELS: &str = "SELECT name FROM g_compartment WHERE declaration_payload IS NOT NULL ORDER BY scope_key,compartment_id";
 
 /// The fixed names of the compartments that have no registry entry, which are those of
 /// the repository and of the tasks of its project. No label takes one.
-pub const FIXED_COMPARTMENT_NAMES: [&str; 2] = ["main", "issues"];
+pub(crate) const FIXED_COMPARTMENT_NAMES: [&str; 2] = ["main", "issues"];
 
 /// Refuse labels of registry entries that do not each name one compartment.
 ///
@@ -230,7 +237,7 @@ pub(super) struct AdmittedRecords {
 /// * `bytes` - The bytes.
 /// # Returns
 /// Two lowercase hex digits for each byte.
-pub fn to_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -1081,14 +1088,19 @@ impl LocalOwnerRepository {
     ///
     /// The call runs the checks of each command, and reads the `g_compartment` row and
     /// the declaration of each entry and the `g_source_location` rows of the owner. It
-    /// changes nothing.
+    /// checks each entry that it gives against what it parses. It proves the ticket of each
+    /// entry as `gos v verify --issue` does. It refuses a `g_compartment` row that differs
+    /// from the row that the declaration and the title of the ticket give. It runs the
+    /// checks of `WriteTransaction::admit_locations` on the local rows. It changes nothing.
     /// # Arguments
     /// * `limits` - Finite content and parser ceilings for the whole call.
     /// # Returns
     /// Each entry, in the order of its registry ID.
     /// # Errors
     /// Fails with the refusals of the checks of each command, a declaration that is not
-    /// a valid record, exhausted ceilings and SQL failures.
+    /// a valid record, and a ticket that its proof refuses. Refuses a `g_compartment` row
+    /// that differs, with the message `stored compartment rows differ from the repository`.
+    /// Also refuses a local row that breaks a rule, exhausted ceilings and SQL failures.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, SourceEntry, StorageError};
@@ -1101,14 +1113,34 @@ impl LocalOwnerRepository {
         &mut self,
         limits: AdmissionLimits,
     ) -> Result<Vec<SourceEntry>, StorageError> {
-        let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
+        let (_, mut budget, mut parse) = super::verification::proof_ledgers(limits)?;
+        let row_bytes = proof_row_bytes(limits);
         let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             let mut entries = Vec::new();
+            let mut git = BTreeSet::new();
             for (row, declaration) in tx.declared_entries(&self.principal, &mut budget).await? {
                 let registry_id = text(row.first())?;
+                let ticket = text(row.get(4))?;
+                let payload = text(row.get(5))?;
+                // The printed label is the title of the ticket, and the other printed
+                // fields come from the declaration that the ticket names.
+                let (issue, named) = tx.prove_creation(&self.principal, &ticket, limits, &mut budget, &mut parse).await?;
+                let differs = || StorageError::state(COMPARTMENT_DIFFERS);
+                let IssueRecord::Artifact(artifact) = &issue.record else {
+                    return Err(differs());
+                };
+                let expected = derived_rows(&Record::Compartment(declaration.clone()), &artifact.title, &payload);
+                let held = bounded_rows(&mut tx, COMPARTMENT_ROW, vec![Value::Text(registry_id.clone())], 2, row_bytes, &mut budget).await?;
+                if named.as_deref() != Some(payload.as_str()) || artifact.gest_id.to_string() != registry_id || expected.map(|row| vec![row]) != Some(held) {
+                    return Err(differs());
+                }
+                let backend = text(row.get(2))?;
+                if backend == "git" {
+                    git.insert(registry_id.clone());
+                }
                 let locations = bounded_rows(&mut tx, "SELECT location_id,registry_id,root_path_hex,common_dir_hex,device,inode FROM g_source_location WHERE owner_id=?1 AND registry_id=?2 ORDER BY location_id", vec![Value::Text(self.principal.owner.clone()), Value::Text(registry_id.clone())], usize::MAX, 1 << 16, &mut budget).await?;
                 let locations = locations.iter().map(|row| Ok(SourceLocation {
                     location_id: text(row.first())?,
@@ -1120,15 +1152,17 @@ impl LocalOwnerRepository {
                 })).collect::<Result<Vec<_>, StorageError>>()?;
                 entries.push(SourceEntry {
                     registry_id,
-                    label: text(row.get(1))?,
-                    backend: text(row.get(2))?,
+                    label: artifact.title.clone(),
+                    backend,
                     object_format: row.get(3).and_then(Value::as_text).cloned(),
-                    ticket: text(row.get(4))?,
-                    declaration: text(row.get(5))?,
+                    ticket,
+                    declaration: payload,
                     anchors: declaration.anchor_commits,
                     locations,
                 });
             }
+            check_labels(entries.iter().map(|entry| entry.label.as_str()))?;
+            tx.admit_locations(&self.principal, &git, row_bytes, &mut budget).await?;
             Ok(entries)
         }
         .await;

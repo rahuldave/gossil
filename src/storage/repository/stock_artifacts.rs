@@ -89,13 +89,14 @@ pub(super) async fn refuse_unread_events(
     Ok(())
 }
 
-/// The refusal of a nonempty `attachment` table, which no command of Gossil writes.
+/// The refusal of an `attachment` row other than a private attachment that carries a record
+/// on a Gest artifact, which is the only attachment that Gossil writes, in `gos v source add`.
 ///
 /// An attachment that stock Fossil adds to a private task or project, through its web
 /// pages, is a public artifact whose A card holds the private ticket ID, so a push from
 /// the file would send that ID. That refusal names the attachment and starts its
 /// recovery with `Do not push this file`, as rule 6 of the public artifacts does. Each
-/// other attachment keeps the refusal of a table that must stay empty.
+/// other such attachment gets the refusal `unsupported nonempty table: attachment`.
 /// # Arguments
 /// * `tx` - The transaction.
 /// # Returns

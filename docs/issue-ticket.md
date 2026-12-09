@@ -1,7 +1,8 @@
 # Store a private issue ticket
 
-The issue ticket writer stores one Gest task or project in a native repository, so that stock Fossil
-2.29 can read the ticket, check it and rebuild it. A ticket is the Fossil record of a piece of work.
+The issue ticket writer stores one Gest task, project or Gest artifact in a native repository. Stock
+Fossil 2.29 can then read the ticket, check it and rebuild it. A ticket is the Fossil record of a piece
+of work. A Gest artifact is a document record, for example a spec or a plan, and not a Fossil artifact.
 Gossil writes each Gest task and project as a ticket, and the [task ticket](task-ticket.md) and
 [Gest ticket](gest-ticket.md) emitters make its creation artifact. A creation artifact is the first and
 only artifact of a ticket in this build.
@@ -264,14 +265,17 @@ again. When no ticket text holds `[` and the ticket settings are those that Goss
 
 ## Shapes that the writer refuses
 
-The writer accepts one complete task or project creation for each ticket ID. It refuses each other shape
-as not supported in this build, and the refusal leaves every table unchanged:
+The writer accepts one complete creation of a task, a project or a Gest artifact for each ticket ID. It
+refuses each other shape as not supported in this build, and the refusal leaves every table unchanged:
 
 - a second artifact for a ticket ID that the repository holds
 - a task whose Gest ID a project holds, or a project whose Gest ID a task holds
 - a change to a ticket, a ticket attachment or an artifact that is not a ticket
 - an artifact that the emitter does not write again byte for byte, for example one with an unknown field
 - a request with a scope other than private
+- a Gest artifact that holds `gossil_declaration`. Such an artifact is an entry of
+  [the source registry](cli.md#register-a-git-repository), and `write_private_records` stores it with
+  its declaration.
 
 ## Limits of this build
 

@@ -3458,7 +3458,13 @@ Add these lines to .gitignore or .git/info/exclude, so that Git does not see the
 .agent/*
 ```
 
-`source list` prints one line for each entry. The fields are the registry ID, the label, the
+`source list` first checks each entry. It proves the ticket of the entry, as `gos v verify --issue`
+does. It checks the `g_compartment` row of the entry against the ticket and the declaration of the
+compartment. It checks the rows of `g_source_location` and `g_git_checkout` as `gos v verify`
+does. It refuses a row that differs, with status 74. It does not check the attachment or the
+`g_change_record` row of an entry, which only `gos v verify` checks.
+
+`source list` then prints one line for each entry. The fields are the registry ID, the label, the
 backend, the object format and the root of each location, with a tab between each two:
 
 ```text
@@ -3470,10 +3476,10 @@ pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello
 
 | Status | Case |
 | ------ | ---- |
-| 64 | A usage error, such as a missing `--path`. A root folder whose name is not UTF-8, with no `--label`. The label `main` or `issues`, which are the fixed names of the compartments of the repository and of its tasks, whether `--label` gives it or the root folder has that name. |
+| 64 | A usage error, such as a missing `--path`. A root folder whose name is not UTF-8, with no `--label`. A label or a root that holds a control character, such as a tab or a newline, which would break the lines of `source list`. The label `main` or `issues`, which are the fixed names of the compartments of the repository and of its tasks, whether `--label` gives it or the root folder has that name. |
 | 69 | A backend other than `git`. A Git repository that the reader does not support: a shallow clone, a bare repository, the reftable format, an extension or a format of an unknown kind, a worktree of another repository, or an object that a partial clone lacks. |
 | 74 | A path that does not exist or is not a folder, or another failure to read or write. |
-| 78 | A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run `gos i init`. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone of that repository. A label that an entry already has, because a label names one compartment. The message names the entry. |
+| 78 | A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run `gos i init`. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone or a worktree of the same Git repository, and this build registers one location for each entry. A label that an entry already has, because a label names one compartment. The message names the entry. |
 
 The reader follows the limits of the [Git reader](git-reader.md). It walks at most 1,000,000 commits
 to find the anchor commits. A longer history, a file over a limit and a Git file that does not parse

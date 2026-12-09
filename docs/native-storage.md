@@ -2042,8 +2042,9 @@ first three, and `verify` and each write run that same function. The rule refuse
   that name.
 - a public artifact with no receipt under a receive record that Gossil wrote
 
-No command of Gossil writes a row of `attachment`, so each write and `verify` refuse
-a file that holds one, before the rule runs. The web pages of stock Fossil write a
+Gossil writes a row of `attachment` only in `gos v source add`, and that row is a private attachment
+that carries a record on a [Gest artifact](gest-ticket.md). Each write and `verify` refuse a file that
+holds any other row of `attachment`, before the rule runs. The web pages of stock Fossil write a
 public attachment on a private task or project, and its A card holds the ticket ID.
 For such an attachment, the refusal from `attachment_refusal` in
 `stock_artifacts.rs` names the attachment, and it starts the recovery with `Do not
@@ -2301,6 +2302,11 @@ Initialization writes the `g_compartment` row `main`, and `issue init` the row `
 this build, and each write and `verify` refuse a row there. Each command refuses a
 repository at catalog 9 with exit 78, and there is no migration. A later change can
 add another catalog.
+
+`gos v source list` proves the ticket of each entry as `gos v verify --issue` does. It then
+compares the `g_compartment` row of the entry with the row that the declaration and the title
+of the ticket give. Before it prints a line, it also checks the rows of `g_source_location` and
+`g_git_checkout` as `verify` does.
 
 Initialization also stores the SQL of the installed ticket tables in the native `ticket-table` setting. A stock
 `fossil rebuild` recreates the ticket tables from that setting, so they keep
