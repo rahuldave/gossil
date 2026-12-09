@@ -457,7 +457,7 @@ fn assert_row(
 /// Panics on fixture failure, metadata mismatch, synthetic empty history or mutation.
 async fn root_only_is_one_exact_native_checkin_and_preserves_every_surface() {
     let mut f = Fixture::new().await;
-    let root = identity(&f.repo, "SELECT native_hash FROM g_public_receipt").await;
+    let root = identity(&f.repo, "SELECT uuid FROM blob WHERE rid=1").await;
     let bytes = manifest(&f.repo, &root).await;
     assert_eq!(card(&bytes, b'D'), b"2026-11-20T00:00:00.000");
     assert_eq!(card(&bytes, b'U'), b"Owner");
@@ -484,7 +484,7 @@ async fn root_only_is_one_exact_native_checkin_and_preserves_every_surface() {
 /// Panics if history reads working files, drops ancestors, changes bytes or mutates state.
 async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reopen() {
     let mut f = Fixture::new().await;
-    let shared = identity(&f.repo, "SELECT native_hash FROM g_public_receipt").await;
+    let shared = identity(&f.repo, "SELECT uuid FROM blob WHERE rid=1").await;
     let first = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"second recorded value").unwrap();
     let actor = "Zoë 雪 \"actor\" \\ \n\t";
@@ -659,7 +659,7 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         // the working file that the change made public.
         (
             "DELETE FROM private",
-            "was private content before the check-in",
+            "is in the private ledger, as private content that Gossil wrote, and the public check-in",
         ),
         (
             "UPDATE plink SET isprim=0",
@@ -871,7 +871,7 @@ async fn cumulative_content_and_parser_limits_have_complete_history_boundaries_5
 /// Panics on normalization, synthetic metadata, ancestry loss or read mutation.
 async fn unicode_root_actor_and_short_private_comment_remain_exact() {
     let mut f = Fixture::new_user("Róot 雪".as_bytes()).await;
-    let shared = identity(&f.repo, "SELECT native_hash FROM g_public_receipt").await;
+    let shared = identity(&f.repo, "SELECT uuid FROM blob WHERE rid=1").await;
     assert_eq!(
         card(&manifest(&f.repo, &shared).await, b'U'),
         "Róot 雪".as_bytes()

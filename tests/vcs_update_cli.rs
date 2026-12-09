@@ -421,9 +421,9 @@ fn refusals_name_the_path_and_change_nothing() {
     assert!(error.starts_with("would fork"), "{error}");
     assert!(error.contains("gos v update"), "{error}");
     // The way out that the refusal gives keeps the edit: copy it aside, drop it
-    // with revert, update, and copy it back.
+    // with revert, update, and make it again in the new version, never copy it back.
     assert!(
-        error.contains("copy the working file aside, drop the edit with gos v revert --path PATH, update, copy the working file back and commit"),
+        error.contains("copy the working file aside, drop the edit with gos v revert --path PATH, update, and make the edit again in the new version of the working file, instead of copying your copy back"),
         "{error}"
     );
     std::fs::copy(c.root.join("a"), c._temp.path().join("a.copy")).unwrap();

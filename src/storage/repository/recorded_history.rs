@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 11 boundary.
+//! Admit this family only together with the immutable catalog 12 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -117,6 +117,10 @@ pub(super) struct BranchTip {
     pub(super) private: bool,
 }
 
+/// The first row of `leaf` other than the shared root `?1` with a child on its branch,
+/// which Fossil's `leaf_eval` never leaves. Each child link counts, a merge too, as in Fossil.
+const STALE_LEAF: &str = "SELECT CAST(b.uuid AS BLOB) FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 AND EXISTS(SELECT 1 FROM plink p WHERE p.pid=l.rid AND coalesce((SELECT x.value FROM tagxref x WHERE x.tagid=8 AND x.tagtype>0 AND x.rid=p.cid),'trunk')=coalesce((SELECT x.value FROM tagxref x WHERE x.tagid=8 AND x.tagtype>0 AND x.rid=l.rid),'trunk')) ORDER BY l.rid LIMIT 1";
+
 /// The tips that [`WriteTransaction::line_tips`] finds.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Tips {
@@ -127,7 +131,7 @@ pub(super) struct Tips {
     pub(super) branches: Vec<BranchTip>,
     /// True when the repository has a check-in of a branch other than `trunk`.
     pub(super) any_branch: bool,
-    /// Each other leaf of `trunk` that stock Fossil added beside the tip, a fork.
+    /// Each other open leaf of `trunk` beside the tip, a fork, as Fossil counts one.
     pub(super) forks: Vec<String>,
 }
 
@@ -204,11 +208,13 @@ pub(super) struct WalkedCommit {
     pub(super) comment: Option<Vec<u8>>,
     /// The receipt of each file, in the order of the files, when the walk checked them.
     pub(super) receipts: Vec<i64>,
-    /// True for a public check-in that has no receipt of publication, which stock Fossil
-    /// added to the repository. It is a commit pushed or pulled in, or one that
-    /// `fossil commit` wrote in the file. The walk checks it by the rules of
-    /// [`check_foreign_manifest`] and not as a manifest of Gossil.
-    pub(super) foreign: bool,
+    /// True for a check-in that the walk checks by the rules of Fossil, through
+    /// [`check_foreign_manifest`] and the rows of its crosslink, and not as the manifest
+    /// that Gossil would rebuild byte for byte. It is each public check-in, whoever wrote
+    /// it: `gos v commit`, a push, a pull or `fossil commit` in the SQLite file. A read
+    /// also takes a private check-in that the private ledger lacks, one of stock Fossil,
+    /// so that the read goes on. `gos v verify` refuses it.
+    pub(super) fossil_rules: bool,
     /// The new and the prior name of each file that a check-in of stock Fossil renamed.
     pub(super) renames: Vec<(String, String)>,
     /// The target of each Q card of a check-in of stock Fossil, and true for a `-`
@@ -240,9 +246,11 @@ pub(super) struct Walk {
     /// The head of each working copy that the walk checks against the branches, as
     /// `current` gives it: the selected checkout, or each checkout for the proof.
     pub(super) currents: Vec<Option<String>>,
-    /// The leaf of each private branch and of each shared branch other than `trunk`, in
-    /// RID order.
+    /// The leaf of each private branch and of each shared branch other than `trunk`,
+    /// newest first.
     pub(super) branch_tips: Vec<BranchTip>,
+    /// The other open public leaves of each branch, the forks.
+    pub(super) forks: Vec<String>,
     /// The facts of each check-in kept, oldest first. A page keeps each check-in after
     /// its offset. A commit and the full proof keep the tip of each line, and the proof
     /// keeps them without their cards.
@@ -351,8 +359,9 @@ pub(super) struct BranchParent<'a> {
 
 /// Check one recorded check-in against its parents, as replay writes it.
 ///
-/// A check-in must take a later receipt and a later date than its one parent. It must
-/// change a file against its parent, unless it is the first check-in of a branch, which
+/// A private check-in must take a later receive record and a later date than its one
+/// parent. A public check-in passes at once, because Fossil's rules check it. A private
+/// check-in must also change a file against its parent, unless it is the first check-in of a branch, which
 /// may keep the tree of its parent, as `branch new` writes it. It must be the canonical
 /// manifest of its own parent, files, user, comment, date and branch. A file of the
 /// parent that the check-in leaves out is a removal, as after `fossil rm`. The full
@@ -379,10 +388,11 @@ fn check_recorded_commit(
     width: usize,
 ) -> Result<(), StorageError> {
     let (walked, length) = read;
-    // A check-in of stock Fossil passed its own checks when the walk read it. Fossil
-    // does not order receipts or dates as Gossil does: a push brings several check-ins
-    // under one receipt, and `--allow-older` writes a child older than its parent.
-    if walked.foreign {
+    // A public check-in passed the checks of Fossil when the walk read it, and the proof
+    // compares its rows with the crosslink of Fossil. Fossil does not order receipts or
+    // dates as Gossil does: a push brings several check-ins under one receipt, and
+    // `--allow-older` writes a child older than its parent.
+    if walked.fossil_rules {
         return Ok(());
     }
     let commit = &walked.commit;
@@ -901,18 +911,21 @@ pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the 
 
 /// The first public artifact that shows private data in the rows of Fossil, the part
 /// of [`WriteTransaction::refuse_exposed`] that SQL reads. Each row gives the RID and
-/// the rule: 2 a parent, 3 a Q card, 4 a file, 5 content under a receive record of
-/// Gossil with no receipt, and 6 a `tkt-` tag of a private task or project, which
-/// stock `fossil ticket change` writes. Rule 5 admits the empty file, whose bytes show
-/// nothing. It refuses each other file, because Fossil makes public each file that a
+/// the rule: 2 a parent, 3 a Q card, 4 a file, 5 a row of the private ledger whose
+/// artifact is no longer in the table `private`, 6 a `tkt-` tag of a private task or
+/// project, which stock `fossil ticket change` writes, and 7 a row of the private
+/// ledger that names no artifact. Rule 5 admits the empty file, whose bytes show
+/// nothing, and a phantom, which holds no bytes. It refuses each other artifact. A
+/// stock `fossil publish` takes it out of `private`, and so does the crosslink of a
+/// public check-in that names its bytes, because Fossil makes public each file that a
 /// public check-in names, also when the sender held only its hash.
 ///
 /// After the RID and the rule, each row gives the hash of the artifact, and the hash
-/// that it names or the hash of the stock check-in that holds it. Then it gives the kind
+/// that it names or the hash of the public check-in that holds it. Then it gives the kind
 /// of that named artifact, the user and the date of the artifact or of that check-in,
 /// and the kind of the artifact. A rule that names a private hash comes before rule 5
 /// for one artifact.
-const EXPOSED_ARTIFACT: &str = "WITH exposed(rule,rid,named) AS (SELECT 2,l.cid,l.pid FROM plink l WHERE l.pid IN(SELECT rid FROM private) AND l.cid NOT IN(SELECT rid FROM private) UNION ALL SELECT 3,q.childid,q.parentid FROM cherrypick q WHERE q.parentid IN(SELECT rid FROM private) AND q.childid NOT IN(SELECT rid FROM private) UNION ALL SELECT 4,m.mid,m.fid FROM mlink m WHERE m.fid>0 AND m.fid IN(SELECT rid FROM private) AND m.mid NOT IN(SELECT rid FROM private) UNION ALL SELECT 5,b.rid,(SELECT m.mid FROM mlink m JOIN event c ON c.objid=m.mid AND c.type='ci' JOIN blob h ON h.rid=m.mid WHERE m.fid=b.rid AND m.mid NOT IN(SELECT rid FROM private) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=h.uuid AND r.supporting_root=h.uuid) ORDER BY m.mid LIMIT 1) FROM blob b WHERE b.size>0 AND b.rid NOT IN(SELECT rid FROM private) AND b.rcvid IN(SELECT rcvid FROM g_receive) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) UNION ALL SELECT 6,x.rid,(SELECT y.rid FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private) ORDER BY y.rid LIMIT 1) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname GLOB 'tkt-*' AND x.rid NOT IN(SELECT rid FROM private) AND EXISTS(SELECT 1 FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private))) SELECT x.rid,x.rule,CAST(a.uuid AS BLOB),CAST(coalesce(n.uuid,'') AS BLOB),CAST(CASE WHEN EXISTS(SELECT 1 FROM event t WHERE t.objid=x.named AND t.type='ci') THEN 'check-in' WHEN x.rule=4 THEN 'file' ELSE 'artifact' END AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),CAST(CASE WHEN e.type='ci' THEN 'check-in' ELSE 'artifact' END AS BLOB) FROM exposed x JOIN blob a ON a.rid=x.rid LEFT JOIN blob n ON n.rid=x.named LEFT JOIN event e ON e.objid=CASE WHEN x.rule=5 THEN x.named ELSE x.rid END ORDER BY x.rid,x.rule LIMIT 1";
+const EXPOSED_ARTIFACT: &str = "WITH exposed(rule,rid,named) AS (SELECT 2,l.cid,l.pid FROM plink l WHERE l.pid IN(SELECT rid FROM private) AND l.cid NOT IN(SELECT rid FROM private) UNION ALL SELECT 3,q.childid,q.parentid FROM cherrypick q WHERE q.parentid IN(SELECT rid FROM private) AND q.childid NOT IN(SELECT rid FROM private) UNION ALL SELECT 4,m.mid,m.fid FROM mlink m WHERE m.fid>0 AND m.fid IN(SELECT rid FROM private) AND m.mid NOT IN(SELECT rid FROM private) UNION ALL SELECT 5,b.rid,(SELECT m.mid FROM mlink m JOIN event c ON c.objid=m.mid AND c.type='ci' WHERE m.fid=b.rid AND m.mid NOT IN(SELECT rid FROM private) ORDER BY m.mid LIMIT 1) FROM g_private_ledger g JOIN blob b ON b.rid=g.rid WHERE b.size>0 AND b.rid NOT IN(SELECT rid FROM private) UNION ALL SELECT 7,g.rid,NULL FROM g_private_ledger g WHERE NOT EXISTS(SELECT 1 FROM blob b WHERE b.rid=g.rid) UNION ALL SELECT 6,x.rid,(SELECT y.rid FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private) ORDER BY y.rid LIMIT 1) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname GLOB 'tkt-*' AND x.rid NOT IN(SELECT rid FROM private) AND EXISTS(SELECT 1 FROM tagxref y WHERE y.tagid=x.tagid AND y.rid IN(SELECT rid FROM private))) SELECT x.rid,x.rule,CAST(coalesce(a.uuid,'') AS BLOB),CAST(coalesce(n.uuid,'') AS BLOB),CAST(CASE WHEN EXISTS(SELECT 1 FROM event t WHERE t.objid=x.named AND t.type='ci') THEN 'check-in' WHEN x.rule=4 THEN 'file' ELSE 'artifact' END AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),CAST(CASE WHEN e.type='ci' THEN 'check-in' ELSE 'artifact' END AS BLOB) FROM exposed x LEFT JOIN blob a ON a.rid=x.rid LEFT JOIN blob n ON n.rid=x.named LEFT JOIN event e ON e.objid=CASE WHEN x.rule=5 THEN x.named ELSE x.rid END ORDER BY x.rid,x.rule LIMIT 1";
 
 /// Refuse a public check-in whose Q card names a private check-in, for a read that
 /// walks no line. The walk of a read refuses the same card when it parses the
@@ -949,12 +962,12 @@ pub(super) async fn refuse_private_cherrypick(
     Ok(())
 }
 
-/// Name an artifact of stock Fossil by its hash, its user and its date.
+/// Name a public artifact, which Fossil's rules check, by its hash, its user and its date.
 /// # Arguments
 /// * `artifact` - The parse of the artifact.
 /// * `hash` - Its hash.
 /// # Returns
-/// A phrase such as `the check-in 1234 that stock Fossil added (by bob, 2026-12-02T09:00:00)`.
+/// A phrase such as `the public check-in 1234 (by bob, 2026-12-02T09:00:00)`.
 pub(super) fn foreign_subject(artifact: &crate::artifact::ParsedArtifact, hash: &str) -> String {
     let kind = match artifact.artifact_type() {
         crate::artifact::ArtifactType::Manifest => "check-in",
@@ -968,7 +981,7 @@ pub(super) fn foreign_subject(artifact: &crate::artifact::ParsedArtifact, hash: 
     let date = artifact.date_token().map_or_else(String::new, |date| {
         String::from_utf8_lossy(date).into_owned()
     });
-    format!("the {kind} {hash} that stock Fossil added (by {user}, {date})")
+    format!("the public {kind} {hash} (by {user}, {date})")
 }
 
 /// Say whether a manifest has the card `T +closed *` of `commit --close`.
@@ -1047,22 +1060,6 @@ fn walk_fits_counters(
     (!refused)
         .then_some(())
         .ok_or(StorageError::state(MISMATCH))
-}
-
-/// Check the receipt of a check-in against the check-in before it in the walk, which
-/// is newer. The receipts fall in the order of the walk, since each commit writes one
-/// check-in under its own receipt.
-/// # Arguments
-/// * `last` - The receipt of the check-in before.
-/// * `receipt` - The receipt of the check-in.
-/// # Returns
-/// Success when the receipts fall.
-/// # Errors
-/// Refuses a later or an equal receipt.
-fn walk_receipt_ordered(last: Option<i64>, receipt: i64) -> Result<(), StorageError> {
-    last.is_none_or(|before| receipt < before)
-        .then_some(())
-        .ok_or(StorageError::state("recording exact receipt sequence"))
 }
 
 /// Refuse a leaf that no branch of Gossil may have: a private leaf of `trunk`, a leaf
@@ -1778,9 +1775,9 @@ impl WriteTransaction<'_> {
         Ok(version)
     }
 
-    /// Find the tip of `trunk` and the leaf of each other branch.
+    /// Find the tip of `trunk`, the tip of each other branch and the forks.
     ///
-    /// The tip of `trunk` is its one leaf other than the shared root. The root is a
+    /// The tip of `trunk` is its newest open leaf by date other than the shared root. The root is a
     /// leaf until the first check-in of `trunk` follows it, as in Fossil, since no
     /// check-in of its branch follows it before. Each commit keeps the `leaf` table, as
     /// Fossil does, and the full proof checks it against the replay of the history.
@@ -1788,8 +1785,11 @@ impl WriteTransaction<'_> {
     /// The tips are read by branch, from the `branch` tag of each leaf in `tagxref`. A
     /// branch name has at most one open leaf in each scope (rule 4 of the branch and tag
     /// amendment). A private leaf is the tip of a private branch, and a public leaf of a
-    /// name other than `trunk` is the tip of a shared branch. It refuses a private leaf
-    /// of `trunk`, a leaf of a `gossil-private/` name and a leaf with no branch, by name.
+    /// name other than `trunk` is the tip of a shared branch. A second open public leaf
+    /// of a branch is a fork, as in Fossil, whoever wrote it. The tip is the newest open
+    /// leaf by date, which Fossil's `update trunk` selects, and each other one goes to
+    /// the forks, which the walk reads as side lines. It refuses a private leaf of `trunk`, a leaf of a `gossil-private/` name
+    /// and a leaf with no branch, by name.
     /// # Arguments
     /// * `shared_rid` - The RID of the shared root.
     /// * `limits` - The ceilings of one value and of the count of leaves.
@@ -1798,9 +1798,9 @@ impl WriteTransaction<'_> {
     /// The hash of the tip of `trunk`, `None` before its first check-in, and the tip of
     /// each private and shared branch.
     /// # Errors
-    /// Refuses two tips of `trunk`, two open leaves of one branch in one scope, a leaf
-    /// with no branch, a private leaf of `trunk`, a leaf of a `gossil-private/` name, a
-    /// malformed hash and SQL failures.
+    /// Refuses a leaf with a child on its branch, two open leaves of one private branch, a leaf with no branch, a private
+    /// leaf of `trunk`, a leaf of a `gossil-private/` name, a malformed hash and SQL
+    /// failures.
     pub(super) async fn line_tips(
         &mut self,
         shared_rid: i64,
@@ -1812,7 +1812,7 @@ impl WriteTransaction<'_> {
         // bounded as the count of paths of one checkout is.
         let rows = bounded_rows(
             self,
-            "SELECT CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid),(SELECT CAST(x.value AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' WHERE x.rid=l.rid AND x.tagtype>0),EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0),l.rid FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 ORDER BY l.rid",
+            "SELECT CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid),(SELECT CAST(x.value AS BLOB) FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' WHERE x.rid=l.rid AND x.tagtype>0),EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0),l.rid FROM leaf l JOIN blob b ON b.rid=l.rid WHERE l.rid<>?1 ORDER BY (SELECT max(e.mtime) FROM event e WHERE e.objid=l.rid) DESC,l.rid",
             vec![Value::Integer(shared_rid)],
             limits.parser.entries.saturating_add(2),
             limits.parser.input_bytes,
@@ -1841,27 +1841,14 @@ impl WriteTransaction<'_> {
                 && !name.starts_with("gossil-private/")
             {
                 if !closed && !open.insert((name.to_owned(), is_private)) {
-                    // Stock Fossil can add a second open leaf of a shared branch, a fork,
-                    // which the walk reads as a side line, as on `trunk`.
-                    let held = tips
-                        .branches
-                        .iter()
-                        .position(|tip| tip.name == name && !tip.private && !tip.closed);
-                    if let Some(held) = held.filter(|_| !is_private) {
-                        let new_foreign = self.foreign_checkin(&hash, work).await?;
-                        let old = tips.branches[held].hash.clone();
-                        if new_foreign {
-                            tips.forks.push(hash);
-                            continue;
-                        }
-                        if self.foreign_checkin(&old, work).await? {
-                            tips.forks.push(old);
-                            tips.branches[held].hash = hash;
-                            tips.branches[held].rid = rid;
-                            continue;
-                        }
+                    // A second open leaf of a shared branch is a fork, as in Fossil, which
+                    // the walk reads as a side line, as on `trunk`. The tip is the newest
+                    // open leaf by date, since the rows come newest first.
+                    if !is_private {
+                        tips.forks.push(hash);
+                        continue;
                     }
-                    let scope = if is_private { "private" } else { "shared" };
+                    let scope = "private";
                     return Err(StorageError::state(format!(
                         "recording {scope} branch {name:?} has two open leaves"
                     )));
@@ -1875,14 +1862,13 @@ impl WriteTransaction<'_> {
                 });
                 continue;
             }
-            // A read leaves out a public leaf of stock Fossil on a private name, which
-            // `verify` and each write refuse.
+            // A read leaves out a public leaf on a private name, which `verify` and each
+            // write refuse.
             if self.lenient
                 && !is_private
                 && branch
                     .as_deref()
                     .is_some_and(|name| name.starts_with("gossil-private/"))
-                && self.foreign_checkin(&hash, work).await?
             {
                 continue;
             }
@@ -1893,24 +1879,32 @@ impl WriteTransaction<'_> {
                     is_private,
                 )));
             }
-            if let Some(held) = tips.shared.clone() {
-                // Stock Fossil can add a second leaf of `trunk`: a fork. The tip is the
-                // leaf that Gossil wrote, or the older one when stock Fossil wrote both,
-                // and each other leaf is a side line of the walk.
-                let new_foreign = self.foreign_checkin(&hash, work).await?;
-                let held_foreign = self.foreign_checkin(&held, work).await?;
-                if !new_foreign && !held_foreign {
-                    return Err(StorageError::state("recording branch trunk has two tips"));
-                }
-                if new_foreign {
-                    tips.forks.push(hash);
-                } else {
-                    tips.forks.push(held);
-                    tips.shared = Some(hash);
-                }
+            if tips.shared.is_some() {
+                // A second leaf of `trunk` is a fork, as in Fossil. The tip is the newest
+                // leaf by date, and each other leaf is a side line of the walk.
+                tips.forks.push(hash);
                 continue;
             }
             tips.shared = Some(hash);
+        }
+        // A leaf has no child on its branch, as Fossil's `leaf_eval` decides. A stale row
+        // of an older check-in could take the tip or pass for a fork, so check the rows
+        // always.
+        let stale = bounded_rows(
+            self,
+            STALE_LEAF,
+            vec![Value::Integer(shared_rid)],
+            1,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        if let Some(row) = stale.first() {
+            let [hash] = columns(row, SHAPE)?;
+            let hash = text_value(hash, SHAPE)?;
+            return Err(StorageError::state(format!(
+                "the check-in {hash} is in the table leaf, though a check-in of its branch follows it, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP"
+            )));
         }
         tips.any_branch = !tips.branches.is_empty();
         Ok(tips)
@@ -2066,22 +2060,19 @@ impl WriteTransaction<'_> {
         let julian = artifact
             .date()
             .ok_or(StorageError::state("recording Julian date missing"))?;
-        // A public check-in with no receipt of itself is one that stock Fossil added. A
-        // read also takes a private check-in under a receive record that Gossil did not
-        // write as one of stock Fossil, which the next write refuses, so that the read
-        // goes on.
-        let foreign = bounded_scalar(
-            self,
-            "SELECT CASE WHEN ?2 THEN ?3 AND NOT EXISTS(SELECT 1 FROM blob b JOIN g_receive g ON g.rcvid=b.rcvid WHERE b.uuid=?1) ELSE NOT EXISTS(SELECT 1 FROM g_public_receipt WHERE native_hash=?1 AND supporting_root=?1) END",
-            vec![
-                Value::Text(hash.clone()),
-                Value::Integer(i64::from(private)),
-                Value::Integer(i64::from(self.lenient)),
-            ],
-            work,
-        )
-        .await?
-            != 0;
+        // The walk checks each public check-in by the rules of Fossil, whoever wrote it.
+        // A read also takes a private check-in that the private ledger lacks as one of
+        // stock Fossil, which `gos v verify` refuses, so that the read goes on.
+        let fossil_rules = !private
+            || (self.lenient
+                && bounded_scalar(
+                    self,
+                    "SELECT NOT EXISTS(SELECT 1 FROM g_private_ledger WHERE rid=?1)",
+                    vec![Value::Integer(rid)],
+                    work,
+                )
+                .await?
+                    != 0);
         // Only a check-in of stock Fossil renames a file. The canonical manifest that
         // the walk rebuilds for a check-in of Gossil has no prior name.
         let renames: Vec<(String, String)> = artifact
@@ -2113,7 +2104,7 @@ impl WriteTransaction<'_> {
             }
             cherrypicks.push((target, exclude));
         }
-        if foreign {
+        if fossil_rules {
             // A read shows a check-in of stock Fossil with a card that the proof does
             // not replay. The full manifest of a B card is not the card list, so even a
             // read refuses it.
@@ -2156,7 +2147,7 @@ impl WriteTransaction<'_> {
                 user,
                 comment,
                 receipts,
-                foreign,
+                fossil_rules,
                 renames,
                 cherrypicks,
             },
@@ -2198,8 +2189,9 @@ impl WriteTransaction<'_> {
     /// With [`Reach::Manifests`] it keeps only the hash of each check-in that the page
     /// skips, and checks no check-in against its parents.
     ///
-    /// The proof also checks that the receipts fall in the order of the walk, one
-    /// receipt for each check-in that Gossil wrote.
+    /// The proof also checks that the receive records of the private check-ins rise in
+    /// the order of the walk. Fossil's rules check each public check-in, which a push of
+    /// stock Fossil may bring under one record with others.
     ///
     /// The walk reads the identity of each file of a check-in that it checks, and no
     /// file content. The proof reads every stored artifact once, before the walk,
@@ -2207,7 +2199,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 12 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -2320,6 +2312,7 @@ impl WriteTransaction<'_> {
             bound,
             currents,
             branch_tips: tips.branches.clone(),
+            forks: tips.forks.clone(),
             commits: Vec::new(),
             read: 0,
             replay: None,
@@ -2370,17 +2363,17 @@ impl WriteTransaction<'_> {
         let width = limits.parser.input_bytes;
         let shared_tip = tips.shared;
         let mut seen = BTreeSet::new();
-        // A history with a private branch has more check-ins than the tips and their
-        // parents.
-        let mut complete = !tips.any_branch;
+        // A history with a branch other than `trunk`, or with a fork, has more check-ins
+        // than the tips and their parents.
+        let mut complete = !tips.any_branch && tips.forks.is_empty();
         let root_hash = walk.shared.hash.clone();
         let counted = |hash: &str, seen: &mut BTreeSet<String>| first_visit(seen, hash, &root_hash);
-        // Only the check-ins that Gossil wrote count against the bound of the
-        // generations. Stock Fossil adds check-ins without one.
+        // Only the private check-ins that Gossil wrote count against the bound of the
+        // generations. A public check-in, of any writer, adds none.
         let generation = walk.bound;
         let mut own = 0_u64;
         let mut tally = |walked: &WalkedCommit| {
-            own += u64::from(!walked.foreign);
+            own += u64::from(!walked.fossil_rules);
             if own > generation as u64 {
                 return Err(StorageError::state(MISMATCH));
             }
@@ -2407,7 +2400,7 @@ impl WriteTransaction<'_> {
                 .first()
                 .ok_or(StorageError::state(EXACT_PARENTS))?
                 .clone();
-            if !tip.foreign {
+            if !tip.fossil_rules {
                 shared_parent(&tip.commit.parents)?;
             }
             let parent = if parent == walk.shared.hash {
@@ -2635,7 +2628,7 @@ impl WriteTransaction<'_> {
         const SHAPE: &str = "recording shared branch shape";
         let (root, parent_public) = shared;
         let parents = walked.commit.parents.len();
-        let shape = (parents == 1 || (walked.foreign && parents == 2)) && parent_public;
+        let shape = (parents == 1 || (walked.fossil_rules && parents == 2)) && parent_public;
         ensure(shape, SHAPE)?;
         let parent_branch = if parent.hash == root.hash {
             Some("trunk".to_owned())
@@ -2648,7 +2641,7 @@ impl WriteTransaction<'_> {
                 let old = parent_branch.unwrap_or_default();
                 // Stock `fossil branch new` also cancels each other propagating tag
                 // of its basis, in the order of the names.
-                let cancelled = if walked.foreign {
+                let cancelled = if walked.fossil_rules {
                     cards.cancels.contains(&old)
                 } else {
                     cards.cancel.as_deref() == Some(old.as_str()) && cards.cancels.len() == 1
@@ -2823,7 +2816,6 @@ impl WriteTransaction<'_> {
         // and the merged check-in of each merge of stock Fossil, each of which must be
         // a check-in that the walk reads, or the root.
         let mut bases: Vec<String> = Vec::new();
-        let mut last: Option<i64> = None;
         let mut kept: Vec<WalkedCommit> = Vec::new();
         let mut opened = 0u64;
         let mut read = 0usize;
@@ -2842,9 +2834,9 @@ impl WriteTransaction<'_> {
                 let head = self
                     .read_walked(principal, hash, kind, proof, true, limits, work, parse)
                     .await?;
-                // Only the check-ins that Gossil wrote count against the bound of the
-                // generations.
-                opened += u64::from(!head.0.foreign);
+                // Only the private check-ins that Gossil wrote count against the bound of
+                // the generations.
+                opened += u64::from(!head.0.fossil_rules);
                 if opened > walk.bound as u64 {
                     return Err(StorageError::state(MISMATCH));
                 }
@@ -2896,7 +2888,7 @@ impl WriteTransaction<'_> {
             let next = match kind {
                 LineKind::Shared => {
                     // A merge of stock Fossil names its second parent after the first.
-                    let parent = if walked.foreign {
+                    let parent = if walked.fossil_rules {
                         walked
                             .commit
                             .parents
@@ -2932,16 +2924,10 @@ impl WriteTransaction<'_> {
             }
             // The second parent of a merge of stock Fossil is a public check-in that
             // the walk must read on another line.
-            if walked.foreign
+            if walked.fossil_rules
                 && let [_, merged] = walked.commit.parents.as_slice()
             {
                 bases.push(merged.clone());
-            }
-            if proof && !walked.foreign {
-                // The receipts fall in the order of the walk, one for each check-in.
-                // Stock Fossil keeps no such order, so its check-ins take no part.
-                walk_receipt_ordered(last, walked.commit.receipt)?;
-                last = Some(walked.commit.receipt);
             }
             lines[index].cursor = next.clone();
             read += 1;
@@ -3164,11 +3150,12 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Find the side lines of stock Fossil, the public check-ins that no line reaches
-    /// by first parents.
+    /// Find the side lines, the public check-ins that no line reaches by first parents.
+    /// A line of a branch other than `trunk` ends at the first check-in of the branch.
     ///
-    /// Stock Fossil adds them as a fork of `trunk`, a second leaf beside the tip, or as
-    /// the side of a merge, whose second parent is the only way to them. Each side line
+    /// They are a fork, a second leaf beside the tip, with the check-ins that only the
+    /// fork reaches, such as the base of a branch, or the side of a merge, whose second
+    /// parent is the only way to them. Each side line
     /// runs from its head back by first parents to the check-in where it joins another
     /// line. A side line may hold a check-in of Gossil on purpose: a commit of Gossil
     /// that a merge of stock Fossil took as its second parent, after a stock check-in
@@ -3207,7 +3194,7 @@ impl WriteTransaction<'_> {
         }
         let rows = bounded_rows(
             self,
-            "WITH RECURSIVE main(rid) AS (SELECT b.rid FROM blob b WHERE b.uuid IN (SELECT value FROM json_each(?1)) UNION SELECT p.pid FROM plink p JOIN main m ON p.cid=m.rid WHERE p.isprim=1) SELECT CAST(b.uuid AS BLOB),(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=e.objid AND p.isprim=1),EXISTS(SELECT 1 FROM leaf l WHERE l.rid=e.objid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<>?2 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=e.objid) AND e.objid NOT IN main ORDER BY e.objid",
+            "WITH RECURSIVE main(rid) AS (SELECT b.rid FROM blob b WHERE b.uuid IN (SELECT value FROM json_each(?1)) UNION SELECT p.pid FROM plink p JOIN main m ON p.cid=m.rid WHERE p.isprim=1 AND NOT EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=m.rid AND x.tagid=8 AND x.srcid=m.rid AND x.value<>'trunk')) SELECT CAST(b.uuid AS BLOB),(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=e.objid AND p.isprim=1),EXISTS(SELECT 1 FROM leaf l WHERE l.rid=e.objid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<>?2 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=e.objid) AND e.objid NOT IN main ORDER BY e.objid",
             vec![
                 Value::Text(serde_json::to_string(ends).map_err(|_| StorageError::state(EXACT_PARENTS))?),
                 Value::Integer(root.rid),
@@ -3243,70 +3230,6 @@ impl WriteTransaction<'_> {
             lines.push((head.clone(), stop.clone(), *leaf));
         }
         Ok(lines)
-    }
-
-    /// Say that stock Fossil added a tip, for a refusal that names it.
-    /// # Arguments
-    /// * `hash` - The hash of the tip.
-    /// * `work` - The operation ledger.
-    /// # Returns
-    /// An empty string for a tip that Gossil wrote. For a tip of stock Fossil, a
-    /// sentence that names its user and date, and warns that copying an edited file
-    /// back drops a change of the tip to the same file.
-    /// # Errors
-    /// Refuses SQL failures.
-    pub(super) async fn stock_note(
-        &mut self,
-        hash: &str,
-        work: &mut Budget,
-    ) -> Result<String, StorageError> {
-        if !self.foreign_checkin(hash, work).await? {
-            return Ok(String::new());
-        }
-        let rows = bounded_rows(
-            self,
-            "SELECT CAST(coalesce(e.user,'') AS BLOB),CAST(datetime(e.mtime) AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE b.uuid=?1",
-            vec![Value::Text(hash.into())],
-            1,
-            4096,
-            work,
-        )
-        .await?;
-        let text = |index: usize| {
-            rows.first()
-                .and_then(|row| row.get(index))
-                .and_then(|value| text_value(value, EXACT_PARENTS).ok())
-                .unwrap_or_default()
-        };
-        let (user, date) = (text(0), text(1));
-        Ok(format!(
-            " Stock Fossil added that tip (by {user}, {date}), from a push, a pull or a fossil commit in this file. \
-             This build has no merge: when the tip changed a file that you edited, \
-             make your edit again in the new version of the file instead of copying your copy back."
-        ))
-    }
-
-    /// Tell a public check-in that stock Fossil added from one that Gossil wrote.
-    /// # Arguments
-    /// * `hash` - The hash of the check-in.
-    /// * `work` - The operation ledger.
-    /// # Returns
-    /// True when no receipt of publication names the check-in as its own root.
-    /// # Errors
-    /// Refuses SQL failures.
-    pub(super) async fn foreign_checkin(
-        &mut self,
-        hash: &str,
-        work: &mut Budget,
-    ) -> Result<bool, StorageError> {
-        Ok(bounded_scalar(
-            self,
-            "SELECT NOT EXISTS(SELECT 1 FROM g_public_receipt WHERE native_hash=?1 AND supporting_root=?1)",
-            vec![Value::Text(hash.into())],
-            work,
-        )
-        .await?
-            != 0)
     }
 
     /// Tells whether a public check-in adds the tag `name` by a T card of its own
@@ -3361,18 +3284,17 @@ impl WriteTransaction<'_> {
     /// Refuse a public artifact that shows private data, by the one rule of the public
     /// artifacts, which `verify` and each write run alike.
     ///
-    /// `g_receive` holds each receive record that Gossil wrote, with the time of its
-    /// `rcvfrom` row. Stock Fossil writes each of its receive records under a new
-    /// `rcvid`, and `fossil publish` keeps the record of the artifact that it makes
-    /// public. So a public artifact with no receipt of publication under a record of
-    /// Gossil was content of Gossil that stock Fossil made public, by `fossil publish`
-    /// or by a stock check-in of the bytes of a private file, whose crosslink removes
-    /// the private mark.
+    /// The private ledger `g_private_ledger` holds the RID of each private artifact that
+    /// Gossil wrote, and Gossil deletes the row in the transaction that makes the
+    /// artifact public. So a row whose artifact is no longer in the table `private` is
+    /// private work that stock Fossil made public: by `fossil publish`, or by a stock
+    /// check-in of the bytes of a private file, whose crosslink removes the private mark.
     ///
     /// A public artifact that names a private one, as a tag target, a
     /// parent, a Q card or a file, would send that hash to a clone. The rule admits the
-    /// empty file, and refuses each other file that a stock check-in made public, by a
-    /// push, a pull or a stock commit, with [`CHECKIN_RECOVERY`]. A public artifact
+    /// empty file, and refuses each other file that a public check-in of another writer
+    /// made public, by a push, a pull or a stock commit, with [`CHECKIN_RECOVERY`]. A
+    /// public artifact
     /// with a `tagxref` row of the `tkt-` tag of a private task or project, which stock
     /// `fossil ticket change` writes, would send its ticket ID. Each such artifact is
     /// refused, the first by RID.
@@ -3404,8 +3326,8 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a row of `g_receive` with no `rcvfrom` row of the same time, and a
     /// receive record with the user ID 0 that `g_receive` lacks. Refuses the first such
-    /// artifact by its hash, with the hash that it names or the stock check-in that holds
-    /// it, and the recovery. Refuses a public stock cancel of a private tag name, in a
+    /// artifact by its hash, with the hash that it names or the public check-in that holds
+    /// it, and the recovery. Refuses a row of the private ledger that names no artifact. Refuses a public stock cancel of a private tag name, in a
     /// control artifact or in a check-in, by the artifact and the name. Refuses a T card
     /// or an event that this build does not read, by its kind. Also returns SQL failures.
     pub(super) async fn refuse_exposed(
@@ -3425,19 +3347,6 @@ impl WriteTransaction<'_> {
             Some(Value::Integer(rid)) => *rid,
             _ => i64::MAX,
         };
-        // `tagxref` keeps only the newest card of a tag, so the rule reads the T cards of
-        // each control artifact up to the first row that SQL found. Each row gives the
-        // hash, whether the artifact is public, and whether it is public with no receipt,
-        // one that stock Fossil wrote.
-        let controls = bounded_rows(
-            self,
-            "SELECT CAST(b.uuid AS BLOB),NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid),NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='g' AND e.objid<=?1 ORDER BY e.objid",
-            vec![Value::Integer(first_rid)],
-            usize::MAX,
-            4096,
-            work,
-        )
-        .await?;
         // The names of tags that a private artifact names: each card of a private control
         // artifact, and each `tagxref` row of a private source, such as a T card of a private
         // check-in. A name is public when a public artifact adds it, by a public check-in or
@@ -3465,33 +3374,35 @@ impl WriteTransaction<'_> {
             }
         }
         let mut stock_cards: Vec<(String, String, String)> = Vec::new();
-        // The loops below read many artifacts and write nothing, so they check the
-        // principal once.
+        // `tagxref` keeps only the newest card of a tag, so the rule reads the T cards of
+        // each control artifact up to the first row that SQL found, from the tag-check
+        // table. It parses only a control artifact with no valid row there. The rule checks
+        // each public one by the rules of Fossil, whoever wrote it.
+        let controls = self
+            .control_cards(principal, first_rid, work, parse)
+            .await?;
+        // The loop of the check-ins below reads many artifacts and writes no table that
+        // the check of the principal reads, so it checks the principal once.
         self.validate_recording_principal_budgeted(principal, work)
             .await?;
         for control in &controls {
-            let hash = text_value(control.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
-            let public = control.get(1) == Some(&Value::Integer(1));
-            let foreign = control.get(2) == Some(&Value::Integer(1));
-            let bytes = self
-                .recorded_bytes_of_checked_principal(&hash, work)
-                .await?;
-            let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
-            for tag in artifact.tags() {
-                let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
-                super::private_branch::refuse_unread_card(&hash, &name, foreign)?;
-                let target = tag
-                    .target()
+            let (hash, public) = (&control.hash, control.public);
+            for card in &control.cards.cards {
+                let name = String::from_utf8_lossy(&card.name).into_owned();
+                super::private_branch::refuse_unread_card(hash, &name, public)?;
+                let target = card
+                    .target
+                    .as_deref()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
                     .unwrap_or_default();
                 if let Some(bare) = name.get(1..).filter(|bare| bare.starts_with("sym-")) {
                     if !public {
                         private_names.insert(bare.to_owned());
-                    } else if foreign && name.starts_with('-') {
+                    } else if name.starts_with('-') {
                         stock_cards.push((
                             bare.to_owned(),
                             hash.clone(),
-                            foreign_subject(&artifact, &hash),
+                            control.cards.subject(hash),
                         ));
                     }
                     if public && !name.starts_with('-') {
@@ -3509,13 +3420,13 @@ impl WriteTransaction<'_> {
         // the new check-in, so the rule also reads each public stock check-in whose parent
         // has a tag of a private source, or whose own row of `tagxref` is a cancel.
         // The refusal of the first row that SQL found covers each check-in from that row on.
-        // The cheap terms come first, in a materialized set of the public check-ins with
-        // no receipt, which stock Fossil wrote. `tagxref` has no index on `srcid`, so the
-        // last term reads every `sym-` row. When the query ran that term for each
-        // check-in of a long history, its cost grew as the square of the history.
+        // The cheap terms come first, in a materialized set of the public check-ins, of
+        // any writer. `tagxref` has no index on `srcid`, so the last term reads every
+        // `sym-` row. When the query ran that term for each check-in of a long history, its
+        // cost grew as the square of the history.
         for row in bounded_rows(
             self,
-            "WITH stock(objid,uuid) AS MATERIALIZED (SELECT e.objid,b.uuid FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid)) SELECT DISTINCT CAST(s.uuid AS BLOB) FROM stock s WHERE EXISTS(SELECT 1 FROM plink l JOIN tagxref x ON x.rid=l.pid JOIN tag t ON t.tagid=x.tagid WHERE l.cid=s.objid AND t.tagname GLOB 'sym-*' AND x.srcid IN(SELECT rid FROM private)) OR EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.srcid=s.objid AND x.tagtype=0 AND t.tagname GLOB 'sym-*')",
+            "WITH stock(objid,uuid) AS MATERIALIZED (SELECT e.objid,b.uuid FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<?1 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid)) SELECT DISTINCT CAST(s.uuid AS BLOB) FROM stock s WHERE EXISTS(SELECT 1 FROM plink l JOIN tagxref x ON x.rid=l.pid JOIN tag t ON t.tagid=x.tagid WHERE l.cid=s.objid AND t.tagname GLOB 'sym-*' AND x.srcid IN(SELECT rid FROM private)) OR EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.srcid=s.objid AND x.tagtype=0 AND t.tagname GLOB 'sym-*')",
             vec![Value::Integer(first_rid)],
             usize::MAX,
             4096,
@@ -3593,11 +3504,18 @@ impl WriteTransaction<'_> {
             Some(Value::Integer(6)) => format!(
                 "{subject} names the ticket of the private task or project {named}, so a push from this file would send its ticket ID to a clone; stock fossil ticket change of a private task writes such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
             ),
+            Some(Value::Integer(7)) => format!(
+                "the private ledger names the RID {}, which no artifact holds; Gossil removes no private artifact, so only an edit of the file by hand or a stock fossil purge does. Restore a backup with gos v backup --repository REPO --restore BACKUP",
+                row.first()
+                    .and_then(Value::as_integer)
+                    .copied()
+                    .unwrap_or_default()
+            ),
             _ if !named.is_empty() => format!(
-                "the file {artifact} was private content before the check-in {named} that stock Fossil added (by {user}, {date}) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. {CHECKIN_RECOVERY}"
+                "the file {artifact} is in the private ledger, as private content that Gossil wrote, and the public check-in {named} (by {user}, {date}) names it, so Fossil made it public without a publication by Gossil; a push from this file would send it. {CHECKIN_RECOVERY}"
             ),
             _ => format!(
-                "the artifact {artifact} was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does; a push from this file would send it. {PUBLISHED_RECOVERY}"
+                "the artifact {artifact} is in the private ledger, as private content that Gossil wrote, and it is no longer in the table private of Fossil, as after a stock fossil publish; a push from this file would send it. {PUBLISHED_RECOVERY}"
             ),
         }))
     }
@@ -3631,7 +3549,7 @@ impl WriteTransaction<'_> {
         let [_, merged] = walked.commit.parents.as_slice() else {
             return Ok(None);
         };
-        if !walked.foreign {
+        if !walked.fossil_rules {
             return Ok(None);
         }
         // A write and `verify` refused a private parent in `refuse_exposed` before the
@@ -3650,7 +3568,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 12 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3672,6 +3590,9 @@ impl WriteTransaction<'_> {
     ) -> Result<RecordedHistory, StorageError> {
         self.recording_preflight(limits, work).await?;
         self.prove_content_storage(work).await?;
+        // The rule and the proof of the control artifacts read the tag-check table, so
+        // the proof first compares it with a full parse.
+        self.prove_control_cards(principal, work, parse).await?;
         // The one rule of the public artifacts, which each write runs too.
         self.refuse_exposed(principal, work, parse).await?;
         let width = limits.parser.input_bytes;
@@ -3725,7 +3646,7 @@ impl WriteTransaction<'_> {
                 continue;
             }
             let rid = Value::Integer(own.rid);
-            if facts.foreign.iter().any(|(foreign, _)| *foreign == own.rid) {
+            if facts.public.iter().any(|(public, _)| *public == own.rid) {
                 stock_dates.insert(key.clone());
             }
             expected.insert(
@@ -3742,11 +3663,7 @@ impl WriteTransaction<'_> {
         }
         for ((rid, tagname), control) in &controls.newest {
             let own = Value::Integer(*rid);
-            if control.foreign {
-                stock_dates.insert((*rid, tagname.clone()));
-            } else {
-                stock_dates.remove(&(*rid, tagname.clone()));
-            }
+            stock_dates.insert((*rid, tagname.clone()));
             expected.insert(
                 (*rid, tagname.clone()),
                 vec![
@@ -4601,7 +4518,7 @@ mod controls {
         let control = signed(format!("D 2026-11-20T00:00:00.000\nT +closed {a}\nU bob\n"));
         for (input, named) in [
             (delta, "is a delta manifest with a B card"),
-            (control, "the control artifact"),
+            (control, "the public control artifact"),
         ] {
             let artifact = crate::artifact::parse_artifact(&input, bounds().parser, &Dates)
                 .await
@@ -4636,10 +4553,7 @@ mod controls {
                     .unwrap();
             let message = check_foreign_manifest(&artifact, &a).unwrap_err().operation;
             assert!(message.contains(named), "{message}");
-            assert!(
-                message.contains("that stock Fossil added (by bob, "),
-                "{message}"
-            );
+            assert!(message.contains("(by bob, "), "{message}");
             assert!(message.contains("fossil purge"), "{message}");
         }
         assert!(near_date(&Value::Real(2_461_000.5 + 5.0e-9), 2_461_000.5));
@@ -4650,8 +4564,7 @@ mod controls {
         assert!(!near_date(&Value::Text("2461000".to_owned()), 2_461_000.0));
     }
 
-    /// The walk helpers refuse a repeated check-in, a merge on trunk and receipts out of
-    /// order. A manifest gives its parents only when it has one or two, each a
+    /// The walk helpers refuse a repeated check-in and a merge on trunk. A manifest gives its parents only when it has one or two, each a
     /// lowercase hash.
     /// # Panics
     /// Panics if a helper admits a refused shape or refuses an admitted one.
@@ -4660,14 +4573,6 @@ mod controls {
         let refuses = |result: Result<(), StorageError>, message: &str| {
             assert_eq!(result.unwrap_err().operation, message);
         };
-        walk_receipt_ordered(None, 9).unwrap();
-        walk_receipt_ordered(Some(5), 4).unwrap();
-        for next in [5, 6] {
-            refuses(
-                walk_receipt_ordered(Some(5), next),
-                "recording exact receipt sequence",
-            );
-        }
         let mut seen = BTreeSet::new();
         first_visit(&mut seen, "a", "root").unwrap();
         let line = "recording checkout head is not a check-in of the history";
@@ -4775,7 +4680,7 @@ mod controls {
                 start: None,
                 close: false,
                 tags: Vec::new(),
-                foreign: false,
+                fossil_rules: false,
                 renames: Vec::new(),
                 cherrypicks: Vec::new(),
             };

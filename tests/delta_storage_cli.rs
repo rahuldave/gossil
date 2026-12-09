@@ -328,7 +328,7 @@ fn every_command_reads_a_history_stored_as_deltas() {
     let repo_text = repo.to_str().unwrap();
     assert_eq!(
         ok(home, &["v", "verify", "--repository", repo_text]),
-        "verified: 6 check-ins, 3 issues, 16 tables compared\n"
+        "verified: 6 check-ins, 3 issues, 15 tables compared\n"
     );
     let list = ok(home, &["i", "task", "list"]);
     assert!(
@@ -363,7 +363,7 @@ fn every_command_reads_a_history_stored_as_deltas() {
     assert!(!status.contains("notes.txt"), "{status}");
     assert_eq!(
         ok(home, &["v", "verify", "--repository", repo_text]),
-        "verified: 7 check-ins, 4 issues, 16 tables compared\n"
+        "verified: 7 check-ins, 4 issues, 15 tables compared\n"
     );
     assert_eq!(library_contents(&repo, &names), before);
 }

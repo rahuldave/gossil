@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.56.2
+gossil 0.58.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -865,7 +865,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 10 check-ins, 3 issues, 16 tables compared
+verified: 10 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
@@ -947,7 +947,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 10 check-ins, 3 issues, 16 tables compared
+verified: 10 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1196,8 +1196,8 @@ Fossil means the `fossil` program of the Fossil project, at version 2.29.
 
 - **Private branches by default.** `fossil commit --branch NAME` starts a public branch. `gos v commit
   --branch NAME` starts a private one, and `--scope shared` starts a public one.
-- **Its own tables.** Gossil keeps the state of each working copy and the receipts of public
-  check-ins in tables whose names start with `g_`. Stock Fossil does not read them.
+- **Its own tables.** Gossil keeps the state of each working copy and a list of the private
+  artifacts that it wrote in tables whose names start with `g_`. Stock Fossil does not read them.
 - **Private records of a close.** `fossil branch close` of a private branch writes a public record,
   which names the private check-in. `gos v branch close` of a private branch keeps the record private.
 - **Stricter branch names.** Fossil takes any branch name. Gossil refuses a name with a space or a

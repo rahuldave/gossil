@@ -1,0 +1,12 @@
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(5,5,3,5,'5c1bcf36f4edec4d524747e209c484ba4cd4f971a74cb6012c38d51a7518ea27',x'00000005789c4bcb2fcae6020005f501bd');
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(6,6,3,257,'601ef694c9d43652d3bb6183f0ccac410017d919be2f4b998880bcfd525afadc',x'00000101789c1d8ec14a44310c00effd8afec02e499a26ad57c5b3881e142f6992222808eb0a7ebe0f8f033330b7757f5d3edebe5fca5d252039219d009f60de00de009c01a0dcff3be7ebefb576c7e5bbc9e68c748e4eacac49309d072f630fde53d1947d0920791bd10fec38d248cb43edc2c33195485b82356e9d79dace2d3db31174cf36d1268123e29c868147eb2042245e1e2b84ec6531688160ec81dc724cf1a1c7c15228cff562ef3f9fe5b586f6e458aa2d3cf7212f434334913e7d2d2a7f6057452d');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(6,'ci',2461375.875694445,6,NULL,NULL,NULL,NULL,'rahul',NULL,'fork Y',NULL,2461375.875694445);
+INSERT INTO "filename"(rowid,"fnid","name") VALUES(3,3,'fork.txt');
+INSERT INTO "leaf"(rowid,"rid") VALUES(6,6);
+INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux") VALUES(3,6,5,1,0,3,0,0,0);
+INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(2,1,6,1,2461375.875694445,NULL);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(3,3,1,2461384.029316146,NULL,'127.0.0.1');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(5,8,2,0,1,'trunk',2461375.875,6);
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(6,12,2,0,1,NULL,2461375.875,6);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(5,5);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(6,6);

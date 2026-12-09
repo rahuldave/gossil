@@ -202,7 +202,7 @@ fn verify_prints_a_summary_and_proves_one_issue() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(
             text,
-            "verified: 1 check-ins, 4 issues, 16 tables compared\n"
+            "verified: 1 check-ins, 4 issues, 15 tables compared\n"
         );
         for (named, id, ticket) in [
             (id.as_str(), &id, &ticket),
@@ -460,7 +460,7 @@ fn verify_counts_no_check_in_and_refuses_an_older_catalog() {
     );
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        "verified: 0 check-ins, 3 issues, 16 tables compared\n"
+        "verified: 0 check-ins, 3 issues, 15 tables compared\n"
     );
     let mut command = std::process::Command::new(gos);
     command
@@ -490,7 +490,7 @@ fn verify_counts_no_check_in_and_refuses_an_older_catalog() {
         assert_eq!(out.status.code(), Some(78), "{args:?}: {stderr}");
         assert_eq!(stderr.lines().count(), 3, "{stderr}");
         assert!(
-            stderr.contains("is at catalog 4, and this build needs catalog 11."),
+            stderr.contains("is at catalog 4, and this build needs catalog 12."),
             "{stderr}"
         );
         assert!(out.stdout.is_empty());
@@ -524,7 +524,7 @@ fn open_refuses_each_fact_that_it_reads() {
     // Each case, with the exit status of `verify` and of `status`, and their message.
     let cases = [
         (
-            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12"
+            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=13"
                 .to_owned(),
             74,
             1,

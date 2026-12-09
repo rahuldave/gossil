@@ -13,9 +13,9 @@
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
 //!
-//! Catalog 11 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Catalog 12 supports native initialization, any number of checkout registrations and exact private recorded history.
 //! Bound catalog1 retains private writes.
-//! A marker of an older Gossil catalog (2, or 4 to 10) is refused before any effect, without migration.
+//! A marker of an older Gossil catalog (2, or 4 to 11) is refused before any effect, without migration.
 //!
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.
@@ -58,10 +58,10 @@ pub use repository::{
     CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
     DEFAULT_AGENTIC_GLOB, DefaultLocation, DiffRequest, FileAction, FileChange, FossilLock,
     HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
-    LocalOwnerRepository, MaterializeKind, PendingAdd, PrivateIssueRequest, PrivateRecordWrite,
-    PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest, RecordReference,
-    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView,
-    SkippedPath, SourceEntry, SourceLocation, StockLeaf, TagEntry, TagOutcome, TagRequest,
+    LocalOwnerRepository, MaterializeKind, OtherLeaf, PendingAdd, PrivateIssueRequest,
+    PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
+    RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
+    SharedView, SkippedPath, SourceEntry, SourceLocation, TagEntry, TagOutcome, TagRequest,
     TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
     UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
     VersionStamp,
@@ -781,7 +781,6 @@ impl LocalStore {
             failure: None,
             kind,
             lenient: false,
-            exposure_mark: None,
             #[cfg(test)]
             fail_control: None,
         })
@@ -837,10 +836,6 @@ pub struct WriteTransaction<'a> {
     /// on a `gossil-private/` name. The read refuses neither, and a write and `verify`
     /// refuse both.
     pub(crate) lenient: bool,
-    /// Holds the count of writes to the watched tables when the rule of the public
-    /// artifacts last passed in this transaction, or `None` before it passed. See
-    /// `check_recording_state` in `recording_admission.rs`.
-    pub(crate) exposure_mark: Option<i64>,
     #[cfg(test)]
     /// Narrow control-result failure seam; it does not simulate disk failure.
     fail_control: Option<&'static str>,

@@ -412,8 +412,8 @@ mod tests {
     use super::*;
     use crate::artifact::{ParseLimits, ParseUsage};
     use crate::storage::{
-        InitializeOptions, Limits, LocalStore, PrivateRecordingOutcome, PrivateRecordingRequest,
-        TrackingLimits,
+        CommitOptions, InitializeOptions, Limits, LocalStore, PrivateRecordingOutcome,
+        PrivateRecordingRequest, TrackingLimits,
     };
 
     /// Supply generous finite native and aggregate parser bounds for independent fixtures.
@@ -444,6 +444,22 @@ mod tests {
     /// # Panics
     /// Panics on accepted producer or filesystem failure.
     async fn fixture(commits: usize) -> (tempfile::TempDir, LocalOwnerRepository) {
+        fixture_on(commits, None).await
+    }
+
+    /// Build the fixture of [`fixture`], with its first commit on a new private branch
+    /// when `branch` names one, so that each of its check-ins is private.
+    /// # Arguments
+    /// * `commits` - The number of commits, at most 2.
+    /// * `branch` - The name of the private branch of the first commit, if any.
+    /// # Returns
+    /// The temporary folder and the owner.
+    /// # Panics
+    /// Panics when a step of the fixture fails.
+    async fn fixture_on(
+        commits: usize,
+        branch: Option<&str>,
+    ) -> (tempfile::TempDir, LocalOwnerRepository) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");
         std::fs::create_dir(&root).unwrap();
@@ -490,9 +506,13 @@ mod tests {
         .enumerate()
         {
             std::fs::write(root.join("a"), format!("recorded {index}")).unwrap();
+            let options = CommitOptions {
+                branch: branch.filter(|_| index == 0),
+                ..CommitOptions::default()
+            };
             view = require_recorded(
                 owner
-                    .commit_private_tracked_files(
+                    .commit_with_options(
                         "work",
                         PrivateRecordingRequest {
                             clock: None,
@@ -503,6 +523,7 @@ mod tests {
                             comment: "quote \" \\ newline\n".as_bytes(),
                             date,
                         },
+                        options,
                         limits,
                         tracking,
                     )
@@ -911,7 +932,9 @@ mod tests {
     }
 
     #[tokio::test]
-    /// A page walk reads only its count, and the generation bounds every walk.
+    /// A page walk reads only its count, and the generation bounds every walk of the
+    /// private check-ins. The check-ins are on a private branch, so the walk of the
+    /// parent of the shared tip reads none of them.
     ///
     /// A walk refuses as soon as it passes the generation. A chain shorter than the
     /// generation is valid, because an update adds 1 to the generation and no
@@ -920,7 +943,7 @@ mod tests {
     /// # Panics
     /// Panics if a walk reads past its page or admits a chain longer than the generation.
     async fn page_walks_read_their_count_and_the_generation_bounds_each_walk() {
-        let (_temp, mut owner) = fixture(2).await;
+        let (_temp, mut owner) = fixture_on(2, Some("feature")).await;
         let limits = bounds();
         let mut tx = owner.store.begin_write().await.unwrap();
         let rows = tx
@@ -933,18 +956,18 @@ mod tests {
             (2, Reach::Manifests(0, 1), Some((1, false))),
             (2, Reach::Manifests(0, 2), Some((2, true))),
             (2, Reach::Manifests(0, usize::MAX), Some((2, true))),
-            (2, Reach::Parent, Some((2, true))),
+            (2, Reach::Parent, Some((0, false))),
             (2, Reach::Proof, Some((2, true))),
             (1, Reach::Manifests(0, 1), Some((1, false))),
             (1, Reach::Manifests(0, 2), None),
-            (1, Reach::Parent, None),
+            (1, Reach::Parent, Some((0, false))),
             (1, Reach::Proof, None),
             (3, Reach::Manifests(0, 1), Some((1, false))),
             (3, Reach::Manifests(0, 2), Some((2, true))),
             // An update adds 1 to the generation and no check-in, so a generation
             // above the length of the chain is valid.
             (3, Reach::Manifests(0, 3), Some((2, true))),
-            (3, Reach::Parent, Some((2, true))),
+            (3, Reach::Parent, Some((0, false))),
             (3, Reach::Proof, Some((2, true))),
         ] {
             tx.execute_bound(

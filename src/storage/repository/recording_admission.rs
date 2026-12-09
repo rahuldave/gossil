@@ -4,7 +4,7 @@
 //! Keep catalog1 on its original validator. Charge shared work before retaining
 //! catalog7 authority, then admit only the complete recorded-history projection.
 use super::recorded_history::{RecordedHistory, bounded_rows, parse_recording_budgeted};
-use super::update::{columns, ensure, text_value};
+use super::update::ensure;
 use super::{AdmissionLimits, ParseWork, Principal, StorageError, Value, validate_empty_root};
 use crate::storage::{WriteTransaction, content::Budget};
 use std::{os::unix::fs::MetadataExt, path::Path};
@@ -45,9 +45,9 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"singleton\" AS BLOB)),0)+coalesce(length(CAST(\"owner_id\" AS BLOB)),0)),0) FROM \"g_local_owner\"",
     },
     SnapshotTable {
-        table: "g_public_receipt",
-        columns: 3,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"native_hash\" AS BLOB)),0)+coalesce(length(CAST(\"validation_class\" AS BLOB)),0)+coalesce(length(CAST(\"supporting_root\" AS BLOB)),0)),0) FROM \"g_public_receipt\"",
+        table: "g_private_ledger",
+        columns: 1,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"g_private_ledger\"",
     },
     SnapshotTable {
         table: "g_checkout",
@@ -169,6 +169,11 @@ const AUTHORITY_TABLES: &[SnapshotTable] = &[
         columns: 2,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)),0) FROM \"g_checkout_project\"",
     },
+    SnapshotTable {
+        table: "g_control_card",
+        columns: 3,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)+coalesce(length(CAST(\"uuid\" AS BLOB)),0)+coalesce(length(CAST(\"cards\" AS BLOB)),0)),0) FROM \"g_control_card\"",
+    },
 ];
 
 /// The indexes in [`AUTHORITY_TABLES`] of the schema, `g_storage`, `g_local_owner` and
@@ -200,94 +205,7 @@ pub(super) const ARRIVED: &str = "SELECT EXISTS(SELECT 1 FROM blob b WHERE b.rid
 const MOVE_MARK: &str =
     "UPDATE g_admitted SET rid=(SELECT max(rid) FROM blob),rcvid=(SELECT max(rcvid) FROM rcvfrom)";
 
-/// Lists the tables of one checkout that update, checkout, revert, undo and redo write.
-/// A write to any other table of the file counts as a write that can change the verdict
-/// of [`WriteTransaction::refuse_exposed`] and [`WriteTransaction::admit_arrivals`].
-///
-/// The two steps read these tables only in checks whose verdict a write of these
-/// tables cannot change within the transaction. `refuse_exposed` counts the rows of
-/// `g_checkout` when it checks the owner, and `checkout_inventory` checks that count
-/// in every check, skipped or not. `admit_arrivals` reads them in the full proof,
-/// which runs only when `ARRIVED` finds new rows of `blob` or `rcvfrom`, both watched.
-/// Add a table here only after the same reasoning holds for it.
-pub(super) const UNWATCHED_TABLES: [&str; 7] = [
-    "g_checkout",
-    "g_file_undo",
-    "g_journal",
-    "g_journal_file",
-    "g_undo_vfile",
-    "g_vfile",
-    "g_vvar",
-];
-
-/// Makes the temporary table that counts the writes to the watched tables on this
-/// connection, with the schema version of the file when its triggers were made. A temporary table
-/// and its triggers live on the connection only, and the file never holds them.
-const WATCH_TABLE: &str =
-    "CREATE TEMP TABLE IF NOT EXISTS g_watched_writes(n INTEGER NOT NULL,schema INTEGER NOT NULL)";
-
-/// Reads the count of watched writes, and whether the triggers match the schema of the
-/// file.
-const WATCH_COUNT: &str =
-    "SELECT n,schema=(SELECT schema_version FROM pragma_schema_version) FROM temp.g_watched_writes";
-
 impl WriteTransaction<'_> {
-    /// Give the count of writes to the watched tables on this connection, and make the
-    /// triggers that count them when the schema of the file changed since they were made.
-    ///
-    /// Each table of the file other than [`UNWATCHED_TABLES`] gets a temporary trigger
-    /// after each insert, update and delete, which adds one to the count. So a write
-    /// through any statement adds to the count. A write to a table that a later catalog
-    /// adds counts too, because a change of the schema makes the triggers again.
-    /// # Returns
-    /// The count.
-    /// # Errors
-    /// Refuses SQL failures.
-    pub(super) async fn watched_writes(&mut self) -> Result<i64, StorageError> {
-        self.execute(WATCH_TABLE).await?;
-        let rows = self.query_bound(WATCH_COUNT, vec![]).await?;
-        let mut before = 0;
-        if let [row] = rows.as_slice()
-            && let [Value::Integer(count), current] = row.as_slice()
-        {
-            if *current == Value::Integer(1) {
-                return Ok(*count);
-            }
-            before = *count;
-        }
-        let tables = self
-            .query_bound(
-                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
-                vec![],
-            )
-            .await?;
-        for row in &tables {
-            let [name] = columns(row, "watched table name")?;
-            let table = text_value(name, "watched table name")?;
-            if UNWATCHED_TABLES.contains(&table.as_str()) {
-                continue;
-            }
-            // A table name of the schema holds no double quote, and the doubling escapes
-            // one if it does.
-            let quoted = table.replace('"', "\"\"");
-            for event in ["INSERT", "UPDATE", "DELETE"] {
-                self.execute(&format!(
-                    "CREATE TEMP TRIGGER IF NOT EXISTS \"g_watch {quoted} {event}\" AFTER {event} ON main.\"{quoted}\" BEGIN UPDATE g_watched_writes SET n=n+1; END"
-                ))
-                .await?;
-            }
-        }
-        // A change of the schema is itself a write, so the count moves on and never
-        // equals a mark taken before it.
-        let count = before.saturating_add(1);
-        self.execute("DELETE FROM temp.g_watched_writes").await?;
-        self.execute(&format!(
-            "INSERT INTO temp.g_watched_writes SELECT {count},schema_version FROM pragma_schema_version"
-        ))
-        .await?;
-        Ok(count)
-    }
-
     /// Charge the complete result before a fixed authority query materializes rows.
     /// # Arguments
     /// * `table` - Private fixed SQL surface whose complete values are retained.
@@ -474,25 +392,13 @@ impl WriteTransaction<'_> {
             self.admit_project_binding(budget).await?;
             // Each write runs the one rule of the public artifacts, as `verify` does, so
             // that no write builds beside an artifact that shows private data. It then
-            // admits what stock Fossil added since the last admission.
-            //
-            // A second check in the same transaction runs the two again only when the
-            // transaction wrote a watched table since the first passed. Another
-            // connection cannot write while this one holds the write lock, and the two
-            // read no table of [`UNWATCHED_TABLES`], so with no such write they would
-            // read the same rows and give the same verdict.
+            // admits what stock Fossil added since the last admission. A second check in
+            // the same transaction runs both again. Temporary triggers that let it skip them
+            // cost more on a bulk commit than the check, as `docs/capacity.md` gives.
             if self.writes() {
-                let unchanged = match self.exposure_mark {
-                    Some(mark) => self.watched_writes().await? == mark,
-                    None => false,
-                };
-                if !unchanged {
-                    let mut parse = ParseWork::new(limits.parser)?;
-                    self.refuse_exposed(principal, budget, &mut parse).await?;
-                    self.admit_arrivals(principal, limits).await?;
-                    // The mark comes after the move of `g_admitted`, a watched table.
-                    self.exposure_mark = Some(self.watched_writes().await?);
-                }
+                let mut parse = ParseWork::new(limits.parser)?;
+                self.refuse_exposed(principal, budget, &mut parse).await?;
+                self.admit_arrivals(principal, limits).await?;
             }
             Ok(())
         }
@@ -500,72 +406,25 @@ impl WriteTransaction<'_> {
         self.record(result)
     }
 
-    /// Find the shared root, and check its receipt and its blob row.
+    /// Find the shared root, and check its blob row.
     ///
-    /// The root is the first artifact, as `fossil init` stores it. It is the one public
-    /// check-in with no parent, and its receipt names itself. A shared commit adds a
-    /// receipt for each artifact that it makes public, so the receipts are not
-    /// counted here. The full proof checks each one. The cost of the check does not
-    /// grow with the history.
+    /// The root is the first artifact, as `fossil init` stores it, under the first
+    /// receive record, with a text hash of 40 or 64 lowercase hex digits and blob
+    /// content. It is the one public check-in with no parent. The cost of the check does
+    /// not grow with the history.
     /// # Returns
     /// The native hash of the shared root.
     /// # Errors
-    /// Refuses a missing or malformed receipt of the root, a root with a parent or a
-    /// `private` row, a changed root blob row and SQL failures.
+    /// Refuses a missing root, a root with a parent or a `private` row, a changed root
+    /// blob row and SQL failures.
     pub(super) async fn public_root(&mut self) -> Result<String, StorageError> {
-        // The root is the first artifact, with no parent and no private row. Its
-        // receipts are found by its name, as text or as a blob, through the index, so
-        // a receipt of the wrong type is found and refused below.
-        let first=self.query_bound("SELECT uuid FROM blob b WHERE b.rid=1 AND NOT EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",vec![]).await?;
-        let [Some(Value::Text(first))] = [first.first().and_then(|row| row.first())] else {
-            return Err(StorageError::state(
+        let rows = self.query_bound("SELECT uuid FROM blob b WHERE b.rid=1 AND b.rcvid=1 AND typeof(b.uuid)='text' AND typeof(b.content)='blob' AND length(b.uuid) IN(40,64) AND b.uuid NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",vec![]).await?;
+        match rows.first().and_then(|row| row.first()) {
+            Some(Value::Text(root)) => Ok(root.clone()),
+            _ => Err(StorageError::state(
                 "unsupported required public graph closure",
-            ));
-        };
-        let roots=self.query_bound("SELECT CAST(native_hash AS BLOB),CAST(supporting_root AS BLOB),CAST(validation_class AS BLOB) FROM g_public_receipt WHERE native_hash IN(?1,CAST(?1 AS BLOB)) AND supporting_root IN(?1,CAST(?1 AS BLOB)) ORDER BY validation_class LIMIT 2",vec![Value::Text(first.clone())]).await?;
-        // Each column is NOT NULL and cast to a blob, so one row always has three blobs.
-        let one = roots
-            .first()
-            .filter(|_| roots.len() == 1)
-            .map(Vec::as_slice);
-        let Some([Value::Blob(hash), Value::Blob(root), Value::Blob(class)]) = one else {
-            return Err(StorageError::state(
-                "unsupported required public graph closure",
-            ));
-        };
-        let root =
-            std::str::from_utf8(root).map_err(|e| StorageError::caused("public root UTF-8", e))?;
-        if hash.as_slice() != root.as_bytes()
-            || class.as_slice() != b"local-explicit-publication"
-            || !native_hash(root)
-        {
-            return Err(StorageError::state(
-                "unsupported required public graph closure",
-            ));
+            )),
         }
-        let root_type=self.query_bound("SELECT typeof(native_hash),typeof(supporting_root),typeof(validation_class) FROM g_public_receipt WHERE native_hash IN(?1,CAST(?1 AS BLOB)) AND supporting_root IN(?1,CAST(?1 AS BLOB))",vec![Value::Text(root.into())]).await?;
-        if root_type != vec![vec![Value::Text("text".into()); 3]] {
-            return Err(StorageError::state("corrupt public root binding"));
-        }
-        let root_row = self
-            .query_bound(
-                "SELECT rid,rcvid,typeof(uuid),typeof(content) FROM blob WHERE uuid=?1",
-                vec![Value::Text(root.into())],
-            )
-            .await?;
-        if root_row
-            != vec![vec![
-                Value::Integer(1),
-                Value::Integer(1),
-                Value::Text("text".into()),
-                Value::Text("blob".into()),
-            ]]
-        {
-            return Err(StorageError::state(
-                "immutable shared root provenance differs",
-            ));
-        }
-        Ok(root.to_owned())
     }
 
     /// Check that the `server-code` config row holds forty lowercase hex digits.
@@ -1012,8 +871,8 @@ impl WriteTransaction<'_> {
     /// Check exact owner/root and scalar boundaries independently of private history.
     ///
     /// The one head of the working copy, in `head`, is the root or a check-in, public or
-    /// private. A check-in of stock Fossil has no receipt, and a checkout is at one after
-    /// an update to it.
+    /// private, whoever wrote it. A checkout is at a check-in of stock Fossil after an
+    /// update to it.
     ///
     /// Before the first check-in, the pending version is 0 exactly when the checkout
     /// tracks nothing. After it, the version is above 0, and a commit that removed the
@@ -1073,7 +932,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 11 that this build does not write yet.
+            // The tables of catalog 12 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",
@@ -1523,7 +1382,7 @@ mod tests {
                 .unwrap();
             assert_eq!(columns.len(), table.columns, "{}", table.table);
             for column in columns {
-                let name = text_value(&column[0], table.table).unwrap();
+                let name = super::super::update::text_value(&column[0], table.table).unwrap();
                 assert!(
                     table.bounds.contains(&format!("\"{name}\"")),
                     "{} misses {name}",

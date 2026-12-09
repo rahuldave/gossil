@@ -5,7 +5,7 @@ DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
 DELETE FROM leaf WHERE rid<>1	recording checkout head is not a check-in of the history
 DELETE FROM mlink	recording native projection differs
-DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted
+DELETE FROM private	the file HASH is in the private ledger, as private content that Gossil wrote, and the public check-in HASH (by Owner, 2026-11-20 00:00:01) names it, so Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
@@ -14,11 +14,13 @@ INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported n
 INSERT INTO g_checkout VALUES('checkout','/tmp','root',0,0,'ready')	unsupported populated catalog7 checkout scope
 INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty table: g_diagnostic
 INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty table: g_gest_tags
+INSERT INTO g_private_ledger VALUES(1)	the artifact HASH is in the private ledger, as private content that Gossil wrote, and it is no longer in the table private of Fossil, as after a stock fossil publish; a push from this file would send it. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty table: g_vmerge
 INSERT INTO leaf VALUES(2)	recording native projection differs
 INSERT INTO plink(pid,cid,isprim,mtime) VALUES(1,2,1,2461363.5)	unsupported nonempty table: plink
+INSERT INTO private VALUES(1)	unsupported required public graph closure
 INSERT INTO rcvfrom(rcvid,uid,mtime) VALUES(2,0,2461363.5)	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
 INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))	the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP
 INSERT INTO tag(tagname) VALUES('extra')	recording native projection differs
@@ -26,17 +28,19 @@ INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs
 INSERT INTO unclustered VALUES(2)	recording native projection differs
 INSERT INTO unsent VALUES(1)	recording native projection differs
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	gossil: repository REPO is at catalog 10, and this build needs catalog 11.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	gossil: repository REPO is at catalog 10, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11	gossil: repository REPO is at catalog 11, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=13	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 12.
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
 UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
-UPDATE blob SET uuid=printf('%064d',0)	unsupported required public graph closure
+UPDATE blob SET uuid=CAST(uuid AS BLOB)	unsupported required public graph closure
+UPDATE blob SET uuid=printf('%064d',0)	native content hash mismatch
 UPDATE config SET value='invalid' WHERE name='server-code'	native server identity unavailable
 UPDATE config SET value='wrong' WHERE name='project-code'	unsupported or missing native repository markers
 UPDATE config SET value=40 WHERE name='server-code'	native server identity unavailable
@@ -51,8 +55,6 @@ UPDATE g_checkout SET pending_version='invalid'	unsupported recording checkout s
 UPDATE g_checkout SET pending_version=0	unsupported recording checkout state
 UPDATE g_checkout SET pending_version=0.5	unsupported recording checkout state
 UPDATE g_checkout_owner SET owner_id='other'	unsupported recording checkout state
-UPDATE g_public_receipt SET native_hash=CAST(native_hash AS BLOB)	corrupt public root binding
-UPDATE g_public_receipt SET validation_class='independent-public-receipt'	unsupported required public graph closure
 UPDATE g_storage SET checkout_count=1	unsupported populated catalog7 checkout scope
 UPDATE g_storage SET policy_complete=0	repository principal or complete policy unavailable
 UPDATE g_vfile SET checkout_id='other'	checkout rows name no registered checkout

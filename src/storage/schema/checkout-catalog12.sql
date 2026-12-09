@@ -1,4 +1,4 @@
--- Catalog11 checkout namespace: the catalog1 checkout tables, and the inode and the change
+-- Catalog12 checkout namespace, the same as that of catalog 11: the catalog1 checkout tables, and the inode and the change
 -- time (ctime, in nanoseconds) of each working file in g_vfile and g_undo_vfile. Catalogs 7
 -- to 10 also kept a scope in g_undo_vfile, which catalog 11 drops.
 -- Native fields retain spelling, affinity, defaults and nullable behavior.

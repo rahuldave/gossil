@@ -7,8 +7,8 @@ use libsql::{Connection, Value};
 use std::path::Path;
 
 /// The refusal of the extra public blob, which lies under the receive record of the
-/// root and has no receipt of publication.
-const PUBLISHED: &str = "the artifact 260b00fafd9cfe7aea296c8c7927a3929035a2adc7512ce8f2b831972b170833 was private content that Gossil wrote, and stock Fossil made it public without a publication by Gossil, as fossil publish does; a push from this file would send it. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared";
+/// root, and which no check-in names.
+const PUBLISHED: &str = "recording native projection differs";
 
 #[path = "support/proof.rs"]
 mod proof;
@@ -129,7 +129,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         )
         .await,
         vec![vec![
-            Value::Integer(11),
+            Value::Integer(12),
             Value::Integer(1),
             Value::Integer(0)
         ]]
@@ -139,7 +139,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*' ORDER BY name",
     )
     .await;
-    assert_eq!(names.len(), 71);
+    assert_eq!(names.len(), 72);
     for row in names {
         let Value::Text(table) = &row[0] else {
             panic!("table name");
@@ -148,7 +148,6 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
             [
                 "g_storage",
                 "g_local_owner",
-                "g_public_receipt",
                 "g_receive",
                 "g_admitted",
                 // The `main` compartment of the host (CMP-T01).
@@ -433,9 +432,8 @@ async fn populated_native_history_with_zero_counters_is_refused() {
         vec![vec![Value::Integer(0)]]
     );
     drop(c);
-    // Open reads no history, so only the full proof refuses the extra blob. A public
-    // blob under the receive record of Gossil with no receipt is content of Gossil made
-    // public without a publication.
+    // Open reads no history, so only the full proof refuses the extra blob, which no
+    // check-in names.
     assert_eq!(
         proof::verify_refusal(&path, admission()).await,
         (true, PUBLISHED.to_owned())
@@ -480,7 +478,8 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=13",
         "UPDATE g_storage SET checkout_count=1",
     ] {
         // Open checks the schema, the owner, the marker and the counter itself.
@@ -489,28 +488,25 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
 }
 
 #[tokio::test]
-/// Open refuses a wrong root hash or public receipt. It admits corrupt root bytes,
-/// native dates and projections, and the full proof refuses each.
+/// Open refuses a private root and a root hash that is not text. It admits a wrong root
+/// hash, corrupt root bytes, native dates, projections and a row of the private ledger
+/// for the root, and the full proof refuses each.
 async fn wrong_root_hash_date_and_projections_are_refused() {
     for (sql, opened) in [
-        ("UPDATE blob SET uuid=printf('%064d',0)", false),
+        ("UPDATE blob SET uuid=printf('%064d',0)", true),
         ("UPDATE blob SET content=x'00000000'", true),
         ("UPDATE event SET mtime=mtime+1", true),
         ("UPDATE event SET euser='override'", true),
         ("UPDATE tagxref SET value='wrong' WHERE tagid=8", true),
         ("DELETE FROM tagxref WHERE tagid=8", true),
-        (
-            "UPDATE g_public_receipt SET validation_class='independent-public-receipt'",
-            false,
-        ),
+        ("INSERT INTO private VALUES(1)", false),
         ("INSERT INTO tag(tagname) VALUES('extra')", true),
         ("UPDATE rcvfrom SET mtime=mtime+1", true),
-        (
-            "UPDATE g_public_receipt SET native_hash=CAST(native_hash AS BLOB)",
-            false,
-        ),
+        ("UPDATE blob SET uuid=CAST(uuid AS BLOB)", false),
+        ("INSERT INTO g_private_ledger VALUES(1)", true),
     ] {
-        // Open checks the root hash and its public receipt, and reads no other history.
+        // Open checks that the root hash is text and that the root is public, and reads
+        // no other history.
         assert_eq!(refuses(sql).await, opened, "{sql}");
     }
 }

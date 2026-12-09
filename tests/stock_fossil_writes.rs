@@ -865,10 +865,6 @@ fn behind_tip_refused(f: &Fixture) {
     );
     assert!(message.contains("would fork"), "{message}");
     assert!(message.contains("gos v update"), "{message}");
-    assert!(
-        message.contains("Stock Fossil added that tip (by rahul"),
-        "{message}"
-    );
     ok(f.v(&["revert", "--path", "hello.py"]), "revert");
 }
 
@@ -883,10 +879,7 @@ fn own_commit(f: &Fixture) {
 /// The checks after a stock commit on `trunk`.
 fn trunk_checks(f: &Fixture) {
     let status = ok(f.v(&["status"]), "status");
-    assert!(
-        status.contains("NOTE: stock Fossil moved trunk to "),
-        "{status}"
-    );
+    assert!(status.contains("NOTE: trunk moved to "), "{status}");
     behind_tip_refused(f);
     f.reads();
     f.verified();
@@ -927,7 +920,7 @@ fn two_checkout_checks(f: &Fixture, two: &Path) {
     for (id, dir) in [("work", f.ck.as_path()), ("two", two)] {
         f.vcs_reads(id, dir);
         let status = ok(f.v_in(id, dir, &["status"]), "status");
-        let note = format!("NOTE: stock Fossil moved trunk to {}", &stock[..10]);
+        let note = format!("NOTE: trunk moved to {}", &stock[..10]);
         assert!(status.contains(&note), "{id}: {status}");
     }
     f.verified();
@@ -989,10 +982,7 @@ fn a_stock_commit_on_trunk_with_two_checkouts() {
 /// a shared commit and verify pass.
 fn three_stock_checks(f: &Fixture) {
     let status = ok(f.v(&["status"]), "status");
-    assert!(
-        status.contains("NOTE: stock Fossil moved trunk to "),
-        "{status}"
-    );
+    assert!(status.contains("NOTE: trunk moved to "), "{status}");
     f.vcs_reads("work", &f.ck);
     f.verified();
     let update = ok(f.v(&["update"]), "update");
@@ -1042,10 +1032,7 @@ fn branch_checks(f: &Fixture) {
     let branches = ok(f.v(&["branch", "list", "-a"]), "branch list");
     assert!(branches.contains("feature"), "{branches}");
     let status = ok(f.v(&["status"]), "status");
-    assert!(
-        status.contains("NOTE: stock Fossil moved trunk"),
-        "{status}"
-    );
+    assert!(status.contains("NOTE: trunk moved to"), "{status}");
     f.admitted_here();
 }
 
@@ -1391,7 +1378,7 @@ fn collide_checks(f: &Fixture) {
         "commit behind",
     );
     assert!(
-        fork.contains("make your edit again in the new version"),
+        fork.contains("make the edit again in the new version of the working file, instead of copying your copy back"),
         "{fork}"
     );
     ok(f.v(&["revert", "--path", "README.md"]), "revert");
@@ -1488,10 +1475,7 @@ fn private_tag_cancel_checks(f: &Fixture) {
     // Verify and each write refuse the control artifact with the same words.
     let message = rule_refuses(f, "cancels the private tag \"privtag\"");
     assert!(message.contains("Do not push this file"), "{message}");
-    assert!(
-        message.contains("that stock Fossil added (by rahul"),
-        "{message}"
-    );
+    assert!(message.contains("(by rahul"), "{message}");
     f.restore();
     ok(
         f.v(&[
@@ -1518,6 +1502,9 @@ fn a_stock_cancel_of_a_private_tag_is_refused() {
     let f = Fixture::new();
     let before = f.snapshot();
     let repo = f.repo.to_str().unwrap().to_owned();
+    let public_controls =
+        "SELECT count(*) FROM event e WHERE e.type='g' AND e.objid NOT IN(SELECT rid FROM private)";
+    let controls: i64 = one(&f.repo, public_controls).parse().unwrap();
     ok(
         f.fossil(
             &f.home,
@@ -1534,13 +1521,7 @@ fn a_stock_cancel_of_a_private_tag_is_refused() {
         ),
         "cancel",
     );
-    assert_eq!(
-        one(
-            &f.repo,
-            "SELECT count(*) FROM event e WHERE e.type='g' AND e.objid NOT IN(SELECT rid FROM private) AND e.objid NOT IN(SELECT b.rid FROM blob b JOIN g_public_receipt r ON r.native_hash=b.uuid)"
-        ),
-        "1"
-    );
+    assert_eq!(one(&f.repo, public_controls), (controls + 1).to_string());
     f.capture("cancel-private-tag", &before);
     private_tag_cancel_checks(&f);
     f.push_holds_nothing_private();
@@ -1703,8 +1684,11 @@ fn private_of(f: &Fixture, kind: &str) -> String {
 /// verify and each write refuse it by name, and the backup recovers.
 fn published_checks(f: &Fixture, hash: &str) {
     f.vcs_reads("work", &f.ck);
-    let message = rule_refuses(f, &format!("the artifact {hash} was private content"));
-    assert!(message.contains("as fossil publish does"), "{message}");
+    let message = rule_refuses(f, &format!("the artifact {hash} is in the private ledger"));
+    assert!(
+        message.contains("as after a stock fossil publish"),
+        "{message}"
+    );
     assert!(message.contains("Do not push this file"), "{message}");
     f.restore();
     f.verified();
@@ -1875,7 +1859,7 @@ fn tip_checks(f: &Fixture, name: &str) {
     // version of the private working file that no public check-in held. The rule names
     // that file first.
     let words = if name == "publish-tip" {
-        "was private content before the check-in"
+        "is in the private ledger, as private content that Gossil wrote, and the public check-in"
     } else {
         "which this build does not read"
     };
@@ -2084,7 +2068,10 @@ fn equal_checks(f: &Fixture, bytes: &str, way: &str, oracle: bool) {
         }
         return;
     }
-    let message = rule_refuses(f, "was private content before the check-in");
+    let message = rule_refuses(
+        f,
+        "is in the private ledger, as private content that Gossil wrote, and the public check-in",
+    );
     // The recovery says first not to push, then that only the backup undoes the
     // check-in, then how to publish the bytes with gos.
     let order = [
@@ -2228,7 +2215,10 @@ fn crafted_checks(f: &Fixture) {
 
 /// The refusals of [`crafted_checks`], without the reads.
 fn crafted_refused(f: &Fixture) {
-    let message = rule_refuses(f, "was private content before the check-in");
+    let message = rule_refuses(
+        f,
+        "is in the private ledger, as private content that Gossil wrote, and the public check-in",
+    );
     assert!(message.contains("Do not push this file"), "{message}");
     f.restore();
     f.verified();
@@ -2297,7 +2287,10 @@ fn exposed_checks(f: &Fixture) {
     f.reads();
     // The rule names the stock check-in that holds the file, before the rule of a
     // plain publish.
-    rule_refuses(f, "was private content before the check-in");
+    rule_refuses(
+        f,
+        "is in the private ledger, as private content that Gossil wrote, and the public check-in",
+    );
     f.restore();
     f.verified();
     f.owner_commits(3);
@@ -2377,7 +2370,7 @@ fn a_stock_private_name_and_a_propagating_tag_are_refused() {
         private_name_checks(&f);
         let wrong = rows(
             &f.repo,
-            "SELECT b.uuid FROM blob b WHERE NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid) AND b.rid=(SELECT max(objid) FROM event WHERE type IN('ci','g'))",
+            "SELECT b.uuid FROM blob b WHERE NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) AND b.rid=(SELECT max(objid) FROM event WHERE type IN('ci','g'))",
         );
         let hash = wrong.first().unwrap().clone();
         let artifact = f.fossil(
@@ -2747,13 +2740,10 @@ fn direct_commit(f: &Fixture, version: &str, steps: &[(&str, &str, &[&str])]) {
 fn exposed_off_tip_checks(f: &Fixture) {
     f.reads();
     let message = f.verify_refuses();
-    assert!(message.contains("was private content"), "{message}");
+    assert!(message.contains("is in the private ledger"), "{message}");
     let checkins = one(&f.repo, "SELECT count(*) FROM event WHERE type='ci'");
     let update = refused(f.v(&["update"]), 1, "update");
-    assert!(
-        update.contains("that stock Fossil added (by rahul"),
-        "{update}"
-    );
+    assert!(update.contains("(by rahul"), "{update}");
     assert!(update.contains("fossil purge checkins"), "{update}");
     std::fs::write(f.ck.join("hello.py"), "print('hi')\nmine\n").unwrap();
     let commit = refused(
@@ -2770,7 +2760,7 @@ fn exposed_off_tip_checks(f: &Fixture) {
         1,
         "commit",
     );
-    assert!(commit.contains("was private content"), "{commit}");
+    assert!(commit.contains("is in the private ledger"), "{commit}");
     assert_eq!(
         one(&f.repo, "SELECT count(*) FROM event WHERE type='ci'"),
         checkins
@@ -2912,10 +2902,7 @@ fn root_fork_checks(f: &Fixture) {
     );
     // The stock commit with the tag follows the version of the checkout, so status
     // gives it a note, and the fork from the root a warning.
-    assert!(
-        status.contains("NOTE: stock Fossil moved trunk"),
-        "{status}"
-    );
+    assert!(status.contains("NOTE: trunk moved to"), "{status}");
     assert_eq!(status.matches("NOTE:").count(), 1, "{status}");
     assert_eq!(status.matches("WARNING:").count(), 1, "{status}");
     let tags = ok(f.v(&["tag", "list"]), "tag list");
@@ -2959,6 +2946,28 @@ fn a_stock_fork_from_the_root() {
     let f = Fixture::gossil();
     f.apply("root-fork");
     root_fork_checks(&f);
+    // On a fork, plain update moves the working copy to the leaf of that fork, as
+    // fossil update does, and not to the tip of trunk.
+    let first = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='root fork'",
+    );
+    let leaf = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='root fork 2'",
+    );
+    ok(f.v(&["checkout", &first]), "checkout root fork");
+    assert_eq!(
+        std::fs::read_to_string(f.ck.join("fork.txt")).unwrap(),
+        "fork\n"
+    );
+    ok(f.v(&["update"]), "plain update on the fork");
+    assert_eq!(
+        std::fs::read_to_string(f.ck.join("fork.txt")).unwrap(),
+        "fork\nagain\n"
+    );
+    let info = ok(f.v(&["info"]), "info");
+    assert!(info.contains(&leaf), "{info}");
 }
 
 /// The checks of an artifact that this build refuses even in a read, or in `verify`
@@ -3196,7 +3205,7 @@ fn verify_refuses_stock_rows_that_differ() {
         (
             "controls",
             "INSERT INTO private SELECT objid FROM event WHERE type='w'",
-            "is a wiki page that is private",
+            "is a private wiki page, which Gossil never writes",
         ),
         (
             "controls",
@@ -3347,14 +3356,14 @@ fn a_forged_wiki_page_that_names_a_private_file() {
 #[test]
 /// A wiki artifact whose P card names an artifact that is not a version of its page is
 /// refused by verify by the name of the page, when the named artifact is public. The
-/// test makes the file of the forged page public, with a receipt, so that the rule of
-/// the public artifacts does not refuse it first.
+/// test makes the file of the forged page public, and takes it out of the private
+/// ledger, so that the rule of the public artifacts does not refuse it first.
 fn a_forged_wiki_page_whose_p_card_names_a_public_file() {
     let f = Fixture::gossil();
     f.apply("forged-wiki");
     exec(
         &f.repo,
-        "INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) SELECT b.uuid,'local-explicit-publication',b.uuid FROM plink l JOIN blob b ON b.rid=l.pid JOIN event e ON e.objid=l.cid AND e.type='w'; DELETE FROM private WHERE rid IN(SELECT l.pid FROM plink l JOIN event e ON e.objid=l.cid AND e.type='w')",
+        "DELETE FROM g_private_ledger WHERE rid IN(SELECT l.pid FROM plink l JOIN event e ON e.objid=l.cid AND e.type='w'); DELETE FROM private WHERE rid IN(SELECT l.pid FROM plink l JOIN event e ON e.objid=l.cid AND e.type='w')",
     );
     let message = f.verify_refuses();
     assert!(
@@ -3434,10 +3443,7 @@ fn round_trips_checks(f: &Fixture, several: bool) {
     f.reads();
     f.verified();
     let status = ok(f.v(&["status"]), "status");
-    assert!(
-        status.contains("NOTE: stock Fossil moved trunk"),
-        "{status}"
-    );
+    assert!(status.contains("NOTE: trunk moved to"), "{status}");
     f.admitted_here();
 }
 
@@ -3955,14 +3961,16 @@ fn a_stock_erase_of_the_newest_artifact() {
     erase_top_checks(&f);
 }
 
-/// The checks after an artifact below the mark is gone. `verify` refuses the file. A
-/// write does not see the change and goes on, which is the limit that docs/vcs.md
-/// states, and `verify` then refuses with the same message. The backup recovers, and
-/// loses the task that the write made.
+/// Check the commands after an artifact below the mark is gone. `verify` refuses the file,
+/// by the row of the tag-check table that the erased control artifact left. A write does
+/// not see the change and goes on, as `docs/vcs.md` states of this limit. `verify` then
+/// refuses with the same message. The backup recovers, and loses the task that the
+/// write made.
 fn erase_below_checks(f: &Fixture) {
     let message = f.verify_refuses();
     assert!(
-        message.contains("recording native projection differs"),
+        message.contains("which is no control artifact of the file")
+            && message.contains("fossil test-content-erase"),
         "{message}"
     );
     ok(
@@ -4168,7 +4176,7 @@ fn a_read_after_a_stock_publish_of_a_private_leaf_keeps_its_ancestors_private() 
     assert_eq!(list, " * priv\n   trunk\n");
     let message = f.verify_refuses();
     assert!(
-        message.contains(&format!("was private content before the check-in {p3}")),
+        message.contains(&format!("and the public check-in {p3} (by")),
         "{message}"
     );
     let update = refused(f.v(&["update"]), 1, "update");
@@ -4199,4 +4207,153 @@ fn a_stock_sha1_check_in_is_refused_by_its_hash_policy() {
     assert!(verify.starts_with(POLICY), "{verify}");
     let timeline = refused(f.v(&["timeline"]), 1, "timeline");
     assert!(timeline.contains(POLICY), "{timeline}");
+}
+
+/// Make a stock fork of `trunk` from the root, in a repository with no branch other than
+/// `trunk`, and push it back. `newer` dates the fork after the check-in of Gossil, so
+/// the fork is the tip, and otherwise before it.
+fn trunk_fork(f: &Fixture, name: &str, newer: bool) {
+    let before = f.snapshot();
+    let root = one(&f.repo, "SELECT uuid FROM blob WHERE rid=1");
+    f.team(&["update", &root]);
+    std::fs::write(f.tco.join("fork.txt"), "fork\n").unwrap();
+    f.team(&["add", "fork.txt"]);
+    let date = if newer {
+        "2026-12-02T09:00:00"
+    } else {
+        "2026-12-01T09:01:00"
+    };
+    f.team_commit("fork Y", date, &["--allow-fork"]);
+    f.push_back();
+    f.capture(name, &before);
+}
+
+/// The hash of the stock fork `fork Y`.
+fn fork_hash(f: &Fixture) -> String {
+    one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='fork Y'",
+    )
+}
+
+/// The checks after a stock fork of `trunk` in a repository with no branch other than
+/// `trunk`. Each command works at the check-in X of Gossil and at the fork Y. The tip
+/// of `trunk` is the newest leaf by date, plain update stays on the fork of the working
+/// copy, and a commit at the leaf of a fork that is not the tip is accepted.
+fn trunk_fork_checks(f: &Fixture) {
+    let y = fork_hash(f);
+    let status = ok(f.v(&["status"]), "status");
+    assert!(
+        status.contains("WARNING: trunk has a second open leaf"),
+        "{status}"
+    );
+    f.vcs_reads("work", &f.ck);
+    ok(f.v(&["cat", "--path", "hello.py"]), "cat at X");
+    f.verified();
+    // Plain update at X stays on its fork, which holds hello.py.
+    ok(f.v(&["update"]), "plain update at X");
+    assert!(f.ck.join("hello.py").exists());
+    assert!(!f.ck.join("fork.txt").exists());
+    // A commit at X, a leaf, starts no new fork, whether or not X is the tip.
+    std::fs::write(f.ck.join("hello.py"), "print('hi')\nx\n").unwrap();
+    ok(f.v(&["diff"]), "diff");
+    f.commit("at X", "2026-12-04T09:00:00.000", &[]);
+    f.verified();
+    // `update trunk` selects the newest leaf by date, which is now the commit at X.
+    ok(f.v(&["update", "trunk"]), "update trunk");
+    assert!(f.ck.join("hello.py").exists());
+    // Move to the fork Y, read and commit there: Y is a leaf that is not the tip.
+    ok(f.v(&["checkout", &y]), "checkout Y");
+    assert!(f.ck.join("fork.txt").exists());
+    assert!(!f.ck.join("hello.py").exists());
+    ok(f.v(&["update", &y]), "update Y");
+    ok(f.v(&["cat", "--path", "fork.txt"]), "cat at Y");
+    std::fs::write(f.ck.join("fork.txt"), "fork\nedit\n").unwrap();
+    ok(f.v(&["revert", "--path", "fork.txt"]), "revert at Y");
+    std::fs::write(f.ck.join("fork.txt"), "fork\nmine\n").unwrap();
+    ok(f.v(&["diff"]), "diff at Y");
+    f.commit("at Y", "2026-12-04T09:01:00.000", &[]);
+    // Plain update on the fork stays at its leaf, the new commit at Y.
+    ok(f.v(&["update"]), "plain update at Y");
+    assert_eq!(
+        std::fs::read_to_string(f.ck.join("fork.txt")).unwrap(),
+        "fork\nmine\n"
+    );
+    assert!(!f.ck.join("hello.py").exists());
+    f.verified();
+    // The commit at Y is the newest leaf now, so `update trunk` stays there.
+    ok(f.v(&["update", "trunk"]), "update trunk to Y");
+    assert!(f.ck.join("fork.txt").exists());
+}
+
+/// Before any commit after the fork, the tip of `trunk` is the newest leaf by date: the
+/// fork Y when it is newer, else the check-in X of Gossil.
+fn trunk_tip_by_date(f: &Fixture, newer: bool) {
+    ok(f.v(&["update", "trunk"]), "update trunk");
+    assert_eq!(f.ck.join("fork.txt").exists(), newer);
+    assert_eq!(f.ck.join("hello.py").exists(), !newer);
+    let x = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='Add script'",
+    );
+    ok(f.v(&["update", &x]), "back to X");
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock fork of `trunk` newer than the check-in of Gossil, with no other branch, is
+/// admitted, and each command works at either leaf.
+fn a_newer_stock_fork_of_trunk_alone() {
+    let f = Fixture::with_fossil(Fixture::minimal());
+    trunk_fork(&f, "trunk-fork-newer", true);
+    trunk_fork_checks(&f);
+}
+
+#[test]
+/// The rows of a newer stock fork of `trunk` alone give the checks of the oracle.
+fn the_rows_of_a_newer_stock_fork_of_trunk_alone() {
+    let f = Fixture::minimal();
+    f.apply("trunk-fork-newer");
+    trunk_tip_by_date(&f, true);
+    trunk_fork_checks(&f);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock fork of `trunk` older than the check-in of Gossil, with no other branch, is
+/// admitted, and each command works at either leaf.
+fn an_older_stock_fork_of_trunk_alone() {
+    let f = Fixture::with_fossil(Fixture::minimal());
+    trunk_fork(&f, "trunk-fork-older", false);
+    trunk_fork_checks(&f);
+}
+
+#[test]
+/// The rows of an older stock fork of `trunk` alone give the checks of the oracle.
+fn the_rows_of_an_older_stock_fork_of_trunk_alone() {
+    let f = Fixture::minimal();
+    f.apply("trunk-fork-older");
+    trunk_tip_by_date(&f, false);
+    trunk_fork_checks(&f);
+}
+
+#[test]
+/// With a fork, a row of `leaf` for a check-in that a check-in of its branch follows is
+/// refused by name, because it would take the tip.
+fn a_stale_leaf_row_beside_a_fork_is_refused() {
+    let f = Fixture::minimal();
+    f.apply("trunk-fork-older");
+    let x = one(
+        &f.repo,
+        "SELECT b.rid||'|'||b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='Add script'",
+    );
+    std::fs::write(f.ck.join("hello.py"), "print('hi')\nx\n").unwrap();
+    f.commit("after X", "2026-12-04T09:00:00.000", &[]);
+    let (rid, hash) = x.split_once('|').unwrap();
+    exec(&f.repo, &format!("INSERT INTO leaf VALUES({rid})"));
+    let message = f.verify_refuses();
+    assert!(
+        message.contains(&format!("the check-in {hash} is in the table leaf")),
+        "{message}"
+    );
 }

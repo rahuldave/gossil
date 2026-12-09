@@ -173,7 +173,8 @@ The fourth is for the case long-history-shared:
 - **The repository after 4,000 check-ins on trunk.** Before a working copy held one branch, the case
   made 2,000 shared and 2,000 private check-ins. Its repository was 2.2 times the size of the Fossil
   repository with the same 2,000 edits, over the limit of 1.5. In 0.55.0 it was 4.3 times.
-  A commit on trunk now writes one check-in, as Fossil does, and a row of `g_public_receipt`. A run
+  In 0.57.0 a commit on trunk wrote one check-in, as Fossil does, and a row of `g_public_receipt`.
+  Catalog 12 drops that table. A run
   of this case alone on 2026-12-09 used a release build of the change on top of `10f1ccb`. After the
   same 4,000 commits, the SQLite file of `gos` was 7.75 MB and that of Fossil 5.42 MB, 1.43 times.
   So the condition `repository-within-1.5x-fossil` is no longer an expected failure. Its record is in
@@ -561,7 +562,8 @@ Each value is one run of the release build, so the values of 0.55.0 are rough.
 In 0.53.0, each read of a control artifact also checked the owner again, which took about 0.4 ms. In
 0.55.0 the rule checks the owner once. The cost still grows with the count of tags, by about 0.1 ms
 for each tag in these runs. At that rate a write in a repository of 50,000 tags would hold the lock for about 5 s.
-The Gest task `mknqmwpp` follows up a rule that checks only the new control artifacts.
+Catalog 12 keeps the parse of each control artifact in the tag-check table, as the section
+[Results of the tag-check table of catalog 12](#results-of-the-tag-check-table-of-catalog-12) gives.
 
 ## Results of the size and branch fixes of version 0.56.1 on 8 December 2026
 
@@ -586,13 +588,15 @@ Three changes give these values:
 
 - A delta replaces the row of its blob, so SQLite merges the mostly empty page of the old full version.
   The table `blob` of the 400 commits took 108 pages with 0.56.1, and 410 with 0.55.0.
-- A second check of the public rule in one write runs only after a write to a watched table. The
-  watched tables are all the tables of the file except eight tables of the checkouts. An update ran
-  the rule four times, and now runs it twice.
+- A second check of the public rule in one write ran only after a write to a watched table. The
+  watched tables were all the tables of the file except eight tables of the checkouts. An update ran
+  the rule twice in place of four times. Catalog 12 drops this skip, as the section
+  [Results of the tag-check table of catalog 12](#results-of-the-tag-check-table-of-catalog-12) gives.
 - The rule read the public check-ins of stock Fossil with a query that read every row of `tagxref`
   of a `sym-` tag for each check-in. A shared commit after 2,000 others spent 3 s in that query,
-  twice. The query now takes first the public check-ins with no receipt, which stock Fossil wrote. A
-  build with only the first change took 4,647 s for the 2,000 commits.
+  twice. The query then took first the public check-ins with no receipt, which stock Fossil wrote. A
+  build with only the first change took 4,647 s for the 2,000 commits. Catalog 12 has no receipts,
+  so the query now takes first every public check-in. No run has measured that cost yet.
 
 The update by name at 1,000 branches spent 0.4 s to 1.2 s in the sync of the 100 files that it wrote.
 Each of the two checks of the rule took about 0.05 s. Gest task `tunsqyup` follows up the sync.
@@ -629,3 +633,48 @@ A private file of 50 MB grew by 1 MB in each of 200 commits, with the 0.55.0 bui
 In both repositories, free pages make up about half the file. The old full version is freed only after the
 new full version is stored, so the file holds both. Gest task `wnrxrwvz` follows up a commit that
 stores the delta of the old version first.
+
+## Results of the tag-check table of catalog 12 on 9 December 2026
+
+These values come from runs by hand on 9 December 2026, on Linux with 16 cores and a btrfs disk, from
+release builds. Other work ran on the machine, at a load of 4 to 17, so the times are rough. The old
+build is slice 1 of catalog 12, which parses each control artifact in each check. The new build reads
+the tag-check table `g_control_card`. Each build ran each step twice, once with the triggers that let a
+second check skip the rule, and once with no trigger. For a step that ran in more than one round,
+the table gives the value of each round.
+
+| Step | Old, triggers | Old, no trigger | New, triggers | New, no trigger |
+|---|---|---|---|---|
+| Shared first commit of 10,000 working files | 1.65 s, 1.68 s | 1.16 s, 1.16 s | 2.13 s, 1.67 s | 1.17 s, 1.17 s |
+| Next commit of the 10,000 edited working files | 2.45 s, 2.51 s | 1.96 s, 1.97 s | 2.67 s, 2.55 s | 2.05 s, 2.01 s |
+| Private first commit of 20,000 working files | 3.36 s, 3.36 s | 2.31 s, 2.34 s | 3.52 s, 3.46 s | 2.35 s, 2.31 s |
+| Commit of one changed line, 1,000 tags | 82 ms to 85 ms | 79 ms | 37 ms to 39 ms | 33 ms to 35 ms |
+| `tag add`, 1,000 tags | 71 ms | 67 ms | 35 ms | 33 ms |
+| Shared first commit of 150,000 working files | 25.5 s | 18.0 s | 26.6 s | 18.9 s |
+| Private commit of the 150,000 edited working files | 44.3 s | 30.9 s | 54.8 s | 35.7 s |
+| `revert` of one working file, 300,000 blobs | 10.8 s | 4.8 s | 4.5 s | 4.8 s |
+
+The triggers cost about 50 µs for each working file of a bulk commit, and up to 130 µs on the
+commit of 150,000 private working files. The first check of each write takes about 4.5 ms to make
+them.
+
+Each check of the rule took these times:
+
+| Repository | Old | New |
+|---|---|---|
+| Fresh, 1,000 tags | 17 ms to 23 ms | 4.5 ms to 5.6 ms |
+| After the shared first commit of 10,000 working files | 2.6 ms | 2.6 ms |
+| After the private first commit of 20,000 working files | 11.3 ms to 11.7 ms | 11.3 ms to 11.9 ms |
+| 300,000 blobs, half of them private | 105 ms to 270 ms | 105 ms to 210 ms |
+
+The last row measures the rule of catalog 12 on the SQLite file where the old rule, which read the
+receipts, took 315 ms. That SQLite file held 150,000 public and 150,000 private working files. The
+cost of the rule there comes from the rows of the private ledger and of `mlink`, and not from the
+control artifacts.
+
+The skip saved one or two checks in an update, a revert, an undo or a redo. With 300,000 blobs a
+revert ran four checks of about 105 ms with no trigger, and two with the triggers. So the skip
+saved about 0.2 s, and the new build gave 4.5 s with the triggers and 4.8 s without. The old build
+took 10.8 s with the triggers in a run at a load of 17, and other work on the machine explains that
+value. The triggers cost more on each bulk commit than the skip saved, so catalog 12 drops them. The
+Gest task `nwlrmmnt` asked for this cut.

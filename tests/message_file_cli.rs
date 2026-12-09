@@ -234,7 +234,7 @@ fn a_comment_larger_than_an_argument_is_committed_whole() {
     );
     assert_eq!(
         String::from_utf8(verified.stdout).unwrap(),
-        "verified: 2 check-ins, 0 issues, 16 tables compared\n",
+        "verified: 2 check-ins, 0 issues, 15 tables compared\n",
         "{}",
         String::from_utf8_lossy(&verified.stderr)
     );

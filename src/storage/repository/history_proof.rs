@@ -93,8 +93,9 @@ pub(super) struct Replay {
     /// Each card `T +closed *` of `commit --close` and `T +sym-NAME *` of
     /// `commit --tag` that a check-in holds.
     own_tags: Vec<OwnTag>,
-    /// The RID and receipt of each check-in that stock Fossil added.
-    foreign: Vec<(i64, i64)>,
+    /// The RID and receipt of each public check-in, which the proof checks by the rules
+    /// of Fossil, whoever wrote it.
+    public: Vec<(i64, i64)>,
     /// The `cherrypick` rows of the Q cards of the check-ins of stock Fossil.
     cherrypick: usize,
 }
@@ -111,9 +112,9 @@ pub(super) struct OwnTag {
     pub(super) julian: f64,
     /// The name of the tag, `closed` or `sym-NAME`.
     pub(super) tagname: String,
-    /// The order key of the new `tag` row within the receipt. It is the RID for a
-    /// check-in of stock Fossil, whose tags may take their IDs in any order within the
-    /// receipt, and 0 for one of Gossil.
+    /// The order key of the new `tag` row within the receipt. It is the RID for a public
+    /// check-in of any writer, which Fossil's rules check, and whose tags may take their
+    /// IDs in any order within the receipt. It is 0 for a private check-in of Gossil.
     pub(super) order: i64,
 }
 
@@ -144,7 +145,7 @@ impl Replay {
             tagxref: 0,
             branch_names: Vec::new(),
             own_tags: Vec::new(),
-            foreign: Vec::new(),
+            public: Vec::new(),
             cherrypick: 0,
         }
     }
@@ -280,7 +281,7 @@ impl Replay {
             tagxref: self.tagxref,
             branch_names: self.branch_names,
             own_tags: self.own_tags,
-            foreign: self.foreign,
+            public: self.public,
             cherrypick: self.cherrypick,
         })
     }
@@ -304,8 +305,8 @@ pub(super) struct ReplayFacts {
     pub(super) branch_names: Vec<(i64, i64, String)>,
     /// Each card `T +closed *` and `T +sym-NAME *` of the check-ins.
     pub(super) own_tags: Vec<OwnTag>,
-    /// The RID and receipt of each check-in that stock Fossil added.
-    pub(super) foreign: Vec<(i64, i64)>,
+    /// The RID and receipt of each public check-in, of any writer.
+    pub(super) public: Vec<(i64, i64)>,
     /// The `cherrypick` rows of the Q cards of the check-ins of stock Fossil.
     pub(super) cherrypick: usize,
 }
@@ -725,8 +726,8 @@ impl WriteTransaction<'_> {
         let commit = &walked.commit;
         let parent = parents.primary;
         replay.checkins.push((commit.rid, commit.receipt));
-        if walked.foreign {
-            replay.foreign.push((commit.rid, commit.receipt));
+        if walked.fossil_rules {
+            replay.public.push((commit.rid, commit.receipt));
         }
         if parents.private {
             replay.private.push((commit.rid, commit.receipt));
@@ -745,16 +746,17 @@ impl WriteTransaction<'_> {
                 receipt: commit.receipt,
                 julian: commit.julian,
                 tagname,
-                order: if walked.foreign { commit.rid } else { 0 },
+                order: if walked.fossil_rules { commit.rid } else { 0 },
             });
         }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
             if named.insert(file.rid) {
                 // A push of stock Fossil can bring a file in an earlier round trip than
-                // its check-in. The proof of the blobs refuses such a file when its
-                // receipt is one of Gossil, which made private content public.
-                let receipt = if walked.foreign {
+                // its check-in, and a public commit of Gossil can make public a file
+                // that a private commit stored. `refuse_exposed` refuses a file of the
+                // private ledger that a public check-in of another writer holds.
+                let receipt = if walked.fossil_rules {
                     (*receipt).max(commit.receipt)
                 } else {
                     *receipt
@@ -790,7 +792,7 @@ impl WriteTransaction<'_> {
         // then hold its value, which must be within a millisecond of the D card. It is
         // read from `omtime`, because Fossil's `time_fudge` may lower `mtime` and never
         // changes `omtime`.
-        if walked.foreign
+        if walked.fossil_rules
             && let Some(rows) = self
                 .keyed(
                     "SELECT coalesce(omtime,mtime) AS d FROM event WHERE objid=?1 AND typeof(d)='real'",
@@ -835,7 +837,23 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await
-            .map(|held| held.is_some_and(|held| held == plink));
+            .map(|held| {
+                // Fossil's rules hold for each public check-in, whoever wrote it. So the
+                // date of a `plink` row may be Gossil's sum or Fossil's, as a stock
+                // crosslink writes the event row again and keeps the link.
+                held.is_some_and(|held| {
+                    held.len() == plink.len()
+                        && held.iter().zip(&plink).all(|(held, row)| {
+                            held.len() == row.len()
+                                && held.iter().zip(row).enumerate().all(|(index, (a, b))| {
+                                    a == b
+                                        || (walked.fossil_rules
+                                            && index == 3
+                                            && super::recorded_history::near_date(a, commit.julian))
+                                })
+                        })
+                })
+            });
         self.defer(replay, result)?;
         // Each Q card of a check-in of stock Fossil gives one `cherrypick` row, as
         // Fossil's crosslink does with REPLACE, so a repeated target gives one.
@@ -940,7 +958,7 @@ impl WriteTransaction<'_> {
                     replay,
                     (commit.rid, commit.receipt, &date),
                     branch,
-                    walked.foreign,
+                    walked.fossil_rules,
                     work,
                 )
                 .await;
@@ -1418,7 +1436,7 @@ impl WriteTransaction<'_> {
         work.count_comparison();
         let stock_receipts: BTreeSet<i64> = tables
             .replay
-            .foreign
+            .public
             .iter()
             .map(|(_, receipt)| *receipt)
             .collect();
@@ -1451,20 +1469,11 @@ impl WriteTransaction<'_> {
         // and the row of each file, and admission read each issue and the shared root.
         // So the table equals replay when each row is a member. The root is public, each
         // issue is private, and each check-in and file is public on a shared branch and
-        // private on a private branch. Each public artifact is in `unclustered` and has
-        // a receipt, and no private one is or has, except as the checks below allow for
-        // clusters, stock artifacts and a private file that a stock check-in made public.
+        // private on a private branch. Each public artifact is in `unclustered`, and no
+        // private one is, except as the checks below allow for clusters and for a private
+        // file of the private ledger that a public check-in of another writer made public.
         let clusters = &tables.clusters;
         let cluster = |rid: i64| clusters.rids.binary_search(&rid).is_ok();
-        let mut foreign_rids: Vec<i64> = tables
-            .replay
-            .foreign
-            .iter()
-            .map(|(rid, _)| *rid)
-            .chain(controls.foreign.iter().map(|(rid, _)| *rid))
-            .chain(wiki.rids.iter().copied())
-            .collect();
-        foreign_rids.sort_unstable();
         // A push of stock Fossil can take several round trips, each with its own
         // receive record, so a file can arrive in a record before its check-in.
         let mut stock_files: BTreeSet<i64> = BTreeSet::new();
@@ -1486,7 +1495,7 @@ impl WriteTransaction<'_> {
         loop {
             let (rows, last) = self
                 .page(
-                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid)),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid),coalesce((SELECT min(c.rcvid) FROM mlink m JOIN blob c ON c.rid=m.mid WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=c.uuid AND r.supporting_root=c.uuid)),0),EXISTS(SELECT 1 FROM g_receive g WHERE g.rcvid=b.rcvid) FROM blob b",
+                    "SELECT b.rid,b.uuid,b.rcvid,EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0),EXISTS(SELECT 1 FROM mlink m WHERE m.fid=b.rid AND m.fid<>0 AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=m.mid)),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),EXISTS(SELECT 1 FROM unclustered u WHERE u.rid=b.rid),EXISTS(SELECT 1 FROM g_private_ledger g WHERE g.rid=b.rid) FROM blob b",
                     "b.rid",
                     after,
                     width,
@@ -1502,38 +1511,38 @@ impl WriteTransaction<'_> {
                     Value::Integer(public_file),
                     Value::Integer(private),
                     Value::Integer(unclustered),
-                    Value::Integer(receipt),
-                    Value::Integer(foreign_holder),
-                    Value::Integer(own_record),
+                    Value::Integer(ledger),
                 ] = row.as_slice()
                 else {
                     return Err(differs());
                 };
                 let private = *private == 1;
                 let unclustered = *unclustered == 1;
-                // A public artifact that stock Fossil added has no receipt: a check-in or
-                // a control artifact of stock Fossil, or a file that a push or a commit of
-                // stock Fossil brought. `refuse_exposed` refused one under a receive
-                // record of Gossil before the walk.
-                let foreign_artifact = foreign_rids.binary_search(rid).is_ok();
-                // A private file of Gossil whose bytes a check-in of stock Fossil also
-                // holds: Fossil's crosslink took it out of `private` and did not put it
-                // in `unclustered`. Rule 5 of `refuse_exposed` refused each such file
-                // before the walk but the empty file, whose bytes show nothing.
-                let made_public =
-                    !private && *receipt == 0 && *foreign_holder > 0 && *own_record == 1;
-                if !private && *receipt == 0 && *foreign_holder > 0 && !made_public {
+                // A private file of the private ledger whose bytes a public check-in of
+                // another writer also holds: Fossil's crosslink took it out of `private`
+                // and did not put it in `unclustered`. Rule 5 of `refuse_exposed` refused
+                // each such file before the walk but the empty file, whose bytes show
+                // nothing.
+                let made_public = !private && *ledger == 1;
+                // A public file that a public check-in holds may come under the receive
+                // record of a push of stock Fossil, or of an earlier private commit of
+                // Gossil, so its record may own several artifacts.
+                if !private && *public_file == 1 && !made_public {
                     stock_files.insert(*rcvid);
                 }
-                let unreceipted = foreign_artifact || *foreign_holder > 0;
                 // A cluster takes the artifacts that it names out of `unclustered`. It
-                // names no private artifact, and it has no receipt of publication.
+                // names no private artifact.
                 let in_cluster = clusters.names.contains(uuid);
+                // Gossil wrote each private check-in and each issue, so each has a row of
+                // the private ledger.
+                let unlisted = private
+                    && *ledger == 0
+                    && (issue_rids.binary_search(rid).is_ok()
+                        || private_checkins.binary_search(rid).is_ok());
                 if private != expect_private(*rid, *public_file == 1)
                     || (private && (unclustered || in_cluster))
                     || (!private && !unclustered && !in_cluster && !made_public)
-                    || ((*receipt == 1) == (private || cluster(*rid))
-                        && !(unreceipted && *receipt == 0 && !private))
+                    || unlisted
                 {
                     return Err(differs());
                 }
@@ -1575,29 +1584,6 @@ impl WriteTransaction<'_> {
             return Err(differs());
         }
         work.count_comparison();
-        work.count_comparison();
-        // Each receipt names a public artifact: a public check-in itself, or a file
-        // that the check-in brought, which has an `mlink` row of that check-in. The
-        // check-in of a file receipt has its own receipt, because Gossil writes both in
-        // one commit, so a check-in of Gossil whose own receipt is gone does not pass
-        // as one of stock Fossil.
-        let receipts = self
-            .count_rows(
-                "SELECT count(*) FROM g_public_receipt NOT INDEXED",
-                vec![],
-                work,
-            )
-            .await?;
-        let valid = self
-            .count_rows(
-                "SELECT count(*) FROM g_public_receipt r JOIN blob h ON h.uuid=r.native_hash JOIN blob s ON s.uuid=r.supporting_root WHERE r.validation_class='local-explicit-publication' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=h.rid) AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=s.rid) AND EXISTS(SELECT 1 FROM event e WHERE e.objid=s.rid AND e.type IN('ci','g')) AND (h.rid=s.rid OR EXISTS(SELECT 1 FROM mlink m WHERE m.mid=s.rid AND m.fid=h.rid)) AND EXISTS(SELECT 1 FROM g_public_receipt o WHERE o.native_hash=r.supporting_root AND o.supporting_root=r.supporting_root)",
-                vec![],
-                work,
-            )
-            .await?;
-        if receipts != valid {
-            return Err(differs());
-        }
         work.count_comparison();
         // A stock `fossil push` or `fossil sync` that sends nothing deletes the rows of
         // `unsent`, so the table may hold any subset of the replay rows. Those rows are
@@ -1669,8 +1655,8 @@ impl WriteTransaction<'_> {
             .receipts
             .iter()
             .copied()
-            .chain(tables.replay.foreign.iter().map(|(_, receipt)| *receipt))
-            .chain(controls.foreign.iter().map(|(_, receipt)| *receipt))
+            .chain(tables.replay.public.iter().map(|(_, receipt)| *receipt))
+            .chain(controls.public_records.iter().map(|(_, receipt)| *receipt))
             .chain(controls.private_receipts.iter().copied())
             .chain(wiki.foreign.iter().map(|(_, receipt)| *receipt))
             .chain(unversioned.iter().copied())

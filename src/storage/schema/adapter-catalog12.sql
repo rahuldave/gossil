@@ -1,8 +1,14 @@
--- Catalog11: catalog 10 with one head for each working copy. It drops the scope of each
+-- Catalog12: catalog 11 without the receipts of publication. It drops g_public_receipt and
+-- adds g_private_ledger, the RID of each private artifact that Gossil wrote. The proof
+-- refuses a ledger row whose artifact is no longer in Fossil's table private, which a
+-- stock fossil publish or a stock check-in of the bytes of a private file leaves. It also
+-- adds g_control_card, the tag-check table, a cache of the T cards of each control
+-- artifact.
+-- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start here, and no
--- migration reaches it. Catalog 10 added the tables of the compartment addressing
+-- and names the one head of a working copy `head`. New repositories start at catalog 12,
+-- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
 -- artifacts and the Gest field gossil_declaration. Catalog 9 added g_receive, the receive
@@ -14,7 +20,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=11),
+ storage_version INTEGER NOT NULL CHECK(storage_version=12),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -32,16 +38,25 @@ CREATE TABLE g_checkout(
  pending_version INTEGER NOT NULL CHECK(pending_version>=0),
  availability TEXT NOT NULL CHECK(availability IN('ready','recovering','blocked'))
 ) WITHOUT ROWID;
-CREATE TABLE g_public_receipt(
- native_hash TEXT NOT NULL,
- validation_class TEXT NOT NULL CHECK(validation_class IN('local-explicit-publication','independent-public-receipt','legacy-public-import')),
- supporting_root TEXT NOT NULL,
- PRIMARY KEY(native_hash,validation_class,supporting_root)
-) WITHOUT ROWID;
+-- The private ledger: the RID of each private artifact that Gossil wrote, in the
+-- transaction that wrote it. Gossil deletes the row in the transaction that makes the
+-- artifact public. A row whose artifact is not in the table private is private work that
+-- stock Fossil made public.
+CREATE TABLE g_private_ledger(
+ rid INTEGER PRIMARY KEY CHECK(rid>0)
+);
+-- The tag-check table: the parse of each control artifact, keyed by its RID and its hash.
+-- The rule of the public artifacts reads a row in place of a parse when the hash matches
+-- the blob of the RID. Each write stores the row of each control artifact that has none,
+-- and verify requires each row to equal a full parse.
+CREATE TABLE g_control_card(
+ rid INTEGER PRIMARY KEY CHECK(rid>0),
+ uuid TEXT NOT NULL CHECK(typeof(uuid)='text'),
+ cards BLOB NOT NULL CHECK(typeof(cards)='blob')
+);
 -- Each receive record that Gossil wrote, with the time of its rcvfrom row. Stock Fossil
 -- writes each receive record under a new rcvid, so no row of stock Fossil stands in for
--- one. A public artifact with no receipt under such a record was content of Gossil
--- that stock Fossil made public.
+-- one.
 CREATE TABLE g_receive(
  rcvid INTEGER PRIMARY KEY CHECK(rcvid>0),
  mtime REAL NOT NULL

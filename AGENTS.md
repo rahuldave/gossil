@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 11 repository and reads it again; its guide is
+  creation in a catalog 12 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -46,7 +46,7 @@ Read and follow @.agents/instructions/prose.md
   `gos v source add` and `gos v source list`, in `src/vcs_source.rs`, register a Git
   worktree and list the entries. `init` writes the `g_compartment` row `main`, and
   `issue init` the row `issues`. This build writes only the kind `compartment`, and
-  each other table of catalog 11 stays required-empty. `just record-oracle` checks an
+  each other table of catalog 12 stays required-empty. `just record-oracle` checks an
   entry with stock Fossil.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
@@ -170,8 +170,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 11, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6, 7, 8, 9 or 10 with exit 78 and a message to create a
+New repositories start at catalog 12, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7, 8, 9, 10 or 11 with exit 78 and a message to create a
 new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -179,8 +179,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 11. The metered private put admits
-only catalog 11, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 12. The metered private put admits
+only catalog 12, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
@@ -188,7 +188,7 @@ One branch per working copy. A working copy has one head, the check-in that it i
 at, public or private, and its branch is the branch of that head. The head lives in
 `g_checkout.head`.
 
-No working file has a scope, and catalog 11 has no table that holds one. The design
+No working file has a scope, and catalog 12 has no table that holds one. The design
 is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
 `compartment-addressing-amendment.md` of the specification. Compartments, which keep a private working file beside shared ones,
 come in a later step.
@@ -269,15 +269,20 @@ branch from a public head. `--scope` in any other form exits 69 with `SCOPE_REFU
 of `src/vcs_recording.rs`, before any write. `CommitOptions` carries `branch`,
 `shared`, `close`, `tags` and `dry_run`.
 
-The commit gives each new or
-published artifact a receipt in `g_public_receipt`, and moves the head to the new
-check-in. `make_public` in
+Private ledger: each private artifact that Gossil writes gets a row of
+`g_private_ledger`, keyed by its RID, in the transaction that writes it. The
+ledger holds file content, manifests, control artifacts, tickets, and the payloads and
+carriers of the record store. They are written through `recording_put_payload` in `recording.rs` and the metered
+put in `src/storage/content.rs`. `make_public` in
 `src/storage/content/deltify.rs` publishes an existing private file version whose
-bytes a public commit records.
+bytes a public commit records, and deletes its ledger row in the same transaction.
+A commit moves the head to the new check-in. Catalog 12 has no receipts of
+publication.
 
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks
-`trunk`, each shared branch, each private branch and the stock side lines. A commit
-must start from the open leaf of the branch of the head. Any other start is refused
+`trunk`, each shared branch, each private branch and the side lines. A commit
+must start from an open leaf of the branch of the head, as in Fossil, so a commit at
+the leaf of a fork is accepted. Any other start is refused
 as `would fork`, unless `--branch NAME` starts a branch there. A fossil commit flag
 that this build lacks and a positional FILE are refused.
 
@@ -293,11 +298,22 @@ pulls and `unclustered` holds 100 rows or more, in `admit_clusters` of
 that holds the receive record of such a cluster, which an update after the pull
 stores.
 
-Stock artifacts: a public artifact with no row of `g_public_receipt` that names
-it as its own root is one that stock Fossil wrote, by a push back, a pull or a
-stock command on the file. The walk in `recorded_history.rs` reads a stock
-check-in on its line, and a stock fork as a side line from `side_lines`. Reads
-set `WriteTransaction.lenient`, so they show what the proof refuses, except a
+Public artifacts: Gossil does not tell the public check-ins that it wrote from those
+that stock Fossil wrote, by a push back, a pull or a stock command on the file.
+Fossil's rules check each public check-in and each public control artifact
+(`WalkedCommit.fossil_rules`). The walk in `recorded_history.rs` reads each public
+check-in on its branch, and a fork as a side line from `side_lines`.
+
+`line_tips` takes the newest open leaf of a branch by date as its tip, as `fossil
+update trunk` does. Each other open leaf is a fork. `Line::read` in `update.rs` joins
+each fork through `join_side`, so plain `update` moves a working copy on a fork to
+the leaf of that fork. `join_side` also joins, through first parents, a branch that
+starts from a check-in of a fork, a branch that starts from a public check-in that a
+read leaves out on a reserved name, and a working copy on no branch. It refuses a
+private check-in on the way. Only the private check-ins count against the bound of
+the generations.
+
+Reads set `WriteTransaction.lenient`, so they show what the proof refuses, except a
 delta manifest and a public Q card that names a private check-in. The proof
 replays stock renames, merges, cherry-picks, `fossil branch new`, tags, closes,
 `fossil amend`, wiki pages (`admit_wiki` in `stock_artifacts.rs`) and
@@ -313,14 +329,22 @@ the artifact. A read whose working copy is at a private check-in that a stock
 `fossil publish` made public goes on, and prints the note of `published_head` in
 `src/vcs_open.rs`, from `published_private_head` in `update.rs`.
 
-A second check in one write transaction skips the rule and
-`admit_arrivals` when the transaction wrote no watched table since they passed.
-`watched_writes` counts those writes with temporary triggers on every table
-except the seven of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
-to that list only when no write of it can change the verdict of either step, as
-the comment of the list explains.
+Tag-check table: the rule and `admit_controls` read the T cards of each control
+artifact from `g_control_card(rid, uuid, cards)`, through `control_cards` in
+`src/storage/repository/control_cards.rs`. They parse only a control artifact whose
+row is missing, names another hash or holds bytes that do not decode, and a write stores that row in its own
+transaction. A stock command that adds a control artifact adds no row, so the next
+write parses it. The full proof runs `prove_control_cards` first. It refuses, by its
+artifact, a row that differs from a full parse, a row that names no control artifact,
+and a missing row of a control artifact at or below the mark of `g_admitted`.
 
-It refuses a public artifact that names a private one, in `plink`,
+Each check of `check_recording_state` in a write runs the rule and
+`admit_arrivals`, and so does a second check in the same transaction. This build has
+no temporary triggers that let a second check skip them. On bulk commits such triggers
+cost about 50 µs for each working file, more than the second check costs. `docs/capacity.md` has the
+measurements.
+
+The rule refuses a public artifact that names a private one, in `plink`,
 `cherrypick`, `mlink` or a T card of a public control artifact. It refuses a
 public row of `tagxref` for the `tkt-` tag of a private task or project, which
 stock `fossil ticket change` writes. It refuses a public stock cancel, a `-sym-`
@@ -331,8 +355,10 @@ the manifest of a public check-in adds (`public_checkin_adds`), or that another
 public control artifact adds, is public, and a public stock add of a private
 name is accepted, because it publishes the name.
 
-It refuses a public artifact with no receipt under a receive record of `g_receive`, which
-holds each record that Gossil wrote, as `fossil publish` leaves it. It also
+It refuses a row of `g_private_ledger` whose artifact is no longer in Fossil's table
+`private`, and names the artifact. A stock `fossil publish` leaves that state. So
+does a public check-in that names the bytes, by a push, a pull or a stock commit.
+It also refuses a ledger row that names no artifact. It also
 refuses a T card that this build does not read, through `refuse_unread_card` in
 `private_branch.rs`, and an event of a kind that it does not read, such as a
 technote, through `refuse_unread_events` in `stock_artifacts.rs`.
@@ -343,10 +369,11 @@ Keep no second copy of these conditions in another check. Its recoveries are
 task or project, which holds the ticket ID, through `attachment_refusal` in
 `stock_artifacts.rs`, with `Do not push this file`.
 
-The part of the rule on content with no receipt admits only the empty file. It
-refuses other equal bytes by a push, a pull or a stock commit, because Fossil makes
-public each file that a public check-in names, even when the sender held only its
-hash.
+The ledger part of the rule admits only the empty file and a phantom. It refuses
+other equal bytes by a push, a pull or a stock commit, because Fossil makes public
+each file that a public check-in names, even when the sender held only its hash.
+`g_receive` and `g_admitted` stay, for the check of the receive records and for
+admission at arrival.
 
 Admission at arrival: `admit_arrivals` in `recording_admission.rs` runs in each
 write after `refuse_exposed`. When stock Fossil added a blob or a receive record
@@ -382,10 +409,10 @@ proof. A read prints a note through `unadmitted_arrivals`, in `admit` of
 Admission in `recording_admission.rs` accepts a `backlink` row whose source is a
 public check-in or a wiki tag, and refuses any other row.
 
-`stock_leaves` gives the `NOTE:` and `WARNING:` lines of
+`other_leaves` in `stock_artifacts.rs` gives the `NOTE:` and `WARNING:` lines of
 `status`. When the head of the working copy is no longer a leaf, the first
-stock leaf in RID order that follows it gets the `NOTE:`, and each other leaf a
-`WARNING:` of a fork. `just shared-oracle` runs `tests/stock_fossil_writes.rs`, and the
+other open leaf of its branch in RID order that follows it gets the `NOTE:`, and each
+other leaf a `WARNING:` of a fork. `just shared-oracle` runs `tests/stock_fossil_writes.rs`, and the
 guide is the section "Public artifacts that stock Fossil adds" of `docs/vcs.md`.
 
 `add` of a directory, or of `.` for the root, walks it as `fossil add DIR` does,
@@ -530,8 +557,8 @@ adds `T +closed *` and is refused on `trunk`. A plain commit on a shared branch 
 be at the open leaf of its branch, and writes the next S there.
 
 `branch close` and `branch reopen`
-write one public control artifact, with a receipt, for the shared leaves, and a
-private one for the private leaves. `shared_branch_facts` in
+write one public control artifact for the shared leaves, and a private one, with
+its ledger row, for the private leaves. `shared_branch_facts` in
 `recorded_history.rs` proves each S of a shared branch. `just branch-oracle`
 also checks a history of shared branches, and a working copy that moves from
 `release-1` to a private branch, against the pinned Fossil.
@@ -539,8 +566,8 @@ also checks a history of shared branches, and a working copy that moves from
 Tags: `src/vcs_tag.rs` parses `tag add`, `cancel`, `list` and `find`, and
 `src/storage/repository/tags.rs` plans and reads them. `save_control` in
 `private_branch.rs` writes each control artifact, private unless `--scope shared`
-on a public check-in, and `admit_controls` proves them, with a receipt for each
-public one. `commit --tag NAME` puts `T +sym-NAME *` in the new check-in, public or
+on a public check-in, and `admit_controls` proves them, each public one by Fossil's
+rules. `commit --tag NAME` puts `T +sym-NAME *` in the new check-in, public or
 private. `validate_recorded_history` compares each
 `tagxref` row of a tag with its newest card. A new branch cancels only the branch
 of its basis. `just branch-oracle` also checks a history of tags against the
@@ -560,14 +587,16 @@ Catalog 11 drops `g_path_scope`, `g_checkin_scope`, `g_pending_path`, the
 `shared_head` to `head`, and the journal keeps `old_head` and `new_head`. Catalog 11
 keeps the lift of `next_pending` and the `CHECK` of `g_journal` that requires it. The
 lift served the scope step of an add, which is gone, so a later catalog can lower it.
-A later change can still add a catalog.
+Catalog 12 drops `g_public_receipt` and adds `g_private_ledger(rid INTEGER PRIMARY
+KEY)` and the tag-check table `g_control_card`. A later change can still add a catalog.
 
-Each command refuses every catalog 7, 8, 9 or 10 repository,
+Each command refuses every catalog 7, 8, 9, 10 or 11 repository,
 by its marker or its schema fingerprint, with exit 78 and a message to create a new
-repository. `the_catalog_10_of_0_56_is_refused_with_exit_78` in
-`tests/catalog_line.rs` builds catalog 10 from `tests/fixtures/catalog10-from-11.sql`,
-and `the_catalog_10_fixture_has_the_fingerprints_of_catalog_10` checks that the fixture
-gives both catalog 10 fingerprints.
+repository. `the_catalog_11_of_0_57_is_refused_with_exit_78` in
+`tests/catalog_line.rs` builds catalog 11 from `tests/fixtures/catalog11-from-12.sql`,
+and `the_catalog_11_fixture_has_the_fingerprints_of_catalog_11` checks that the fixture
+gives both catalog 11 fingerprints. `the_catalog_10_of_0_56_is_refused_with_exit_78`
+applies `tests/fixtures/catalog10-from-11.sql` after it.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
@@ -629,7 +658,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 11 with and without that exact trigger, by two
+catalog admits catalog 12 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -865,7 +894,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.57.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.58.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

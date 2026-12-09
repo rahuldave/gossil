@@ -781,6 +781,33 @@ async fn public_payload_reuse_does_not_reclassify_native_identity() {
 }
 
 #[tokio::test]
+/// The shared view never serves a private check-in that the ledger lists, even after a
+/// stock `fossil publish` took it out of `private`.
+/// # Arguments
+/// No arguments.
+/// # Returns
+/// Unit after the refusal.
+/// # Panics
+/// Panics if the view serves the check-in.
+async fn the_shared_view_refuses_a_published_private_check_in() {
+    let mut f = Fixture::new().await;
+    let private = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+    // A stock fossil publish of the check-in deletes its row of private.
+    mutate(
+        &f.repo,
+        &format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{private}')"),
+    )
+    .await;
+    let refused = f
+        .owner
+        .shared_view()
+        .read_content(&private, limits().content)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.operation, "shared content unavailable");
+}
+
+#[tokio::test]
 /// Every one of the six public expectation fields participates in no-op admission.
 /// # Arguments
 /// No arguments.
@@ -2522,12 +2549,14 @@ async fn with_stale_index(repo: &std::path::Path, index: &str, sql: &str) {
 async fn the_proof_refuses_a_bad_row_past_the_first_page() {
     const DIFFERS: &str = "recording native projection differs";
     for (sql, expected) in [
-        // A file artifact gives its place in `private` to a RID that no blob has, so
-        // the file is private content made public, as `fossil publish` makes it.
+        // A file artifact gives its place in `private` and in the private ledger to a
+        // RID that no blob has. So the ledger rule does not see it, and the paged read
+        // of `private` must.
         (
             "UPDATE private SET rid=(SELECT max(rid)+1000 FROM blob)
-           WHERE rid=(SELECT max(fid) FROM mlink)",
-            "was private content that Gossil wrote",
+           WHERE rid=(SELECT max(fid) FROM mlink);
+         DELETE FROM g_private_ledger WHERE rid=(SELECT max(fid) FROM mlink)",
+            DIFFERS,
         ),
         // A RID that no blob has waits to be sent.
         (
