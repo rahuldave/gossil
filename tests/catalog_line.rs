@@ -1354,8 +1354,9 @@ fn audit_table_rows_are_refused_with_and_without_a_registration() {
     }
 }
 
-/// The tables of catalog 13 that this build does not write yet.
-const UNWRITTEN_TABLES: [&str; 13] = [
+/// The tables of catalog 13 that this build does not write yet. `gos v purge` writes
+/// `g_purged`, whose rules `a_purge_record_without_its_shun_row_is_refused` checks.
+const UNWRITTEN_TABLES: [&str; 12] = [
     "g_change",
     "g_change_commit",
     "g_change_done",
@@ -1368,7 +1369,6 @@ const UNWRITTEN_TABLES: [&str; 13] = [
     "g_change_supersedes",
     "g_checkout_compartment",
     "g_current_change",
-    "g_purged",
 ];
 
 /// Put one row into `table`, with the real owner and checkout in their columns, so that only
@@ -1452,6 +1452,34 @@ fn rows_of_unwritten_catalog13_tables_are_refused_with_no_checkout() {
             &format!("unsupported nonempty table: {table}"),
         );
     }
+}
+
+#[test]
+/// A row of `g_purged` that `gos v purge` did not write, with no row of `shun` beside it,
+/// is refused by `gos v verify` and by a write, with and without a checkout, and each
+/// refusal keeps every byte.
+fn a_purge_record_without_its_shun_row_is_refused() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    let hash = "a".repeat(64);
+    let row = format!("INSERT INTO g_purged VALUES('{hash}','p','2026-12-09 00:00:00')");
+    let message = format!("the purged artifact {hash} has no row in shun");
+    let (temp, root, _second, repo) = registered_with(binary, &row);
+    verify_refuses(binary, temp.path(), &repo, &message);
+    let before = bytes(&repo);
+    let output = invoke(
+        binary,
+        temp.path(),
+        &root,
+        &repo,
+        &["add", "--path", "file"],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains(&message), "{stderr}");
+    assert_eq!(bytes(&repo), before);
+    let (temp, repo) = create(binary, "init");
+    write(&repo, &row);
+    verify_refuses(binary, temp.path(), &repo, &message);
 }
 
 #[test]

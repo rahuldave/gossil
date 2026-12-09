@@ -125,6 +125,10 @@ repository. With
 `--restore BACKUP`, it writes the backup back over the repository through SQLite. A backup holds
 every private file, check-in and task, so keep it private.
 
+The command [`gos v purge files PATH --yes`](docs/cli.md#remove-a-path-from-the-private-commits)
+removes the bytes of each version of a path from the private commits, such as a secret that an agent
+committed. Each commit keeps its hash. A backup made before the purge still holds the bytes.
+
 Native storage initializes an empty public root without a checkout through the
 library API. It can then register any number of existing directories that do not
 overlap, and authenticate each registration by ID or exact root. Registration changes the database only; it

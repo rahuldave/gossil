@@ -3008,9 +3008,9 @@ planned version, and not the name that you gave. So `update prev` or
 
 ### Read commands beside a writer
 
-`info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`, `task list` and `task show` write
-nothing. Each of them opens the repository in one read transaction, which SQLite
-calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
+`info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`, `purge list`, a purge without `--yes`,
+`task list` and `task show` write nothing. Each of them opens the repository in one read
+transaction, which SQLite calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
 repository. A commit of another process after the open stays unseen, so a proof
 or a page never mixes two states. Every repository of Gossil uses WAL, the
 write-ahead log of SQLite. In WAL mode a read waits for no writer, no writer
@@ -3265,7 +3265,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock, unlock, roles and source. Rename, sync, the binding of a Git commit to a task
+verify, backup, lock, unlock, roles, source and purge. Rename, sync, the binding of a Git commit to a task
 and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
@@ -3497,6 +3497,11 @@ creations. The third count gives the table comparisons that passed. Each
 comparison covers a whole table, so the third count does not grow with each new issue
 or check-in.
 
+After a purge, the proof admits each version that `g_purged` names, by the rules of
+[how the proof admits a purge](#how-the-proof-admits-a-purge). When the wipe of a purge is
+unfinished, the command prints the note that names `gos v purge --finish` and exits with 1, after
+the rest of the proof passed. The proof of one issue does not check the wipe.
+
 `--issue ID` takes a Gest ID or a prefix of one. Unlike `issue task show`, it does not prefer open
 tasks. The prefix must match exactly one task or project in the `combined` scope, whatever its status.
 
@@ -3530,12 +3535,191 @@ The command then exits with 74, the status of a database value that is not valid
 exits with 64. A prefix that names no issue, or more than one, exits with 66, with
 the messages of `issue task show`.
 
-A usage error or a failed write to stdout exits with 1. A repository at an older Gossil catalog exits with 78.
+A usage error, a failed write to stdout or an unfinished wipe of a purge exits with 1. A repository
+at an older Gossil catalog exits with 78.
 
 The proof bounds each artifact and each row by the limits of the CLI. No
 command sets a bound on the whole history. The time of the full proof grows with the
 count of issues and check-ins. A stock `fossil rebuild` drops the Gossil tables,
 and then the command exits with 78, as every command does.
+
+## Remove a path from the private commits
+
+Remove every version of a path from the private commits, print the record of the purges, or finish a
+wipe that another process blocked:
+
+```sh
+gos v purge files PATH... [--branch NAME] [--dry-run | --yes] [--repository REPO]
+gos v purge list [--repository REPO]
+gos v purge --finish [--repository REPO]
+```
+
+The four forms `gossil vcs purge`, `gossil v purge`, `gos vcs purge` and `gos v purge` all run the
+command. Without `--repository`, it takes the repository of the working copy of the current folder.
+Each PATH is a path from the root of the working copy, as `purge list` prints it, and not from the
+current folder. A purge may name several paths.
+
+`-n` is a short name of `--dry-run`. Each option may appear once. `--dry-run` with `--yes`, and
+`files` with no PATH, exit with 1 and print the usage lines.
+
+The design is slice 1 of the purge amendment of the specification. That page gives the reasons for
+each rule below, and the forms of later slices.
+
+### What a purge removes and keeps
+
+A purge keeps each commit, its hash, its comment, its user and its date. Each manifest still names the
+path and the hash of each version. Only the bytes of each version go. `--branch NAME` limits the purge
+to the private commits of one branch. Without it, the purge takes every private commit that names the
+path.
+
+In one write transaction with the SQLite setting `secure_delete` on, `gos v purge files PATH --yes`
+does these things:
+
+1. It stores in full each kept artifact that was a delta of a removed version.
+2. It deletes the blob of each version, with its rows in `delta`, in `private` and in
+   `g_private_ledger`, the [private ledger](native-storage.md#the-private-ledger).
+3. It sets `fid` and `pid` to 0 in each `mlink` row that named a removed version. A stock
+   `fossil rebuild` of a shunned hash writes the same value.
+4. It writes one row of Fossil's table `shun` for each removed hash, with the fixed comment
+   `gossil purge`, and one row of `g_purged` with the hash, the path and the time.
+5. It clears the saved undo state of each working copy that names the path. A later `gos v undo` then
+   prints `nothing to undo`.
+
+It prints one block for each path. The block names each removed version and each private commit that
+keeps its hash. The last line of the block says that each backup made before the purge still holds the bytes:
+
+```text
+purge token.txt: removed 1 versions from 1 private commits, which keep their hashes
+  version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
+  commit  9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+```
+
+Without `--yes`, the command prints the same block with `would remove`, and changes no byte of the
+SQLite file. `--dry-run` then exits with 0. A purge with neither flag exits with 1, and adds a line
+on stderr that names `--yes` and `--dry-run`. So an agent must ask for the purge on purpose. A purge
+has no undo. Only a backup brings the bytes back.
+
+### After a purge
+
+`gos v cat` of the path at a commit that the purge kept prints `PATH: purged on DATE` on stderr, and
+exits with 1. `gos v diff` of two such commits does the same. Each other path of the commit reads as
+before. `gos v update` and `gos v checkout` to such a commit refuse before any write, and name the path
+and the date of the purge.
+
+A commit of the same bytes is refused. The message names the path and the date of the purge, and asks
+to change the working file or remove it. A stock pull from a copy made before the purge does not bring
+the bytes back, because Fossil does not receive a shunned hash.
+
+`gos v purge list` is a read command, as `status` is. It prints one line of output for each removed version,
+with its hash, the time of the purge in UTC and its path:
+
+```text
+e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:04:39 token.txt
+```
+
+### Refusals of a purge
+
+The purge refuses each case below before any effect, exits with 1 and names the cause. A dry run
+refuses the same cases:
+
+| Case | Message starts with |
+|---|---|
+| No private commit names the path, or none of the branch of `--branch` | `purge refuses: no private commit` |
+| Every version in the selected commits is empty or purged already | `purge refuses: no version of PATH in the selected commits holds bytes to purge; each one is empty or already purged, as gos v purge list shows` |
+| The tip of a branch still holds the path | `purge refuses: the tip HASH of the branch NAME still holds PATH` |
+| A public commit names the path, or a version is a public artifact | `purge refuses: the bytes are public` |
+| An unversioned file of `fossil uv add` holds a version | `purge refuses: the bytes are public, because the unversioned file NAME holds the version` |
+| Another path of a kept commit has the same bytes | `purge refuses: the bytes of PATH at HASH are also the file` |
+| The same bytes are another artifact, such as a check-in or a tag | `purge refuses: the bytes of PATH at HASH are also another artifact` |
+| A working copy tracks the path or shows a commit that holds it | `purge refuses: a working copy still shows PATH` |
+| An update journal is open in a working copy | `purge refuses: an update journal is open in the working copy ID` |
+| A kept artifact is a delta of a removed version, and is too large to store in full | `purge refuses: a kept artifact is too large to store in full` |
+
+For the tip, remove the path with `gos v rm --path PATH`, delete the working file and commit. For
+bytes that two paths share, name both paths in one purge. The message about a working copy lists each
+one with the command to run there, `gos v update` in its folder. For a working copy whose folder is
+gone, it names `gos v close --force`. A purge writes only in its own working copy, so it does not move
+another one.
+
+This slice purges only private commits. A path of `trunk` or of another shared branch is refused, before
+and after a push.
+
+### The wipe of free pages and the write-ahead log
+
+`secure_delete` overwrites each page that the purge frees. After the commit, the purge runs `VACUUM`,
+which writes each page of the SQLite file again, and then `PRAGMA wal_checkpoint(TRUNCATE)`, which
+empties the write-ahead log. The `VACUUM` needs free disk space of about the size of the SQLite file.
+
+A read of another process, such as `gos v timeline`, blocks the checkpoint. The purge then waits for the
+busy timeout of 15,000 ms. When the write-ahead log still holds frames, the purge has still removed
+the bytes from the live rows. It prints this line on stderr and exits with 1:
+
+```text
+purged, but the WAL still holds old pages; close the other gos processes and run gos v purge --finish
+```
+
+It also leaves the row `gossil-purge-unwiped` in Fossil's table `config`. While the row is there:
+
+- Most commands, such as `status` and `purge list`, print a note on stderr that names
+  `gos v purge --finish`. Many write commands also try the wipe again, without waiting.
+- `gos v verify`, without `--issue`, prints the note and exits with 1, after the rest of the proof
+  passed.
+- The row stays until a wipe completes. `gos v purge --finish` completes it, and so can the retry
+  of a write command or the wipe of a later purge.
+
+This build does not give the note or the retry in every command. A later change gives both in each
+command that opens the SQLite file.
+
+Close the other processes, then run `gos v purge --finish`. It prints
+`the wipe of the purge is finished; the WAL is empty`, deletes the row and exits with 0. When a reader
+still blocks it, it says so and exits with 1. With no unfinished wipe, it prints
+`no wipe of a purge is unfinished` and exits with 0.
+
+### What a purge cannot reach
+
+- A backup made before the purge, a `.before-restore-TIME` copy of a restore, another computer and a
+  clone made with `--private` keep their copies. A restore of an older backup brings the bytes back,
+  with no record of the purge.
+- The hash of each version stays in the manifests and in `purge list`. A person who guesses the whole
+  content of a short working file can check the guess against the hash. So change a secret in any case.
+- A purge removes no text of a check-in comment, of a task or of a path name.
+- A purge writes one row of Fossil's table `shun` for each removed version, with its hash and the
+  fixed comment `gossil purge`. A `fossil clone`, a `fossil configuration push all` and a `fossil
+  configuration pull shun` copy these rows, so a public clone gets each purged hash. The comment names
+  no path, because a path name can itself be a secret. The path stays only in `g_purged`, which no
+  stock command sends.
+- The wipe stops at the SQLite file and its write-ahead log. A snapshot of the file system, an old
+  block of a disk, the history of a shell and the transcript of an agent can still hold the bytes.
+
+### How the proof admits a purge
+
+The proof of `gos v verify` admits a purged history by the rules below. Each write also checks the
+rows of `g_purged` and `shun`, and the state of each working copy, by the first two and the fifth rule:
+
+- Each `g_purged` row names a hash with no row in `blob`, so no blob and no phantom, and with a row in
+  `shun`.
+- Each `shun` row has a `g_purged` row. A row that the stock page `/shun` adds is refused, and so is a
+  lost `g_purged` row.
+- A manifest may name a hash with no blob only when a `g_purged` row names that hash with the same
+  path. A blob that `fossil purge` or `fossil test-content-erase` removed is still refused.
+- Each `mlink` row of a purged version has `fid` 0, as a stock rebuild writes it.
+- No state of a working copy, such as `g_vfile`, the update journal or the saved undo state, names a
+  purged hash.
+- No public commit names a purged hash.
+
+A stock `fossil rebuild` keeps the `shun` rows and drops the `g_` tables, and then each command exits
+with 78, as after each stock rebuild. `just purge-oracle` checks the stock reads, a stock rebuild of a
+copy, a stock pull from an old copy and a stock `fossil purge artifacts` of another blob, with the
+pinned Fossil.
+
+### Exit statuses of purge
+
+A purge, a dry run, `purge list` and a finished wipe exit with 0. A plan without `--yes` or
+`--dry-run`, a refusal, a usage error and a wipe that a reader blocked exit with 1. A repository at
+an older Gossil catalog, or one that lost its Gossil tables, exits with 78. After a lock that stays
+held for 15 seconds, the command runs once more, as the section
+[exit status and errors](#exit-status-and-errors) says.
 
 ## Back up and restore a repository
 

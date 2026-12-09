@@ -417,6 +417,15 @@ async fn read_file(
 ) -> Result<Vec<u8>, StorageError> {
     match file {
         Some(file) => {
+            // A version that `gos v purge` removed names its own path.
+            if file.rid == 0
+                && let Some((_, at)) = tx.purged_on(&file.hash).await?
+            {
+                return Err(StorageError::state(format!(
+                    "{}: purged on {at}",
+                    file.path
+                )));
+            }
             tx.read_recording_content_budget(principal, &file.hash, work)
                 .await
         }

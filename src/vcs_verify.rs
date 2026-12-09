@@ -124,6 +124,10 @@ async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Fa
     let mut owner = LocalOwnerRepository::open_read_only(&repository, limits).await?;
     let Some(prefix) = issue else {
         let summary = owner.verify(limits).await?;
+        // Rule 7 of the proof of a purged history: the wipe of each purge is finished.
+        if owner.purge_unwiped().await? {
+            return Err(fail(1, crate::vcs_purge::UNWIPED_NOTE.to_owned()));
+        }
         return Ok(format!(
             "verified: {} check-ins, {} issues, {} tables compared\n",
             summary.checkins, summary.issues, summary.tables

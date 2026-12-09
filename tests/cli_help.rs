@@ -7,7 +7,7 @@ fn binaries() -> [&'static str; 2] {
 }
 
 /// Every vcs command and alias that the help lists and the entry dispatches.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "init",
     "new",
     "open",
@@ -20,6 +20,7 @@ const COMMANDS: [&str; 16] = [
     "log",
     "verify",
     "user",
+    "purge",
     "test-delta-create",
     "test-delta-apply",
     "test-delta",
@@ -203,6 +204,10 @@ fn command_help_text_matches_each_grammar() {
         (
             "commit",
             "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
+        ),
+        (
+            "purge",
+            "Usage: gossil vcs purge files PATH... [--branch NAME] [--dry-run | --yes] [--repository REPO]\n       gossil vcs purge list [--repository REPO]\n       gossil vcs purge --finish [--repository REPO]\n",
         ),
         (
             "test-delta-apply",

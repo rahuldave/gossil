@@ -164,6 +164,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["purge"],
+        usage: crate::vcs_purge::USAGE,
+        summary: "Remove the bytes of a path from the private commits, and keep each commit and its hash",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["source"],
         usage: crate::vcs_source::USAGE,
         summary: "Register a Git repository in the source registry, or list the registered repositories",

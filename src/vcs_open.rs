@@ -763,6 +763,20 @@ async fn admit(
     if read && owner.published_private_head(&view.head).await? {
         eprintln!("{}", published_head(&view.head));
     }
+    // A purge whose wipe another process blocked: a read says so, and a write tries the
+    // wipe again before its own write, without waiting, and goes on with the note when
+    // it is still blocked.
+    if owner.purge_unwiped().await? {
+        // A dry run writes nothing, so only a write that finishes updates tries it.
+        let finished = if read || !finish {
+            None
+        } else {
+            owner.finish_purge(false).await?
+        };
+        if finished != Some(true) {
+            eprintln!("{}", crate::vcs_purge::UNWIPED_NOTE);
+        }
+    }
     // An update that a crash or a conflict interrupted is finished by the next
     // command that writes the checkout. A read only says so.
     if owner.unfinished_update(&view.checkout_id).await?.is_some() {

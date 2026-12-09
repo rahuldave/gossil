@@ -609,6 +609,26 @@ checks the `CHECK` of catalog 13, and `purged_rows_are_keyed_by_the_hash_and_the
 checks its key. `the_catalog_10_of_0_56_is_refused_with_exit_78`
 applies `tests/fixtures/catalog10-from-11.sql` after it.
 
+Purge: `gos v purge files PATH... [--branch NAME] [--dry-run | --yes]`, `purge list` and
+`purge --finish`, in `src/vcs_purge.rs`, build slice 1 of `purge-amendment.md` of the
+specification. `purge_files` in `src/storage/repository/purge.rs` removes the bytes of each
+version of a path from the private commits, and keeps each commit and its hash. It sets `fid`
+and `pid` of the `mlink` rows of the path to 0. It writes one `shun` row and one `g_purged` row
+for each hash, under `secure_delete`. `finish_purge` then runs `VACUUM` and a WAL checkpoint, and
+deletes the config row `gossil-purge-unwiped` when the checkpoint passes.
+
+While that row exists, `admit` in `src/vcs_open.rs` prints a note on each read, a write tries the
+wipe again without waiting, and `verify` exits 1. `prove_purges` holds the rules on `g_purged`,
+`shun` and the state of each working copy, and each write and the full proof run it. Admission
+accepts a `shun` row only when `g_purged` names its hash. The walk of `recorded_history.rs` and
+`expected_links` of `history_proof.rs` admit a missing blob of an F card only when `g_purged`
+names it with that path.
+
+`tests/purge_cli.rs` holds PRG-T01 to PRG-T11, and `just purge-oracle` runs its ignored tests with
+the pinned Fossil. The guide is the section "Remove a path from the private commits" of
+`docs/cli.md`, with a walk in `docs/vcs.md` and `docs/tutorial.md`. The masker of
+`tests/support/guide_transcript.rs` hides the time of a purge.
+
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
 `docs/capacity.md`.

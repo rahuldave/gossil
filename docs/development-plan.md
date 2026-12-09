@@ -197,6 +197,12 @@ Done in 0.59.0:
   command. A restore removes the copies that a killed restore left, and `add`
   never tracks a copy of the repository. `just backup-oracle` reads a backup with
   the pinned Fossil.
+- **Purge.** `purge files PATH --yes` removes the bytes of each version of a
+  path from the private commits, and keeps each commit and its hash. It writes a
+  `shun` row and a `g_purged` row for each removed version, then wipes the free
+  pages and the write-ahead log. `purge list` prints the record, and `purge
+  --finish` ends a wipe that a reader blocked. `just purge-oracle` checks a purged
+  SQLite file with the pinned Fossil.
 - **Lock against stock Fossil.** For a server or an agent host, `lock` adds a
   trigger that makes each stock command that opens the file as a repository
   refuse it. `unlock` drops the trigger, and `info` and `lock --status` print the
@@ -226,6 +232,9 @@ Remains:
   more than 2 times as long as in Fossil. With 20,000 files, so does an
   update from one branch to another.
 - **Merge.** No command.
+- **More forms of purge.** `purge` refuses a path of `trunk` or of another
+  shared branch. No command removes the commits of a branch, as `fossil purge
+  checkins` does, or carries a purge to another copy of the repository.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
 - **The other Gest commands.** Each other `gos i` command, such as `task update`,

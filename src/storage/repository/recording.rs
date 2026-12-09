@@ -1131,7 +1131,14 @@ impl WriteTransaction<'_> {
         .await?
             != 0
         {
-            return Err(StorageError::state("recording content shunned"));
+            // A purge shuns each hash that it removes, and Gossil does not store it
+            // again, as Fossil refuses to receive a shunned hash.
+            return Err(StorageError::state(match self.purged_on(name).await? {
+                Some((path, at)) => format!(
+                    "recording content shunned: these bytes are the version {name} of {path}, which gos v purge removed on {at}; Gossil does not store them again. Change the working file, or remove it, then commit again"
+                ),
+                None => "recording content shunned".to_owned(),
+            }));
         }
         work.charge_decoded(
             length

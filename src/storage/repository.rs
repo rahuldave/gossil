@@ -76,6 +76,8 @@ pub use update::{
 mod default_user;
 pub use default_user::UserSource;
 mod fossil_lock;
+mod purge;
+pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry};
 mod path_roles;
 pub use path_roles::DEFAULT_AGENTIC_GLOB;
 mod initialization;

@@ -1896,8 +1896,10 @@ Fossil's crosslink of a public check-in removes the private mark of each of its
 files. When a public check-in names such a file, the message names that check-in,
 its user and its date.
 
-The rule also refuses a row that names no artifact. Gossil removes no private
-artifact, so only an edit of the file by hand or a stock `fossil purge` leaves one.
+The rule also refuses a row that names no artifact. `gos v purge` is the one command of
+Gossil that removes a private artifact, and it deletes the ledger row of each artifact
+that it removes in the same transaction. So only an edit of the file by hand or a stock
+`fossil purge` leaves such a row.
 
 The rule admits one such file, the empty file, by any route, because it has no
 bytes, and a phantom, which holds none. It refuses each other file by any route. Fossil makes public each file
@@ -2177,14 +2179,20 @@ tag-check table. It drops the table `g_public_receipt`, the receipts of publicat
 catalog 11.
 
 Catalog 13 is catalog 12 with a new definition of `g_purged`, the table of the
-artifacts that a later `gos v purge` will remove. This build has no `gos v purge`, so
-the table stays empty. A `CHECK` on `g_purged.artifact_hash` requires the full SHA1 or
-SHA3-256 hash of an artifact in lowercase hex. Catalog 12 keyed the table by the hash
-alone. Catalog 13 keys it by the hash and the path, so a purge of several paths that
-share bytes writes a row for each path. Catalog 13 keeps every other table of catalog 12.
+artifacts that `gos v purge` removed. A `CHECK` on `g_purged.artifact_hash` requires the
+full SHA1 or SHA3-256 hash of an artifact in lowercase hex. Catalog 12 keyed the table by
+the hash alone. Catalog 13 keys it by the hash and the path, so a purge of several paths
+that share bytes writes a row for each path. Catalog 13 keeps every other table of
+catalog 12.
+
+`gos v purge files` writes one row of `g_purged` for each version and path that it
+removes, with the hash, the path and the time, and one row of Fossil's table `shun` for
+each hash. See
+[remove a path from the private commits](cli.md#remove-a-path-from-the-private-commits).
 
 Initialization writes the `g_compartment` row `main`, and `issue init` the row `issues`.
-`gos v source add` writes the rows of a Git entry. Each other new table stays empty in
+`gos v source add` writes the rows of a Git entry, and `gos v purge files` the rows of
+`g_purged`. Each other new table stays empty in
 this build, and each write and `verify` refuse a row there. Each command refuses a
 repository at catalog 7, 8, 9, 10, 11 or 12 with exit 78, by its marker or by the fingerprint
 of its schema, and there is no migration. A later change can add another catalog.

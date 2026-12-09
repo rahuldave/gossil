@@ -60,11 +60,11 @@ pub use repository::{
     HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
     LocalOwnerRepository, MaterializeKind, OtherLeaf, PendingAdd, PrivateIssueRequest,
     PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
-    SharedView, SkippedPath, SourceEntry, SourceLocation, TagEntry, TagOutcome, TagRequest,
-    TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
-    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
-    VersionStamp,
+    PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry, RecordReference, RecordedCheckin,
+    RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView, SkippedPath, SourceEntry,
+    SourceLocation, TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits,
+    UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome,
+    UpdateRequest, UserSource, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]
@@ -763,6 +763,59 @@ impl LocalStore {
         }
         Ok(owner)
     }
+    /// Rewrite every page of the SQLite file with `VACUUM`, outside any transaction.
+    ///
+    /// `gos v purge` runs it after its write, so no free page keeps an old version of
+    /// a removed artifact. `VACUUM` keeps each `INTEGER PRIMARY KEY`, such as the RID of
+    /// `blob`.
+    /// # Returns
+    /// Success after the `VACUUM`.
+    /// # Errors
+    /// Refuses a poisoned store, a store that holds a read snapshot, and engine
+    /// failures, such as a full disk.
+    pub(crate) async fn vacuum(&mut self) -> Result<(), StorageError> {
+        if self.snapshot {
+            return Err(StorageError::state(READ_ONLY));
+        }
+        let connection = self
+            .connection
+            .as_ref()
+            .ok_or_else(|| StorageError::state("store poisoned"))?;
+        connection.execute("VACUUM", ()).await?;
+        Ok(())
+    }
+
+    /// Copy the WAL into the SQLite file and empty it, with
+    /// `PRAGMA wal_checkpoint(TRUNCATE)`.
+    ///
+    /// The checkpoint waits for the busy timeout of 15,000 ms when `wait` is true, and
+    /// not at all otherwise. A reader of another process that still reads the WAL
+    /// blocks it.
+    /// # Arguments
+    /// * `wait` - Wait for the busy timeout, or give up at once.
+    /// # Returns
+    /// True when the WAL is empty, false when a reader or a writer blocked it.
+    /// # Errors
+    /// Refuses a poisoned store, a store that holds a read snapshot, and engine
+    /// failures.
+    pub(crate) async fn checkpoint(&mut self, wait: bool) -> Result<bool, StorageError> {
+        if self.snapshot {
+            return Err(StorageError::state(READ_ONLY));
+        }
+        let connection = self
+            .connection
+            .as_ref()
+            .ok_or_else(|| StorageError::state("store poisoned"))?;
+        if !wait {
+            connection.busy_timeout(Duration::ZERO)?;
+        }
+        let rows = materialize(connection, "PRAGMA wal_checkpoint(TRUNCATE)").await;
+        if !wait {
+            connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        }
+        checkpoint_done(&rows?)
+    }
+
     /// Lend the sole connection to a new transaction owner.
     /// # Arguments
     /// * `kind` - How the transaction begins and ends.
@@ -803,6 +856,26 @@ fn busy(error: &StorageError) -> bool {
             Some(libsql::Error::SqliteFailure(code, _)) if code & 0xff == 5
         )
     })
+}
+
+/// Read the result of `PRAGMA wal_checkpoint(TRUNCATE)`.
+///
+/// The one row holds the flag of a blocked checkpoint, the frames of the WAL and the
+/// frames that the checkpoint copied. A truncated WAL holds no frame.
+/// # Arguments
+/// * `rows` - The rows of the pragma.
+/// # Returns
+/// True when the checkpoint was not blocked and the WAL holds no frame.
+/// # Errors
+/// Refuses a result of another shape.
+fn checkpoint_done(rows: &[Vec<Value>]) -> Result<bool, StorageError> {
+    match rows {
+        [row] => match row.as_slice() {
+            [Value::Integer(busy), Value::Integer(log), _] => Ok(*busy == 0 && *log <= 0),
+            _ => Err(StorageError::state("wal_checkpoint result invalid")),
+        },
+        _ => Err(StorageError::state("wal_checkpoint result invalid")),
+    }
 }
 
 /// The refusal of a write through a store that holds a read snapshot.
@@ -2144,6 +2217,49 @@ mod tests {
         assert_eq!(
             read(&mut store, "PRAGMA journal_mode").await,
             vec![vec![Value::Text("wal".into())]]
+        );
+    }
+
+    /// `vacuum` and `checkpoint` refuse a read store and a poisoned store, and a
+    /// checkpoint result of another shape is refused.
+    /// # Panics
+    /// Panics if a refused store runs either, or an invalid result passes.
+    #[tokio::test]
+    async fn vacuum_and_checkpoint_refuse_a_read_or_poisoned_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        drop(LocalStore::open(&path).await.unwrap());
+        let mut store = reader(&path).await;
+        assert_eq!(store.vacuum().await.unwrap_err().operation, READ_ONLY);
+        assert_eq!(
+            store.checkpoint(true).await.unwrap_err().operation,
+            READ_ONLY
+        );
+        let mut store = LocalStore::open(&path).await.unwrap();
+        assert!(store.checkpoint(false).await.unwrap());
+        store.vacuum().await.unwrap();
+        drop(store.connection.take());
+        assert_eq!(
+            store.vacuum().await.unwrap_err().operation,
+            "store poisoned"
+        );
+        assert_eq!(
+            store.checkpoint(true).await.unwrap_err().operation,
+            "store poisoned"
+        );
+        let invalid = "wal_checkpoint result invalid";
+        assert_eq!(checkpoint_done(&[]).unwrap_err().operation, invalid);
+        assert_eq!(
+            checkpoint_done(&[vec![Value::Null]]).unwrap_err().operation,
+            invalid
+        );
+        assert!(
+            !checkpoint_done(&[vec![
+                Value::Integer(1),
+                Value::Integer(0),
+                Value::Integer(0)
+            ]])
+            .unwrap()
         );
     }
 

@@ -664,6 +664,10 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "purge")
+    {
+        return crate::vcs_purge::run(&args[2..]).unwrap_or_else(|error| failed(&*error));
+    }
     if args.first().is_some_and(|arg| arg == "vcs")
         && args.get(1).is_some_and(|arg| arg == "source")
     {
@@ -861,6 +865,7 @@ mod tests {
             "unlock",
             "user",
             "roles",
+            "purge",
             "source",
             "cat",
             "diff",
