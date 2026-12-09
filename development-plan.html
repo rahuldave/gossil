@@ -32,16 +32,16 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.58.0:</p>
+<p>Done in 0.59.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
 roles in the row <code>gossil-agentic-glob</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again. A new
-repository is at catalog 12, which keeps one head for each working copy, no
+repository is at catalog 13, which keeps one head for each working copy, no
 scope for a path and a ledger of its private artifacts. Each command refuses a
-repository at catalog 11 or older with
+repository at catalog 12 or older with
 exit 78, and there is no migration.</li>
 <li><strong>Private ledger and faster checks.</strong> Catalog 12 drops the receipts of
 <code>g_public_receipt</code>. In their place it keeps the
@@ -184,6 +184,11 @@ over it through SQLite. Each message that asks for a restore names this
 command. A restore removes the copies that a killed restore left, and <code>add</code>
 never tracks a copy of the repository. <code>just backup-oracle</code> reads a backup with
 the pinned Fossil.</li>
+<li><strong>Purge.</strong> <code>purge files PATH --yes</code> removes the bytes of each version of a
+path from the private commits, and keeps each commit and its hash. It writes a
+<code>shun</code> row and a <code>g_purged</code> row for each removed version, then wipes the free
+pages and the write-ahead log. <code>purge list</code> prints the record, and <code>purge --finish</code> ends a wipe that a reader blocked. <code>just purge-oracle</code> checks a purged
+SQLite file with the pinned Fossil.</li>
 <li><strong>Lock against stock Fossil.</strong> For a server or an agent host, <code>lock</code> adds a
 trigger that makes each stock command that opens the file as a repository
 refuse it. <code>unlock</code> drops the trigger, and <code>info</code> and <code>lock --status</code> print the
@@ -213,6 +218,8 @@ With 1,000 branches, <code>tag list</code> and an update to a branch by its name
 more than 2 times as long as in Fossil. With 20,000 files, so does an
 update from one branch to another.</li>
 <li><strong>Merge.</strong> No command.</li>
+<li><strong>More forms of purge.</strong> <code>purge</code> refuses a path of <code>trunk</code> or of another
+shared branch. No command removes the commits of a branch, as <code>fossil purge checkins</code> does, or carries a purge to another copy of the repository.</li>
 <li><strong>Sync.</strong> No Gossil command pushes, pulls or clones. A stock <code>fossil push</code> of
 a Gossil repository to a stock clone works, and <code>just issue-demo</code> checks it.</li>
 <li><strong>The other Gest commands.</strong> Each other <code>gos i</code> command, such as <code>task update</code>,

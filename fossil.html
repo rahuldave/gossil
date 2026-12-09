@@ -123,6 +123,9 @@ Gossil also writes no public artifact that names a private one.</p>
 public part of the file. The test checks this after each Gossil action, and the second table below
 gives the results. The state of each checkout is in the Gossil tables, and no stock command sends a
 Gossil table.</p>
+<p><code>gos v purge</code> is the one exception. It writes one row of Fossil’s table <code>shun</code> for each version that it
+removes, with the hash of the version and the fixed comment <code>gossil purge</code>. <code>fossil clone</code>, <code>fossil configuration push all</code> and <code>fossil configuration pull shun</code> copy these rows. So a public clone gets
+each purged hash, but no path. The path stays only in the Gossil table <code>g_purged</code>.</p>
 </section>
 <section id="what-is-the-same-in-both-programs" class="level2">
 <h2 class="anchored" data-anchor-id="what-is-the-same-in-both-programs">What is the same in both programs</h2>
@@ -287,12 +290,12 @@ tables. Their rows give known examples, and are not complete.</p>
 <tr>
 <td><code>fossil configuration export all OUT -R FILE</code>, <code>fossil configuration push all CLONE -R FILE</code>, <code>fossil deconstruct -R FILE DIR</code>, <code>fossil tarball trunk OUT -R FILE</code>, <code>fossil zip trunk OUT -R FILE</code>, <code>fossil sqlar trunk OUT -R FILE</code> and <code>fossil get FILE trunk --dest DIR</code>, while the <code>manifest</code> setting holds no <code>t</code></td>
 <td>safe</td>
-<td>They write only public files and settings. <code>fossil deconstruct</code> writes only the public artifacts. Known unsafe variants: an archive of a private check-in, or one made while <code>manifest</code> holds <code>t</code>, in the row below.</td>
+<td>They write only public files and settings. <code>fossil deconstruct</code> writes only the public artifacts. Known unsafe variants: an archive of a private check-in, or one made while <code>manifest</code> holds <code>t</code>, in the row below. After <code>gos v purge</code>, <code>configuration export all</code> and <code>configuration push all</code> also send the <code>shun</code> row of each purged version, with its hash and the fixed comment <code>gossil purge</code>.</td>
 </tr>
 <tr>
 <td><code>fossil clone FILE CLONE</code>, <code>fossil push CLONE -R FILE --once</code>, and <code>fossil pull CLONE -R FILE --once</code>, <code>fossil sync CLONE -R FILE --once</code> and <code>fossil bundle import BUNDLE --publish -R FILE</code> of a clone whose new history is one commit of an edited text file</td>
 <td>safe</td>
-<td>They carry only public artifacts. Gossil reads each stock check-in that a pull brings. Known unsafe variants: <code>--private</code>, and a pull, push or bundle that brings an artifact of a refused row.</td>
+<td>They carry only public artifacts. Gossil reads each stock check-in that a pull brings. Known unsafe variants: <code>--private</code>, and a pull, push or bundle that brings an artifact of a refused row. After <code>gos v purge</code>, a clone also gets the <code>shun</code> row of each purged version, with its hash and the fixed comment <code>gossil purge</code>.</td>
 </tr>
 <tr>
 <td>In a checkout of a stock clone, <code>fossil commit -m TEXT</code> of an edited file, <code>fossil tag add team-tag trunk</code>, <code>fossil merge docs</code> of the shared branch <code>docs</code> with no rename, and <code>fossil commit --branch team --allow-empty -m TEXT</code>, then <code>fossil push FILE -R CLONE --once</code></td>
