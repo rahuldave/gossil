@@ -7,7 +7,7 @@ The source CLI initializes empty repositories without a checkout, registers or
 reopens one native checkout, and offers three delta diagnostics. It
 <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">adds files and directories</a>,
 records private check-ins, and reads them with timeline and verify. Status marks pending additions, recorded paths,
-pending removals and missing files, and shows their actual scope.
+pending removals and missing files.
 <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit and
 leaves it on disk, as <code>fossil rm</code> does by default.</p>
 <p>The Rust library has typed converters for Gest tasks, projects, authors, artifacts,
@@ -15,9 +15,9 @@ iterations, tags, notes, relationships, entity tags and iteration tasks. It also
 task artifact emitter and native storage primitives. It stores and reads private task and project
 tickets, as the <a href="issue-ticket.html">issue ticket guide</a> says.</p>
 <p><a href="cli.html#open-a-native-checkout">Native checkout open</a> registers or reopens an
-existing directory and publishes its lookup locator. The library can record
-the complete private tracked tree. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-expose that operation. They find the repository and the checkout from the current folder, and take
+existing directory and publishes its lookup locator. The library records
+the complete tracked tree on the branch of the working copy. The source <a href="cli.html#commit-the-working-files">commit command</a>
+exposes that operation. It finds the repository and the checkout from the current folder, and takes
 the default user when <code>--user</code> is absent.</p>
 <p>The <a href="cli.html#issue-commands"><code>issue</code> group</a> recognises the names of the Gest commands. It runs
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a>, which creates the Gest project of an
@@ -157,22 +157,19 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.</p>
 </section>
 <section id="current-private-recording" class="level2">
 <h2 class="anchored" data-anchor-id="current-private-recording">Current private recording</h2>
-<p>The <a href="native-storage.html#private-recording-library">private recorder</a> saves a
+<p>The <a href="native-storage.html#private-recording-library">recorder</a> saves a
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs a stored scope before recording, and a commit
-records the paths of one scope. Add stores the private scope of a new agentic path,
-which is a path for the work of an agent, such as a file under <code>.agents/</code>.
-<code>gos v scope</code> stores the scope of each other path.</p>
-<p>A private commit creates owner-local file history. A commit with <code>--scope shared</code>
-records public check-ins on <code>trunk</code> or on a shared branch, beside the private ones, as
-<a href="native-storage.html#shared-recording">shared recording</a> says.
-Synchronization remains unsupported. Scope selection and private recording were
-first released in <code>v0.6.0</code>.</p>
+Synchronization remains unsupported. Private recording was first released in <code>v0.6.0</code>.</p>
+<p>A working copy is on one branch, as a Git worktree is. A commit records every tracked
+file on that branch. On <code>trunk</code> or a shared branch it records a public check-in, as
+<a href="native-storage.html#shared-recording">shared recording</a> says. On a private branch it
+records a private check-in. A working file has no scope of its own. A private working file
+beside shared ones waits for compartments, which a later step adds.</p>
 <p>The source library also reads <a href="native-storage.html#read-recorded-checkout-ancestry">complete recorded ancestry</a>
 through <code>recorded_timeline</code>. Its rows preserve full native hashes and exact
-metadata bytes of both lines, newest first and shared root last. The source
+metadata bytes of every branch, each check-in once, newest first and shared root last. The source
 <a href="cli.html#read-recorded-ancestry">timeline and log commands</a> print those
 rows as compact NDJSON, from the checkout that the current folder names,
 20 at a time unless <code>--limit</code> and <code>--offset</code> choose another page.

@@ -2,10 +2,12 @@
 A delta encodes target bytes as new bytes and copies from an origin file.
 This exercise needs no repository and does not change Git history.</p>
 <p>Gossil is intended to keep agent files, issues and their history alongside
-Git. Its command line initializes and opens repositories, tracks files and directories,
-selects their scopes, records private and shared history and has three delta diagnostics.
+Git. Its command line initializes and opens repositories, and tracks files and directories.
+It records public check-ins on <code>trunk</code> and private check-ins on a private branch, and has
+three delta diagnostics.
 The Rust library also supports artifact parsing, local storage and task, project
-and author conversion. Try the delta commands below. To keep versions of your own
+and author conversion.</p>
+<p>Try the delta commands below. To keep versions of your own
 files, read <a href="vcs.html">Keep versions of your files</a>, which starts from an empty folder.
 Read <a href="working-with-repositories.html">working with repositories</a> for the intended
 file and issue workflows.</p>
@@ -125,15 +127,14 @@ failure, because database commit and locator publication have distinct outcomes.
 <p>Use <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add and status</a>
 to track files. Add tracks each named file, and each file under a named
 directory, as <code>fossil add DIR</code> does. Add stores tracking metadata without changing working
-files or storing file content. Status lists every tracked path with its state and
-actual scope. The state is a pending addition, a recorded path, a pending
+files or storing file content. Status lists every tracked path with its state.
+The state is a pending addition, a recorded path, a pending
 removal or a missing file.</p>
-<p>New paths have unselected scope. The exception is an agentic path, a path of the work of an agent
-such as <code>.agents/plan.md</code>, which gets the private scope. The section <a href="cli.html#choose-the-agentic-paths">choose the agentic paths</a> gives the
-patterns. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
+<p>A path has no scope. A working copy is on one branch, and the next commit records each
+tracked path on that branch. <a href="cli.html#stop-tracking-files"><code>rm</code></a>
 stops tracking a file at the next commit and leaves it on disk.</p>
-<p>The <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-select scopes and record the complete private tracked tree. The
+<p>The <a href="cli.html#commit-the-working-files">commit command</a> records the complete tracked
+tree on the branch of the working copy. <code>commit --branch NAME</code> starts a private branch. The
 <a href="development-plan.html#private-recording-qualification">development guide</a> records the
 qualification boundary between source, release and installation.</p>
 </section>
@@ -155,21 +156,21 @@ recording_gos v open --repository <span class="st">&quot;</span><span class="va"
 <span class="bu">printf</span> <span class="st">&#x27;first plan\n&#x27;</span> &gt; plan.md
 <span class="bu">printf</span> <span class="st">&#x27;first review\n&#x27;</span> &gt; review.md
 recording_gos v add --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --path plan.md --path review.md
-recording_gos v scope --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --scope private --path plan.md --path review.md
-recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span>
+recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --user alice --comment <span class="st">&#x27;Save notes&#x27;</span> --date-override <span class="st">&#x27;2026-11-21T12:00:00&#x27;</span> --branch notes
 <span class="bu">printf</span> <span class="st">&#x27;revised plan\n&#x27;</span> &gt; plan.md
-recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Revise plan&#x27;</span> --date-override <span class="st">&#x27;2026-11-22T12:00:00&#x27;</span>
+recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --user alice --comment <span class="st">&#x27;Revise plan&#x27;</span> --date-override <span class="st">&#x27;2026-11-22T12:00:00&#x27;</span>
 recording_gos v open --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work
 recording_gos v status --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work
-recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --scope private --all-tracked --user alice --comment <span class="st">&#x27;Check unchanged tree&#x27;</span> --date-override <span class="st">&#x27;2026-11-23T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Scope prints <code>Selected scopes: 2</code>. Each changed commit prints
-<code>Recorded private check-in: HASH</code>, where <code>HASH</code> identifies that check-in.
-The final commit prints <code>No changes</code> on standard error and exits with status 1, as
+recording_gos v commit --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work --user alice --comment <span class="st">&#x27;Check unchanged tree&#x27;</span> --date-override <span class="st">&#x27;2026-11-23T12:00:00&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The first commit starts the private branch <code>notes</code>, and the second adds to it. Each
+prints <code>Recorded private check-in: HASH</code>, where <code>HASH</code> identifies that check-in.
+A commit without <code>--branch</code> from the empty root would record a public check-in on <code>trunk</code>.</p>
+<p>The final commit prints <code>No changes</code> on standard error and exits with status 1, as
 <code>fossil commit</code> does. Each output ends with a newline.
-Status lists both paths as <code>R</code> with private scope, because no file changed after
+Status lists both paths as <code>R</code>, because no file changed after
 the last commit. It lists an edited file as <code>E</code>.</p>
 <p>The second commit captures the edit without re-adding the file. Reopen preserves
-the files and private history, and the shared head still names the empty root.
+the files and the private history, and the working copy stays on the branch <code>notes</code>.
 These dates follow the deterministic root and each previous parent. A later
 commit, including a no-change check, needs a later date. Or leave out
 <code>--date-override</code>, and the commit takes the time of the clock.</p>
@@ -183,15 +184,12 @@ This walkthrough describes current source and does not install a default executa
 <p>From the source walkthrough checkout above, use its <code>recording_gos</code> helper:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">recording_gos vcs info --repository <span class="st">&quot;</span><span class="va">$recording_trial</span><span class="st">/history.gossil</span><span class="st">&quot;</span> --checkout work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The command prints the supplied repository path and canonical checkout root as
-JSON strings, then the current checkout, shared head and private head. Its last line,
+JSON strings, then the head of the working copy. Its last line,
 <code>fossil-lock</code>, says whether <a href="cli.html#lock-a-repository-against-stock-fossil"><code>gos v lock</code></a>
-locked the file against stock Fossil. A new repository prints <code>fossil-lock: unlocked</code>.
-Before a private recording, the private head is <code>none</code> and checkout equals the
-shared head. After a private recording, checkout equals the private combined head.</p>
-<p>After <code>gos v update</code> to an older private version, checkout and the private head both name
-that version and not the tip. After an update to a version of the shared line, such as <code>trunk</code> or the shared
-root, checkout names that version and the private head is <code>none</code>.
-Edits without a commit do not change these recorded IDs. See the
+locked the file against stock Fossil. A new repository prints <code>fossil-lock: unlocked</code>.</p>
+<p>After a commit, <code>checkout</code> names the new check-in. After <code>gos v update</code> to an older
+version, it names that version and not the tip.
+Edits without a commit do not change this recorded ID. See the
 <a href="cli.html#inspect-current-recorded-checkout-identity">exact info contract</a> for output and failure rules.</p>
 </section>
 <section id="read-the-recorded-ancestry" class="level2">

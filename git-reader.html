@@ -6,8 +6,9 @@ tip, and reads a commit with its ordered parents. It also reads the object forma
 three keys of the configuration. The section
 <a href="#the-guards-against-writes">The guards against writes</a> gives the checks that keep
 the module from writing.</p>
-<p>The module is a library only. No command uses it yet. The bind command, the
-hooks and the storage of the source registry are separate work.</p>
+<p><code>gos v source add</code> uses the module to find the object format and the
+<a href="#anchor-commits">anchor commits</a> of a Git worktree that it registers. The bind
+command and the hooks are separate work.</p>
 <section id="open-a-worktree" class="level2">
 <h2 class="anchored" data-anchor-id="open-a-worktree">Open a worktree</h2>
 <p><code>GitRepository::open(worktree, limits)</code> opens one worktree. A worktree is a

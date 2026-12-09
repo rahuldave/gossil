@@ -8,15 +8,15 @@ only artifact of a ticket in this build.</p>
 method, <code>init_private_project</code>, writes a project and binds it to the registered checkout. The command
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a> calls that method, and
 <a href="cli.html#create-a-task"><code>gos i task create</code></a> calls <code>create_private_issue</code> for a task in the bound
-project. The repository must be at catalog 10, the newest catalog of Gossil storage.</p>
+project. The repository must be at catalog 11, the newest catalog of Gossil storage.</p>
 <section id="write-and-read-a-ticket" class="level2">
 <h2 class="anchored" data-anchor-id="write-and-read-a-ticket">Write and read a ticket</h2>
 <p>Emit the creation artifact first, with <a href="api/task_ticket.html#task_creation_bytes"><code>task_creation_bytes</code></a> or <a href="api/gest_ticket.html#project_creation_bytes"><code>project_creation_bytes</code></a>. Then give the
 bytes to the writer, with explicit limits:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">use</span> gossil::storage::{IssueLimits, PathScope, PrivateIssueRequest};
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">use</span> gossil::storage::{IssueLimits, PrivateIssueRequest};
 
 <span class="kw">let</span> limits <span class="op">=</span> IssueLimits { admission, sql_rows: <span class="dv">100_000</span>, sql_bytes: <span class="dv">64</span> <span class="op">&lt;</span><span class="op">&lt;</span> <span class="dv">20</span> };
-<span class="kw">let</span> request <span class="op">=</span> PrivateIssueRequest { artifact: <span class="kw">&amp;</span>bytes, scope: PathScope::Private };
+<span class="kw">let</span> request <span class="op">=</span> PrivateIssueRequest { artifact: <span class="kw">&amp;</span>bytes };
 <span class="kw">let</span> stored <span class="op">=</span> owner.create_private_issue(request, limits).<span class="cf">await</span><span class="op">?</span>;
 <span class="kw">let</span> read <span class="op">=</span> owner.read_private_issue(<span class="op">&amp;</span>stored.ticket_id, limits).<span class="cf">await</span><span class="op">?</span>;
 <span class="fu">assert_eq!</span>(read.record, stored.record);</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -95,9 +95,9 @@ must hold exactly the rows of the check-ins and of the issues, with nothing else
 hold any subset of the rows that replay gives, because a stock <code>fossil push</code> or <code>fossil sync</code> that sends
 nothing deletes rows from it. If any of these tables holds another row, for example a changed or extra
 row, the full proof refuses the repository.</p>
-<p>Issues and private check-ins can come in any order in one repository. Each check-in and each issue owns
+<p>Issues and check-ins can come in any order in one repository. Each check-in and each issue owns
 one receipt, and the receipts after the root’s have no gaps. Tags above the 12 built-in tags take their
-IDs in the order of the receipts that created them. So the full proof looks up the private branch tag by
+IDs in the order of the receipts that created them. So the full proof looks up each branch tag by
 name. A Gest ID names one task or one project. The full proof refuses a project that reuses the Gest ID of a task,
 and a second ticket with the same ticket ID.</p>
 <p>The checkout fingerprint names a receipt. Registration takes the newest receipt, so when an issue comes
@@ -117,8 +117,8 @@ repository names the issue. Only the full proof, <code>gos v verify</code> witho
 <code>g_gest_notes</code> and <code>g_gest_relationships</code>. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with <code>unsupported nonempty table:</code> and the name
 of the table. A repository with no checkout must also keep <code>unsent</code>, <code>filename</code>, <code>mlink</code>, <code>plink</code>,
-<code>g_path_scope</code>, <code>g_project_binding</code> and <code>g_checkout_project</code> empty. The proof does not check those
-seven whole tables. It refuses only an <code>unsent</code>, <code>mlink</code> or <code>plink</code> row that names the issue, as the next
+<code>g_project_binding</code> and <code>g_checkout_project</code> empty. The proof does not check those
+six whole tables. It refuses only an <code>unsent</code>, <code>mlink</code> or <code>plink</code> row that names the issue, as the next
 paragraphs say, and only the full proof refuses every other row there.</p>
 <p>The <code>delta</code> table may hold rows. The proof reads the artifact through the chain reader that every
 command uses, so it reads the artifact whether Fossil stores it full or as a delta. Only the full proof checks every chain, as
@@ -179,12 +179,11 @@ so its comment holds <code>&lt;i&gt;&lt;/i&gt;</code>.</li>
 <p>The writer adds no <code>unclustered</code> row, no <code>unsent</code> row and no <code>backlink</code> row. Stock Fossil writes the same
 rows for a private ticket, except a <code>modreq</code> row for moderation, which Gossil does not write. The three
 local audit tables <code>transactions</code>, <code>transaction_events</code> and <code>g_command_audit</code> stay empty.</p>
-<p>Tag IDs above 12 follow the order of the writes. When a ticket comes before the first check-in, that
-ticket takes <code>tagid</code> 13, and the first check-in gives its branch tag the next free number. When the
-first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.
-The first check-in of each new branch gives its tag <code>sym-NAME</code> the next free number in the same way.
-One shared commit can start a branch and write the first private check-in beside it. Then the tag of
-the branch takes the lower number, and the tag of the private line the next one.</p>
+<p>Tag IDs above 12 follow the order of the writes. The 12 tags of a new repository include <code>sym-trunk</code>,
+so a check-in on <code>trunk</code> makes no tag. Each ticket gives its tag <code>tkt-K</code> the next free number. The
+first check-in of each new branch gives the tag <code>sym-NAME</code> the next free number, and so does the first
+use of each tag name. So the first ticket of a new repository takes <code>tagid</code> 13 when no branch or tag name came
+before it.</p>
 <p>A push or a pull from stock Fossil gives the new tags of its artifacts the next free numbers, in the
 order that Fossil crosslinks the artifacts. The rows do not record that order, so within one push or
 pull Gossil accepts those numbers in any order.</p>
@@ -259,7 +258,6 @@ refuses each other shape as not supported in this build, and the refusal leaves 
 <li>a task whose Gest ID a project holds, or a project whose Gest ID a task holds</li>
 <li>a change to a ticket, a ticket attachment or an artifact that is not a ticket</li>
 <li>an artifact that the emitter does not write again byte for byte, for example one with an unknown field</li>
-<li>a request with a scope other than private</li>
 <li>a Gest artifact that holds <code>gossil_declaration</code>. Such an artifact is an entry of
 <a href="cli.html#register-a-git-repository">the source registry</a>, and <code>write_private_records</code> stores it with
 its declaration.</li>
@@ -367,7 +365,7 @@ proof of the task refuse with <code>stored issue rows differ from the ticket art
 <code>g_public_receipt</code> row with the hash of the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
 <p>One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.</p>
-<p>Other tamper tests of check-ins, tracking, scopes and the timeline take the exact refusal of the full
+<p>Other tamper tests of check-ins, tracking and the timeline take the exact refusal of the full
 proof from <code>tests/fixtures/tamper-refusals.tsv</code>. Each line of that table holds a tamper statement, a tab
 and the first line of the refusal. <code>assert_refusal</code> in <code>tests/support/proof.rs</code> fails on a statement
 that the table does not hold, or on a different message.</p>

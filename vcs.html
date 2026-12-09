@@ -1,19 +1,22 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="generator" content="smalldocs-0.5.13"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"><title>Keep versions of your files – Gossil</title><link rel="icon" href="site_libs/themes/atelier/logo.svg"><link rel="stylesheet" href="site_libs/themes/atelier/atelier.css" data-mode="light" class="quarto-color-scheme" id="quarto-bootstrap-light" media="not all and (prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/themes/atelier/atelier-dark.css" data-mode="dark" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap-dark" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="site_libs/smalldocs.css"><meta name="smalldocs:offset" content="./"><script src="site_libs/bootstrap/bootstrap.bundle.min.js"></script><script src="site_libs/fuse/fuse.min.js"></script><script src="site_libs/smalldocs.js" defer></script><script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('smalldocs-scheme')}catch(e){}var alt=s?s==='alternate':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var ls=document.querySelectorAll('link.quarto-color-scheme');if(alt)d.dataset.scheme='alternate';if(s)ls.forEach(function(l){var on=l.classList.contains('quarto-color-alternate')===alt;if(on)l.setAttribute('blocking','render');l.media=on?'all':'not all'});var on=ls[alt?1:0];if(on&&on.dataset.mode==='dark')d.classList.add('quarto-dark')})();</script></head><body class="nav-sidebar floating nav-fixed"><header id="quarto-header" class="headroom sticky-top"><nav class="navbar navbar-expand-lg sd-navbar-default"><div class="navbar-container container-fluid"><div class="navbar-brand-container mx-auto"><a class="navbar-brand" href="index.html"><span class="navbar-title">Gossil</span></a></div><button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button><div class="collapse navbar-collapse" id="navbarCollapse"><ul class="navbar-nav navbar-nav-scroll me-auto"><li class="nav-item"><a class="nav-link" href="tutorial.html"><span class="menu-text">Tutorial</span></a></li><li class="nav-item"><a class="nav-link" href="getting-started.html"><span class="menu-text">Start</span></a></li><li class="nav-item"><a class="nav-link" href="concepts.html"><span class="menu-text">Library concepts</span></a></li><li class="nav-item"><a class="nav-link" href="cli.html"><span class="menu-text">CLI</span></a></li><li class="nav-item"><a class="nav-link" href="api/index.html"><span class="menu-text">Rust API</span></a></li><li class="nav-item"><a class="nav-link" href="development-plan.html"><span class="menu-text">Development</span></a></li></ul><ul class="navbar-nav navbar-nav-scroll ms-auto"><li class="nav-item compact"><a class="nav-link" href="https://github.com/rahuldave/gossil" aria-label="github"><i class="bi bi-github" role="img"></i></a></li><li class="nav-item compact"><a class="quarto-color-scheme-toggle nav-link" href="" title="Toggle dark mode" onclick="window.smalldocsToggleScheme(); return false;"><i class="bi"></i></a></li></ul><div class="quarto-navbar-tools"><div class="smalldocs-search" id="quarto-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search" autocomplete="off"><div class="smalldocs-search-results dropdown-menu"></div></div></div></div></div></nav><nav class="quarto-secondary-nav"><div class="container-fluid d-flex"><button type="button" class="quarto-btn-toggle btn" aria-controls="quarto-sidebar" aria-label="Toggle sidebar navigation"><i class="bi bi-layout-text-sidebar-reverse"></i></button><nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="vcs.html">Keep versions of your files</a></li></ol></nav></div></nav></header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article has-sidebar has-margin"><nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto"><div class="sidebar-menu-container"><ul class="list-unstyled mt-1"><li class="sidebar-item"><div class="sidebar-item-container"><a href="index.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="tutorial.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Tutorial</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="getting-started.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Get started</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="cli.html" class="sidebar-item-text sidebar-link"><span class="menu-text">CLI reference</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true"><span class="menu-text">Guides</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="vcs.html" class="sidebar-item-text sidebar-link active" aria-current="page"><span class="menu-text">Keep versions of your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="fossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Use Gossil with stock Fossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issues.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Track issues beside your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="working-with-repositories.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Working with repositories</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="compare-with-git.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare Gossil with Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="concepts.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Library concepts</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="examples.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Rust library examples</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-encoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta encoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-decoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta decoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="blob-primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Byte digests and packed blobs</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact byte checksums</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="token-codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Fossil token bytes</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded Fossil glob port</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="file-path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Lexical file paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Check-in graph paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="git-reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Git reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-parser.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact parser</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="diff.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare normalized byte lines</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="task-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit a task creation artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit artifact and project creation tickets</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Store a private issue ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-read.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Read tasks with task list and task show</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Local database ownership</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="native-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Native local storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="capacity.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Capacity against Fossil and Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-records.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Strict local records and metered queries</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-project-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest project values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-author-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest author values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-artifact-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest artifact values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-note-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest note values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-relationship-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest relationship values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-entity-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest entity tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-model.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest model</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/index.html"><span class="menu-text">Rust API</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact_checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact_checksum</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/change_record.html" class="sidebar-item-text sidebar-link"><span class="menu-text">change_record</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/compression.html" class="sidebar-item-text sidebar-link"><span class="menu-text">compression</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/content_hash.html" class="sidebar-item-text sidebar-link"><span class="menu-text">content_hash</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/delta.html" class="sidebar-item-text sidebar-link"><span class="menu-text">delta</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/file_path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">file_path</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_artifact_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_artifact_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_author_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_author_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_entity_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_entity_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_note_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_note_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_project_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_project_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_relationship_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_relationship_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/git_reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">git_reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">glob</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">history</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/native_date.html" class="sidebar-item-text sidebar-link"><span class="menu-text">native_date</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/product.html" class="sidebar-item-text sidebar-link"><span class="menu-text">product</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/task_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/token_codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">token_codec</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/diff/index.html"><span class="menu-text">diff</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/diff/unified.html" class="sidebar-item-text sidebar-link"><span class="menu-text">unified</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/gest_model/index.html"><span class="menu-text">gest_model</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/author.html" class="sidebar-item-text sidebar-link"><span class="menu-text">author</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/entity_tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">entity_tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/iteration.html" class="sidebar-item-text sidebar-link"><span class="menu-text">iteration</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/note.html" class="sidebar-item-text sidebar-link"><span class="menu-text">note</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">primitives</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/project.html" class="sidebar-item-text sidebar-link"><span class="menu-text">project</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/relationship.html" class="sidebar-item-text sidebar-link"><span class="menu-text">relationship</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/task.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task</span></a></div></li></ul></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true"><span class="menu-text">Development</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="development-plan.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Development and contributing</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="conformance.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Inherited-test runner</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="libsql-wrapper.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Exact libsql TEXT retrieval</span></a></div></li></ul></li></ul></div></nav><div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item"></div><div id="quarto-margin-sidebar" class="sidebar margin-sidebar"><nav id="TOC" role="doc-toc" class="toc-active"><h2 id="toc-title">On this page</h2><ul><li><a href="#words-on-this-page" id="toc-words-on-this-page" class="nav-link" data-scroll-target="#words-on-this-page">Words on this page</a></li><li><a href="#install-gos" id="toc-install-gos" class="nav-link" data-scroll-target="#install-gos">Install gos</a></li><li><a href="#read-the-examples" id="toc-read-the-examples" class="nav-link" data-scroll-target="#read-the-examples">Read the examples</a></li><li><a href="#make-a-repository-and-a-checkout" id="toc-make-a-repository-and-a-checkout" class="nav-link" data-scroll-target="#make-a-repository-and-a-checkout">Make a repository and a checkout</a></li><li><a href="#record-the-first-version" id="toc-record-the-first-version" class="nav-link" data-scroll-target="#record-the-first-version">Record the first version</a></li><li><a href="#edit-a-file-and-record-the-second-version" id="toc-edit-a-file-and-record-the-second-version" class="nav-link" data-scroll-target="#edit-a-file-and-record-the-second-version">Edit a file and record the second version</a></li><li><a href="#go-back-to-the-first-version" id="toc-go-back-to-the-first-version" class="nav-link" data-scroll-target="#go-back-to-the-first-version">Go back to the first version</a></li><li><a href="#return-to-the-newest-version" id="toc-return-to-the-newest-version" class="nav-link" data-scroll-target="#return-to-the-newest-version">Return to the newest version</a></li><li><a href="#print-a-file-of-an-older-version" id="toc-print-a-file-of-an-older-version" class="nav-link" data-scroll-target="#print-a-file-of-an-older-version">Print a file of an older version</a></li><li><a href="#drop-an-edit-that-you-do-not-want" id="toc-drop-an-edit-that-you-do-not-want" class="nav-link" data-scroll-target="#drop-an-edit-that-you-do-not-want">Drop an edit that you do not want</a></li><li><a href="#bring-the-edit-back-with-undo" id="toc-bring-the-edit-back-with-undo" class="nav-link" data-scroll-target="#bring-the-edit-back-with-undo">Bring the edit back with undo</a></li><li><a href="#check-the-repository" id="toc-check-the-repository" class="nav-link" data-scroll-target="#check-the-repository">Check the repository</a></li><li><a href="#back-up-the-repository" id="toc-back-up-the-repository" class="nav-link" data-scroll-target="#back-up-the-repository">Back up the repository</a></li><li><a href="#record-public-check-ins-beside-private-files" id="toc-record-public-check-ins-beside-private-files" class="nav-link" data-scroll-target="#record-public-check-ins-beside-private-files">Record public check-ins beside private files</a></li><li><a href="#move-a-file-between-the-scopes" id="toc-move-a-file-between-the-scopes" class="nav-link" data-scroll-target="#move-a-file-between-the-scopes">Move a file between the scopes</a></li><li><a href="#keep-the-files-of-agents-private" id="toc-keep-the-files-of-agents-private" class="nav-link" data-scroll-target="#keep-the-files-of-agents-private">Keep the files of agents private</a></li><li><a href="#register-the-git-repository-of-your-code" id="toc-register-the-git-repository-of-your-code" class="nav-link" data-scroll-target="#register-the-git-repository-of-your-code">Register the Git repository of your code</a></li><li><a href="#work-on-a-branch" id="toc-work-on-a-branch" class="nav-link" data-scroll-target="#work-on-a-branch">Work on a branch</a><ul><li><a href="#list-the-branches" id="toc-list-the-branches" class="nav-link" data-scroll-target="#list-the-branches">List the branches</a></li><li><a href="#keep-work-on-a-private-branch" id="toc-keep-work-on-a-private-branch" class="nav-link" data-scroll-target="#keep-work-on-a-private-branch">Keep work on a private branch</a></li><li><a href="#share-a-branch" id="toc-share-a-branch" class="nav-link" data-scroll-target="#share-a-branch">Share a branch</a></li><li><a href="#tag-a-version" id="toc-tag-a-version" class="nav-link" data-scroll-target="#tag-a-version">Tag a version</a></li><li><a href="#give-one-name-in-both-scopes" id="toc-give-one-name-in-both-scopes" class="nav-link" data-scroll-target="#give-one-name-in-both-scopes">Give one name in both scopes</a></li></ul></li><li><a href="#share-files-with-a-team" id="toc-share-files-with-a-team" class="nav-link" data-scroll-target="#share-files-with-a-team">Share files with a team</a></li><li><a href="#lock-the-repository-on-a-server" id="toc-lock-the-repository-on-a-server" class="nav-link" data-scroll-target="#lock-the-repository-on-a-server">Lock the repository on a server</a></li><li><a href="#work-in-several-checkouts" id="toc-work-in-several-checkouts" class="nav-link" data-scroll-target="#work-in-several-checkouts">Work in several checkouts</a></li><li><a href="#public-artifacts-that-stock-fossil-adds" id="toc-public-artifacts-that-stock-fossil-adds" class="nav-link" data-scroll-target="#public-artifacts-that-stock-fossil-adds">Public artifacts that stock Fossil adds</a></li><li><a href="#features-that-gossil-lacks" id="toc-features-that-gossil-lacks" class="nav-link" data-scroll-target="#features-that-gossil-lacks">Features that Gossil lacks</a></li></ul></nav></div><main class="content" id="quarto-document-content"><header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="vcs.html">Keep versions of your files</a></li></ol></nav><div class="quarto-title"><h1 class="title">Keep versions of your files</h1></div><div class="quarto-title-meta"></div></header><p>Gossil keeps the versions of the files in one folder, so that you can go back to any version you
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="generator" content="smalldocs-0.5.13"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"><title>Keep versions of your files – Gossil</title><link rel="icon" href="site_libs/themes/atelier/logo.svg"><link rel="stylesheet" href="site_libs/themes/atelier/atelier.css" data-mode="light" class="quarto-color-scheme" id="quarto-bootstrap-light" media="not all and (prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/themes/atelier/atelier-dark.css" data-mode="dark" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap-dark" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="site_libs/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="site_libs/smalldocs.css"><meta name="smalldocs:offset" content="./"><script src="site_libs/bootstrap/bootstrap.bundle.min.js"></script><script src="site_libs/fuse/fuse.min.js"></script><script src="site_libs/smalldocs.js" defer></script><script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('smalldocs-scheme')}catch(e){}var alt=s?s==='alternate':!!(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);var ls=document.querySelectorAll('link.quarto-color-scheme');if(alt)d.dataset.scheme='alternate';if(s)ls.forEach(function(l){var on=l.classList.contains('quarto-color-alternate')===alt;if(on)l.setAttribute('blocking','render');l.media=on?'all':'not all'});var on=ls[alt?1:0];if(on&&on.dataset.mode==='dark')d.classList.add('quarto-dark')})();</script></head><body class="nav-sidebar floating nav-fixed"><header id="quarto-header" class="headroom sticky-top"><nav class="navbar navbar-expand-lg sd-navbar-default"><div class="navbar-container container-fluid"><div class="navbar-brand-container mx-auto"><a class="navbar-brand" href="index.html"><span class="navbar-title">Gossil</span></a></div><button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button><div class="collapse navbar-collapse" id="navbarCollapse"><ul class="navbar-nav navbar-nav-scroll me-auto"><li class="nav-item"><a class="nav-link" href="tutorial.html"><span class="menu-text">Tutorial</span></a></li><li class="nav-item"><a class="nav-link" href="getting-started.html"><span class="menu-text">Start</span></a></li><li class="nav-item"><a class="nav-link" href="concepts.html"><span class="menu-text">Library concepts</span></a></li><li class="nav-item"><a class="nav-link" href="cli.html"><span class="menu-text">CLI</span></a></li><li class="nav-item"><a class="nav-link" href="api/index.html"><span class="menu-text">Rust API</span></a></li><li class="nav-item"><a class="nav-link" href="development-plan.html"><span class="menu-text">Development</span></a></li></ul><ul class="navbar-nav navbar-nav-scroll ms-auto"><li class="nav-item compact"><a class="nav-link" href="https://github.com/rahuldave/gossil" aria-label="github"><i class="bi bi-github" role="img"></i></a></li><li class="nav-item compact"><a class="quarto-color-scheme-toggle nav-link" href="" title="Toggle dark mode" onclick="window.smalldocsToggleScheme(); return false;"><i class="bi"></i></a></li></ul><div class="quarto-navbar-tools"><div class="smalldocs-search" id="quarto-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search" autocomplete="off"><div class="smalldocs-search-results dropdown-menu"></div></div></div></div></div></nav><nav class="quarto-secondary-nav"><div class="container-fluid d-flex"><button type="button" class="quarto-btn-toggle btn" aria-controls="quarto-sidebar" aria-label="Toggle sidebar navigation"><i class="bi bi-layout-text-sidebar-reverse"></i></button><nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="vcs.html">Keep versions of your files</a></li></ol></nav></div></nav></header><div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article has-sidebar has-margin"><nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto"><div class="sidebar-menu-container"><ul class="list-unstyled mt-1"><li class="sidebar-item"><div class="sidebar-item-container"><a href="index.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="tutorial.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Tutorial</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="getting-started.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Get started</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="cli.html" class="sidebar-item-text sidebar-link"><span class="menu-text">CLI reference</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true"><span class="menu-text">Guides</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="vcs.html" class="sidebar-item-text sidebar-link active" aria-current="page"><span class="menu-text">Keep versions of your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="fossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Use Gossil with stock Fossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issues.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Track issues beside your files</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="working-with-repositories.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Working with repositories</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="compare-with-git.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare Gossil with Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="concepts.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Library concepts</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="examples.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Rust library examples</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-encoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta encoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="delta-decoder.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded delta decoder</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="blob-primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Byte digests and packed blobs</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact byte checksums</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="token-codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Fossil token bytes</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Bounded Fossil glob port</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="file-path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Lexical file paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Check-in graph paths</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="git-reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Git reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="artifact-parser.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Artifact parser</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="diff.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Compare normalized byte lines</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="task-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit a task creation artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Emit artifact and project creation tickets</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Store a private issue ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="issue-read.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Read tasks with task list and task show</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Local database ownership</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="native-storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Native local storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="capacity.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Capacity against Fossil and Git</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="local-records.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Strict local records and metered queries</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-project-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest project values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-author-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest author values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-artifact-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest artifact values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-note-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest note values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-relationship-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest relationship values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-entity-tag-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest entity tag values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-iteration-task-values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest iteration task values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="gest-model.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Gest model</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/index.html"><span class="menu-text">Rust API</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/artifact_checksum.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact_checksum</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/change_record.html" class="sidebar-item-text sidebar-link"><span class="menu-text">change_record</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/compression.html" class="sidebar-item-text sidebar-link"><span class="menu-text">compression</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/content_hash.html" class="sidebar-item-text sidebar-link"><span class="menu-text">content_hash</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/delta.html" class="sidebar-item-text sidebar-link"><span class="menu-text">delta</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/file_path.html" class="sidebar-item-text sidebar-link"><span class="menu-text">file_path</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_artifact_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_artifact_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_author_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_author_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_entity_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_entity_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_iteration_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_iteration_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_note_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_note_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_project_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_project_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_relationship_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_relationship_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_tag_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_tag_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_task_values.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_task_values</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gest_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/git_reader.html" class="sidebar-item-text sidebar-link"><span class="menu-text">git_reader</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/glob.html" class="sidebar-item-text sidebar-link"><span class="menu-text">glob</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gossil.html" class="sidebar-item-text sidebar-link"><span class="menu-text">gossil</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/history.html" class="sidebar-item-text sidebar-link"><span class="menu-text">history</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/native_date.html" class="sidebar-item-text sidebar-link"><span class="menu-text">native_date</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/product.html" class="sidebar-item-text sidebar-link"><span class="menu-text">product</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/storage.html" class="sidebar-item-text sidebar-link"><span class="menu-text">storage</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/task_ticket.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task_ticket</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/token_codec.html" class="sidebar-item-text sidebar-link"><span class="menu-text">token_codec</span></a></div></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/diff/index.html"><span class="menu-text">diff</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/diff/unified.html" class="sidebar-item-text sidebar-link"><span class="menu-text">unified</span></a></div></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link" href="api/gest_model/index.html"><span class="menu-text">gest_model</span></a><a class="sidebar-item-toggle text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="false" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth2"><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/artifact.html" class="sidebar-item-text sidebar-link"><span class="menu-text">artifact</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/author.html" class="sidebar-item-text sidebar-link"><span class="menu-text">author</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/entity_tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">entity_tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/iteration.html" class="sidebar-item-text sidebar-link"><span class="menu-text">iteration</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/note.html" class="sidebar-item-text sidebar-link"><span class="menu-text">note</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/primitives.html" class="sidebar-item-text sidebar-link"><span class="menu-text">primitives</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/project.html" class="sidebar-item-text sidebar-link"><span class="menu-text">project</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/relationship.html" class="sidebar-item-text sidebar-link"><span class="menu-text">relationship</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/tag.html" class="sidebar-item-text sidebar-link"><span class="menu-text">tag</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="api/gest_model/task.html" class="sidebar-item-text sidebar-link"><span class="menu-text">task</span></a></div></li></ul></li></ul></li><li class="sidebar-item sidebar-item-section"><div class="sidebar-item-container"><a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true"><span class="menu-text">Development</span></a><a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section"><i class="bi bi-chevron-right ms-2"></i></a></div><ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show"><li class="sidebar-item"><div class="sidebar-item-container"><a href="development-plan.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Development and contributing</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="conformance.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Inherited-test runner</span></a></div></li><li class="sidebar-item"><div class="sidebar-item-container"><a href="libsql-wrapper.html" class="sidebar-item-text sidebar-link"><span class="menu-text">Exact libsql TEXT retrieval</span></a></div></li></ul></li></ul></div></nav><div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item"></div><div id="quarto-margin-sidebar" class="sidebar margin-sidebar"><nav id="TOC" role="doc-toc" class="toc-active"><h2 id="toc-title">On this page</h2><ul><li><a href="#words-on-this-page" id="toc-words-on-this-page" class="nav-link" data-scroll-target="#words-on-this-page">Words on this page</a></li><li><a href="#install-gos" id="toc-install-gos" class="nav-link" data-scroll-target="#install-gos">Install gos</a></li><li><a href="#read-the-examples" id="toc-read-the-examples" class="nav-link" data-scroll-target="#read-the-examples">Read the examples</a></li><li><a href="#make-a-repository-and-a-checkout" id="toc-make-a-repository-and-a-checkout" class="nav-link" data-scroll-target="#make-a-repository-and-a-checkout">Make a repository and a checkout</a></li><li><a href="#record-the-first-version" id="toc-record-the-first-version" class="nav-link" data-scroll-target="#record-the-first-version">Record the first version</a></li><li><a href="#edit-a-file-and-record-the-second-version" id="toc-edit-a-file-and-record-the-second-version" class="nav-link" data-scroll-target="#edit-a-file-and-record-the-second-version">Edit a file and record the second version</a></li><li><a href="#go-back-to-the-first-version" id="toc-go-back-to-the-first-version" class="nav-link" data-scroll-target="#go-back-to-the-first-version">Go back to the first version</a></li><li><a href="#return-to-the-newest-version" id="toc-return-to-the-newest-version" class="nav-link" data-scroll-target="#return-to-the-newest-version">Return to the newest version</a></li><li><a href="#print-a-file-of-an-older-version" id="toc-print-a-file-of-an-older-version" class="nav-link" data-scroll-target="#print-a-file-of-an-older-version">Print a file of an older version</a></li><li><a href="#drop-an-edit-that-you-do-not-want" id="toc-drop-an-edit-that-you-do-not-want" class="nav-link" data-scroll-target="#drop-an-edit-that-you-do-not-want">Drop an edit that you do not want</a></li><li><a href="#bring-the-edit-back-with-undo" id="toc-bring-the-edit-back-with-undo" class="nav-link" data-scroll-target="#bring-the-edit-back-with-undo">Bring the edit back with undo</a></li><li><a href="#check-the-repository" id="toc-check-the-repository" class="nav-link" data-scroll-target="#check-the-repository">Check the repository</a></li><li><a href="#back-up-the-repository" id="toc-back-up-the-repository" class="nav-link" data-scroll-target="#back-up-the-repository">Back up the repository</a></li><li><a href="#record-public-check-ins-on-trunk" id="toc-record-public-check-ins-on-trunk" class="nav-link" data-scroll-target="#record-public-check-ins-on-trunk">Record public check-ins on trunk</a></li><li><a href="#keep-the-files-of-agents-private" id="toc-keep-the-files-of-agents-private" class="nav-link" data-scroll-target="#keep-the-files-of-agents-private">Keep the files of agents private</a></li><li><a href="#register-the-git-repository-of-your-code" id="toc-register-the-git-repository-of-your-code" class="nav-link" data-scroll-target="#register-the-git-repository-of-your-code">Register the Git repository of your code</a></li><li><a href="#work-on-a-branch" id="toc-work-on-a-branch" class="nav-link" data-scroll-target="#work-on-a-branch">Work on a branch</a><ul><li><a href="#list-the-branches" id="toc-list-the-branches" class="nav-link" data-scroll-target="#list-the-branches">List the branches</a></li><li><a href="#keep-work-on-a-private-branch" id="toc-keep-work-on-a-private-branch" class="nav-link" data-scroll-target="#keep-work-on-a-private-branch">Keep work on a private branch</a></li><li><a href="#share-a-branch" id="toc-share-a-branch" class="nav-link" data-scroll-target="#share-a-branch">Share a branch</a></li><li><a href="#tag-a-version" id="toc-tag-a-version" class="nav-link" data-scroll-target="#tag-a-version">Tag a version</a></li><li><a href="#give-one-name-in-both-scopes" id="toc-give-one-name-in-both-scopes" class="nav-link" data-scroll-target="#give-one-name-in-both-scopes">Give one name in both scopes</a></li></ul></li><li><a href="#share-files-with-a-team" id="toc-share-files-with-a-team" class="nav-link" data-scroll-target="#share-files-with-a-team">Share files with a team</a></li><li><a href="#lock-the-repository-on-a-server" id="toc-lock-the-repository-on-a-server" class="nav-link" data-scroll-target="#lock-the-repository-on-a-server">Lock the repository on a server</a></li><li><a href="#work-in-several-checkouts" id="toc-work-in-several-checkouts" class="nav-link" data-scroll-target="#work-in-several-checkouts">Work in several checkouts</a></li><li><a href="#public-artifacts-that-stock-fossil-adds" id="toc-public-artifacts-that-stock-fossil-adds" class="nav-link" data-scroll-target="#public-artifacts-that-stock-fossil-adds">Public artifacts that stock Fossil adds</a></li><li><a href="#features-that-gossil-lacks" id="toc-features-that-gossil-lacks" class="nav-link" data-scroll-target="#features-that-gossil-lacks">Features that Gossil lacks</a></li></ul></nav></div><main class="content" id="quarto-document-content"><header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="vcs.html">Guides</a></li><li class="breadcrumb-item"><a href="vcs.html">Keep versions of your files</a></li></ol></nav><div class="quarto-title"><h1 class="title">Keep versions of your files</h1></div><div class="quarto-title-meta"></div></header><p>Gossil keeps the versions of the files in one folder, so that you can go back to any version you
 recorded. This page is for a person who has never used Gossil. It starts with an empty folder. Then it
 records two versions of a small file, goes back to the first version and returns to the newest one.
-After that, it drops an edit that you do not want, and brings the edit back. Last, it records shared files
-beside private ones, works on branches and tags, and shares the shared files with a team.</p>
+After that, it drops an edit that you do not want, and brings the edit back. Last, it records public
+check-ins on <code>trunk</code>, works on branches and tags, and shares the public check-ins with a team.</p>
 <p>The command is <code>gos</code>. Every command on this page is in its group <code>v</code>, short for <code>vcs</code>, as in
 <code>gos v status</code>. Gossil follows Fossil, a version control program, and a Gossil repository is a file
 that stock Fossil 2.29 can read.</p>
 <section id="words-on-this-page" class="level2">
 <h2 class="anchored" data-anchor-id="words-on-this-page">Words on this page</h2>
 <ul>
-<li><strong>Repository.</strong> One file that holds every recorded version.</li>
-<li><strong>Checkout.</strong> The folder where you edit the files. Each checkout has a name, such as <code>work</code>.</li>
-<li><strong>Check-in.</strong> One recorded version of the files. A hash of 64 hexadecimal digits names it.</li>
-<li><strong>Tip.</strong> The newest check-in.</li>
-<li><strong>Edit.</strong> A change that is not recorded yet, such as a changed file.</li>
+<li><strong>Repository.</strong> One SQLite file that holds every recorded version.</li>
+<li><strong>Working copy.</strong> The folder where you edit the working files. Fossil and the <code>gos</code> commands call it a
+checkout, and each one has a name, such as <code>work</code>.</li>
+<li><strong>Check-in.</strong> One recorded version of the working files. A hash of 64 hexadecimal digits names it.</li>
+<li><strong>Branch.</strong> A chain of commits with a name. Each working copy is on one branch. <code>trunk</code> is shared, and
+a new branch is private unless you share it.</li>
+<li><strong>Tip.</strong> The newest check-in of the repository.</li>
+<li><strong>Edit.</strong> A change that is not recorded yet, such as a changed working file.</li>
 </ul>
 </section>
 <section id="install-gos" class="level2">
@@ -42,12 +45,12 @@ words after <code>#</code>.</p>
 names the folder that the checkout uses, and only the first open needs it:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir -p ~/demo/work
 $ gos v init --date-override 2026-12-01T09:00:00 ~/demo/demo.gossil
-project-id: 03cbe52b7d11651dee784450129e73bcd9a2637a
-server-id:  44982d64ce1fde56cb29c8e8255f4e244da6f06e
-admin-user: me (initial remote-access password is &quot;AXFNZoLzbt&quot;)
+project-id: ab042706da8aa5bfb662a523ba8eb25ca3b49fc4
+server-id:  a08965d75a4a20fe792808de43beb6f687891be8
+admin-user: me (initial remote-access password is &quot;8jU2H3dKEv&quot;)
 $ cd ~/demo/work
 $ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
-Opened checkout work at ~/demo/work (repository 03cbe52b7d11651dee784450129e73bcd9a2637a, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+Opened checkout work at ~/demo/work (repository ab042706da8aa5bfb662a523ba8eb25ca3b49fc4, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v init</code> records an empty check-in, which every later check-in follows. <code>admin-user</code> is your
 user name. The repository also has a password for remote access, which Gossil does not use yet.</p>
 <p><code>gos v open</code> writes the file <code>.gossil/checkout.json</code>, which names the repository and the checkout. Each
@@ -58,24 +61,26 @@ one must name what the file names. Outside a checkout, a command stops and names
 </section>
 <section id="record-the-first-version" class="level2">
 <h2 class="anchored" data-anchor-id="record-the-first-version">Record the first version</h2>
-<p>Write two files. Then add them, choose their scope and commit them. In <code>gos v add</code>, <code>--path .</code> adds
-every file below the checkout folder. Each tracked file needs a scope. A private file stays in this
-repository, and Gossil does not share it. In <code>gos v scope</code>, <code>--path .</code> gives every tracked file the
-private scope:</p>
+<p>Write two working files. Then add them and commit them. In <code>gos v add</code>, <code>--path .</code> adds every working
+file below the folder of the working copy. It does so as long as the head check-in holds no working file
+and <code>rm</code> marks no path. Later, on a shared branch, it adds new working files only below the folders that the
+working copy tracks, as the section <a href="#keep-the-files-of-agents-private">keep the files of agents private</a> says.</p>
+<p>A new working copy is on <code>trunk</code>, the shared branch, and a stock Fossil clone gets each check-in of
+<code>trunk</code>. These notes are yours, so start a private branch with them. <code>gos v commit --branch NAME</code> records
+the first check-in of a new private branch, as <code>fossil commit --private --branch NAME</code> does. The working
+copy is then on that branch, and each later commit adds a check-in to it:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Buy milk\n&#x27; &gt; notes.txt
 $ mkdir plans
 $ printf &#x27;Paint the fence\n&#x27; &gt; plans/summer.txt
 $ gos v add --path .
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	&quot;notes.txt&quot;
-A	unselected	&quot;plans/summer.txt&quot;
-$ gos v scope --scope private --path .
-Selected scopes: 2
-$ gos v commit --scope private --comment &quot;Start the notes&quot; --date-override 2026-12-01T09:01:00
-Recorded private check-in: dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b2691c46daae6e5
+A	&quot;notes.txt&quot;
+A	&quot;plans/summer.txt&quot;
+$ gos v commit --branch notes --comment &quot;Start the notes&quot; --date-override 2026-12-01T09:01:00
+Recorded private check-in: 8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>gos v commit</code> records every tracked file of its scope, as <code>fossil commit</code> with no file name does, and
-<code>--comment</code> says what the check-in changes.</p>
+<p><code>gos v commit</code> records every changed tracked working file, as <code>fossil commit</code> with no file name does,
+and <code>--comment</code> says what the check-in changes.</p>
 <p>Without <code>--user</code>, the commit takes the default user, in the order of Fossil:</p>
 <ol>
 <li>The default of the checkout, which <code>gos v user default NAME</code> sets.</li>
@@ -86,7 +91,7 @@ a user of the repository. <code>GOSSIL_USER</code> takes the place of <code>FOSS
 <p>The commit then prints the user and where it came from
 on its last line, so that you see the name that the history keeps.</p>
 <p><code>--date-override</code> gives the date of the check-in, in UTC. Each check-in must have a later date than
-every check-in of the repository, private or shared, on any branch. This page gives fixed dates, so
+every check-in of the repository, on any branch. This page gives fixed dates, so
 that its output stays the same in each run. In your own work, leave out <code>--date-override</code>, and each
 command takes the time of the clock in UTC, to the millisecond. When another command has already
 taken that millisecond, the command takes the next one, so commands that run at once in several
@@ -96,13 +101,13 @@ as a time that ends in <code>+05:30</code>. A date more than one day after the c
 </section>
 <section id="edit-a-file-and-record-the-second-version" class="level2">
 <h2 class="anchored" data-anchor-id="edit-a-file-and-record-the-second-version">Edit a file and record the second version</h2>
-<p>Add a line to <code>notes.txt</code>. <code>gos v status</code> lists each tracked file with its state and its scope. <code>E</code>
-marks the edited file, and <code>R</code> marks a file that is the same as in the last check-in:</p>
+<p>Add a line to <code>notes.txt</code>. <code>gos v status</code> lists each tracked working file with its state. <code>E</code> marks
+the edited working file, and <code>R</code> marks one that is the same as in the last check-in:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Buy bread\n&#x27; &gt;&gt; notes.txt
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-E	private	&quot;notes.txt&quot;
-R	private	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+E	&quot;notes.txt&quot;
+R	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v diff</code> shows the change as <code>fossil diff</code> does. A line that starts with <code>+</code> is new, and a line
 that starts with <code>-</code> is gone:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v diff
@@ -121,13 +126,13 @@ change time differ, and the commands read the file and see the edit. Fossil chec
 the modified time, and misses that edit. Git checks all four, as Gossil does. <code>gos v status --hash</code> and
 <code>gos v commit --hash</code> read every file.</p>
 <p>Record the edit:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --scope private --comment &quot;Add bread&quot; --date-override 2026-12-01T09:02:00
-Recorded private check-in: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0100cb07b038
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v commit --comment &quot;Add bread&quot; --date-override 2026-12-01T09:02:00
+Recorded private check-in: aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v log</code> prints one line of JSON for each check-in, the newest first:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v log
-{&quot;hash&quot;:&quot;5ec0ba28471db8f5338a9c34a3db4e7de3e0d90367c512541d2e0100cb07b038&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add bread&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;,&quot;tags&quot;:[&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;]}
-{&quot;hash&quot;:&quot;dee394f1a8c28357daf887fafa6955bde8b8182395a81d551b2691c46daae6e5&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Start the notes&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;,&quot;tags&quot;:[&quot;gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e&quot;]}
+{&quot;hash&quot;:&quot;aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add bread&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;notes&quot;,&quot;tags&quot;:[&quot;notes&quot;]}
+{&quot;hash&quot;:&quot;8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Start the notes&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;notes&quot;,&quot;tags&quot;:[&quot;notes&quot;]}
 {&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="go-back-to-the-first-version" class="level2">
@@ -138,24 +143,24 @@ before the one that the checkout is at. A hash, or its first digits, names any c
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update prev
 UPDATE notes.txt
 -------------------------------------------------------------------------------
-updated-from: 5ec0ba28471db8f5338a9c34a3db4e7de3e0d903 2026-12-01 09:02:00 UTC
-updated-to:   dee394f1a8c28357daf887fafa6955bde8b81823 2026-12-01 09:01:00 UTC
+updated-from: aa137a9eab8813ffaace59f8db64c0d28b80f8f8 2026-12-01 09:02:00 UTC
+updated-to:   8aedc452c0b7b0072e8db643253eb368f71d555e 2026-12-01 09:01:00 UTC
 changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ cat notes.txt
 Buy milk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>A commit at an older version would fork the line, so Gossil refuses it with <code>would fork</code>. The message
-says how to keep the edit. Start a private branch with <code>--branch NAME</code>, as the section
+<p>A commit at an older version would fork the branch, so Gossil refuses it with <code>would fork</code>. The
+message says how to keep the edit. Start a private branch with <code>--branch NAME</code>, as the section
 <a href="#keep-work-on-a-private-branch">keep work on a private branch</a> shows, or move the edit to the tip.</p>
 </section>
 <section id="return-to-the-newest-version" class="level2">
 <h2 class="anchored" data-anchor-id="return-to-the-newest-version">Return to the newest version</h2>
-<p><code>gos v update</code> with no version goes to the tip:</p>
+<p><code>gos v update</code> with no version goes to the newest check-in of the branch of the working copy:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update
 UPDATE notes.txt
 -------------------------------------------------------------------------------
-updated-from: dee394f1a8c28357daf887fafa6955bde8b81823 2026-12-01 09:01:00 UTC
-updated-to:   5ec0ba28471db8f5338a9c34a3db4e7de3e0d903 2026-12-01 09:02:00 UTC
+updated-from: 8aedc452c0b7b0072e8db643253eb368f71d555e 2026-12-01 09:01:00 UTC
+updated-to:   aa137a9eab8813ffaace59f8db64c0d28b80f8f8 2026-12-01 09:02:00 UTC
 changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ cat notes.txt
@@ -189,8 +194,8 @@ checkout has an edit, <code>gos v update</code> refuses to run. It names each ed
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Sell the car\n&#x27; &gt; notes.txt
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-E	private	&quot;notes.txt&quot;
-R	private	&quot;plans/summer.txt&quot;
+E	&quot;notes.txt&quot;
+R	&quot;plans/summer.txt&quot;
 $ gos v update prev  # exit status 1
 there are unsaved changes in the current check-out:
   EDITED   notes.txt
@@ -234,7 +239,7 @@ that <code>fossil backup</code> makes. SQLite copies one snapshot of the file, s
 run at the same time. A plain <code>cp</code> of the file while another process writes can give a torn copy,
 which mixes two states of the file. Back up the demo repository:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/demo.gossil ~/demo/demo-backup.gossil
-Backed up repository 03cbe52b7d11651dee784450129e73bcd9a2637a to ~/demo/demo-backup.gossil (782336 bytes)
+Backed up repository ab042706da8aa5bfb662a523ba8eb25ca3b49fc4 to ~/demo/demo-backup.gossil (880640 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Do not share the backup. It holds every private file, check-in and task of the repository. The command
 writes it so that only you can read it.</p>
@@ -244,8 +249,8 @@ good backup with a file that <code>gos v verify</code> refuses. A backup to a ne
 <p><code>--restore</code> writes a backup back over the repository. It first keeps the current repository in a file
 beside it, so a restore of the wrong backup loses nothing:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/demo.gossil --restore ~/demo/demo-backup.gossil
-Restored repository 03cbe52b7d11651dee784450129e73bcd9a2637a at ~/demo/demo.gossil from ~/demo/demo-backup.gossil
-The repository from before the restore is in ~/demo/demo.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
+Restored repository ab042706da8aa5bfb662a523ba8eb25ca3b49fc4 at ~/demo/demo.gossil from ~/demo/demo-backup.gossil
+The repository from before the restore is in ~/demo/demo.gossil.before-restore-20261209T014433Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/demo.gossil to prove the history
 $ rm ~/demo/demo.gossil.before-restore-*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The restore takes the write lock of the repository before it keeps the old file, and holds the lock
@@ -255,233 +260,214 @@ backup over the repository with <code>cp</code> while that log is there. SQLite 
 log to the new file. The <a href="cli.html#back-up-and-restore-a-repository">command reference</a> says what a
 restore does to each checkout, and how a checkout binds to a backup at another path.</p>
 </section>
-<section id="record-public-check-ins-beside-private-files" class="level2">
-<h2 class="anchored" data-anchor-id="record-public-check-ins-beside-private-files">Record public check-ins beside private files</h2>
-<p>A checkout can hold shared files beside private ones. Gossil publishes each shared file, and keeps each
-private file in this repository. Give a new file the shared scope with <code>gos v scope --scope shared</code>, and commit
-with <code>--scope shared</code>. A commit without <code>--scope</code> records the private files.</p>
-<p>Run a shared commit with <code>--dry-run</code> first, because a public check-in cannot be taken back. The dry run
-lists each file and the comment that the check-in would make public, and records nothing:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;# Demo\n&#x27; &gt; README.md
-$ gos v add --path README.md
+<section id="record-public-check-ins-on-trunk" class="level2">
+<h2 class="anchored" data-anchor-id="record-public-check-ins-on-trunk">Record public check-ins on trunk</h2>
+<p>The check-ins of <code>notes</code> stay in this repository. To publish working files, record them on <code>trunk</code>.
+<code>gos v update trunk</code> moves the working copy to the tip of <code>trunk</code>, as <code>fossil update trunk</code> does. It
+writes the tree of that check-in, so the working files of <code>notes</code> leave the folder, and <code>notes</code> keeps
+them.</p>
+<p>Write a readme. To publish the summer plan too, take its bytes from <code>notes</code> with <code>gos v cat</code>, which
+prints a working file of any check-in. Only those bytes become public, and the older versions stay on
+<code>notes</code>.</p>
+<p>A commit on <code>trunk</code> writes the same bytes as <code>fossil commit</code>. Run it with <code>--dry-run</code> first, because a
+public check-in cannot be taken back. The dry run lists each working file and the comment that the
+check-in would make public, and records nothing:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update trunk
+REMOVE notes.txt
+REMOVE plans/summer.txt
+-------------------------------------------------------------------------------
+updated-from: aa137a9eab8813ffaace59f8db64c0d28b80f8f8 2026-12-01 09:02:00 UTC
+updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+changes:      2 files modified.
+ &quot;gos v undo&quot; is available to undo changes to the working checkout.
+$ printf &#x27;# Demo\n&#x27; &gt; README.md
+$ mkdir -p plans
+$ gos v cat -r notes --path plans/summer.txt &gt; plans/summer.txt
+$ gos v add --path README.md --path plans/summer.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	&quot;README.md&quot;
-R	private	&quot;notes.txt&quot;
-R	private	&quot;plans/summer.txt&quot;
-$ gos v scope --scope shared --path README.md
-Selected scopes: 1
-$ gos v commit --scope shared --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000 --dry-run
+A	&quot;README.md&quot;
+A	&quot;plans/summer.txt&quot;
+$ gos v commit --comment &quot;Publish the readme and the plan&quot; --date-override 2026-12-01T09:03:00.000 --dry-run
 PUBLISH README.md
-Public comment: &quot;Publish the readme&quot;
-Dry run, nothing recorded: the commit would record the shared check-in af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4 and the private check-in fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731
-User: me (from USER)
-$ gos v commit --scope shared --comment &quot;Publish the readme&quot; --date-override 2026-12-01T09:03:00.000
-Recorded shared check-in: af72012eeec8644c3bd5c985da7674990aaaaaa3651c9156a63b32fd90c751f4
-Recorded private check-in: fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731
-User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The shared commit records two check-ins:</p>
-<ul>
-<li>The shared check-in is on <code>trunk</code>, the same as one that <code>fossil commit</code> makes. It holds the shared
-files only, and a stock Fossil clone gets it.</li>
-<li>The private check-in follows the last private check-in. It holds the shared files and the private
-files, and stays in this repository.</li>
-</ul>
-<p>The private files of the private check-in are those of the last private check-in. An edit of a private
-file stays pending through a shared commit, and the next private commit records it. In the same way, an
-edit of a shared file stays pending through a private commit. If a commit has nothing of its scope to
-record, it records nothing and exits with status 1, as <code>fossil commit</code> does. Its message counts the edited
-files of the other scope, and names the commit that records them, such as <code>gos v commit --scope shared</code>.</p>
-<p><code>gos v update trunk</code> goes to the newest shared check-in, and keeps the private files. <code>gos v update</code>
-with no version stays on the branch of the checkout. It goes to the newest private check-in when that
-check-in includes the newest shared check-in of the branch. Otherwise it goes to that shared check-in,
-and keeps the private files. The section
-<a href="cli.html#record-shared-check-ins-beside-private-files">record shared check-ins beside private files</a> of
-the command reference gives the rules.</p>
-</section>
-<section id="move-a-file-between-the-scopes" class="level2">
-<h2 class="anchored" data-anchor-id="move-a-file-between-the-scopes">Move a file between the scopes</h2>
-<p>A recorded file keeps its scope until you name it in <code>gos v scope</code>. Give the exact path of the file. A
-directory or <code>.</code> never changes a stored scope, so a directory cannot publish a private file by mistake.
-<code>gos v status</code> then shows the scope of the version and the new scope, and the next shared commit records
-the change:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v scope --scope shared --path plans/summer.txt
-Selected scopes: 1
-$ gos v status
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	shared	&quot;README.md&quot;
-R	private	&quot;notes.txt&quot;
-R	private&gt;shared	&quot;plans/summer.txt&quot;
-$ gos v commit --scope shared --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000 --dry-run
 PUBLISH plans/summer.txt
-Public comment: &quot;Publish the summer plan&quot;
-Dry run, nothing recorded: the commit would record the shared check-in eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c and the private check-in 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201
+Public comment: &quot;Publish the readme and the plan&quot;
+Dry run, nothing recorded: the commit would record the shared check-in a483ba80f162aeca47b6db9d869f1906ae5bb4ffd388ebe23ba3092ccc2cb745
 User: me (from USER)
-$ gos v commit --scope shared --comment &quot;Publish the summer plan&quot; --date-override 2026-12-01T09:04:00.000
-Recorded shared check-in: eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c
-Recorded private check-in: 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201
+$ gos v commit --comment &quot;Publish the readme and the plan&quot; --date-override 2026-12-01T09:03:00.000
+Recorded shared check-in: a483ba80f162aeca47b6db9d869f1906ae5bb4ffd388ebe23ba3092ccc2cb745
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The shared check-in publishes the bytes of <code>plans/summer.txt</code> on disk. Its older versions stay private.</p>
-<p>A move to the private scope works the same way. The next shared commit leaves the file out of <code>trunk</code>,
-and the private check-in keeps it. Each earlier shared check-in, and each clone of it, still holds the
-file. Until the shared commit, <code>gos v update</code> refuses the change as unsaved. To drop the change, run
-<code>gos v scope</code> again with the old scope.</p>
+<p>If a commit has nothing to record, it records nothing and exits with status 1, as <code>fossil commit</code> does.
+The section <a href="cli.html#record-a-check-in">record a check-in</a> of the command reference gives the rules.</p>
 </section>
 <section id="keep-the-files-of-agents-private" class="level2">
 <h2 class="anchored" data-anchor-id="keep-the-files-of-agents-private">Keep the files of agents private</h2>
 <p>An agent writes logs, plans and transcripts beside your code. Gossil calls such a file an agentic
 file. The path roles of the repository are a list of patterns, and a path that a pattern matches is
-agentic. When <code>gos v add</code> first tracks an agentic file, it gives the file the private scope, so you
-need no <code>gos v scope</code> for it. A private commit records it, and no shared check-in holds it. Each other
-new file still needs a scope.</p>
+agentic. A later release brings compartments, which own such patterns and keep agentic working files
+beside the code. Until then, three rules of <code>gos v add</code> are temporary:</p>
+<ul>
+<li><strong>The list guards add.</strong> A walk of a folder skips each new working file that the list matches, and
+prints a line for it. Add refuses a named one, and exits 1. A working file that the working copy
+already tracks stays tracked, as with the setting <code>ignore-glob</code> of Fossil, and a commit on <code>trunk</code>
+publishes it.</li>
+<li><strong><code>add .</code> on a shared branch.</strong> On <code>trunk</code> or another shared branch, <code>gos v add --path .</code> adds new
+working files only below the top-level folders that the working copy tracks. For each new top-level
+folder or working file, it prints <code>gos v add --path NAME</code>, which shares it, and the pattern that keeps
+it out of every branch. The line writes NAME from the current folder, and the pattern from the
+root. Add then exits 3. On a private branch, it adds every new working file. It does the same when
+the head check-in holds no working file and <code>gos v rm</code> marks no path, even after an add of a named
+working file. That case includes a <code>trunk</code> after a commit that removed every working file.</li>
+<li><strong>Over a Git worktree.</strong> When the root of the working copy holds <code>.git</code>, add refuses every path.
+Git holds the code there.</li>
+</ul>
 <p><code>gos v init</code> writes the patterns <code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>. Show them, or
 replace them with your own list:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v roles show
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v roles show
 gos v roles <span class="bu">set</span> <span class="st">&#x27;.agents/*&#x27;</span> <span class="st">&#x27;.claude/*&#x27;</span> <span class="st">&#x27;traces/*&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>A new list changes no stored scope. It gives the scope only to a path that an add tracks for the
-first time.</p>
-<p>To publish one agentic file, name it in <code>gos v scope --scope shared</code>, as for any other
-file. A directory never changes a stored scope, so <code>gos v scope --scope shared --path .</code> refuses
-while <code>.</code> holds an agentic file. Name the files and directories to share instead.</p>
-<p>The list stays in your repository file. A clone over the network does not get it, so each person
-keeps a list of their own. The <a href="cli.html#choose-the-agentic-paths">command reference</a> gives the rules of the
-patterns.</p>
+<p><code>gos v roles set</code> replaces the whole list, so to add a pattern, give the old patterns too. The list
+stays in your SQLite file. A clone over the network does not get it, so each person keeps a list of
+their own. The <a href="cli.html#temporary-rules-of-add-until-compartments">command reference</a> gives the rules of
+add, and its section <a href="cli.html#choose-the-agentic-paths">choose the agentic paths</a> gives the rules of
+the patterns.</p>
 </section>
 <section id="register-the-git-repository-of-your-code" class="level2">
 <h2 class="anchored" data-anchor-id="register-the-git-repository-of-your-code">Register the Git repository of your code</h2>
 <p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Gossil then
 keeps a source registry, with one entry for each Git repository of the project. Register the Git
 worktree from a checkout with a project from <code>gos i init</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v <span class="bu">source</span> add --backend git --path .
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v <span class="bu">source</span> add --backend git --path .
 gos v <span class="bu">source</span> list</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>source add</code> reads the Git repository and writes nothing into it. It prints the registry ID of the
 entry. Then it prints the lines to add to <code>.gitignore</code> or <code>.git/info/exclude</code>, so that Git does not
 see the files of Gossil. The entry is private, so a stock clone does not get it. The
 <a href="cli.html#register-a-git-repository">command reference</a> gives the refusals.</p>
-<p>Gossil 0.56.0 only registers the repository. Later releases bind a Git commit to a trace check-in and
-a task.</p>
+<p>This build only registers the repository. A later release will bind a Git commit to a trace check-in and
+a task. Until then, <code>gos v add</code> refuses every path in a working copy whose root holds <code>.git</code>, because Git
+holds the code there.</p>
 </section>
 <section id="work-on-a-branch" class="level2">
 <h2 class="anchored" data-anchor-id="work-on-a-branch">Work on a branch</h2>
-<p>A branch is a named line of check-ins. Gossil has two kinds. A private branch keeps work in progress on
-files of both scopes, and no clone gets it. A shared branch is a public line beside <code>trunk</code>, the same as
-a branch of <code>fossil branch new</code>. A tag names one check-in. Each branch and each tag has a scope, as a
-file does, and it is private unless you give <code>--scope shared</code>.</p>
+<p>A branch is a chain of commits with a name. Gossil has two kinds. A private branch keeps work in
+progress, and no clone gets it. A shared branch is a public chain of commits beside <code>trunk</code>, the same as
+a branch of <code>fossil branch new</code>. A tag names one check-in. A new branch or tag is private unless you give
+<code>--scope shared</code>.</p>
 <section id="list-the-branches" class="level3">
 <h3 class="anchored" data-anchor-id="list-the-branches">List the branches</h3>
-<p>The shared check-ins are on the branch <code>trunk</code>, and the private check-ins are on the private line of
-this repository. The private line is a private branch, whose name is <code>gossil-private/</code> followed by the server ID
-of the repository. <code>gos v branch list</code> lists both, as <code>fossil branch list</code> does. A <code>#</code> marks a private
-branch, and a <code>*</code> marks the branch of the checkout. <code>gos v branch current</code> prints the branch of the
-shared check-in of the checkout:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
-#  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
+<p><code>gos v branch list</code> lists the branches, as <code>fossil branch list</code> does. A <code>#</code> marks a private branch, and
+a <code>*</code> marks the branch of the working copy. <code>gos v branch current</code> prints the branch of the working
+copy:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
+#  notes
  * trunk
 $ gos v branch current
 trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Each command that takes a version also takes a branch or tag name, such as <code>trunk</code> or the name of the
-private line. A name selects the newest check-in that has it.</p>
+<p>Each command that takes a version also takes a branch or tag name, such as <code>trunk</code> or <code>notes</code>. A name
+selects the newest check-in that has it.</p>
 </section>
 <section id="keep-work-on-a-private-branch" class="level3">
 <h3 class="anchored" data-anchor-id="keep-work-on-a-private-branch">Keep work on a private branch</h3>
-<p>A private branch keeps a line of work apart from the private line and from <code>trunk</code>. Each of its
-check-ins holds every tracked file of both scopes as private content, so no clone and no push gets
-any of it. Its first check-in names the check-in that it follows. When that check-in is private, it also
-names the shared check-in that its shared files came from.</p>
-<p>Go back one version. The files of that version are the same, because the last commit only changed a
-scope. Edit the notes there. A commit would fork the private line, so Gossil refuses it and changes
-nothing. <code>--branch NAME</code> starts a private branch from the check-in of the checkout:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update prev
+<p>A private branch keeps a chain of commits apart from <code>trunk</code>, so no clone and no push gets any of it.
+Each of its check-ins has one parent, as in <code>fossil commit --private</code>. Its first check-in names the
+check-in that it starts from, which may be on any branch.</p>
+<p>Go to the first check-in of <code>notes</code>, and edit the notes there. A commit would fork <code>notes</code>, so Gossil
+refuses it and changes nothing. <code>--branch NAME</code> starts a new private branch from the check-in of the
+working copy:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update notes
+REMOVE README.md
+ADD notes.txt
 -------------------------------------------------------------------------------
-checkout:     fc22d93e3a1f20927c62cfcecd432d91474541ba 2026-12-01 09:03:00 UTC
-changes:      None. Already up-to-date.
+updated-from: a483ba80f162aeca47b6db9d869f1906ae5bb4ff 2026-12-01 09:03:00 UTC
+updated-to:   aa137a9eab8813ffaace59f8db64c0d28b80f8f8 2026-12-01 09:02:00 UTC
+changes:      2 files modified.
+ &quot;gos v undo&quot; is available to undo changes to the working checkout.
+$ gos v update prev
+UPDATE notes.txt
+-------------------------------------------------------------------------------
+updated-from: aa137a9eab8813ffaace59f8db64c0d28b80f8f8 2026-12-01 09:02:00 UTC
+updated-to:   8aedc452c0b7b0072e8db643253eb368f71d555e 2026-12-01 09:01:00 UTC
+changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;Pack for the trip\n&#x27; &gt;&gt; notes.txt
 $ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10  # exit status 1
-would fork: the checkout is at fc22d93e3a1f20927c62cfcecd432d91474541ba090c8197a16597e28d9e9731, and the tip of its private line is 116dcf0cb7a27fef639738ee85e64382206cb8e12bebcb57ca9602dbd98af201. Each line of work needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back and commit.
+would fork: the working copy is at 8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313, and the tip of its private branch &quot;notes&quot; is aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b. Each chain of commits needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the working file aside, drop the edit with gos v revert --path PATH, update, copy the working file back and commit.
 $ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10 --branch trip
-Recorded private check-in: 55c39cc4242ab3159e4684490955c8ce8b92b24a340c7e5f09d0b06a411bfcb3
+Recorded private check-in: 6b2b03f97618a9788719093603fbefa65b01468e2176329af0322ff382ecd3f8
 User: me (from USER)
 $ gos v branch list
-#  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
+#  notes
 #* trip
    trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>A check-in on the branch also records an edit of a shared file, and keeps it private. <code>gos v branch current</code> prints the branch of the checkout. A later commit needs no <code>--branch</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the sea\n&#x27; &gt;&gt; plans/summer.txt
+<p>A later commit needs no <code>--branch</code>, because the working copy is on <code>trip</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the sea\n&#x27; &gt;&gt; plans/summer.txt
 $ gos v commit --comment &quot;Swim on the trip&quot; --date-override 2026-12-01T09:04:20
-Recorded private check-in: 93bca739397f0cc57a9fd7c43c6cfe6e4cec3ff40f199d97c80e594ab5f11dfc
+Recorded private check-in: 52046d7902d2c65abd72aa9e96410bba9a49192ac7d8eb72305f6989654fb0a5
 User: me (from USER)
 $ gos v branch current
 trip</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v branch close</code> marks the branch closed, with a private record, and Gossil refuses a commit on a
 closed branch. <code>gos v branch reopen</code> takes the mark back. <code>gos v update</code> with no version stays on the
-branch, and <code>tip</code> goes back to the private line:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update tip
-UPDATE notes.txt
+branch, and the name of another branch moves the working copy there:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update trunk
+ADD README.md
+REMOVE notes.txt
 UPDATE plans/summer.txt
 -------------------------------------------------------------------------------
-updated-from: 93bca739397f0cc57a9fd7c43c6cfe6e4cec3ff4 2026-12-01 09:04:20 UTC
-updated-to:   116dcf0cb7a27fef639738ee85e64382206cb8e1 2026-12-01 09:04:00 UTC
-changes:      2 files modified.
+updated-from: 52046d7902d2c65abd72aa9e96410bba9a49192a 2026-12-01 09:04:20 UTC
+updated-to:   a483ba80f162aeca47b6db9d869f1906ae5bb4ff 2026-12-01 09:03:00 UTC
+changes:      3 files modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ gos v branch close --date-override 2026-12-01T09:04:30 trip
-Saved new control artifact 9726c6ba740825b3e55528413e74da95e2f38f1ed535c0fff90e5730c53b250c (RID 16).
+Saved new control artifact 6ed5ac155809b1884cd80f7bef59081f05bd4a64c86ba7b60b90bd5aa3e0aa53 (RID 13).
 User: me (from USER)
 $ gos v branch list --all
-#  gossil-private/44982d64ce1fde56cb29c8e8255f4e244da6f06e
+#  notes
 #  trip
  * trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v branch new NAME BASIS</code> starts a branch at the check-in BASIS without a commit, and leaves the
-checkout where it is. The <a href="cli.html#make-a-private-branch">command reference</a> gives every flag and
+working copy where it is. The <a href="cli.html#make-a-private-branch">command reference</a> gives every flag and
 refusal.</p>
 </section>
 <section id="share-a-branch" class="level3">
 <h3 class="anchored" data-anchor-id="share-a-branch">Share a branch</h3>
-<p>A shared branch is a public line of work beside <code>trunk</code>. <code>gos v branch new NAME BASIS --scope shared</code>
-starts one from a shared check-in, as <code>fossil branch new</code> does, and <code>commit --scope shared --branch NAME</code> starts one with a commit. Its check-ins hold the shared files only. Run <code>gos v branch new</code> with
-<code>--dry-run</code> first, because you cannot take back a public name. The dry run prints <code>PUBLISH branch NAME</code>
-and records nothing.</p>
-<p>The private line follows the checkout to each shared branch. An update to the branch keeps your private
-files. A shared commit on the branch records the shared check-in, and then a private check-in beside
-it, as on <code>trunk</code>. <code>gos v branch close</code> writes a public record of the close, as Fossil does.
-<code>gos v update trunk</code> then goes back to <code>trunk</code>, and keeps the private files too:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
+<p>A shared branch is a public chain of commits beside <code>trunk</code>. <code>gos v branch new NAME BASIS --scope shared</code>
+starts one from a public check-in, as <code>fossil branch new</code> does, and <code>commit --branch NAME --scope shared</code>
+starts one with a commit. Run <code>gos v branch new</code> with <code>--dry-run</code> first, because you cannot take back a
+public name. The dry run prints <code>PUBLISH branch NAME</code> and records nothing.</p>
+<p>A commit on the branch is public, as on <code>trunk</code>. <code>gos v branch close</code> writes a public record of the
+close, as Fossil does. <code>gos v update trunk</code> then goes back to <code>trunk</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
 PUBLISH branch lake
-New branch: 0061453170b565910657083aea3c0d179eedbdb76a1c05c780c69edecad668d4
+New branch: 1361b32453f7f93b117b9a28deaa6162530a2ad996fa8c17f044588cbea64cfa
 Dry-run mode: rolling back the new branch.
 User: me (from USER)
 $ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared lake trunk
-New branch: 0061453170b565910657083aea3c0d179eedbdb76a1c05c780c69edecad668d4
+New branch: 1361b32453f7f93b117b9a28deaa6162530a2ad996fa8c17f044588cbea64cfa
 User: me (from USER)
 $ gos v update lake
 -------------------------------------------------------------------------------
-checkout:     0061453170b565910657083aea3c0d179eedbdb7 2026-12-01 09:06:00 UTC
+checkout:     1361b32453f7f93b117b9a28deaa6162530a2ad9 2026-12-01 09:06:00 UTC
 changes:      None. Already up-to-date.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;Row on the lake\n&#x27; &gt;&gt; plans/summer.txt
-$ gos v commit --scope shared --comment &quot;Add a row&quot; --date-override 2026-12-01T09:07:00.000
-Recorded shared check-in: 145a0ca51e77b9db371e6ec30cd44f43022262e3652594e445f37bf8e26c4b0a
-Recorded private check-in: 567666f4158e58cab23a5bdf77a0e78a21276d07f4cc8fd6a2d4a0c695421d5a
+$ gos v commit --comment &quot;Add a row&quot; --date-override 2026-12-01T09:07:00.000
+Recorded shared check-in: dc6c72786c4b30c64b8fb6a32c740ad69094eb5c94f04446f48652c9098f5609
 User: me (from USER)
 $ gos v branch close --date-override 2026-12-01T09:08:00 lake
-Saved new control artifact b09fce36ac90035c11fab1bc266c630c26e5979b25f7f8900b9f06161d628b4a (RID 21).
+Saved new control artifact f19aadf80a98a48fcbb0124135c4ee0b7718bcc62c7cb8cee2e3aa42f52ce598 (RID 17).
 User: me (from USER)
 $ gos v update trunk
 UPDATE plans/summer.txt
 -------------------------------------------------------------------------------
-updated-from: 567666f4158e58cab23a5bdf77a0e78a21276d07 2026-12-01 09:07:00 UTC
-updated-to:   eda185d3bd014f095defee857f97ce63b04895cc 2026-12-01 09:04:00 UTC
+updated-from: dc6c72786c4b30c64b8fb6a32c740ad69094eb5c 2026-12-01 09:07:00 UTC
+updated-to:   a483ba80f162aeca47b6db9d869f1906ae5bb4ff 2026-12-01 09:03:00 UTC
 changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	shared	&quot;README.md&quot;
-R	private	&quot;notes.txt&quot;
-R	shared	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The update to the branch changes no file, because the branch starts at the tip of <code>trunk</code>. The private
-file <code>notes.txt</code> stays. The shared commit on <code>lake</code> records two check-ins. The private one follows the
-last private check-in and includes the shared one, so the private line is then on <code>lake</code>. The update to
-<code>trunk</code> takes the row out of the plan and keeps <code>notes.txt</code>. The next private commit records a private
-check-in on <code>trunk</code> again.</p>
+R	&quot;README.md&quot;
+R	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The update to the branch changes no working file, because the branch starts at the tip of <code>trunk</code>. The
+update to <code>trunk</code> takes the row out of the plan.</p>
 <p>The <a href="cli.html#make-a-shared-branch">command reference</a> gives every flag and refusal.</p>
 </section>
 <section id="tag-a-version" class="level3">
@@ -490,7 +476,7 @@ check-in on <code>trunk</code> again.</p>
 private tag, and <code>--scope shared</code> writes a public one, as <code>fossil tag add</code> does. A private tag never
 leaves the repository. <code>gos v tag list</code> with a version lists the tags of that check-in, with the
 note after <code>=</code>. <code>gos v tag find</code> lists the check-ins that have a tag, in the format of <code>gos v log</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
 User: me (from USER)
 $ gos v tag add --date-override 2026-12-01T09:10:00.000 my-pick trunk
 User: me (from USER)
@@ -500,7 +486,7 @@ my-pick
 summer-1=first plan
 trunk
 $ gos v tag find my-pick
-{&quot;hash&quot;:&quot;eda185d3bd014f095defee857f97ce63b04895ccc37b3bd5e2b1fe25d98aff2c&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the summer plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;my-pick&quot;,&quot;summer-1&quot;,&quot;trunk&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+{&quot;hash&quot;:&quot;a483ba80f162aeca47b6db9d869f1906ae5bb4ffd388ebe23ba3092ccc2cb745&quot;,&quot;date&quot;:&quot;2026-12-01T09:03:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the readme and the plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;my-pick&quot;,&quot;summer-1&quot;,&quot;trunk&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The name <code>summer-1</code> now selects that check-in in every command, such as <code>gos v update summer-1</code>.
 <code>commit --tag NAME</code> tags the new check-in as it records it. <code>gos v tag cancel NAME VERSION</code> takes a tag
 off a check-in, and writes its record in the scope of the tag. The <a href="cli.html#tag-a-check-in">command reference</a>
@@ -512,17 +498,16 @@ gives every flag and refusal.</p>
 your private work. A plain name then selects nothing, and the refusal shows the two names that work.
 <code>private:NAME</code> names the private check-in, and <code>shared:NAME</code> the public one. Tag the tip of <code>trip</code> with
 a private <code>summer-1</code>, and read the notes of each:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:11:00.000 summer-1 trip
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:11:00.000 summer-1 trip
 User: me (from USER)
 $ gos v cat -r summer-1 --path notes.txt  # exit status 1
 the name &quot;summer-1&quot; is a private name and a shared name; give private:summer-1 or shared:summer-1
 $ gos v cat -r private:summer-1 --path notes.txt
 Buy milk
-Buy bread
 Pack for the trip
 $ gos v cat -r shared:summer-1 --path notes.txt  # exit status 1
 file notes.txt does not exist in check-in shared:summer-1</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The shared check-in <code>shared:summer-1</code> holds no <code>notes.txt</code>, because that file is private. Gossil
+<p>The public check-in <code>shared:summer-1</code> holds no <code>notes.txt</code>, because only private branches hold it. Gossil
 refuses to create a name with a colon, so the start of a name never reads as a prefix such as <code>private:</code>.</p>
 </section>
 </section>
@@ -543,26 +528,25 @@ and the public records of a close.</li>
 its remote.</li>
 <li>Serve the clone with <code>fossil server ~/demo/team.fossil</code>, or push it to the server of your team.</li>
 </ol>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/demo.gossil ~/demo/team.fossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/demo.gossil ~/demo/team.fossil
 Repository cloned into ~/demo/team.fossil
 Rebuilding repository meta-data...
   100.0% complete...
 Extra delta compression... none found
 Vacuuming the database...
-project-id: 03cbe52b7d11651dee784450129e73bcd9a2637a
-server-id:  44982d64ce1fde56cb29c8e8255f4e244da6f06e
-admin-user: me (password is &quot;BxLeUQp3bd&quot;)
+project-id: ab042706da8aa5bfb662a523ba8eb25ca3b49fc4
+server-id:  a08965d75a4a20fe792808de43beb6f687891be8
+admin-user: me (password is &quot;nvd6g7iq3y&quot;)
 $ fossil remote off -R ~/demo/team.fossil
 $ fossil timeline -R ~/demo/team.fossil
 === 2026-12-01 ===
-09:09:00 [c3b97d4228] Edit [eda185d3bd014f09|eda185d3bd]: Add tag &quot;summer-1&quot; with note &quot;first plan&quot;. (user: me)
-09:08:00 [b09fce36ac] Edit [145a0ca51e77b9db|145a0ca51e]: Mark &quot;Closed&quot;. (user: me)
-09:07:00 [145a0ca51e] Add a row (user: me tags: lake)
-09:06:00 [0061453170] Create new branch named &quot;lake&quot; (user: me tags: lake)
-09:04:00 [eda185d3bd] Publish the summer plan (user: me tags: summer-1, trunk)
-09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:09:00 [f9f9aad4e1] Edit [a483ba80f162aeca|a483ba80f1]: Add tag &quot;summer-1&quot; with note &quot;first plan&quot;. (user: me)
+09:08:00 [f19aadf80a] Edit [dc6c72786c4b30c6|dc6c72786c]: Mark &quot;Closed&quot;. (user: me)
+09:07:00 [dc6c72786c] Add a row (user: me tags: lake)
+09:06:00 [1361b32453] Create new branch named &quot;lake&quot; (user: me tags: lake)
+09:03:00 [a483ba80f1] Publish the readme and the plan (user: me tags: summer-1, trunk)
 09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
-+++ no more data (7) +++
++++ no more data (6) +++
 $ fossil ls -R ~/demo/team.fossil -r trunk
 plans/summer.txt
 README.md
@@ -571,7 +555,7 @@ $ fossil branch list -a -R ~/demo/team.fossil
    trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The clone holds the shared check-ins of <code>trunk</code> and <code>lake</code>, the empty check-in of <code>gos v init</code>, the
 public tag <code>summer-1</code> and the record of the close of <code>lake</code>. It holds no private check-in, no private
-branch and no private tag. Its files are the shared files, and not <code>notes.txt</code>.</p>
+branch and no private tag. Its working files are those of <code>trunk</code>, and not <code>notes.txt</code>.</p>
 <p>Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil
 repository file. Gossil reads such a check-in as a public check-in of your team, and the section
@@ -586,27 +570,25 @@ the file.</p>
 still names the Gossil repository file, so a later <code>fossil sync</code> still pushes to it. A teammate who
 clones from the server of your team gets that server as the remote. So the commits of the teammate never
 reach your Gossil repository file.</p>
-<p>After each later shared commit, push the new shared check-ins from the Gossil repository file to the
+<p>After each later commit on <code>trunk</code>, push the new public check-ins from the Gossil repository file to the
 clone. With <code>--once</code>, the Gossil repository file does not store the clone as its remote:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the lake\n&#x27; &gt;&gt; plans/summer.txt
-$ gos v commit --scope shared --comment &quot;Add a swim&quot; --date-override 2026-12-01T09:12:00.000
-Recorded shared check-in: 9d7b4797fda11a4bc0a0b86730ff4acc2d46c040ac33ea3baee1b97692d83d11
-Recorded private check-in: f1724e8c576487c2cc6f6d3f136943433ff62dd5f310ed7d32b029eec7e089bc
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the lake\n&#x27; &gt;&gt; plans/summer.txt
+$ gos v commit --comment &quot;Add a swim&quot; --date-override 2026-12-01T09:12:00.000
+Recorded shared check-in: 248b4748a38310398b37c06d2c42017c456259f0222bf273e2b59bef1756bdd0
 User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/demo.gossil --once
-Round-trips: 1   Artifacts sent: 11  received: 0
-Push done, wire bytes sent: 1353  received: 301  remote:
+Round-trips: 1   Artifacts sent: 10  received: 0
+Push done, wire bytes sent: 1245  received: 301  remote:
 $ fossil timeline -R ~/demo/team.fossil
 === 2026-12-01 ===
-09:12:00 [9d7b4797fd] Add a swim (user: me tags: trunk)
-09:09:00 [c3b97d4228] Edit [eda185d3bd014f09|eda185d3bd]: Add tag &quot;summer-1&quot; with note &quot;first plan&quot;. (user: me)
-09:08:00 [b09fce36ac] Edit [145a0ca51e77b9db|145a0ca51e]: Mark &quot;Closed&quot;. (user: me)
-09:07:00 [145a0ca51e] Add a row (user: me tags: lake)
-09:06:00 [0061453170] Create new branch named &quot;lake&quot; (user: me tags: lake)
-09:04:00 [eda185d3bd] *BRANCH* Publish the summer plan (user: me tags: summer-1, trunk)
-09:03:00 [af72012eee] Publish the readme (user: me tags: trunk)
+09:12:00 [248b4748a3] Add a swim (user: me tags: trunk)
+09:09:00 [f9f9aad4e1] Edit [a483ba80f162aeca|a483ba80f1]: Add tag &quot;summer-1&quot; with note &quot;first plan&quot;. (user: me)
+09:08:00 [f19aadf80a] Edit [dc6c72786c4b30c6|dc6c72786c]: Mark &quot;Closed&quot;. (user: me)
+09:07:00 [dc6c72786c] Add a row (user: me tags: lake)
+09:06:00 [1361b32453] Create new branch named &quot;lake&quot; (user: me tags: lake)
+09:03:00 [a483ba80f1] *BRANCH* Publish the readme and the plan (user: me tags: summer-1, trunk)
 09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
-+++ no more data (8) +++</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
++++ no more data (7) +++</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="lock-the-repository-on-a-server" class="level2">
 <h2 class="anchored" data-anchor-id="lock-the-repository-on-a-server">Lock the repository on a server</h2>
@@ -614,7 +596,7 @@ $ fossil timeline -R ~/demo/team.fossil
 stock command that opens the file as a repository then exits with <code>not a valid repository</code> and changes
 nothing. Stock Fossil cannot serve, read, clone, sync or rebuild the file. These commands lock the file
 and unlock it again:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v lock --repository ~/demo/demo.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v lock --repository ~/demo/demo.gossil
 gos v unlock --repository ~/demo/demo.gossil</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both commands need only the repository, and no checkout. A new repository is unlocked, and <code>gos v info</code>
 prints the state in its line <code>fossil-lock</code>.</p>
@@ -628,14 +610,15 @@ the details.</p>
 </section>
 <section id="work-in-several-checkouts" class="level2">
 <h2 class="anchored" data-anchor-id="work-in-several-checkouts">Work in several checkouts</h2>
-<p>One repository can have several checkouts, as in Fossil. Run <code>gos v open</code> with a new
-<code>--checkout ID</code> and <code>--root</code> in an empty folder. The new checkout gets the files of the tip of <code>trunk</code>,
-or of the version that you name after the options. It gets no private file, unless that version is a
-private check-in. Each checkout has its own files, version, pending
-changes, undo and update journal, so a command in one checkout changes nothing in another.</p>
-<p>When two checkouts commit on the same line, the second commit is refused as <code>would fork</code>, as in two
-Fossil checkouts. Run <code>gos v update</code> in the checkout that is behind, then commit again. <code>gos v close</code> removes a checkout
-and keeps its files. The <a href="cli.html#close-a-checkout">command reference</a> gives the rules of close, and of a
+<p>One repository can have several working copies, as in Fossil. Run <code>gos v open</code> with a new
+<code>--checkout ID</code> and <code>--root</code> in an empty folder. The new working copy gets the working files of the tip
+of <code>trunk</code>, or of the version that you name after the options. It is then on the branch of that
+check-in. Each working copy has its own working files, version, branch, pending changes and undo, so a
+command in one working copy changes nothing in another. An agent can then commit on a private branch in
+one working copy while you work on <code>trunk</code> in another.</p>
+<p>When two working copies commit on the same branch, the second commit is refused as <code>would fork</code>, as in
+two Fossil checkouts. Run <code>gos v update</code> in the checkout that is behind, then commit again.
+<code>gos v close</code> removes a checkout and keeps its files. The <a href="cli.html#close-a-checkout">command reference</a> gives the rules of close, and of a
 checkout folder or a repository file that has moved.</p>
 </section>
 <section id="public-artifacts-that-stock-fossil-adds" class="level2">
@@ -662,7 +645,7 @@ the repository. Gossil refuses such an amend of the first check-in, and <code>go
 on every artifact that arrived. So a write accepts exactly what <code>gos v verify</code> accepts of them. When the proof refuses the file, the write
 refuses to run, and no <code>gos</code> commit is made beside the stock artifacts. Until a write accepts them, each
 read prints this note on standard error, and goes on:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Some stock commands rewrite rows of the repository file in place, and add no artifact and no receive
 record. A write checks only what arrived after the mark that the last write stored, so it does not
 see such a rewrite. <code>gos v verify</code> sees each one. Gossil accepts the rows of these commands:</p>
@@ -693,25 +676,20 @@ accepts with <code>gos v backup --restore</code>. The restore loses each <code>g
 backup, so make each of them again.</p>
 <p>Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.</p>
 <p>When a stock check-in moves the tip of the branch of your checkout, <code>gos v status</code> says so:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil moved trunk to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the checkout there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Run <code>gos v update</code>. It moves the checkout to the new tip and keeps your private files, as an update to
-any shared check-in does. When the repository has several checkouts, <code>gos v status</code> gives this note in
-each of them, so run <code>gos v update</code> in each. <code>gos v commit</code> refuses a commit before the update with <code>would fork</code>, because
-the commit would start a second line beside the stock tip. The message names the stock check-in, its user and its
-date.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil moved trunk to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the checkout there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Run <code>gos v update</code> to move the working copy to the new tip. When the repository has several
+checkouts, <code>gos v status</code> gives this note in each of them, so run <code>gos v update</code> in each. Before the
+update, <code>gos v commit</code> refuses a commit with <code>would fork</code>, because the commit would start a second tip
+of the branch beside the stock tip. The message names the stock check-in, its user and its date.</p>
 <p>If you have an edit in a file that the stock check-in changed, the update refuses it. Copy the file
 aside. Then run <code>gos v revert</code>, run <code>gos v update</code>, and make the edit again in the new version of the file.</p>
-<p>The update refuses a path that the new tip holds as a shared file while your checkout keeps it as a
-private file. The message names each path, and the update writes nothing. Remove the private file from the private
-line with <code>gos v rm</code> and a commit, and move the file aside. Then run <code>gos v update</code> again.</p>
 <p>Gossil has no merge yet. When a stock clone pushes a check-in whose parent is not the tip, the branch
 gets a second open leaf, and <code>gos v status</code> prints a warning. Stock commits can both move the tip on
-and fork it. Then status prints a note for the first leaf that follows your version, and a warning for each
-other leaf. Merge the two leaves in a stock clone with
-<code>fossil merge</code> and <code>fossil commit</code>, and push the merge back. Gossil then reads the merge, and
+and fork it. Then status prints a note for the first leaf that follows your version, and a warning for
+each other leaf. Merge the two leaves in a stock clone with <code>fossil merge</code> and <code>fossil commit</code>, and push the merge back. Gossil then reads the merge, and
 <code>gos v update</code> moves to it.</p>
-<p>Gossil refuses six kinds of stock artifact, because each one shows private data or breaks the line of
-private work:</p>
+<p>Gossil refuses six kinds of stock artifact, because each one shows private data or breaks a private
+branch:</p>
 <ul>
 <li>a public artifact that names a private check-in or a private file, which stock <code>fossil branch close</code>
 and <code>fossil branch reopen</code> of a private branch write</li>
@@ -726,20 +704,20 @@ another public control artifact adds, because that name is not private. It also 
 <li>a public attachment on a private task or project, which the web pages of stock Fossil write, and
 whose A card holds the ticket ID</li>
 <li>a public check-in on a branch whose name starts with <code>gossil-private/</code></li>
-<li>a stock check-in that makes public the bytes of a private file that Gossil did not publish, or a
-private artifact, such as a private tag, task or file, that <code>fossil publish</code> made public</li>
+<li>a stock check-in that makes public the bytes of a private working file that Gossil did not publish,
+or a private artifact, such as a private tag, task or file, that <code>fossil publish</code> made public</li>
 </ul>
 <p>A stock check-in can hold a file whose bytes equal those of a private file, such as an empty
 <code>__init__.py</code>. Gossil accepts an empty file in any stock check-in, because empty bytes show no private
 data. It refuses other equal bytes, whether they came by a push, a pull or a stock commit in the
 repository file. Fossil makes public each file that a public check-in names, even when the sender held
 only the hash of the file. So the repository file cannot show that the bytes came from outside.</p>
-<p>To share such bytes, publish the file with <code>gos v scope</code> and a shared commit first. Gossil then
-accepts a stock check-in of the same bytes.</p>
+<p>To share such bytes, commit them on <code>trunk</code> with <code>gos v commit</code> first. Gossil then accepts a stock
+check-in of the same bytes.</p>
 <p>A read command still shows the rest of the history. The exception is a stock check-in whose Q card, the
 card of a cherry-pick, names a private check-in. A read such as <code>gos v timeline</code> refuses it with status 1.
-A read also refuses after <code>fossil publish</code> of the private tip of a checkout, because the head of that
-checkout is then no longer private. Its message names an artifact that the publish made public.</p>
+After <code>fossil publish</code> of the private check-in that a working copy is at, a read goes on, and prints a
+note on standard error. The note names that check-in and <code>gos v verify</code>, which gives the recovery.</p>
 <p><code>gos v verify</code> refuses a file that holds such an artifact. Each command that writes, such as a commit, an
 update, a revert, an add or <code>gos i task create</code>, refuses the file too, wherever the artifact is in the
 history. Both use the same rule, so a write
@@ -754,7 +732,7 @@ artifact from the file, so the backup is the only way back.</li>
 <li>A stock clone that holds the artifact sends it again on its next push. So in that clone, run
 <code>fossil purge checkins HASH</code> for a check-in, or <code>fossil purge artifacts HASH</code> for another artifact.</li>
 <li>Make the change again with a <code>gos</code> command. Use <code>gos v branch close</code> or <code>gos v branch reopen</code> for a
-private branch, or <code>gos v scope</code> and a shared commit to publish a file. Change a task only with
+private branch, or a commit on <code>trunk</code> to publish a working file. Change a task only with
 <code>gos i</code>.</li>
 </ol>
 <p>Gossil also refuses a stock artifact that it does not read yet. <code>gos v verify</code> and each command that
@@ -790,6 +768,9 @@ Restore the backup of the Gossil repository file with <code>gos v backup --resto
 Fossil writes. It cannot sync, so it cannot send check-ins to another repository. A stock <code>fossil push</code> or
 <code>fossil clone</code> sends the shared check-ins, as the section
 <a href="#share-files-with-a-team">share files with a team</a> shows.</p>
+<p>Each check-in is public or private as a whole, by its branch. So this build cannot keep a private
+working file beside the shared working files of one check-in. Record such working files on a private
+branch. A later release adds compartments, which keep them beside the shared ones.</p>
 <p>An update cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 <a href="cli.html">command reference</a> gives every flag of each command, and <a href="issues.html">issues</a> shows how to
 track the tasks of a project in the same repository.</p>

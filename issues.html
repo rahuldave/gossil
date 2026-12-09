@@ -21,17 +21,14 @@ admin-user: me (initial remote-access password is &quot;LXaR3stVbQ&quot;)
 $ cd ~/demo/work
 $ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
 Opened checkout work at ~/demo/work (repository e11a10948be0b79e1159f51d7b89693bab4186fb, head ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Add a file, give it the private scope and record it. Private history stays in
-this repository and is not shared. <code>--path .</code> gives the scope to every tracked
-file. A directory, such as <code>--path notes</code>, gives it to each tracked file below
-that directory. A file that already has that scope keeps it.</p>
-<p>A directory never changes a stored scope. So if one selected file has the other
-scope, <code>gos v scope</code> refuses the whole command and changes nothing. To change the
-scope of one file, give its exact path, as
-<a href="cli.html#change-the-scope-of-a-recorded-file">change the scope of a recorded file</a> says.</p>
+<p>Add a working file and record it on a private branch. A working copy is on one branch,
+and each commit goes to that branch. The working copy starts on <code>trunk</code>, the shared branch.
+<code>--branch demo</code> starts the private branch <code>demo</code>, as <code>fossil commit --private --branch demo</code>
+does. The working copy is then on <code>demo</code>, and each later commit goes there. Private history
+stays in this repository, and a push or a clone does not send it.</p>
 <p>The date of a check-in must come after the date of the empty check-in that
 <code>gos v init</code> made. Otherwise <code>gos v commit</code> exits with status 1 and prints
-a message that starts <code>private manifest date must follow all parents</code>. The dates are in UTC, and each
+a message that starts <code>branch manifest date must follow all parents</code>. The dates are in UTC, and each
 check-in must also come after the one before it. So in your own run leave <code>--date-override</code> out, and
 each commit takes the time of the clock.</p>
 <p><code>me</code> is
@@ -42,11 +39,9 @@ own user name. Without <code>--user</code>, the commit takes the default user, a
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo hello &gt; README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	&quot;README.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
-Selected scopes: 1
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Add the readme&quot; --date-override 2026-11-25T14:00:00
-Recorded private check-in: 4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+A	&quot;README.txt&quot;
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --branch demo --user me --comment &quot;Add the readme&quot; --date-override 2026-11-25T14:00:00
+Recorded private check-in: f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="make-the-gest-project" class="level2">
 <h2 class="anchored" data-anchor-id="make-the-gest-project">Make the Gest project</h2>
@@ -173,26 +168,24 @@ guide</a> explains each field and the search by prefix.</p>
 </section>
 <section id="record-more-files-after-the-tasks" class="level2">
 <h2 class="anchored" data-anchor-id="record-more-files-after-the-tasks">Record more files after the tasks</h2>
-<p>The file commands work as before after you create tasks. Record a second file, then read
-the history and the tracked files. The scope of <code>.</code> counts both files, and
-<code>README.txt</code> keeps its private scope:</p>
+<p>The file commands work as before after you create tasks. Record a second working file,
+then read the history and the tracked working files. The working copy is on the branch
+<code>demo</code>, so the commit goes there with no <code>--branch</code>:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ echo notes &gt; NOTES.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	&quot;NOTES.txt&quot;
-R	private	&quot;README.txt&quot;
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
-Selected scopes: 2
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment &quot;Add the notes&quot; --date-override 2026-11-25T14:05:00
-Recorded private check-in: a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db
+A	&quot;NOTES.txt&quot;
+R	&quot;README.txt&quot;
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --user me --comment &quot;Add the notes&quot; --date-override 2026-11-25T14:05:00
+Recorded private check-in: e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work
-{&quot;hash&quot;:&quot;a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db&quot;,&quot;date&quot;:&quot;2026-11-25T14:05:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the notes&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34&quot;,&quot;tags&quot;:[&quot;gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34&quot;]}
-{&quot;hash&quot;:&quot;4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7&quot;,&quot;date&quot;:&quot;2026-11-25T14:00:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the readme&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34&quot;,&quot;tags&quot;:[&quot;gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34&quot;]}
+{&quot;hash&quot;:&quot;e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3&quot;,&quot;date&quot;:&quot;2026-11-25T14:05:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the notes&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;demo&quot;,&quot;tags&quot;:[&quot;demo&quot;]}
+{&quot;hash&quot;:&quot;f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4&quot;,&quot;date&quot;:&quot;2026-11-25T14:00:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the readme&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;demo&quot;,&quot;tags&quot;:[&quot;demo&quot;]}
 {&quot;hash&quot;:&quot;ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30&quot;,&quot;date&quot;:&quot;2026-11-25T12:21:48.289&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	private	&quot;NOTES.txt&quot;
-R	private	&quot;README.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+R	&quot;NOTES.txt&quot;
+R	&quot;README.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v timeline</code> lists the check-ins only, and not the tasks.</p>
 </section>
 <section id="check-the-repository" class="level2">
@@ -226,18 +219,16 @@ low-level database integrity-check: ok</code></pre></div><button title="Copy to 
 <p><code>fossil timeline</code> shows the check-ins and the tickets in one list:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil timeline -R ~/demo/demo.gossil
 === 2026-11-25 ===
-14:05:00 [a3e4de678d] *MERGE* *UNPUBLISHED* Add the notes (user: me tags: gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34)
-14:00:00 [4a2cc7ea4f] *UNPUBLISHED* Add the readme (user: me tags: gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34)
+14:05:00 [e3367192c7] *UNPUBLISHED* Add the notes (user: me tags: demo)
+14:00:00 [f6383cb72b] *UNPUBLISHED* Add the readme (user: me tags: demo)
 12:21:52 [72f1dbc799] *UNPUBLISHED* New ticket [9dfb5cf383] &quot;Check stock Fossil&quot;. (user: me)
 12:21:51 [675b687bb4] *UNPUBLISHED* New ticket [e3faa7a638] &quot;Fix the parser&quot;. (user: me)
 12:21:50 [55d2174fdd] *UNPUBLISHED* New ticket [09303112e3] &quot;Write the guide&quot;. (user: me)
 12:21:50 [e2239de3dd] *UNPUBLISHED* New ticket [12f8ca15f2] . (user: me)
 12:21:48 [ea969fa75e] initial empty check-in (user: me tags: trunk)
 +++ no more data (7) +++</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>*UNPUBLISHED*</code> marks private content. The second private check-in shows
-<code>*MERGE*</code>, because it names the shared root as a second parent, as the <a href="native-storage.html">native
-storage guide</a> explains. The ticket without a title is the
-project.</p>
+<p><code>*UNPUBLISHED*</code> marks private content. Both check-ins are on the private branch
+<code>demo</code>, and each has one parent. The ticket without a title is the project.</p>
 <p><code>fossil ticket show</code> prints the ticket fields of each task, one row for each
 task and one column for each field. The command below keeps four of the
 columns. The <code>--user</code> value must be a user of the repository, such as the
@@ -268,7 +259,7 @@ in those tables:</p>
 $ fossil rebuild ~/demo/copy.gossil
   100.0% complete...
 $ fossil sql -R ~/demo/demo.gossil &quot;SELECT count(*) FROM sqlite_schema WHERE name GLOB &#x27;g_*&#x27;&quot;
-96
+121
 $ fossil sql -R ~/demo/copy.gossil &quot;SELECT count(*) FROM sqlite_schema WHERE name GLOB &#x27;g_*&#x27;&quot;
 0</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Stock Fossil still reads the copy. <code>fossil test-integrity</code> reports 0 errors,

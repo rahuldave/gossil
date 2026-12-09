@@ -5,10 +5,9 @@ files without a version-control checkout. It also initializes an empty
 repository through <a href="cli.html#initialize-a-repository"><code>vcs init</code></a>, without creating a checkout.
 The source <a href="cli.html#open-a-native-checkout"><code>vcs open</code> command</a> registers or reopens
 one native checkout and publishes its lookup locator without selecting files.</p>
-<p>The CLI and library also select explicit path scopes and record a complete private
-tracked tree. Scope assigns a tracked path to shared or owner-local private
-history. A shared commit records a public check-in on <code>trunk</code> or on a shared
-branch, beside the private check-ins.</p>
+<p>The CLI and library also record the complete tracked tree on the branch of the
+working copy. A commit on <code>trunk</code> or on a shared branch records a public check-in,
+and a commit on a private branch records a private one.</p>
 <p>Read the <a href="tutorial.html">tutorial</a>. It follows one working day with the commands of
 this build, from an empty folder to a public check-in and a list of tasks.</p>
 <p>Start with a <a href="getting-started.html">file round trip</a>, browse the
@@ -170,11 +169,11 @@ through <code>recorded_timeline</code>, with native metadata bytes and the share
 </div>
 <p>The <a href="concepts.html">concepts guide</a> explains how these modules fit together.
 Gossil is under development. <a href="cli.html#update-or-check-out-a-version"><code>update</code> and <code>checkout</code></a>
-move a checkout between the versions of the private and the shared line. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
+move a working copy to any version of any branch. <a href="cli.html#revert-undo-and-redo"><code>revert</code>, <code>undo</code> and <code>redo</code></a>
 drop edits and take the last revert or update back. <a href="cli.html#print-a-recorded-file"><code>cat</code></a> prints a
 recorded file of any version, and <a href="cli.html#show-the-changes-of-files"><code>diff</code></a> shows the changes of files
-as <code>fossil diff</code> does. <a href="cli.html#change-the-scope-of-a-recorded-file"><code>scope</code></a> moves a recorded file
-to the other scope at the next shared commit.</p>
+as <code>fossil diff</code> does. A working copy is on one branch, and a
+<a href="cli.html#commit-the-working-files">commit</a> records a check-in on that branch.</p>
 <p><a href="cli.html#list-the-branches"><code>branch</code></a> lists the branches, and each command that takes a version
 also takes a branch or tag name. <code>branch new</code> and <code>commit --branch</code> start a
 <a href="cli.html#make-a-private-branch">private branch</a>, or with <code>--scope shared</code> a
@@ -194,22 +193,23 @@ See <a href="development-plan.html">development</a> for current limits and contr
 <p>The source <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">add command</a>
 enrolls named files, and each file under a named directory, as <code>fossil add DIR</code>
 does. The <a href="cli.html#add-explicit-paths-and-inspect-pending-additions">status command</a>
-lists each tracked path with its state and stored scope.
+lists each tracked path with its state.
 The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
 <code>--hash</code> or when the size, time, inode and change time of the file do not show
 that it is unchanged.</p>
 <p><a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
-Add stores no file bytes, and it gives the private scope to a new agentic path, such as
-a file under <code>.agents/</code>. It chooses no scope for each other new path.
-<a href="cli.html#choose-the-agentic-paths"><code>gos v roles</code></a> sets the patterns of the agentic paths.</p>
-<p>The <a href="native-storage.html#private-recording-library">private recording library</a>
-requires an explicit scope for every tracked path. A commit captures the current
-bytes and executable modes of the files of its scope. The source <a href="cli.html#select-scopes-and-record-private-files">scope and commit commands</a>
-read the repository and the checkout from the locator of the current folder, and need
-a scope and a comment. Try the
+Add stores no file bytes, and gives no path a scope.
+<a href="cli.html#choose-the-agentic-paths"><code>gos v roles</code></a> sets the patterns of the agentic paths.
+Until compartments come in a later release, add leaves out each new working file that
+the patterns match.</p>
+<p>The <a href="native-storage.html#private-recording-library">recording library</a>
+captures the current bytes and executable modes of every tracked file, and records
+them on the branch of the working copy. The source <a href="cli.html#commit-the-working-files">commit command</a>
+reads the repository and the checkout from the locator of the current folder, and needs
+a comment. Try the
 <a href="getting-started.html#record-private-files-from-source">private recording walkthrough</a>.
-Scope and commit were first released in <code>v0.6.0</code>.
+Commit was first released in <code>v0.6.0</code>.
 <a href="development-plan.html#current-scope">Development</a> lists what remains.</p>
 </section>
 <section id="glob-source-checkpoint" class="level2">
