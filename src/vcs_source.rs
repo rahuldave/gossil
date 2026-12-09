@@ -13,14 +13,20 @@
 //! `.gitignore` or to `.git/info/exclude`. They are `.gossil/` and each path role of the
 //! repository. Gossil does not write them (decision 15 of the compartment addressing amendment).
 //!
-//! `source list` prints one line for each entry. It holds the registry ID, the label,
-//! the backend, the object format and the root of each location, separated by tabs.
+//! `source list` first checks each entry through
+//! [`crate::storage::LocalOwnerRepository::source_entries`]. It proves the ticket of each
+//! entry, and checks the `g_compartment`, `g_source_location` and `g_git_checkout` rows
+//! of the entry. It then prints one line for each entry. The line holds the registry ID,
+//! the label, the backend, the object format and the root of each location, separated by
+//! tabs.
 //!
 //! Both take `--repository REPO`, or the repository of the checkout of the current
 //! folder. `source add` needs a checkout with a bound Gest project. The exit status is
-//! 64 for a usage error, 69 for an unsupported Git repository or backend, and 74 for an
-//! I/O or storage failure. It is 78 for a missing project, a registered root, anchor or
-//! label, and a state that the checks refuse.
+//! 64 for a usage error, or for a label or a root that holds a control character. It is
+//! 69 for an unsupported Git repository or backend, and 74 for an I/O or storage failure,
+//! such as a row that `source list` refuses. It is 78 for a missing project, a registered
+//! root, anchor or label, and a repository that no command can use, such as one of an
+//! older catalog.
 //!
 //! ## Recommendations
 //! Keep the usage in step with the help table, and the printed lines in step with the
@@ -248,7 +254,7 @@ fn conflict(entries: &[SourceEntry], facts: &GitFacts, label: &str) -> Option<Is
             return Some(IssueFailure::new(
                 78,
                 format!(
-                    "gossil: the registry entry {} ({}) already holds the anchor commit {anchor}, so {} is a clone of that repository; register a second location of it instead",
+                    "gossil: the registry entry {} ({}) already holds the anchor commit {anchor}, so {} is a clone or a worktree of the same Git repository; this build registers one location for each entry",
                     entry.registry_id,
                     entry.label,
                     facts.root.display()
@@ -265,6 +271,33 @@ fn conflict(entries: &[SourceEntry], facts: &GitFacts, label: &str) -> Option<Is
             ),
         )
     })
+}
+
+/// Refuse a label or a root that holds a control character, such as a tab or a newline,
+/// which would break the lines of `source list`.
+/// # Arguments
+/// * `label` - The label of the new entry.
+/// * `root` - The root of the worktree.
+/// # Returns
+/// Success when neither holds a control character of Unicode, such as U+0009, U+007F or
+/// U+0085.
+/// # Errors
+/// Refuses the first that holds one, with status 64.
+fn printable(label: &str, root: &std::path::Path) -> Result<(), IssueFailure> {
+    let control = |text: &str| text.chars().any(char::is_control);
+    if control(&root.to_string_lossy()) {
+        return Err(usage(&format!(
+            "the root {} holds a control character, such as a tab or a newline, which source list cannot print",
+            root.display().to_string().escape_debug()
+        )));
+    }
+    if control(label) {
+        return Err(usage(&format!(
+            "the label {} holds a control character, such as a tab or a newline, which source list cannot print; give another --label",
+            label.escape_debug()
+        )));
+    }
+    Ok(())
 }
 
 /// Map an error of the storage or of the runtime to a failure.
@@ -500,6 +533,7 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                     .map(str::to_owned)
                     .ok_or_else(|| usage("the name of the worktree folder is not UTF-8, so source add needs --label TEXT"))?,
             };
+            printable(&label, &facts.root)?;
             if crate::storage::FIXED_COMPARTMENT_NAMES.contains(&label.as_str()) {
                 return Err(usage(&format!(
                     "{label} is the fixed name of a compartment, so give another --label"
@@ -689,6 +723,26 @@ mod tests {
         assert_eq!(
             line(&entry),
             format!("{}\tproj\tgit\t-\t/a\tzz\n", "k".repeat(32))
+        );
+    }
+
+    /// A label or a root with a tab, a newline or another control character is refused with
+    /// status 64, and printable text passes.
+    #[test]
+    fn control_characters_are_refused() {
+        let root = std::path::Path::new("/a/b c");
+        assert!(printable("x <y>", root).is_ok());
+        for label in ["a\tb", "a\nb", "a\u{7f}", "a\u{85}b", "a\u{9b}b"] {
+            let failure = printable(label, root).unwrap_err();
+            assert_eq!(failure.status, 64);
+            assert!(failure.message.contains("the label"), "{}", failure.message);
+        }
+        let failure = printable("x", std::path::Path::new("/a\nb")).unwrap_err();
+        assert_eq!(failure.status, 64);
+        assert!(
+            failure.message.contains("the root /a\\nb"),
+            "{}",
+            failure.message
         );
     }
 

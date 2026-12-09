@@ -98,9 +98,9 @@ pub(crate) use issue_ticket::{IssuePhase, inject_issue_failure, inject_row_ceili
 #[path = "change_store.rs"]
 mod change_store;
 pub use change_store::{
-    DefaultLocation, FIXED_COMPARTMENT_NAMES, PrivateRecordWrite, RecordReference, SourceEntry,
-    SourceLocation, to_hex,
+    DefaultLocation, PrivateRecordWrite, RecordReference, SourceEntry, SourceLocation,
 };
+pub(crate) use change_store::{FIXED_COMPARTMENT_NAMES, to_hex};
 /// Read tasks and projects from their typed rows, without a replay.
 mod issue_rows;
 /// Run the full proof of the repository, or of one issue, on demand.

@@ -71,7 +71,7 @@ const CATALOG10_FINGERPRINT: &str =
 const CATALOG10_LOCKED_FINGERPRINT: &str =
     "6c37888fd046f2c6f4c8e65dd2ae8c497fa54f174759dedcdb3688876e465dd9";
 
-/// The fingerprints of catalog 9, of Gossil 0.46.0 to 0.54.0, without and with the lock
+/// The fingerprints of catalog 9, of Gossil 0.46.0 to 0.55.0, without and with the lock
 /// against stock Fossil. Each command refuses them as an older catalog, with exit 78.
 const CATALOG9_FINGERPRINTS: [&str; 2] = [
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88",

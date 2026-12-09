@@ -1,20 +1,22 @@
 # Emit artifact and project creation tickets
 
 The `gest_ticket` module turns a validated Gest artifact or project record into
-complete, uncompressed bytes in Fossil's ticket artifact format. Gest is the
+complete, uncompressed bytes in the artifact format of a Fossil ticket. Gest is the
 issue tracker that Gossil ports. Each Gest record becomes an ordinary Fossil
 ticket, so stock Fossil can store, rebuild and show it.
 
 A Gest artifact is a document record, for example a spec or a plan. It is not
-a Fossil blob. A Gest project groups the tasks, artifacts and iterations of one
+a Fossil blob, and its ticket is an artifact ticket. A Gest project groups the tasks, artifacts and iterations of one
 piece of work. Planned work also uses the artifact ticket. A logical change is
 a stable name for future work on an issue. The planned-changes contract
 CHANGE-01 uses an artifact ticket to carry each logical change.
 
 Use the library to inspect or test these creation artifacts in memory. The
-[issue ticket writer](issue-ticket.md) stores a project creation privately in a
-native repository. The attachment that declares a logical change and the storage
-of artifact tickets remain separate work. So do the issue commands other than `gos i init`,
+[issue ticket writer](issue-ticket.md) stores the creation of a project, a task or
+an artifact ticket privately in a native repository. `gos v source add` stores an
+entry of the [source registry](cli.md#register-a-git-repository) as an artifact
+ticket, with a private attachment that carries its declaration. The attachment
+that declares a logical change remains separate work. So do the issue commands other than `gos i init`,
 `gos i task create`, `gos i task list` and `gos i task show`.
 
 ## Use the library
@@ -120,7 +122,7 @@ message is `ticket output limit`, because all three kinds return the error.
 - **Round trips.** Each record survives the structural parser, then the
   converter again, for row GEST-T01 of the Gest contract.
 - **Field mapping.** The J names equal the canonical field names in the
-  committed converter source maps. Each J value equals the JSON bytes of the
+  committed source maps of the converters. Each J value equals the JSON bytes of the
   converter output.
 - **Limits.** An oversized title, body or metadata value fails before a large
   allocation.
@@ -141,8 +143,8 @@ because that command can crash in Fossil 2.29 at tkt.c:1862.
 
 ## Caller responsibilities
 
-Check raw field presence, duplicate keys and input byte limits before you
-construct a record. Choose the ticket identity, actor, D instant and output
+Before you construct a record, check that each raw field is present, that no
+key repeats and that the input fits its byte limits. Choose the ticket identity, actor, D instant and output
 limit independently of the model fields.
 
 The emitter reads no clock, generates no identity and writes no database. It

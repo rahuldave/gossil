@@ -1427,6 +1427,32 @@ impl WriteTransaction<'_> {
         work: &mut Budget,
         parse: &mut ParseWork,
     ) -> Result<IssueTicket, StorageError> {
+        self.prove_creation(principal, ticket_id, limits, work, parse)
+            .await
+            .map(|(ticket, _)| ticket)
+    }
+
+    /// Prove one issue as [`Self::prove_issue`] does, and give the declaration that its
+    /// creation names.
+    /// # Arguments
+    /// * `principal` - The authenticated owner, who may read private content.
+    /// * `ticket_id` - The K card of the issue.
+    /// * `limits` - The ceilings of the artifact and of each row.
+    /// * `work` - The operation's content ledger.
+    /// * `parse` - The operation's parser ledger.
+    /// # Returns
+    /// The issue, and the payload hash of its `gossil_declaration`, or `None` when the
+    /// creation holds no declaration.
+    /// # Errors
+    /// Gives the refusals of [`Self::prove_issue`].
+    pub(super) async fn prove_creation(
+        &mut self,
+        principal: &Principal,
+        ticket_id: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(IssueTicket, Option<String>), StorageError> {
         self.require_recording_empty_tables().await?;
         let differs = || StorageError::state(DIFFERS);
         let row_bytes = limits
@@ -1584,15 +1610,18 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state(NO_PROJECT));
             }
         }
-        Ok(issue.ticket)
+        Ok((issue.ticket, creation.declaration()))
     }
 }
 
 impl LocalOwnerRepository {
-    /// Store one private task or project creation artifact in one transaction.
+    /// Store the creation artifact of one private task, project or Gest artifact in one
+    /// transaction.
     ///
     /// The call runs the checks of each command. It parses the artifact and checks that
-    /// it is one canonical creation. It checks that no row holds its ticket ID, tag,
+    /// it is one canonical creation. It refuses an entry of the source registry, which holds a
+    /// `gossil_declaration`, because [`Self::write_private_records`] stores it with its
+    /// declaration. It checks that no row holds its ticket ID, tag,
     /// artifact or Gest ID, and that the project of a task exists and is not archived.
     /// It then writes the native rows of a private Fossil ticket and one typed row,
     /// runs the checks of each command again, and commits. Each check uses an index,

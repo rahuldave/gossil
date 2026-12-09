@@ -442,6 +442,35 @@ impl Fixture {
         f
     }
 
+    /// Build the Gossil side of the fixture, with tasks added until the order of the
+    /// ticket names differs from the order of creation, and its backup.
+    ///
+    /// Fossil's `ticket_rebuild` numbers the tickets again in the order of their names,
+    /// which are random. When that order is the order of creation, the rebuild can write
+    /// the same rows, so a test that needs a changed row would fail at random.
+    fn unsorted_tickets() -> Self {
+        let f = Self::gossil();
+        for n in 0..32 {
+            let names = rows(&f.repo, "SELECT tkt_uuid FROM ticket ORDER BY tkt_id");
+            if !names.is_sorted() {
+                f.save_backup();
+                return f;
+            }
+            ok(
+                f.gos(&[
+                    "i",
+                    "task",
+                    "create",
+                    &format!("Extra {n}"),
+                    "--description",
+                    "d",
+                ]),
+                "task create",
+            );
+        }
+        panic!("32 tasks kept the order of their names");
+    }
+
     /// Copy the repository file, as the state before a stock command.
     fn snapshot(&self) -> PathBuf {
         exec(&self.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
@@ -3542,6 +3571,31 @@ fn fossil_input(f: &Fixture, dir: &Path, args: &[&str], input: &[u8]) -> Output 
     child.wait_with_output().unwrap()
 }
 
+/// End the backoffice process that `fossil test-http REPO` forks after its reply, and
+/// wait until it is gone.
+///
+/// Fossil forks it after each web reply, with the command line of its parent. It opens
+/// the file after the reply, and a later request can keep it waiting for a lease of 60
+/// seconds, so a read of the test would meet a lock at random. A kill rolls back any
+/// write of the process.
+fn stop_backoffice(repo: &str) {
+    let pattern = format!("test-http {repo}");
+    for _ in 0..300 {
+        let _ = Command::new("pkill")
+            .args(["-KILL", "-f", &pattern])
+            .status();
+        let alive = Command::new("pgrep")
+            .args(["-f", &pattern])
+            .output()
+            .unwrap();
+        if alive.status.code() == Some(1) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("the backoffice of fossil test-http {repo} kept running");
+}
+
 /// Encode a form value as `application/x-www-form-urlencoded` does.
 fn form_value(text: &str) -> String {
     text.bytes()
@@ -3565,7 +3619,8 @@ const TICKET_REBUILDS: &[&str] = &[
 /// Run one stock command of [`TICKET_REBUILDS`] on the Gossil file.
 ///
 /// The setup page runs through `fossil test-http`, which gives the request the
-/// capabilities of the setup user. The page needs the CSRF token of a first request.
+/// capabilities of the setup user. After each reply, [`stop_backoffice`] ends the
+/// process that Fossil forks for its backoffice, so no process of Fossil holds the file. The page needs the CSRF token of a first request.
 fn ticket_rebuild(f: &Fixture, how: &str) {
     let repo = f.repo.to_str().unwrap();
     let clone = f.clone.to_str().unwrap();
@@ -3616,6 +3671,7 @@ fn ticket_rebuild(f: &Fixture, how: &str) {
                 ),
                 "setup page",
             );
+            stop_backoffice(repo);
             let token = page
                 .split("name=\"csrf\" value=\"")
                 .nth(1)
@@ -3635,6 +3691,7 @@ fn ticket_rebuild(f: &Fixture, how: &str) {
                 fossil_input(f, &f.home, &["test-http", repo], request.as_bytes()),
                 how,
             );
+            stop_backoffice(repo);
             assert!(answer.starts_with("HTTP/1.0 302"), "{answer}");
         }
     }
@@ -3711,7 +3768,7 @@ fn writes_go_on(f: &Fixture, day: u32) {
 /// private.
 fn a_stock_ticket_rebuild_is_admitted() {
     for how in TICKET_REBUILDS {
-        let f = Fixture::new();
+        let f = Fixture::with_fossil(Fixture::unsorted_tickets());
         let before = f.snapshot();
         ticket_rebuild(&f, how);
         exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");

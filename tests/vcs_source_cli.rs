@@ -264,7 +264,8 @@ fn src_t12_the_git_directory_stays_unchanged() {
 }
 
 /// SRC-T13: `source add` refuses an empty repository, a shallow clone, a bare clone, a
-/// plain file and a missing path before any effect, and names the reason.
+/// plain file and a missing path before any effect, and names the reason. Each reason is
+/// checked by words of the reason, not by words that the path already holds.
 #[test]
 fn src_t13_an_empty_repository_and_a_shallow_clone_are_refused() {
     let (_temp, home) = fixture(true);
@@ -288,11 +289,11 @@ fn src_t13_an_empty_repository_and_a_shallow_clone_are_refused() {
     std::fs::write(&plain, b"not a folder\n").unwrap();
     let repo = home.join("repo");
     for (path, status, reason) in [
-        (empty, 78, "main"),
-        (home.join("shallow"), 69, "shallow"),
-        (home.join("bare"), 69, "bare"),
-        (plain, 74, "plain"),
-        (home.join("absent"), 74, "absent"),
+        (empty, 78, "which has no commit"),
+        (home.join("shallow"), 69, "is a shallow clone"),
+        (home.join("bare"), 69, "is a bare Git repository"),
+        (plain, 74, "Not a directory"),
+        (home.join("absent"), 74, "No such file or directory"),
     ] {
         let before = std::fs::read(&repo).unwrap();
         // A bare clone, an empty or shallow worktree and a plain file keep every byte.
@@ -345,7 +346,13 @@ fn an_entry_that_shares_an_anchor_or_a_root_is_refused() {
     git(&home, &home, &["clone", "-q", &url, "clone"]);
     let repo = home.join("repo");
     let before = std::fs::read(&repo).unwrap();
-    for (path, reason) in [("../clone", "anchor commit"), (".", "location")] {
+    for (path, reason) in [
+        (
+            "../clone",
+            "is a clone or a worktree of the same Git repository; this build registers one location for each entry",
+        ),
+        (".", "location"),
+    ] {
         let output = gos_in(
             &home,
             &home.join("root"),
@@ -487,6 +494,51 @@ fn one_label_added_at_once_is_refused_with_78() {
         );
         assert!(verified.starts_with("verified:"), "{verified}");
     }
+}
+
+/// A label or a root that holds a tab or a newline would break the lines of `source
+/// list`, so add refuses it with 64 and writes nothing.
+#[test]
+fn a_tab_or_a_newline_in_a_label_or_a_root_is_refused() {
+    let (_temp, home) = fixture(true);
+    git_repository(&home, &home.join("new\nline"), "nl");
+    let repo = home.join("repo");
+    let before = std::fs::read(&repo).unwrap();
+    for (path, label, words) in [
+        (
+            ".",
+            Some("a\tb"),
+            "the label a\\tb holds a control character",
+        ),
+        (
+            ".",
+            Some("a\nb"),
+            "the label a\\nb holds a control character",
+        ),
+        (
+            ".",
+            Some("a\u{85}b"),
+            "the label a\\u{85}b holds a control character",
+        ),
+        ("../new\nline", None, "new\\nline holds a control character"),
+        (
+            "../new\nline",
+            Some("fine"),
+            "new\\nline holds a control character",
+        ),
+    ] {
+        let mut args = vec!["v", "source", "add", "--backend", "git", "--path", path];
+        if let Some(label) = label {
+            args.extend(["--label", label]);
+        }
+        let output = gos_in(&home, &home.join("root"), &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(64), "{stderr}");
+        assert!(stderr.contains(words), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(std::fs::read(&repo).unwrap(), before);
+    }
+    assert_eq!(gos(&home, &["v", "source", "list"]), "");
 }
 
 /// A checkout with no bound project is refused, and the refusal names `gos i init`.
@@ -913,6 +965,98 @@ fn a_missing_declaration_stops_add_and_list() {
     assert_eq!(std::fs::read(&repo).unwrap(), before);
 }
 
+/// `source list` checks each row that it prints against the ticket and the declaration
+/// of its entry, as `verify` does, so a hand edit of a row is refused, and not printed.
+#[test]
+fn list_refuses_a_hand_edited_row() {
+    for (case, sql, words) in [
+        (
+            "a label",
+            "UPDATE g_compartment SET name='edited' WHERE declaration_payload IS NOT NULL",
+            "stored compartment rows differ from the repository",
+        ),
+        (
+            "an object format",
+            "UPDATE g_compartment SET object_format='sha256' WHERE declaration_payload IS NOT NULL",
+            "stored compartment rows differ from the repository",
+        ),
+        (
+            "a backend",
+            "UPDATE g_compartment SET backend='native',store='native' WHERE declaration_payload IS NOT NULL",
+            "stored compartment rows differ from the repository",
+        ),
+        (
+            "a registry ticket that names the project",
+            "UPDATE g_compartment SET registry_ticket=(SELECT tkt_uuid FROM ticket WHERE gossil_kind='project') WHERE declaration_payload IS NOT NULL",
+            "stored compartment rows differ from the repository",
+        ),
+        (
+            "a root",
+            "UPDATE g_source_location SET root_path_hex='2f746d70'||root_path_hex",
+            "a row of g_git_checkout names no location",
+        ),
+        (
+            "a root that is no path",
+            "UPDATE g_source_location SET root_path_hex='zz'",
+            "a row of g_source_location names no location",
+        ),
+        (
+            "a registry ID",
+            "UPDATE g_source_location SET registry_id='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk'",
+            "a row of g_source_location names no location",
+        ),
+        (
+            "a default location",
+            "UPDATE g_git_checkout SET path='/elsewhere'",
+            "a row of g_git_checkout names no location",
+        ),
+        (
+            "the owner of a location",
+            "UPDATE g_source_location SET owner_id='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk'",
+            "a row of g_source_location names no location",
+        ),
+        (
+            "a forged location ID",
+            "UPDATE g_source_location SET location_id='ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF'",
+            "a row of g_source_location names no location",
+        ),
+        (
+            "the owner of a default location",
+            "UPDATE g_git_checkout SET owner_id='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk'",
+            "a row of g_git_checkout names no location",
+        ),
+        (
+            "a default location of an unknown entry",
+            "UPDATE g_git_checkout SET git_registry_id='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk'",
+            "a row of g_git_checkout names no location",
+        ),
+    ] {
+        let (_temp, home) = fixture(true);
+        let repo = home.join("repo");
+        gos(
+            &home,
+            &["v", "source", "add", "--backend", "git", "--path", "."],
+        );
+        // A stock edit runs with the foreign keys off, as the sqlite3 shell does.
+        edit(&repo, &format!("PRAGMA foreign_keys=OFF; {sql}"));
+        let before = std::fs::read(&repo).unwrap();
+        let (status, stderr) = refused(&home, &["v", "source", "list"]);
+        assert_eq!(status, Some(74), "{case}: {stderr}");
+        assert!(stderr.contains(words), "{case}: {stderr}");
+        let (status, stderr) = refused(
+            &home,
+            &["v", "verify", "--repository", repo.to_str().unwrap()],
+        );
+        assert_ne!(status, Some(0), "{case}: verify passed");
+        // The full proof checks the foreign keys first, so it may refuse an owner there.
+        assert!(
+            stderr.contains(words) || stderr.contains("foreign key integrity failure"),
+            "{case}: verify: {stderr}"
+        );
+        assert_eq!(std::fs::read(&repo).unwrap(), before, "{case}");
+    }
+}
+
 /// A write that refuses after the checks of add passed, here for a row of a table that
 /// must stay empty, gives its own refusal when no entry holds the root or an anchor, and
 /// changes nothing.
@@ -1028,6 +1172,264 @@ fn a_folder_name_that_is_not_utf8_needs_a_label() {
     );
     let list = gos(&home, &["v", "source", "list"]);
     assert!(list.contains("\todd\tgit\tsha1\t"), "{list}");
+    // The root is not UTF-8, so the entry has a location and no default location.
+    let repo = home.join("repo");
+    assert_eq!(
+        query(&repo, "SELECT count(*) FROM g_source_location"),
+        ["1"]
+    );
+    assert_eq!(query(&repo, "SELECT count(*) FROM g_git_checkout"), ["0"]);
+    let verified = gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    assert!(verified.starts_with("verified:"), "{verified}");
+}
+
+/// Give the first column of each row of a query on a repository file, as text.
+/// # Arguments
+/// * `repo` - The repository file.
+/// * `sql` - The query.
+/// # Returns
+/// The values.
+fn query(repo: &Path, sql: &str) -> Vec<String> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            let mut rows = connection.query(sql, ()).await.unwrap();
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                out.push(match row.get_value(0).unwrap() {
+                    libsql::Value::Integer(n) => n.to_string(),
+                    libsql::Value::Text(t) => t,
+                    other => format!("{other:?}"),
+                });
+            }
+            out
+        })
+}
+
+/// The full proof refuses a change to the fixed rows `main` and `issues` of
+/// `g_compartment`, and a row with no declaration that no compartment gives.
+#[test]
+fn verify_refuses_an_edit_of_a_fixed_compartment_row() {
+    for (case, sql) in [
+        (
+            "a deleted main",
+            "DELETE FROM g_compartment WHERE name='main'",
+        ),
+        (
+            "a deleted issues",
+            "DELETE FROM g_compartment WHERE name='issues'",
+        ),
+        (
+            "a changed role",
+            "UPDATE g_compartment SET role='code' WHERE name='issues'",
+        ),
+        (
+            "a changed store",
+            "UPDATE g_compartment SET store='git' WHERE name='main'",
+        ),
+        (
+            "an extra row",
+            "INSERT INTO g_compartment(scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload) VALUES('combined','zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz','extra','code','native','native',NULL,NULL,NULL)",
+        ),
+    ] {
+        let (_temp, home) = fixture(true);
+        let repo = home.join("repo");
+        gos(
+            &home,
+            &["v", "source", "add", "--backend", "git", "--path", "."],
+        );
+        edit(&repo, sql);
+        let (status, stderr) = refused(
+            &home,
+            &["v", "verify", "--repository", repo.to_str().unwrap()],
+        );
+        assert_ne!(status, Some(0), "{case}");
+        assert!(
+            stderr.contains("stored compartment rows differ from the repository"),
+            "{case}: {stderr}"
+        );
+    }
+}
+
+/// `gos i task list` and `task show` leave out the artifact entity of a registry entry.
+#[test]
+fn task_reads_leave_out_a_registry_entry() {
+    let (_temp, home) = fixture(true);
+    let added = gos(
+        &home,
+        &["v", "source", "add", "--backend", "git", "--path", "."],
+    );
+    let id = added.lines().next().unwrap().to_owned();
+    gos(
+        &home,
+        &["i", "task", "create", "a task", "--description", "d"],
+    );
+    let list = gos(&home, &["i", "task", "list", "--json"]);
+    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+    let ids: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_ne!(ids[0], id);
+    let text = gos(&home, &["i", "task", "list"]);
+    assert!(!text.contains(&id[..8]), "{text}");
+    let output = gos_in(&home, &home.join("root"), &["i", "task", "show", &id[..8]]);
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("root"));
+}
+
+/// A root folder named `main` or `issues`, with no `--label`, takes a fixed name, so add
+/// refuses it with 64 and writes nothing.
+#[test]
+fn a_root_folder_with_a_fixed_name_needs_a_label() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    for name in ["main", "issues"] {
+        git_repository(&home, &home.join(name), name);
+        let before = std::fs::read(&repo).unwrap();
+        let path = format!("../{name}");
+        let (status, stderr) = refused(
+            &home,
+            &["v", "source", "add", "--backend", "git", "--path", &path],
+        );
+        assert_eq!(status, Some(64), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{name} is the fixed name of a compartment")),
+            "{stderr}"
+        );
+        assert_eq!(std::fs::read(&repo).unwrap(), before);
+    }
+}
+
+/// Add refuses a `--repository` that is not the repository of the checkout of the current
+/// folder, and writes nothing to either file.
+#[test]
+fn add_refuses_another_repository_than_the_checkout() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let other = home.join("other.repo");
+    gos(&home, &["v", "init", other.to_str().unwrap()]);
+    let (before, other_before) = (
+        std::fs::read(&repo).unwrap(),
+        std::fs::read(&other).unwrap(),
+    );
+    let (status, stderr) = refused(
+        &home,
+        &[
+            "v",
+            "source",
+            "add",
+            "--backend",
+            "git",
+            "--path",
+            ".",
+            "--repository",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(status, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("explicit repository conflicts with checkout locator"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+    assert_eq!(std::fs::read(&other).unwrap(), other_before);
+}
+
+/// The executable `gossil` and the group name `vcs` run add and list as `gos v` does.
+#[test]
+fn every_executable_and_group_name_runs_source() {
+    let (_temp, home) = fixture(true);
+    let run = |exe: &str, args: &[&str]| {
+        let output = Command::new(exe)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_DATA_HOME", &home)
+            .env("GOSSIL_USER", "tester")
+            .current_dir(home.join("root"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{exe} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let (gossil, gos) = (env!("CARGO_BIN_EXE_gossil"), env!("CARGO_BIN_EXE_gos"));
+    let added = run(
+        gossil,
+        &["vcs", "source", "add", "--backend", "git", "--path", "."],
+    );
+    let id = added.lines().next().unwrap();
+    let list = run(gos, &["v", "source", "list"]);
+    assert!(list.starts_with(&format!("{id}\troot\t")), "{list}");
+    for (exe, group) in [(gossil, "vcs"), (gossil, "v"), (gos, "vcs")] {
+        assert_eq!(run(exe, &[group, "source", "list"]), list, "{exe} {group}");
+    }
+}
+
+/// Each write refuses an attachment that is not a private record carrier on an artifact
+/// entity, before any effect. A private attachment on the project ticket gets the refusal
+/// of a table that must stay empty. A public attachment on the private artifact ticket of
+/// an entry gets the refusal of a public artifact that names a private ticket.
+#[test]
+fn add_refuses_an_attachment_that_no_command_writes() {
+    for (case, private, words) in [
+        (
+            "a private attachment on the project",
+            true,
+            "unsupported nonempty table: attachment",
+        ),
+        (
+            "a public attachment on an entry",
+            false,
+            "Do not push this file",
+        ),
+    ] {
+        let (_temp, home) = fixture(true);
+        let repo = home.join("repo");
+        gos(
+            &home,
+            &["v", "source", "add", "--backend", "git", "--path", "."],
+        );
+        let kind = if private { "project" } else { "artifact" };
+        let target = query(
+            &repo,
+            &format!("SELECT tkt_uuid FROM ticket WHERE gossil_kind='{kind}'"),
+        );
+        // A blob of the matching scope that no attachment holds stands for the attachment.
+        let test = if private { "IN" } else { "NOT IN" };
+        let rid = query(
+            &repo,
+            &format!(
+                "SELECT min(rid) FROM blob WHERE rid {test} (SELECT rid FROM private) AND rid NOT IN (SELECT attachid FROM attachment)"
+            ),
+        );
+        edit(
+            &repo,
+            &format!(
+                "INSERT INTO attachment(attachid,mtime,src,target,filename,comment,user) VALUES({},2461000.5,NULL,'{}','note.txt','','me')",
+                rid[0], target[0]
+            ),
+        );
+        std::fs::write(home.join("root/fresh.txt"), "fresh\n").unwrap();
+        let before = std::fs::read(&repo).unwrap();
+        let (status, stderr) = refused(&home, &["v", "add", "--path", "fresh.txt"]);
+        assert_ne!(status, Some(0), "{case}");
+        assert!(stderr.contains(words), "{case}: {stderr}");
+        assert_eq!(std::fs::read(&repo).unwrap(), before, "{case}");
+    }
 }
 
 #[path = "support/closed_stdout.rs"]
