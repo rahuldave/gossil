@@ -1,5 +1,4 @@
-//! Move the checkout to another version of the private or the shared line, and write
-//! its files.
+//! Move the working copy to another version of any branch, and write its files.
 //!
 //! `gos v update` and `gos v checkout` share this engine. It never loses an
 //! uncommitted edit or an untracked file. It refuses a checkout with an edit, and an
@@ -8,9 +7,9 @@
 //! The engine writes in the order of the checkout amendment:
 //!
 //! 1. One write transaction checks the checkout and builds the plan. It writes the
-//!    journal, the new `g_vfile` rows, the scopes, the `g_vvar` rows and the new
-//!    heads. It adds 1 to the generation and to the pending version, sets the
-//!    checkout to `recovering`, and commits.
+//!    journal, the new `g_vfile` rows, the `g_vvar` rows and the new head. It adds 1
+//!    to the generation and to the pending version, sets the checkout to
+//!    `recovering`, and commits.
 //! 2. A second write transaction holds the write lock while it writes the files
 //!    through the held root descriptor. It removes files first, then writes each
 //!    file through a temporary file, a sync and a rename.
@@ -48,9 +47,8 @@ pub enum MaterializeKind {
     /// as `fossil checkout` does.
     Checkout,
     /// The first update of `gos v open`: without a version it selects the tip of
-    /// `trunk`, and it never carries the private files of the private line, so a new
-    /// checkout holds the shared files alone unless VERSION names a private check-in.
-    /// It clears the saved state of undo, as `fossil open` does.
+    /// `trunk`, so a new working copy holds no private file unless VERSION names a
+    /// private check-in. It clears the saved state of undo, as `fossil open` does.
     Open,
 }
 
@@ -354,47 +352,19 @@ use super::version_name::{self, NAMES, Name, NameScope};
 /// The way out of a checkout with an edit.
 const EDITS: &str = "Commit the edits with gos v commit, or drop each one with gos v revert --path PATH, which gos v undo can take back, then run the command again.";
 
-/// The way out of a checkout with a change of the scope of a recorded file.
-pub(super) const MOVES: &str = "Record each change of scope with gos v commit --scope shared, or drop it with gos v scope and the scope before the arrow, then run the command again.";
-
-/// The way out of a checkout at a check-in W of a private branch with a change of the
-/// scope of a recorded file. A plain commit on the branch records the change, and a
-/// shared commit there is refused.
-pub(super) const BRANCH_MOVES: &str = "Record each change of scope with gos v commit, which records it on the private branch, or drop it with gos v scope and the scope before the arrow, then run the command again.";
-
-/// Give the refusal of a command that would lose an edit or a change of scope.
+/// Give the refusal of a command that would lose an edit.
 /// # Arguments
-/// * `edits` - One line for each edit, which may be none.
-/// * `moves` - Each change of the scope of a recorded file, which may be none, and
-///   the way out of them, such as [`MOVES`].
+/// * `edits` - One line for each edit.
 /// # Returns
-/// The message: one line for each edit, then one `SCOPE` line for each change of
-/// scope, then the way out of each kind.
-pub(super) fn unsaved(edits: &[String], moves: (&[super::path_scope::ScopeMove], &str)) -> String {
-    let (moves, way_out) = moves;
-    let mut lines: Vec<String> = edits.to_vec();
-    lines.extend(moves.iter().map(|change| {
-        format!(
-            "  SCOPE    {} ({}>{})",
-            change.path,
-            change.recorded.token(),
-            change.chosen.token()
-        )
-    }));
-    let mut message = format!(
-        "there are unsaved changes in the current check-out:\n{}",
-        lines.join("\n")
-    );
-    if !edits.is_empty() {
-        message.push_str(&format!("\n{EDITS}"));
-    }
-    if !moves.is_empty() {
-        message.push_str(&format!("\n{way_out}"));
-    }
-    message
+/// The message: one line for each edit, then the way out.
+pub(super) fn unsaved(edits: &[String]) -> String {
+    format!(
+        "there are unsaved changes in the current check-out:\n{}\n{EDITS}",
+        edits.join("\n")
+    )
 }
 
-/// One version of the two lines of check-ins.
+/// One version of the branches of the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LineVersion {
     /// The RID.
@@ -403,18 +373,20 @@ pub(super) struct LineVersion {
     pub(super) hash: String,
     /// The index of its first parent, which `prev` selects.
     pub(super) prev: Option<usize>,
-    /// The index of the next version of its line, which `next` selects.
+    /// The index of the next version of its branch, which `next` selects.
     pub(super) next: Option<usize>,
-    /// For a check-in of a private branch, the index of the leaf of its line, which
-    /// plain `update` selects.
+    /// For a check-in of a branch other than `trunk`, the index of the leaf of its
+    /// branch, which plain `update` selects.
     pub(super) branch_tip: Option<usize>,
 }
 
 /// What a name selects before a branch or tag name is looked up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Selected<'a> {
-    /// The index of the version on the lines.
+    /// The index of the version.
     Index(usize),
+    /// The name `tip`: the newest check-in, which [`Line::select`] looks up.
+    Tip,
     /// A branch or tag name, which [`Line::select`] looks up.
     Symbol {
         /// The name, without its prefix.
@@ -444,14 +416,14 @@ impl Selected<'_> {
     }
 }
 
-/// Pick the version that a keyword or a hash selects on the two lines of check-ins.
+/// Pick the version that a keyword or a hash selects among the versions.
 /// # Arguments
-/// * `name` - The name, or `None` for the tip.
-/// * `line` - The versions, which are the private line newest first, then the shared
-///   line newest first, then the shared root. The first is the tip.
-/// * `current` - The index of the version that the checkout is at.
-/// * `trunk` - The index of the tip of the shared line, or of the root when the shared
-///   line has no check-in.
+/// * `name` - The name, or `None` for the leaf of the branch of the working copy.
+/// * `line` - The versions: `trunk` newest first, then the shared root, then the other
+///   branches.
+/// * `current` - The index of the version that the working copy is at.
+/// * `trunk` - The index of the tip of `trunk`, or of the root when `trunk` has no
+///   check-in.
 /// # Returns
 /// The index of the selected version, or the branch or tag name to look up.
 /// # Errors
@@ -463,17 +435,16 @@ pub(super) fn select<'a>(
     current: usize,
     trunk: usize,
 ) -> Result<Selected<'a>, StorageError> {
-    // Plain `update` stays on the private branch of the checkout, at its leaf, and
-    // otherwise goes to the tip.
+    // Plain `update` stays on the branch of the working copy, at its leaf.
     let Some(name) = name else {
         return Ok(Selected::Index(
             line.get(current)
                 .and_then(|version| version.branch_tip)
-                .unwrap_or(0),
+                .unwrap_or(trunk),
         ));
     };
     let prefix = match version_name::parse(name)? {
-        Name::Tip => return Ok(Selected::Index(0)),
+        Name::Tip => return Ok(Selected::Tip),
         Name::Trunk => return Ok(Selected::Index(trunk)),
         Name::Current => return Ok(Selected::Index(current)),
         Name::Prev => {
@@ -494,7 +465,7 @@ pub(super) fn select<'a>(
                 .map(Selected::Index)
                 .ok_or_else(|| {
                     StorageError::state(
-                        "the checkout is at the tip of its line, which has no next version",
+                        "the working copy is at the leaf of its branch, which has no next version",
                     )
                 });
         }
@@ -517,7 +488,7 @@ pub(super) fn select<'a>(
         [index] => Ok(Selected::Index(*index)),
         [] => Ok(Selected::Unmatched {
             name,
-            error: format!("no version of the line of this checkout matches {name:?}. {NAMES}"),
+            error: format!("no version of the history matches {name:?}. {NAMES}"),
         }),
         _ => Err(StorageError::state(format!(
             "the prefix {name:?} names {} versions; give more digits",
@@ -526,22 +497,22 @@ pub(super) fn select<'a>(
     }
 }
 
-/// Find the position of a check-in that a name selects on the lines.
+/// Find the position of a check-in that a name selects among the versions.
 /// # Arguments
-/// * `versions` - The versions of the lines.
+/// * `versions` - The versions.
 /// * `name` - The name, for the refusal.
 /// * `hash` - The hash of the check-in.
 /// # Returns
 /// The index of the version.
 /// # Errors
-/// Refuses a check-in that is not on a line of this checkout.
+/// Refuses a check-in that is not on a branch of the history.
 fn position(versions: &[LineVersion], name: &str, hash: &str) -> Result<usize, StorageError> {
     versions
         .iter()
         .position(|version| version.hash == hash)
         .ok_or_else(|| {
             StorageError::state(format!(
-                "the name {name:?} selects check-in {hash}, which is not on a line of this checkout"
+                "the name {name:?} selects check-in {hash}, which is not on a branch of the history"
             ))
         })
 }
@@ -608,13 +579,11 @@ fn case_alias<'a>(paths: impl Iterator<Item = &'a str>) -> Option<&'a str> {
 const FOLDS_CASE: bool = cfg!(target_os = "macos");
 
 impl LocalOwnerRepository {
-    /// Move the checkout to a version of the private or the shared line and write its
-    /// files.
+    /// Move the working copy to a version of any branch and write its files.
     ///
-    /// The checkout must have no changed file or executable bit, no pending
-    /// addition or removal, and no recorded file whose stored scope differs from
-    /// the scope of its version. A pending addition whose file is missing counts as
-    /// an addition. A missing recorded file is not an edit, and the move writes it
+    /// The working copy must have no changed file or executable bit, and no pending
+    /// addition or removal. A pending addition whose file is missing counts as an
+    /// addition. A missing recorded file is not an edit, and the move writes it
     /// again when the target has it. No untracked entry may be where the target
     /// puts a file. The one exception is a regular file with the same bytes and
     /// executable bit, which the move adopts. Each refusal comes before any write.
@@ -629,8 +598,7 @@ impl LocalOwnerRepository {
     /// The plan and the checkout after the move.
     /// # Errors
     /// Refuses an unfinished earlier update, a changed checkout, an unknown version,
-    /// an edit, a pending change of scope, an untracked entry in the way and a
-    /// reserved path. A symlink in the
+    /// an edit, an untracked entry in the way and a reserved path. A symlink in the
     /// target gives an unsupported refusal, for which the CLI exits 69. A path that
     /// holds bytes of neither state during the writes stops the update, and so do
     /// failed system calls and SQL.
@@ -667,41 +635,30 @@ impl LocalOwnerRepository {
                 (MaterializeKind::Update, Some("current")) => None,
                 (_, name) => name,
             };
-            let (target_index, plain) = match name {
-                None if request.kind == MaterializeKind::Open => (line.trunk, false),
-                None => line.plain_target(&mut tx, &mut work).await?,
-                Some(name) => (line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?, false),
+            let target_index = match name {
+                None if request.kind == MaterializeKind::Open => line.trunk,
+                None => line.plain_target(),
+                Some(name) => line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?,
             };
             let current = line
-                .current_pair(&mut tx, &self.principal, limits, &mut work, &mut parse)
+                .version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse)
                 .await?;
-            // An update to an S keeps the private files, so it refuses a private file that
-            // the S holds here, before any write.
-            // A new checkout keeps no private file of the private line.
-            let target = if request.kind == MaterializeKind::Open {
-                line.own_pair(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
-                    .await?
-            } else {
-                line.target_pair(&mut tx, &self.principal, target_index, plain, limits, &mut work, &mut parse)
-                    .await?
-            };
-            // A change of the scope of a recorded file counts as an edit: the move writes
-            // the scope of each file from its target, which would lose it.
-            let moves = tx
-                .validate_recorded_tracking(
-                    checkout,
-                    (&current.tree, current.part.as_ref()),
-                    line.walk.generation,
-                    line.walk.pending,
-                    limits,
-                    &mut work,
-                )
+            let target = line
+                .version(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
                 .await?;
-            // The summary names the S of a carried pair, which the update reached.
-            let from = stamp(&mut tx, current.version(), &mut work).await?;
-            let to = stamp(&mut tx, target.version(), &mut work).await?;
-            let tree: Vec<String> = target.tree.files.iter().map(|file| file.path.clone()).collect();
-            check_target_paths(&target.tree, tracking, FOLDS_CASE)?;
+            tx.validate_recorded_tracking(
+                checkout,
+                &current,
+                line.walk.generation,
+                line.walk.pending,
+                limits,
+                &mut work,
+            )
+            .await?;
+            let from = stamp(&mut tx, &current, &mut work).await?;
+            let to = stamp(&mut tx, &target, &mut work).await?;
+            let tree: Vec<String> = target.files.iter().map(|file| file.path.clone()).collect();
+            check_target_paths(&target, tracking, FOLDS_CASE)?;
             let rows = tracked_rows(&mut tx, checkout, tracking, &mut work).await?;
             // The racy stamp that the move stores is the second at which it began, before
             // its first read, as a commit stores it. A file that the move writes later has
@@ -735,13 +692,7 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            // A plain commit records a change of scope on a private branch.
-            let way_out = if tx.names_w(&current.tree.hash, &line.walk.branch, &mut work).await? {
-                BRANCH_MOVES
-            } else {
-                MOVES
-            };
-            let plan = build_plan(&pass, &current.tree, &target.tree, (&states, &moves, way_out), tracking)?;
+            let plan = build_plan(&pass, &current, &target, &states, tracking)?;
             // When the repository is inside the checkout, a file that the move writes
             // must not take the name of the database or of a sidecar. The writer
             // refuses such a name too, but only after the plan, and a refusal there
@@ -762,7 +713,7 @@ impl LocalOwnerRepository {
                 .count();
             // Fossil's checkout refuses an edit, then returns at once at the current
             // version, and writes no missing file.
-            let nothing = target.same(&current)
+            let nothing = target.hash == current.hash
                 && (plan.steps.is_empty() || request.kind == MaterializeKind::Checkout);
             if request.dry_run || nothing {
                 return Ok(Planned::Done(UpdateOutcome {
@@ -793,7 +744,7 @@ impl LocalOwnerRepository {
                     tx.save_update_undo(
                         &self.principal,
                         checkout,
-                        current.saved(),
+                        current.rid,
                         request.command,
                         &saves,
                         limits.content.max_stored_bytes,
@@ -810,8 +761,7 @@ impl LocalOwnerRepository {
                 &mut tx,
                 checkout,
                 &before,
-                &current.tree,
-                (&target.tree, target.part.as_ref()),
+                &target,
                 &rows,
                 &plan.steps,
                 &operation,
@@ -825,7 +775,7 @@ impl LocalOwnerRepository {
             tx.store_racy_stamp(checkout, began, &mut work).await?;
             tx.validate_recorded_tracking(
                 checkout,
-                (&target.tree, target.part.as_ref()),
+                &target,
                 generation + 1,
                 next_pending(generation, pending),
                 limits,
@@ -934,6 +884,31 @@ impl LocalOwnerRepository {
         let rows = tx.record(rows);
         tx.commit().await?;
         Ok(rows? != vec![vec![Value::Integer(0)]])
+    }
+
+    /// Tell whether stock Fossil made public the private check-in that a working copy is at.
+    ///
+    /// Open and the reads do not run the rule of the public artifacts, whose cost grows
+    /// with the history. They read only one fact of fixed cost. The head is public, Gossil
+    /// received it, and no receipt of publication names it. A stock `fossil publish` of a
+    /// private head leaves this state. `gos v verify` and each write refuse it by name.
+    /// # Arguments
+    /// * `head` - The hash of the check-in that the working copy is at.
+    /// # Returns
+    /// True when the head is such a check-in.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub async fn published_private_head(&mut self, head: &str) -> Result<bool, StorageError> {
+        let mut tx = self.store.begin_read().await?;
+        let rows = tx
+            .query_bound(
+                "SELECT EXISTS(SELECT 1 FROM blob b WHERE b.uuid=?1 AND b.rid NOT IN(SELECT rid FROM private) AND b.rcvid IN(SELECT rcvid FROM g_receive) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid))",
+                vec![Value::Text(head.to_owned())],
+            )
+            .await;
+        let rows = tx.record(rows);
+        tx.commit().await?;
+        Ok(rows? == vec![vec![Value::Integer(1)]])
     }
 
     /// Read the view of the checkout in its own transaction.
@@ -1122,41 +1097,33 @@ async fn tracked_rows(
     Ok(tracked)
 }
 
-/// The two lines of check-ins of a checkout, as the transaction of a plan reads them.
+/// The branches of the history, as the transaction of a plan reads them.
 pub(super) struct Line {
     /// The walk of the history, with the shared root, the tips and the counters.
     pub(super) walk: super::recorded_history::Walk,
-    /// Each version: the private line newest first, then the shared line newest
-    /// first, then the shared root.
+    /// Each version: `trunk` newest first, then the shared root, then each other
+    /// branch from its leaf back, then the side versions of stock Fossil.
     pub(super) versions: Vec<LineVersion>,
-    /// The index of the version that the checkout is at: its combined head, or its
-    /// shared head when it has none.
+    /// The index of the version that the working copy is at, its one head.
     pub(super) current: usize,
-    /// The index of the version that `current`, `prev` and `next` start from: the
-    /// shared head in a carried pair, and otherwise `current`.
-    pub(super) cursor: usize,
-    /// The count of check-ins of the private line, which come first.
-    pub(super) private: usize,
-    /// The index of the shared root, which follows the shared line `trunk`.
-    pub(super) root: usize,
-    /// The index of the tip of the shared line, which the name `trunk` selects, or of
-    /// the root when the shared line has no check-in.
+    /// The index of the tip of `trunk`, which the name `trunk` selects, or of the root
+    /// when `trunk` has no check-in.
     pub(super) trunk: usize,
 }
 
 impl Line {
-    /// Walk the history and read both lines of the checkout.
+    /// Walk the history and read the branches of the working copy.
     /// # Arguments
     /// * `tx` - The plan transaction.
     /// * `principal` - The owner.
-    /// * `checkout` - The checkout whose version the lines hold.
+    /// * `checkout` - The checkout whose head the versions hold.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// The lines, with the current version found on them.
+    /// The versions, with the head of the working copy found among them.
     /// # Errors
-    /// Refuses a current version that is not on a line, and the refusals of the walk.
+    /// Refuses a head that is not a version, and the refusals of the walk.
     pub(super) async fn read(
         tx: &mut WriteTransaction<'_>,
         principal: &crate::storage::policy::Principal,
@@ -1179,35 +1146,12 @@ impl Line {
             .await?;
         let width = limits.parser.input_bytes;
         let mut budget = walk.bound;
-        let (private, included) = chain(
-            tx,
-            &walk.shared,
-            walk.tip(true),
-            true,
-            &mut budget,
-            width,
-            work,
-        )
-        .await?;
-        let (shared, _) = chain(
-            tx,
-            &walk.shared,
-            walk.tip(false),
-            false,
-            &mut budget,
-            width,
-            work,
-        )
-        .await?;
-        let mut versions = join_lines(&private, &shared, &walk.shared);
-        // The first L follows its included S, which may be an S of any shared branch.
+        let trunk = chain(tx, &walk.shared, walk.trunk_tip(), &mut budget, width, work).await?;
+        let mut versions = join_trunk(&trunk, &walk.shared);
+        // Each branch other than `trunk` follows, from its leaf back to its first
+        // check-in. The first one follows a check-in of another branch, which `prev`
+        // selects.
         let mut starts = Vec::new();
-        if let Some(included) = included {
-            starts.push((private.len() - 1, included));
-        }
-        // Each private and shared branch follows, from its leaf back to its first
-        // check-in. The first one follows an S, an L or a W of another branch, which
-        // `prev` selects.
         for tip in &walk.branch_tips {
             let (chain, left) = branch_chain(tx, tip.rid, &mut budget, width, work).await?;
             let first = versions.len();
@@ -1225,36 +1169,20 @@ impl Line {
         }
         for (start, left) in starts {
             let parent = versions.iter().position(|version| version.hash == left);
-            // A read leaves out a public check-in of stock Fossil on a name of a private
-            // line, which `verify` and each write refuse, so a stock branch that grows
-            // from it starts with no parent in a read.
+            // A read leaves out a public check-in of stock Fossil on a reserved name,
+            // which `verify` and each write refuse, so a stock branch that grows from it
+            // starts with no parent in a read.
             if parent.is_none() && tx.lenient {
                 continue;
             }
-            versions[start].prev =
-                Some(parent.ok_or(StorageError::state("update private branch parent"))?);
+            versions[start].prev = Some(parent.ok_or(StorageError::state("update branch parent"))?);
         }
-        // After a merge of stock Fossil from its own leaf, the S that the checkout is at,
-        // or that the private tip includes, can be the side of the merge, on no line.
-        // It joins the versions with its first parent, so that plain `update` moves on
-        // to the leaf of `trunk`, which follows it.
-        let mut side = vec![walk.shared_head.clone()];
-        if let Some(tip) = private.first() {
-            let rows = bounded_rows(
-                tx,
-                "SELECT CAST(b.uuid AS BLOB) FROM blob b WHERE b.rid=(SELECT pid FROM plink WHERE cid=?1 ORDER BY isprim LIMIT 1)",
-                vec![Value::Integer(tip.0)],
-                1,
-                width,
-                work,
-            )
-            .await?;
-            side.push(one_text(&rows, "update private line parent")?);
-        }
-        for hash in side {
-            if versions.iter().any(|version| version.hash == hash) {
-                continue;
-            }
+        // After a merge of stock Fossil from its own leaf, the S that the working copy is
+        // at can be the side of the merge, on no branch. It joins the versions with its
+        // first parent, so that plain `update` moves on to the leaf of `trunk`.
+        if let Some(hash) = walk.current.clone()
+            && !versions.iter().any(|version| version.hash == hash)
+        {
             let rows = bounded_rows(
                 tx,
                 "SELECT b.rid,(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=b.rid AND p.isprim=1) FROM blob b WHERE b.uuid=?1 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)",
@@ -1281,61 +1209,35 @@ impl Line {
             .current
             .clone()
             .unwrap_or_else(|| walk.shared.hash.clone());
-        let find = |hash: &str| {
-            versions
-                .iter()
-                .position(|version| version.hash == hash)
-                .ok_or(StorageError::state(
-                    "recording checkout version is not on the private line",
-                ))
-        };
-        let current = find(&current_hash)?;
-        // In a carried pair the combined head, an L, does not include the shared head.
-        let cursor = if current < private.len() {
-            let rows = bounded_rows(
-                tx,
-                "SELECT CAST(b.uuid AS BLOB) FROM blob b WHERE b.rid=(SELECT pid FROM plink WHERE cid=?1 ORDER BY isprim LIMIT 1)",
-                vec![Value::Integer(versions[current].rid)],
-                1,
-                width,
-                work,
-            )
-            .await?;
-            let included = one_text(&rows, "update private line parent")?;
-            if included == walk.shared_head {
-                current
-            } else {
-                find(&walk.shared_head)?
-            }
-        } else {
-            current
-        };
-        let trunk = private.len();
+        let current = versions
+            .iter()
+            .position(|version| version.hash == current_hash)
+            .ok_or(StorageError::state(
+                "recording checkout head is not a check-in of the history",
+            ))?;
         Ok(Self {
             walk,
             versions,
             current,
-            cursor,
-            private: private.len(),
-            root: private.len() + shared.len(),
-            trunk,
+            trunk: 0,
         })
     }
 
-    /// Pick the version that a name selects on the lines.
+    /// Pick the version that a name selects.
     ///
-    /// A keyword or a hash selects as [`select`] does. A branch or tag name selects the
-    /// newest check-in with that name, through [`version_name::newest_with_name`].
+    /// A keyword or a hash selects as [`select`] does. `tip` selects the newest
+    /// check-in, as in Fossil. A branch or tag name selects the newest check-in with
+    /// that name, through [`version_name::newest_with_name`].
     /// # Arguments
     /// * `tx` - The transaction of the command.
-    /// * `name` - The name, or `None` for the tip.
+    /// * `name` - The name, or `None` for the leaf of the branch of the working copy.
     /// * `width` - The ceiling of one value.
     /// * `work` - The operation ledger.
     /// # Returns
     /// The index of the selected version.
     /// # Errors
     /// The refusals of [`select`] and of [`version_name::newest_with_name`], and a name
-    /// whose check-in is not on the lines of the checkout.
+    /// whose check-in is not a version of the history.
     pub(super) async fn select(
         &self,
         tx: &mut WriteTransaction<'_>,
@@ -1343,8 +1245,22 @@ impl Line {
         width: usize,
         work: &mut Budget,
     ) -> Result<usize, StorageError> {
-        match select(name, &self.versions, self.cursor, self.trunk)? {
+        match select(name, &self.versions, self.current, self.trunk)? {
             Selected::Index(index) => Ok(index),
+            Selected::Tip => {
+                // Fossil's `tip` is the check-in with the newest date in `event`.
+                let rows = bounded_rows(
+                    tx,
+                    "SELECT CAST(b.uuid AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' ORDER BY e.mtime DESC LIMIT 1",
+                    vec![],
+                    1,
+                    width,
+                    work,
+                )
+                .await?;
+                let hash = one_text(&rows, "update tip")?;
+                position(&self.versions, "tip", &hash)
+            }
             Selected::Symbol { name, scope } => {
                 let hash = version_name::newest_with_name(tx, name, scope, width, work)
                     .await?
@@ -1364,7 +1280,7 @@ impl Line {
         }
     }
 
-    /// Read the files of a version of the lines.
+    /// Read the files of a version.
     /// # Arguments
     /// * `tx` - The plan transaction.
     /// * `principal` - The owner.
@@ -1401,90 +1317,14 @@ impl Line {
             .await
     }
 
-    /// Read the included S of a version: the shared part of a private check-in.
-    /// # Arguments
-    /// * `tx` - The plan transaction.
-    /// * `principal` - The owner.
-    /// * `version` - The version.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The included S of a private check-in, or `None` for a public version.
-    /// # Errors
-    /// The refusals of [`WriteTransaction::included_shared`].
-    pub(super) async fn shared_part(
-        &self,
-        tx: &mut WriteTransaction<'_>,
-        principal: &crate::storage::policy::Principal,
-        version: &RecordedCommit,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut super::ParseWork,
-    ) -> Result<Option<RecordedCommit>, StorageError> {
-        let Some(hash) = version.last_parent() else {
-            return Ok(None);
-        };
-        // An S of a shared branch other than `trunk` may follow the tip of the shared
-        // line, and it is public, so it has no included S.
-        if version.hash == self.walk.shared.hash
-            || !tx.artifact_is_private(&version.hash, work).await?
-        {
-            return Ok(None);
-        }
-        // A private check-in that names the tip of the shared line includes it.
-        if let Some(tip) = self.walk.tip(false).filter(|tip| tip.hash == hash) {
-            return Ok(Some(tip.clone()));
-        }
-        tx.included_shared(principal, version, &self.walk.shared, limits, work, parse)
-            .await
-    }
-}
-
-impl Line {
-    /// Give the tree of the checkout, at its pair.
-    /// # Arguments
-    /// * `tx` - The plan transaction.
-    /// * `principal` - The owner.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The tree of the combined head beside the shared head.
-    /// # Errors
-    /// The refusals of [`WriteTransaction::checkout_tree`].
-    pub(super) async fn current_pair(
-        &self,
-        tx: &mut WriteTransaction<'_>,
-        principal: &crate::storage::policy::Principal,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut super::ParseWork,
-    ) -> Result<CheckoutTree, StorageError> {
-        let version = self
-            .version(tx, principal, self.current, limits, work, parse)
-            .await?;
-        tx.checkout_tree(
-            principal,
-            &self.walk.shared,
-            &version,
-            &self.walk.shared_head,
-            limits,
-            work,
-            parse,
-        )
-        .await
-    }
-
     /// Give the files of a version that a name selects, for `cat` and `diff`.
     ///
-    /// No name, or `current`, gives the tree of the checkout, which in a carried pair
-    /// holds the private files of L beside the files of S. Each other name gives its
-    /// version.
+    /// No name, or `current`, gives the head of the working copy. Each other name gives
+    /// its version.
     /// # Arguments
     /// * `tx` - The transaction.
     /// * `principal` - The owner.
-    /// * `name` - The name, or `None` for the checkout.
+    /// * `name` - The name, or `None` for the head of the working copy.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
@@ -1501,611 +1341,117 @@ impl Line {
         work: &mut Budget,
         parse: &mut super::ParseWork,
     ) -> Result<RecordedCommit, StorageError> {
-        match name {
-            None | Some("current") => Ok(self
-                .current_pair(tx, principal, limits, work, parse)
-                .await?
-                .tree),
+        let index = match name {
+            None | Some("current") => self.current,
             Some(name) => {
-                let index = self
-                    .select(tx, Some(name), limits.parser.input_bytes, work)
-                    .await?;
-                self.version(tx, principal, index, limits, work, parse)
-                    .await
+                self.select(tx, Some(name), limits.parser.input_bytes, work)
+                    .await?
             }
-        }
-    }
-
-    /// Give the tree of the pair that a version gives alone: a private check-in beside
-    /// its included S, and a public version with no combined head.
-    /// # Arguments
-    /// * `tx` - The plan transaction.
-    /// * `principal` - The owner.
-    /// * `index` - The index of the version.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The tree.
-    /// # Errors
-    /// The refusals of the reads.
-    pub(super) async fn own_pair(
-        &self,
-        tx: &mut WriteTransaction<'_>,
-        principal: &crate::storage::policy::Principal,
-        index: usize,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut super::ParseWork,
-    ) -> Result<CheckoutTree, StorageError> {
-        let version = self
-            .version(tx, principal, index, limits, work, parse)
-            .await?;
-        let part = self
-            .shared_part(tx, principal, &version, limits, work, parse)
-            .await?;
-        Ok(CheckoutTree {
-            tree: version,
-            part,
-            carried: false,
-        })
-    }
-
-    /// Give the tree of the pair that an update to a version reaches.
-    ///
-    /// An update to an S keeps the private files. The pair is the S beside the
-    /// combined head when it is an L, and otherwise beside the tip of the private
-    /// line. Plain `update` keeps the tip of the private line. With no private line,
-    /// the pair is the S alone. An update to an L or a W gives the pair of that version.
-    /// # Arguments
-    /// * `tx` - The plan transaction.
-    /// * `principal` - The owner.
-    /// * `index` - The index of the selected version.
-    /// * `plain` - True for plain `update`, which keeps the tip of the private line.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The tree of the pair.
-    /// # Errors
-    /// Refuses a private file that the S holds, and the refusals of the reads.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one target takes the version, the kind of update and the ledgers"
-    )]
-    pub(super) async fn target_pair(
-        &self,
-        tx: &mut WriteTransaction<'_>,
-        principal: &crate::storage::policy::Principal,
-        index: usize,
-        plain: bool,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut super::ParseWork,
-    ) -> Result<CheckoutTree, StorageError> {
-        let version = self
-            .version(tx, principal, index, limits, work, parse)
-            .await?;
-        let public = version.hash == self.walk.shared.hash
-            || !tx.artifact_is_private(&version.hash, work).await?;
-        // The private check-in whose private files stay: the combined head when it is
-        // an L, and otherwise the tip of the private line, when there is one.
-        let keep = match (public, self.private) {
-            (false, _) | (true, 0) => None,
-            (true, _) if !plain && self.current < self.private => Some(self.current),
-            (true, _) => Some(0),
         };
-        let Some(keep) = keep else {
-            return self
-                .own_pair(tx, principal, index, limits, work, parse)
-                .await;
-        };
-        let private = self
-            .version(tx, principal, keep, limits, work, parse)
-            .await?;
-        // Refuse a private file that the S holds as a file or as a directory, before any
-        // write. A private commit records the removal of such a file only at the tip of
-        // the private line, so the way out starts there.
-        if let Some(included) = self
-            .shared_part(tx, principal, &private, limits, work, parse)
-            .await?
-            && included.hash != version.hash
-        {
-            let held = collisions(&private, &included, &version);
-            if !held.is_empty() {
-                let at_tip = keep == 0 && self.current == 0;
-                return Err(StorageError::state(held_shared(
-                    &version.hash,
-                    &held,
-                    at_tip,
-                )));
-            }
-        }
-        tx.checkout_tree(
-            principal,
-            &self.walk.shared,
-            &private,
-            &version.hash,
-            limits,
-            work,
-            parse,
-        )
-        .await
+        self.version(tx, principal, index, limits, work, parse)
+            .await
     }
 
     /// Pick the version of plain `update`, which never changes the branch of the
-    /// checkout.
-    ///
-    /// On a private branch it is the leaf of that branch. On a shared branch it is the
-    /// tip of the private line when its included S is the leaf of that branch.
-    /// Otherwise it is the leaf of the branch, beside the tip of the private line. So the
-    /// update never moves the shared files back to an older S.
-    /// # Arguments
-    /// * `tx` - The plan transaction.
-    /// * `work` - The operation ledger.
+    /// working copy: the leaf of its branch.
     /// # Returns
-    /// The index of the version, and whether it is an S that keeps the tip of the
-    /// private line.
-    /// # Errors
-    /// Refuses SQL failures.
-    pub(super) async fn plain_target(
-        &self,
-        tx: &mut WriteTransaction<'_>,
-        work: &mut Budget,
-    ) -> Result<(usize, bool), StorageError> {
-        let at = &self.versions[self.current];
-        if let Some(tip) = at.branch_tip
-            && self.current == self.cursor
-            && tx.artifact_is_private(&at.hash, work).await?
-        {
-            return Ok((tip, false));
-        }
-        // The shared head: the cursor, or the included S of the private check-in that
-        // the cursor names. Its branch is the branch of the checkout.
-        let shared = if self.cursor < self.private {
-            self.versions
-                .iter()
-                .position(|version| version.hash == self.walk.shared_head)
-                .ok_or(StorageError::state("update private line parent"))?
-        } else {
-            self.cursor
-        };
-        // The leaf of the shared branch of the checkout, and the versions of that branch.
-        let on_trunk = |index: usize| (self.private..=self.root).contains(&index);
-        let leaf = if on_trunk(shared) {
-            self.trunk
-        } else {
-            self.versions[shared].branch_tip.unwrap_or(self.trunk)
-        };
-        if self.private == 0 {
-            return Ok((leaf, false));
-        }
-        let rows = bounded_rows(
-            tx,
-            "SELECT CAST(b.uuid AS BLOB) FROM blob b WHERE b.rid=(SELECT pid FROM plink WHERE cid=?1 ORDER BY isprim LIMIT 1)",
-            vec![Value::Integer(self.versions[0].rid)],
-            1,
-            self.walk.shared.hash.len().saturating_add(64),
-            work,
-        )
-        .await?;
-        let included = one_text(&rows, "update private line parent")?;
-        let included = self
-            .versions
-            .iter()
-            .position(|version| version.hash == included)
-            .ok_or(StorageError::state("update private line parent"))?;
-        // Plain `update` never moves the shared files back. So it goes to the tip of the
-        // private line only when that tip includes the leaf of the branch. When the tip
-        // includes an older S of the branch, or an S of another branch, the update stays
-        // at the leaf and keeps the private files of the tip, as a carried pair (answer
-        // 3 of the decisions on the private files after an update).
-        Ok(if included == leaf {
-            (0, false)
-        } else {
-            (leaf, true)
-        })
+    /// The index of the version.
+    pub(super) fn plain_target(&self) -> usize {
+        self.versions[self.current].branch_tip.unwrap_or(self.trunk)
     }
 }
 
-/// Give the heads of the checkout at a version: the shared head and the combined head.
-///
-/// A private check-in stands beside its included S, which is the shared head. A public
-/// version, the root or a check-in of the shared line, is the shared head, with no
-/// combined head.
+/// Join `trunk` and the root into one list of versions, with the first parent and the
+/// next version of each.
 /// # Arguments
-/// * `version` - The version.
-/// * `shared_part` - Its included S, for a private check-in.
-/// # Returns
-/// The shared head and the combined head.
-pub(super) fn checkout_pair<'a>(
-    version: &'a RecordedCommit,
-    shared_part: Option<&'a RecordedCommit>,
-) -> (&'a str, Option<&'a str>) {
-    match shared_part {
-        Some(shared) => (&shared.hash, Some(&version.hash)),
-        None => (&version.hash, None),
-    }
-}
-
-/// The tree of a checkout: its version, the included S of that version, and whether
-/// the pair is carried.
-pub(super) struct CheckoutTree {
-    /// The version, or for a carried pair a version with the hash of L and the files
-    /// of [`carry`].
-    pub(super) tree: RecordedCommit,
-    /// The shared head: the included S of a private version, or `None` for a public
-    /// version.
-    pub(super) part: Option<RecordedCommit>,
-    /// True for a carried pair, whose S is not the included S of its L.
-    pub(super) carried: bool,
-}
-
-impl CheckoutTree {
-    /// Give the version that the pair is at, as a summary names it: the S of a carried
-    /// pair, and otherwise the version.
-    /// # Returns
-    /// The version.
-    pub(super) fn version(&self) -> &RecordedCommit {
-        match &self.part {
-            Some(shared) if self.carried => shared,
-            _ => &self.tree,
-        }
-    }
-
-    /// Say whether two trees are the same pair.
-    /// # Arguments
-    /// * `other` - The other tree.
-    /// # Returns
-    /// True when both heads are the same.
-    pub(super) fn same(&self, other: &CheckoutTree) -> bool {
-        let heads = |tree: &CheckoutTree| {
-            (
-                tree.tree.hash.clone(),
-                tree.part.as_ref().map(|part| part.hash.clone()),
-            )
-        };
-        heads(self) == heads(other)
-    }
-
-    /// Give what the saved state of undo names: the RID of the version, and the S of a
-    /// carried pair.
-    /// # Returns
-    /// The RID and the hash of the S, which is `None` unless the pair is carried.
-    pub(super) fn saved(&self) -> (i64, Option<&str>) {
-        let shared = self
-            .part
-            .as_ref()
-            .filter(|_| self.carried)
-            .map(|part| part.hash.as_str());
-        (self.tree.rid, shared)
-    }
-}
-
-/// Give the tree of a carried pair (S, L), which holds each file of S and each private file of L.
-///
-/// A private file of L is a file of L that its included S does not hold. A path has one
-/// scope, so S may hold no private file of L, nor a file under it or above it.
-/// # Arguments
-/// * `private` - The check-in L.
-/// * `included` - The included S of L.
-/// * `shared` - The S of the pair.
-/// # Returns
-/// A version with the identity of L and the files of the pair, in path order.
-/// # Errors
-/// Refuses a private file of L whose path S holds, as a file or as a directory, and
-/// names each one.
-pub(super) fn carry(
-    private: &RecordedCommit,
-    included: &RecordedCommit,
-    shared: &RecordedCommit,
-) -> Result<RecordedCommit, StorageError> {
-    let held = collisions(private, included, shared);
-    if !held.is_empty() {
-        return Err(StorageError::state(held_shared(&shared.hash, &held, true)));
-    }
-    let own: Vec<&RecordedFile> = private
-        .files
-        .iter()
-        .filter(|file| !holds(included, &file.path))
-        .collect();
-    let mut files: Vec<RecordedFile> = shared.files.clone();
-    files.extend(own.into_iter().cloned());
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(RecordedCommit {
-        files,
-        ..private.clone()
-    })
-}
-
-/// Say whether a tree holds a file at a path.
-/// # Arguments
-/// * `tree` - The tree, in path order.
-/// * `path` - The path.
-/// # Returns
-/// True when the tree holds a file there.
-fn holds(tree: &RecordedCommit, path: &str) -> bool {
-    tree.files
-        .binary_search_by(|file| file.path.as_str().cmp(path))
-        .is_ok()
-}
-
-/// Find each private file of L that an S holds, at its path, below it as a directory,
-/// or above it as a file in the place of a directory.
-/// # Arguments
-/// * `private` - The check-in L.
-/// * `included` - The included S of L.
-/// * `shared` - The S of the pair.
-/// # Returns
-/// Each collision, as a line that names the private path and, for a directory or a
-/// file above it, the shared path.
-pub(super) fn collisions(
-    private: &RecordedCommit,
-    included: &RecordedCommit,
-    shared: &RecordedCommit,
-) -> Vec<String> {
-    let mut held = Vec::new();
-    for file in private
-        .files
-        .iter()
-        .filter(|file| !holds(included, &file.path))
-    {
-        let path = file.path.as_str();
-        if holds(shared, path) {
-            held.push(path.to_owned());
-            continue;
-        }
-        // A shared file below the private path, which the private file would hide.
-        let below = format!("{path}/");
-        let start = shared
-            .files
-            .partition_point(|other| other.path.as_str() < below.as_str());
-        if let Some(other) = shared
-            .files
-            .get(start)
-            .filter(|other| other.path.starts_with(&below))
-        {
-            held.push(format!(
-                "{path} (a private file where the shared file {} needs a directory)",
-                other.path
-            ));
-            continue;
-        }
-        // A shared file at a directory of the private path.
-        if let Some(above) = path
-            .match_indices('/')
-            .map(|(at, _)| &path[..at])
-            .find(|above| holds(shared, above))
-        {
-            held.push(format!(
-                "{path} (a private file in the directory {above}, which is a shared file there)"
-            ));
-        }
-    }
-    held
-}
-
-/// Refuse a pair whose S holds a private file of the checkout.
-/// # Arguments
-/// * `shared` - The hash of the S.
-/// * `paths` - Each private path that the S holds, as [`collisions`] names it.
-/// * `at_tip` - True when the checkout is at the tip of the private line, whose private
-///   files the pair keeps, so that a private commit there records a removal.
-/// # Returns
-/// The refusal, which names each path and the way out.
-pub(super) fn held_shared(shared: &str, paths: &[String], at_tip: bool) -> String {
-    let lines: Vec<String> = paths.iter().map(|path| format!("  {path}")).collect();
-    let way = if at_tip {
-        "Remove each one from the private line with gos v rm and gos v commit, move the file aside, then run the command again. Or update to a private check-in."
-    } else {
-        "The private files come from the tip of the private line. Run gos v update tip, remove each one there with gos v rm and gos v commit, move the file aside, then run the command again. Or update to a private check-in."
-    };
-    format!(
-        "the shared version {shared} holds each of these paths as a shared file or directory, and the checkout keeps it as a private file:\n{}\nA path has one scope, so the private files cannot stay beside that version. {way} Nothing was changed.",
-        lines.join("\n")
-    )
-}
-
-impl WriteTransaction<'_> {
-    /// Give the tree of the checkout at a version and its shared head.
-    ///
-    /// A public version is its own tree. A private version stands beside its included
-    /// S. When the shared head is another S, the pair is carried. Its tree is the S and
-    /// the private files of L, as [`carry`] gives it. A W always stands beside its base S.
-    /// # Arguments
-    /// * `principal` - The owner.
-    /// * `root` - The shared root.
-    /// * `version` - The combined head, or the shared head when there is none.
-    /// * `shared_head` - The shared head of the checkout.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The tree.
-    /// # Errors
-    /// Refuses a W beside another S, a private file that the S holds, and the refusals
-    /// of the reads.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one tree takes the pair and the ledgers"
-    )]
-    pub(super) async fn checkout_tree(
-        &mut self,
-        principal: &crate::storage::policy::Principal,
-        root: &RecordedCommit,
-        version: &RecordedCommit,
-        shared_head: &str,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut super::ParseWork,
-    ) -> Result<CheckoutTree, StorageError> {
-        let included = match self
-            .included_shared(principal, version, root, limits, work, parse)
-            .await?
-        {
-            Some(included) if included.hash != shared_head => included,
-            part => {
-                return Ok(CheckoutTree {
-                    tree: version.clone(),
-                    part,
-                    carried: false,
-                });
-            }
-        };
-        // Only a check-in of the private line has a carried pair; a W stands beside its
-        // base S.
-        let branch = self
-            .checkin_branch(version.rid, limits.parser.input_bytes, work)
-            .await?
-            .unwrap_or_default();
-        ensure(
-            branch.starts_with("gossil-private/"),
-            "recording checkout heads differ from the selected version",
-        )?;
-        let shared = if shared_head == root.hash {
-            root.clone()
-        } else {
-            self.recorded_version(principal, shared_head, limits, work, parse)
-                .await?
-        };
-        Ok(CheckoutTree {
-            tree: carry(version, &included, &shared)?,
-            part: Some(shared),
-            carried: true,
-        })
-    }
-}
-
-/// Join the two lines and the root into one list of versions, with the first parent
-/// and the next version of each.
-///
-/// The first private check-in has no previous version here. Its included S may be an S
-/// of any shared branch, which [`Line::read`] finds once it has read the branches.
-/// # Arguments
-/// * `private` - The private line, newest first.
-/// * `shared` - The shared line, newest first.
+/// * `trunk` - The check-ins of `trunk`, newest first.
 /// * `root` - The shared root.
 /// # Returns
-/// The private line, the shared line and the root.
-fn join_lines(
-    private: &[(i64, String)],
-    shared: &[(i64, String)],
-    root: &RecordedCommit,
-) -> Vec<LineVersion> {
-    let (p, s) = (private.len(), shared.len());
-    let root_index = p + s;
-    let first_shared = (s > 0).then(|| p + s - 1);
-    let mut versions = Vec::with_capacity(root_index + 1);
-    for (index, (rid, hash)) in private.iter().enumerate() {
+/// `trunk`, then the root.
+fn join_trunk(trunk: &[(i64, String)], root: &RecordedCommit) -> Vec<LineVersion> {
+    let count = trunk.len();
+    let mut versions = Vec::with_capacity(count + 1);
+    for (index, (rid, hash)) in trunk.iter().enumerate() {
         versions.push(LineVersion {
             rid: *rid,
             hash: hash.clone(),
-            prev: (index + 1 < p).then_some(index + 1),
+            prev: Some(index + 1),
             next: index.checked_sub(1),
             branch_tip: None,
         });
     }
-    for (index, (rid, hash)) in shared.iter().enumerate() {
-        versions.push(LineVersion {
-            rid: *rid,
-            hash: hash.clone(),
-            prev: Some(p + index + 1),
-            next: (index > 0).then(|| p + index - 1),
-            branch_tip: None,
-        });
-    }
-    // The next version of the root is the first check-in of the shared line, or the
-    // first private check-in when the shared line has none.
+    // The next version of the root is the first check-in of `trunk`.
     versions.push(LineVersion {
         rid: root.rid,
         hash: root.hash.clone(),
         prev: None,
-        next: first_shared.or_else(|| p.checked_sub(1)),
+        next: count.checked_sub(1),
         branch_tip: None,
     });
     versions
 }
 
-/// Read one line from its tip back through the first parent of each check-in, until
-/// it leaves the line: at the root for the shared line, and at the included S of the
-/// first private check-in for the private line.
+/// Read `trunk` from its tip back through the first parent of each check-in, to the
+/// root.
 /// # Arguments
 /// * `tx` - The transaction.
 /// * `root` - The shared root.
-/// * `tip` - The tip, or `None` before the first check-in of the line.
-/// * `private` - True for the private line.
-/// * `budget` - The count of check-ins that both lines may still hold, from the
+/// * `tip` - The tip, or `None` before the first check-in of `trunk`.
+/// * `budget` - The count of check-ins that the branches may still hold, from the
 ///   generation.
 /// * `width` - The ceiling of one value.
 /// * `work` - The operation ledger.
 /// # Returns
-/// The RID and hash of each check-in, newest first, and the hash of the version where
-/// the line left, for the private line.
+/// The RID and hash of each check-in, newest first.
 /// # Errors
-/// Refuses a line longer than the generation allows, and SQL failures.
-#[allow(
-    clippy::type_complexity,
-    reason = "the line and the version where it leaves come together"
-)]
+/// Refuses a branch longer than the generation allows, and SQL failures.
 async fn chain(
     tx: &mut WriteTransaction<'_>,
     root: &RecordedCommit,
     tip: Option<&RecordedCommit>,
-    private: bool,
     budget: &mut i64,
     width: usize,
     work: &mut Budget,
-) -> Result<(Vec<(i64, String)>, Option<String>), StorageError> {
-    const PARENT: &str = "update private line parent";
+) -> Result<Vec<(i64, String)>, StorageError> {
+    const PARENT: &str = "update trunk parent";
     let mut line = Vec::new();
     let mut next = tip.map(|tip| (tip.rid, tip.hash.clone()));
-    let mut left = None;
     while let Some((rid, hash)) = next {
         line.push((rid, hash));
         let rows = bounded_rows(
             tx,
-            "SELECT p.pid,CAST(b.uuid AS BLOB),EXISTS(SELECT 1 FROM private v WHERE v.rid=p.pid),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+            "SELECT p.pid,CAST(b.uuid AS BLOB),(SELECT NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=p.cid) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r JOIN blob k ON k.uuid=r.native_hash AND r.supporting_root=r.native_hash WHERE k.rid=p.cid)) FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
             vec![Value::Integer(rid)],
             1,
             width,
             work,
         )
         .await?;
-        let [parent, hash, flag, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
+        let [parent, hash, foreign] = columns(exactly_one(&rows, PARENT)?, PARENT)?;
         // Only the check-ins that Gossil wrote count against the generation.
         if *foreign != Value::Integer(1) {
             *budget -= 1;
         }
-        ensure(*budget >= 0, "update private line length")?;
+        ensure(*budget >= 0, "update branch length")?;
         let parent = integer_value(parent, PARENT)?;
         let hash = text_value(hash, PARENT)?;
-        let on_line = if private {
-            *flag == Value::Integer(1)
-        } else {
-            parent != root.rid
-        };
-        if on_line {
-            next = Some((parent, hash));
-        } else {
-            left = Some(hash);
-            next = None;
-        }
+        next = (parent != root.rid).then_some((parent, hash));
     }
-    Ok((line, left))
+    Ok(line)
 }
 
-/// Read one private branch from its leaf back through the first parent of each W,
-/// until the first W of the branch, which has the T card `*branch`.
+/// Read one branch from its leaf back through the first parent of each check-in,
+/// until the first check-in of the branch, which has the T card `*branch`.
 /// # Arguments
 /// * `tx` - The transaction.
 /// * `tip` - The RID of the leaf.
-/// * `budget` - The count of check-ins that the lines may still hold, from the
+/// * `budget` - The count of check-ins that the branches may still hold, from the
 ///   generation.
 /// * `width` - The ceiling of one value.
 /// * `work` - The operation ledger.
 /// # Returns
-/// The RID and hash of each W, newest first, and the hash of the check-in that the
-/// first W follows.
+/// The RID and hash of each check-in, newest first, and the hash of the check-in that
+/// the first one follows.
 /// # Errors
 /// Refuses a branch longer than the generation allows, and SQL failures.
 #[allow(
@@ -2119,7 +1465,7 @@ async fn branch_chain(
     width: usize,
     work: &mut Budget,
 ) -> Result<(Vec<(i64, String)>, String), StorageError> {
-    const PARENT: &str = "update private branch parent";
+    const PARENT: &str = "update branch parent";
     let mut line = Vec::new();
     let mut next = tip;
     loop {
@@ -2137,7 +1483,7 @@ async fn branch_chain(
         if *foreign != Value::Integer(1) {
             *budget -= 1;
         }
-        ensure(*budget >= 0, "update private line length")?;
+        ensure(*budget >= 0, "update branch length")?;
         line.push((next, text_value(own, PARENT)?));
         let parent_hash = text_value(hash, PARENT)?;
         if *start == Value::Integer(1) {
@@ -2234,22 +1580,20 @@ struct Plan {
 /// * `pass` - The pass over the checkout.
 /// * `current` - The version that the checkout is at.
 /// * `target` - The target version.
-/// * `edits` - The state of each tracked path, from status's rule, and each change of
-///   the scope of a recorded file.
+/// * `states` - The state of each tracked path, from status's rule.
 /// * `tracking` - The path ceilings.
 /// # Returns
 /// The plan.
 /// # Errors
-/// Refuses an edit, a change of scope, an entry in the way and failed system calls,
+/// Refuses an edit, an entry in the way and failed system calls,
 /// with every path named.
 fn build_plan(
     pass: &capture::Pass<'_>,
     current: &RecordedCommit,
     target: &RecordedCommit,
-    edits: (&[TrackedChange], &[super::path_scope::ScopeMove], &str),
+    states: &[TrackedChange],
     tracking: TrackingLimits,
 ) -> Result<Plan, StorageError> {
-    let (states, moves, way_out) = edits;
     let current_files: BTreeMap<&str, &RecordedFile> =
         current.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let target_files: BTreeMap<&str, &RecordedFile> =
@@ -2280,8 +1624,8 @@ fn build_plan(
             }),
         }
     }
-    if !edits.is_empty() || !moves.is_empty() {
-        return Err(StorageError::state(unsaved(&edits, (moves, way_out))));
+    if !edits.is_empty() {
+        return Err(StorageError::state(unsaved(&edits)));
     }
     // The files that the move removes, and that are on disk now.
     let removed: BTreeSet<String> = current_files
@@ -2434,13 +1778,12 @@ fn build_plan(
     })
 }
 
-/// Write the journal, the tracked rows, the scopes, the native checkout keys and the
-/// new heads, and set the checkout to `recovering`.
+/// Write the journal, the tracked rows, the native checkout keys and the new head, and
+/// set the checkout to `recovering`.
 /// # Arguments
 /// * `tx` - The plan transaction.
 /// * `checkout` - The checkout.
 /// * `before` - The checkout before the move.
-/// * `current` - The version that the checkout is at.
 /// * `target` - The target version.
 /// * `rows` - The tracked rows before the move.
 /// * `steps` - The journal rows.
@@ -2461,8 +1804,7 @@ async fn write_plan(
     tx: &mut WriteTransaction<'_>,
     checkout: &str,
     before: &CheckoutView,
-    current: &RecordedCommit,
-    target: (&RecordedCommit, Option<&RecordedCommit>),
+    target: &RecordedCommit,
     rows: &BTreeMap<String, Tracked>,
     steps: &[Step],
     operation: &str,
@@ -2472,12 +1814,11 @@ async fn write_plan(
     work: &mut Budget,
 ) -> Result<(), StorageError> {
     let id = || Value::Text(checkout.into());
-    let (target, shared_part) = target;
     write_journal(
         tx,
         checkout,
         before,
-        checkout_pair(target, shared_part),
+        &target.hash,
         steps,
         operation,
         (generation, pending),
@@ -2503,97 +1844,21 @@ async fn write_plan(
         )
         .await?;
     }
-    write_scopes(tx, checkout, current, (target, shared_part), work).await?;
     tx.set_checkout_version(checkout, target, width, work).await
-}
-
-/// Give each path of the version that a move reaches the scope that the version gives it.
-///
-/// A path of a version of the shared line is shared. A path of a private check-in is
-/// shared when it is a path of its included S, and private otherwise. The scope of each
-/// path of the version before the move goes, and each path of the target gets its own,
-/// so a path whose scope differs between the two versions takes the scope of the target.
-/// # Arguments
-/// * `tx` - The plan transaction.
-/// * `checkout` - The checkout.
-/// * `current` - The version before the move.
-/// * `target` - The version after it, and its included S.
-/// * `work` - The operation ledger.
-/// # Returns
-/// Success.
-/// # Errors
-/// Refuses SQL failures.
-pub(super) async fn write_scopes(
-    tx: &mut WriteTransaction<'_>,
-    checkout: &str,
-    current: &RecordedCommit,
-    target: (&RecordedCommit, Option<&RecordedCommit>),
-    work: &mut Budget,
-) -> Result<(), StorageError> {
-    let id = || Value::Text(checkout.into());
-    let (target, shared_part) = target;
-    let private = shared_part.is_some();
-    let shared_paths: BTreeSet<&str> = shared_part
-        .map(|part| part.files.iter().map(|file| file.path.as_str()).collect())
-        .unwrap_or_default();
-    for file in current.files.iter().chain(&target.files) {
-        tx.recording_execute(
-            "DELETE FROM g_path_scope WHERE checkout_id=?1 AND path=?2",
-            vec![id(), Value::Text(file.path.clone())],
-            work,
-        )
-        .await?;
-    }
-    // A W of a private branch may hold a row of `g_checkin_scope` for a path whose
-    // chosen scope differs from that rule.
-    let rows =
-        if private {
-            bounded_rows(
-            tx,
-            "SELECT CAST(path AS BLOB),CAST(scope AS BLOB) FROM g_checkin_scope WHERE checkin=?1",
-            vec![Value::Text(target.hash.clone())],
-            target.files.len().saturating_add(1),
-            4096_usize.max(target.files.iter().map(|f| f.path.len() + 16).max().unwrap_or(0)),
-            work,
-        )
-        .await?
-        } else {
-            Vec::new()
-        };
-    let mut chosen = BTreeMap::new();
-    for row in &rows {
-        const ROW: &str = "update scope row shape";
-        let [path, scope] = columns(row, ROW)?;
-        chosen.insert(text_value(path, ROW)?, text_value(scope, ROW)?);
-    }
-    for file in &target.files {
-        let scope = if let Some(scope) = chosen.get(&file.path) {
-            scope.as_str()
-        } else if private && !shared_paths.contains(file.path.as_str()) {
-            "private"
-        } else {
-            "shared"
-        };
-        tx.recording_execute(
-            "INSERT INTO g_path_scope(checkout_id,path,scope) VALUES(?1,?2,?3)",
-            vec![
-                id(),
-                Value::Text(file.path.clone()),
-                Value::Text(scope.into()),
-            ],
-            work,
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 /// Give the pending version after an update.
 ///
 /// An update adds 1 to both counters. A checkout that never had a check-in starts at
 /// version 0, and its first update lifts the pending version to two above the new
-/// generation, as `branch new` does. The lift gives every checkout with a generation
-/// the least pending version of a checkout whose first step was a commit.
+/// generation, which the `CHECK` of `g_journal` requires. A working copy whose first
+/// steps were one add and one commit has a pending version only one above its
+/// generation, so an update, revert, undo or redo lifts it.
+///
+/// The lift came from the add of 0.45.0, which advanced the pending version once
+/// for the add and once for the scope of each path. Catalog 11 drops that scope step
+/// but keeps the lift and the `CHECK` of `g_journal` that requires it, so a later
+/// catalog can lower both together.
 /// # Arguments
 /// * `generation` - The generation before the update.
 /// * `pending` - The pending version before the update.
@@ -2612,8 +1877,7 @@ pub(super) fn next_pending(generation: i64, pending: i64) -> i64 {
 /// * `tx` - The plan transaction.
 /// * `checkout` - The checkout.
 /// * `before` - The checkout before the move.
-/// * `heads` - The shared head and the combined head after the move, from
-///   [`checkout_pair`].
+/// * `head` - The head after the move.
 /// * `steps` - The journal rows.
 /// * `operation` - The operation ID, which names the temporary files.
 /// * `counters` - The generation and the pending version before the move.
@@ -2630,7 +1894,7 @@ pub(super) async fn write_journal(
     tx: &mut WriteTransaction<'_>,
     checkout: &str,
     before: &CheckoutView,
-    heads: (&str, Option<&str>),
+    head: &str,
     steps: &[Step],
     operation: &str,
     counters: (i64, i64),
@@ -2638,18 +1902,11 @@ pub(super) async fn write_journal(
 ) -> Result<(), StorageError> {
     let (generation, pending) = counters;
     let id = || Value::Text(checkout.into());
-    // The pair after the move: a private version stands beside its included S, and a
-    // public one, the root or a check-in of the shared line, is the shared head with no
-    // combined head.
-    let shared = Value::Text(heads.0.into());
-    let combined = heads.1.map_or(Value::Null, |head| Value::Text(head.into()));
-    let old_combined = before
-        .combined_head
-        .clone()
-        .map_or(Value::Null, Value::Text);
+    // The one head of the working copy after the move.
+    let after = Value::Text(head.into());
     tx.recording_execute(
-        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.shared_head.clone()), old_combined, shared.clone(), combined.clone()],
+        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_head,new_head,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending')",
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.head.clone()), after.clone()],
         work,
     )
     .await?;
@@ -2665,8 +1922,8 @@ pub(super) async fn write_journal(
     }
     let count = tx
         .recording_execute(
-            "UPDATE g_checkout SET shared_head=?7,combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
-            vec![combined, Value::Integer(generation + 1), Value::Integer(next_pending(generation, pending)), id(), Value::Integer(generation), Value::Integer(pending), shared],
+            "UPDATE g_checkout SET head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
+            vec![after, Value::Integer(generation + 1), Value::Integer(next_pending(generation, pending)), id(), Value::Integer(generation), Value::Integer(pending)],
             work,
         )
         .await?;
@@ -2986,7 +2243,7 @@ mod tests {
     //! Check name selection, reserved paths and case aliases without a repository.
     use super::*;
 
-    /// Give a line of three check-ins and the root.
+    /// Give `trunk` with three check-ins, then the root.
     fn line() -> Vec<LineVersion> {
         let version = |rid: i64, hash: String, index: usize| LineVersion {
             rid,
@@ -3003,92 +2260,16 @@ mod tests {
         ]
     }
 
-    /// A carried pair refuses a private file of L whose path its S holds, as a file or
-    /// as a directory, and otherwise holds the files of S and the private files of L.
+    /// A refusal of an edit lists the edit lines, then the way out.
     #[test]
-    fn a_carry_refuses_a_path_that_the_shared_version_holds() {
-        let file = |path: &str, rid| RecordedFile {
-            path: path.into(),
-            hash: String::new(),
-            rid,
-            mode: 0,
-        };
-        let commit = |rid: i64, files| RecordedCommit {
-            rid,
-            hash: format!("{rid:064}"),
-            date: vec![],
-            julian: 0.0,
-            receipt: rid,
-            files,
-            parents: vec![],
-        };
-        let included = commit(2, vec![file("s", 10)]);
-        let private = commit(3, vec![file("p", 11), file("s", 10)]);
-        let carried = carry(&private, &included, &commit(4, vec![file("s", 12)])).unwrap();
-        let paths: Vec<&str> = carried.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["p", "s"]);
-        assert_eq!(carried.rid, 3);
-        for shared in [
-            commit(4, vec![file("p", 12)]),
-            commit(4, vec![file("p/x", 12)]),
-        ] {
-            let error = carry(&private, &included, &shared).err().unwrap().operation;
-            assert!(error.contains("as a shared file or directory"), "{error}");
-            assert!(error.contains("\n  p"), "{error}");
-        }
-    }
-
-    /// A refusal with both an edit and a change of scope lists the edit lines, then the
-    /// `SCOPE` lines, then the way out of an edit and the way out of a change of scope.
-    #[test]
-    fn unsaved_lists_edits_then_moves_then_both_ways_out() {
-        use super::super::{PathScope, ScopeMove};
+    fn unsaved_lists_edits_then_the_way_out() {
         let edits = ["  EDITED   a.txt".to_owned(), "  MISSING  b.txt".to_owned()];
-        let moves = [
-            ScopeMove {
-                path: "c.txt".into(),
-                recorded: PathScope::Private,
-                chosen: PathScope::Shared,
-            },
-            ScopeMove {
-                path: "d.txt".into(),
-                recorded: PathScope::Shared,
-                chosen: PathScope::Private,
-            },
-        ];
         assert_eq!(
-            unsaved(&edits, (&moves, MOVES)),
+            unsaved(&edits),
             format!(
-                "there are unsaved changes in the current check-out:\n  EDITED   a.txt\n  MISSING  b.txt\n  SCOPE    c.txt (private>shared)\n  SCOPE    d.txt (shared>private)\n{EDITS}\n{MOVES}"
+                "there are unsaved changes in the current check-out:\n  EDITED   a.txt\n  MISSING  b.txt\n{EDITS}"
             )
         );
-        // On a private branch, the way out names a plain commit.
-        assert!(unsaved(&[], (&moves, BRANCH_MOVES)).ends_with(BRANCH_MOVES));
-        assert!(!BRANCH_MOVES.contains("--scope shared"));
-    }
-
-    /// A suggested command writes a plain path as it is, and quotes any other path, so
-    /// that the shell reads each one back as the same single word.
-    #[test]
-    fn shell_word_quotes_a_path_that_the_shell_would_split() {
-        use super::super::recording::shell_word;
-        assert_eq!(
-            shell_word("src/a-b_c.d+e,f:g@h%i=j"),
-            "src/a-b_c.d+e,f:g@h%i=j"
-        );
-        assert_eq!(shell_word("my notes"), "'my notes'");
-        assert_eq!(shell_word("it's"), "'it'\\''s'");
-        assert_eq!(shell_word(""), "''");
-        for path in [
-            "my notes", "it's", "$HOME", "a;b", "*", "x\ny", "café", "-n", "",
-        ] {
-            let script = format!("printf %s {}", shell_word(path));
-            let output = std::process::Command::new("sh")
-                .args(["-c", &script])
-                .output()
-                .unwrap();
-            assert_eq!(output.stdout, path.as_bytes(), "{path:?}");
-        }
     }
 
     /// Each keyword and hash selects its version, a branch or tag name waits for its
@@ -3103,9 +2284,11 @@ mod tests {
         let refusal = |name: &str, current: usize| {
             select(Some(name), &line, current, 3).unwrap_err().operation
         };
-        assert_eq!(at(None, 2, 3), Some(0));
-        assert_eq!(at(Some("tip"), 2, 3), Some(0));
-        assert_eq!(at(Some("latest"), 2, 3), Some(0));
+        // Plain update stays on `trunk`, at its tip. The newest check-in, `tip`, waits
+        // for its lookup.
+        assert_eq!(at(None, 2, 0), Some(0));
+        assert_eq!(select(Some("tip"), &line, 2, 0).unwrap(), Selected::Tip);
+        assert_eq!(select(Some("latest"), &line, 2, 0).unwrap(), Selected::Tip);
         assert_eq!(at(Some("current"), 2, 3), Some(2));
         assert_eq!(at(Some("prev"), 2, 3), Some(3));
         assert_eq!(at(Some("previous"), 0, 3), Some(1));
@@ -3114,7 +2297,7 @@ mod tests {
         assert_eq!(at(Some(&"0000".repeat(16)), 0, 3), Some(3));
         assert!(refusal("prev", 3).contains("no previous"));
         assert!(refusal("next", 0).contains("no next"));
-        // trunk names the tip of the shared line: the root beside a private line.
+        // trunk names the index that the caller gives as the tip of `trunk`.
         assert_eq!(at(Some("trunk"), 0, 3), Some(3));
         assert_eq!(at(Some("trunk"), 3, 0), Some(0));
         // A name that is not a keyword or a hash is a branch or tag name.
@@ -3143,19 +2326,17 @@ mod tests {
                 select(Some(name), &line, 0, 3).unwrap(),
                 Selected::Unmatched {
                     name,
-                    error: format!(
-                        "no version of the line of this checkout matches {name:?}. {NAMES}"
-                    ),
+                    error: format!("no version of the history matches {name:?}. {NAMES}"),
                 }
             );
             assert!(NAMES.contains("tip, latest, trunk"));
         }
-        // A check-in that a name selects must be on the lines.
+        // A check-in that a name selects must be a version of the history.
         assert_eq!(position(&line, "v1", &line[2].hash).unwrap(), 2);
         let error = position(&line, "v1", "ffff").unwrap_err().operation;
         assert_eq!(
             error,
-            "the name \"v1\" selects check-in ffff, which is not on a line of this checkout"
+            "the name \"v1\" selects check-in ffff, which is not on a branch of the history"
         );
         let two: Vec<LineVersion> = [
             (2, "abcd1".repeat(12) + "abcd"),

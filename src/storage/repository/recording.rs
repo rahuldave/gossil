@@ -1,8 +1,8 @@
-//! Record the complete tracked working tree atomically with explicit private scope.
+//! Record the complete tracked working tree atomically on the branch of the head.
 //!
 //! ## Recommendations
-//! Keep scope explicit and qualify this source with the accepted tracking base.
-use super::path_scope::PathScope;
+//! Keep one head per working copy, and qualify this source with the accepted tracking
+//! base.
 use super::recorded_history::{
     BranchParent, BranchTip, Parents, ProjectionInput, Reach, RecordedCommit, RecordedFile,
     bounded_rows, bounded_scalar, native_name, parse_owned_recording_budgeted, scalar_i64,
@@ -64,25 +64,11 @@ pub(super) fn clock_date(
 
 /// Request an explicit recording of the complete tree. No field grants owner authority.
 pub struct PrivateRecordingRequest<'a> {
-    /// All seven expected checkout facts from the admitted owner.
+    /// All six expected checkout facts from the admitted owner.
     pub expected: &'a CheckoutView,
     /// Duplicate-free exact set of every tracked path, including new additions, and
     /// without the paths that `rm` marked. It is empty when `rm` marked every path.
     pub paths: &'a [&'a str],
-    /// Explicit intent. [`PathScope::Private`] records a check-in of the private line
-    /// with the private files, and [`PathScope::Shared`] a public check-in with the
-    /// shared files, on `trunk` or on the shared branch of the checkout. Every tracked
-    /// path must have a scope. An edit, addition or removal of a file of the other scope
-    /// stays pending. A shared commit on `trunk` in a repository with a private line also
-    /// writes the private check-in that includes the new shared one. A shared commit on
-    /// another shared branch writes the public check-in alone.
-    ///
-    /// A shared commit also records each change of the scope of a recorded file. It
-    /// publishes the bytes on disk of a file that moves to the shared scope. It leaves
-    /// a file that moves to the private scope out of the shared check-in, and the
-    /// private check-in keeps that file at its version. A private commit records
-    /// neither move, and keeps such a file at its version.
-    pub scope: PathScope,
     /// Nonempty decoded UTF-8 native actor without NUL.
     pub actor: &'a [u8],
     /// Decoded UTF-8 comment without NUL. A `[` is stored as written. The actor and
@@ -114,33 +100,30 @@ pub enum PrivateRecordingOutcome {
     Recorded {
         /// Refreshed admitted view after the changed transaction commits.
         view: CheckoutView,
-        /// Full native identity of the newly committed manifest, of the scope of the
-        /// request.
+        /// Full native identity of the newly committed manifest: an S on a shared
+        /// branch, or a W on a private branch.
         native_name: String,
-        /// For a shared commit on `trunk` in a repository with a private line, the full
-        /// native identity of the private check-in that the same transaction wrote. It
-        /// holds the new shared check-in and each private file of the tip of the private
-        /// line.
-        paired: Option<String>,
+        /// True for a private check-in W, and false for a public check-in S.
+        private: bool,
         /// The tracked paths whose content differs from the same path in the parent,
         /// in pathname order. They are the files that this check-in stored. A path that
-        /// the check-in removes is not in the list. For a shared commit they are the
-        /// paths whose bytes it publishes, a file that moves to the shared scope
-        /// included.
+        /// the check-in removes is not in the list. For a commit of an S they are the
+        /// paths whose bytes it publishes.
         changed: Vec<String>,
-        /// For a shared commit, each file of the shared line that moves to the private
-        /// scope, in pathname order. The new shared check-in leaves it out, and the
-        /// private check-in keeps it. Each earlier shared check-in still holds it.
-        withdrawn: Vec<String>,
     },
 }
 
 impl LocalOwnerRepository {
-    /// Record the tracked files of the scope of the request in one checked transaction.
+    /// Record every tracked file on the branch of the head of the working copy, in one
+    /// checked transaction.
+    ///
+    /// The new check-in has the head as its one parent. A public head gives a public
+    /// check-in S on its shared branch, and a private head a private check-in W on its
+    /// private branch. The head must be the open leaf of its branch.
     ///
     /// The manifest leaves out each path that [`LocalOwnerRepository::remove_files`]
     /// marked, and the commit writes Fossil's removal `mlink` row for it and drops its
-    /// tracked row and scope.
+    /// tracked row.
     ///
     /// The commit does not read a file whose size and whole-second modification time
     /// equal its checkout record, as Fossil's `vfile_check_signature` does, unless the
@@ -156,8 +139,7 @@ impl LocalOwnerRepository {
     /// Before it ends, it checks again each file that it read.
     ///
     /// A commit that records a check-in stores the stamp too, and checks every file
-    /// again before it commits. Before either kind of commit stores the stamp, it sets
-    /// the time 0 on each racy record of the other scope, whose files it did not read.
+    /// again before it commits.
     ///
     /// The commit stores each new version in full. Then it stores the old version of
     /// each changed file, and the parent manifest, as a Fossil delta against the new
@@ -165,7 +147,7 @@ impl LocalOwnerRepository {
     /// transaction commits.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
-    /// * `request` - Explicit complete set, metadata, scope and all seven expectations.
+    /// * `request` - Explicit complete set, metadata and all six expectations.
     /// * `limits` - Native content ceilings of one file and parser ceilings of one
     ///   artifact. The total content ceilings are not used.
     /// * `tracking` - Complete path, descriptor and one-file working-byte ceilings.
@@ -173,9 +155,9 @@ impl LocalOwnerRepository {
     /// A durable recorded result, or [`PrivateRecordingOutcome::NoChange`] with unchanged
     /// history, heads and counters.
     /// # Errors
-    /// Rejects a changed owner or checkout, unsupported scopes or partial sets, malformed
-    /// metadata, and a tracked file that is missing from the checkout, which the refusal
-    /// names. Rejects an actor and a comment of more than 999,998,976 bytes
+    /// Rejects a changed owner or checkout, a head that is not the open leaf of its
+    /// branch, partial sets, malformed metadata, and a tracked file that is missing
+    /// from the checkout, which the refusal names. Rejects an actor and a comment of more than 999,998,976 bytes
     /// together before it opens a transaction, since one `event` row holds both.
     /// Rejects a manifest over the parser input ceiling of `limits`. When the smallest
     /// manifest that the tracked paths can give is already over it, the refusal comes
@@ -188,13 +170,13 @@ impl LocalOwnerRepository {
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, CheckoutView, LocalOwnerRepository,
-    ///     PathScope, PrivateRecordingOutcome, PrivateRecordingRequest, StorageError, TrackingLimits};
+    ///     PrivateRecordingOutcome, PrivateRecordingRequest, StorageError, TrackingLimits};
     /// async fn record(owner: &mut LocalOwnerRepository, view: &CheckoutView,
     ///     admission: AdmissionLimits, tracking: TrackingLimits)
     ///     -> Result<PrivateRecordingOutcome, StorageError> {
     ///     owner.commit_private_tracked_files(&view.checkout_id,
     ///         PrivateRecordingRequest { clock: None, expected: view, paths: &["notes.txt"],
-    ///             scope: PathScope::Private, actor: b"Owner", comment: b"save notes",
+    ///             actor: b"Owner", comment: b"save notes",
     ///             date: b"2026-11-20T00:00:01", hash_every_file: false },
     ///         admission, tracking).await
     /// }
@@ -219,13 +201,13 @@ impl LocalOwnerRepository {
     /// Commit the tracked files with the options of `fossil commit` for a new branch, a
     /// close of the branch, and a dry run.
     ///
-    /// A private commit with a branch starts a private branch W, as
-    /// `fossil commit --private --branch` does. It follows the version that the checkout
-    /// is at, which may be any check-in, so a fork of a line takes a name. A shared
-    /// commit with a branch starts a shared branch. Its first check-in S follows the
-    /// shared version that the checkout is at, and has the T cards of
-    /// `fossil commit --branch`. With `close` the new
-    /// check-in has the card `T +closed *`, so its branch is closed.
+    /// A commit with a branch starts a private branch W, as
+    /// `fossil commit --private --branch` does. It follows the head of the working
+    /// copy, which may be any check-in, so a fork of a branch takes a name. With
+    /// [`CommitOptions::shared`] it starts a shared branch instead. Its first check-in S
+    /// follows the public head of the working copy, and has the T cards of
+    /// `fossil commit --branch`. With `close` the new check-in has the card
+    /// `T +closed *`, so its branch is closed.
     /// # Arguments
     /// * `checkout` - Exact owned registration identity.
     /// * `request` - The request of the commit.
@@ -236,10 +218,9 @@ impl LocalOwnerRepository {
     /// The outcome of the commit.
     /// # Errors
     /// The refusals of [`Self::commit_private_tracked_files`], a name that the branch
-    /// name rules refuse, the name of an open branch, and a private name of the shared
-    /// branch of the base S of the new W. Also a shared branch from a
-    /// private check-in, a close of `trunk` or of the private line, and a commit against
-    /// a closed leaf.
+    /// name rules refuse, and the name of an open branch. It also refuses a shared
+    /// branch from a private check-in, a shared branch without a name, a close of `trunk`, and a
+    /// commit against a closed leaf.
     pub async fn commit_with_options(
         &mut self,
         checkout: &str,
@@ -309,10 +290,16 @@ impl LocalOwnerRepository {
     ) -> Result<PrivateRecordingOutcome, StorageError> {
         let CommitOptions {
             branch: new_branch,
+            shared: shared_start,
             close,
             tags: wanted_tags,
             dry_run,
         } = options;
+        if shared_start && new_branch.is_none() {
+            return Err(StorageError::state(
+                "a commit starts a shared branch only with a name; give --branch NAME",
+            ));
+        }
         // The tags of `commit --tag`, sorted, each once and each a name that Gossil may
         // create.
         let mut tags: Vec<String> = Vec::with_capacity(wanted_tags.len());
@@ -340,10 +327,7 @@ impl LocalOwnerRepository {
             || std::str::from_utf8(request.actor).is_err()
             || std::str::from_utf8(request.comment).is_err()
         {
-            return Err(StorageError::state(format!(
-                "unsupported {} recording request",
-                request.scope.token()
-            )));
+            return Err(StorageError::state("unsupported recording request"));
         }
         fits_event_row(request.actor.len(), request.comment.len())?;
         if request.paths.len() > tracking.paths {
@@ -418,153 +402,81 @@ impl LocalOwnerRepository {
             tx.require_ready_checkout(checkout).await?;
             let root = tx.public_root().await?;
             let walk = tx.walk_recorded_history(&self.principal, &root, limits, &mut work, &mut parse, Reach::Parent, Some(checkout)).await?;
-            let public = request.scope == PathScope::Shared;
             let trunk_tip = walk.trunk().clone();
-            let private_tip = walk.tip(true).cloned();
             let width = limits.parser.input_bytes;
-            // The version that the checkout is at: the combined head, or the shared head
-            // when it has none.
-            let at = walk.current.clone().unwrap_or_else(|| root.clone());
-            let combined = before.combined_head.clone();
-            // The shared head, which is the included S of a new L, and its branch.
-            let shared_head = if before.shared_head == walk.shared.hash {
+            // The one head of the working copy, and its branch. The root is on `trunk`.
+            let head = if before.head == walk.shared.hash {
                 walk.shared.clone()
-            } else if before.shared_head == trunk_tip.hash {
+            } else if before.head == trunk_tip.hash {
                 trunk_tip.clone()
             } else {
-                tx.recorded_version(&self.principal, &before.shared_head, limits, &mut work, &mut parse).await?
+                tx.recorded_version(&self.principal, &before.head, limits, &mut work, &mut parse).await?
             };
-            let shared_branch = tx.shared_branch_name(&walk.shared, &shared_head, width, &mut work).await?;
-            // The branch of a check-in W of a private branch that the checkout is at.
-            let on_branch = match &combined {
-                Some(head) if tx.names_w(head, &walk.branch, &mut work).await? => {
-                    let rid = bounded_scalar(&mut tx, "SELECT rid FROM blob WHERE uuid=?1", vec![Value::Text(head.clone())], &mut work).await?;
-                    Some(tx.checkin_branch(rid, width, &mut work).await?.ok_or(StorageError::state("recording private branch shape"))?)
+            let head_private = head.hash != walk.shared.hash && tx.artifact_is_private(&head.hash, &mut work).await?;
+            let head_branch = tx.shared_branch_name(&walk.shared, &head, width, &mut work).await?;
+            if shared_start && head_private {
+                return Err(StorageError::state(format!("a private check-in cannot carry a public name: the working copy is at the private check-in {}, so a shared branch from it would publish its hash. Run gos v update with a shared version, such as trunk, then commit with --branch NAME --scope shared, or commit with --branch NAME alone to start a private branch", head.hash)));
+            }
+            // `--close` closes the branch of the new check-in, which is never `trunk`.
+            if close && new_branch.is_none() && head_branch == "trunk" {
+                return Err(StorageError::state("Gossil refuses to close trunk, because trunk keeps one tip that the name trunk selects. Commit without --close"));
+            }
+            // A commit with --branch starts a branch at the head. A commit without it
+            // follows the head on its branch, which must be the open leaf.
+            let (branch_mode, shared_mode) = match new_branch {
+                Some(name) if shared_start => (None, Some(tx.shared_branch_start(&self.principal, &walk, &head.hash, name, limits, &mut work, &mut parse).await?)),
+                Some(name) => (Some(tx.branch_start(&self.principal, &walk, &head.hash, name, limits, &mut work, &mut parse).await?), None),
+                None if head_private => {
+                    let name = &head_branch;
+                    let tip = tx.own_leaf(&walk, &head.hash, name, true, width, &mut work).await?;
+                    if tip.hash != head.hash {
+                        return Err(StorageError::state(would_fork(&head.hash, &tip, &format!("private branch {name:?}"), open_line(&tip, &walk))));
+                    }
+                    if tip.closed {
+                        return Err(StorageError::state(closed_leaf(&head.hash, &tip, &walk)));
+                    }
+                    let first = tx.branch_checkin(&self.principal, &walk, &head.hash, name, limits, &mut work, &mut parse).await?;
+                    (Some(BranchCommit { name: name.clone(), first, cancel: None }), None)
                 }
-                _ => None,
-            };
-            if public && new_branch.is_some() && on_branch.is_some() {
-                return Err(StorageError::state(format!("a private check-in cannot carry a public name: the checkout is at the private check-in {at}, so a shared branch from it would publish its hash. Run gos v update with a shared version, such as trunk, then commit with --scope shared --branch NAME, or commit with --branch NAME alone to start a private branch")));
-            }
-            if public && let Some(name) = &on_branch {
-                return Err(StorageError::unsupported(format!("gossil: the checkout is on the private branch {name:?}; a shared commit there would publish the branch, which needs merge, and this build has no merge. Commit without --scope to record the branch privately")));
-            }
-            // A shared commit on a shared branch other than `trunk` follows its leaf.
-            let off_trunk = public && new_branch.is_none() && on_branch.is_none() && shared_branch != "trunk";
-            // `--close` closes the branch of the new check-in, which is never `trunk` or
-            // the private line.
-            if close && new_branch.is_none() && on_branch.is_none() && !off_trunk {
-                let line = if public { "trunk" } else { "the private line" };
-                return Err(StorageError::state(format!("Gossil refuses to close {line}, because trunk and the private line each keep one tip that the names trunk and tip select. Commit without --close")));
-            }
-            // A commit of the private line, and a shared commit, which writes the next L
-            // beside its S, start from the tip of the private line. A commit that starts
-            // a private branch may start anywhere.
-            let starts_branch = new_branch.is_some() && !public;
-            if on_branch.is_none() && !starts_branch && let Some(tip) = &private_tip && combined.as_deref() != Some(tip.hash.as_str()) {
-                return Err(StorageError::state(if public {
-                    behind_private_tip(&at, &tip.hash)
-                } else {
-                    let tip = BranchTip { rid: tip.rid, hash: tip.hash.clone(), name: String::new(), closed: false, private: true };
-                    would_fork(&at, &tip, "private line", None)
-                }));
-            }
-            // A shared commit on `trunk` follows the tip of `trunk`.
-            if public && new_branch.is_none() && on_branch.is_none() && !off_trunk && shared_head.hash != trunk_tip.hash {
-                let tip = BranchTip { rid: trunk_tip.rid, hash: trunk_tip.hash.clone(), name: String::new(), closed: false, private: false };
-                let note = tx.stock_note(&tip.hash, &mut work).await?;
-                return Err(StorageError::state(would_fork(&shared_head.hash, &tip, "shared line", None) + &note));
-            }
-            // A shared commit with --branch starts a shared branch at the shared head, and
-            // a shared commit on a shared branch other than `trunk` follows its leaf.
-            let shared_mode = match (public, new_branch) {
-                (true, Some(name)) => Some(tx.shared_branch_start(&self.principal, &walk, &shared_head.hash, name, limits, &mut work, &mut parse).await?),
-                (true, None) if off_trunk => {
-                    let name = &shared_branch;
-                    let tip = tx.own_leaf(&walk, &shared_head.hash, name, false, width, &mut work).await?;
-                    if tip.hash != shared_head.hash {
+                None if head_branch == "trunk" => {
+                    if head.hash != trunk_tip.hash {
+                        let tip = BranchTip { rid: trunk_tip.rid, hash: trunk_tip.hash.clone(), name: String::new(), closed: false, private: false };
                         let note = tx.stock_note(&tip.hash, &mut work).await?;
-                        return Err(StorageError::state(would_fork(&shared_head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk)) + &note));
+                        return Err(StorageError::state(would_fork(&head.hash, &tip, "branch trunk", None) + &note));
+                    }
+                    (None, None)
+                }
+                None => {
+                    let name = &head_branch;
+                    let tip = tx.own_leaf(&walk, &head.hash, name, false, width, &mut work).await?;
+                    if tip.hash != head.hash {
+                        let note = tx.stock_note(&tip.hash, &mut work).await?;
+                        return Err(StorageError::state(would_fork(&head.hash, &tip, &format!("shared branch {name:?}"), open_line(&tip, &walk)) + &note));
                     }
                     if tip.closed {
-                        return Err(StorageError::state(closed_leaf(&shared_head.hash, &tip, &walk)));
+                        return Err(StorageError::state(closed_leaf(&head.hash, &tip, &walk)));
                     }
-                    let parent = tx.branch_checkin(&self.principal, &walk, &shared_head.hash, name, limits, &mut work, &mut parse).await?;
-                    Some(SharedCommit { name: name.clone(), parent, cancel: None })
+                    let parent = tx.branch_checkin(&self.principal, &walk, &head.hash, name, limits, &mut work, &mut parse).await?;
+                    (None, Some(SharedCommit { name: name.clone(), parent, cancel: None }))
                 }
-                _ => None,
             };
-            // The tree of the checkout. In a carried pair, a new private branch starts at
-            // the shared head, with every file on disk.
-            let combined_version = match &combined {
-                None => None,
-                Some(head) if on_branch.is_some() => Some(tx.branch_checkin(&self.principal, &walk, head, on_branch.as_deref().unwrap_or_default(), limits, &mut work, &mut parse).await?),
-                Some(head) if private_tip.as_ref().is_some_and(|tip| tip.hash == *head) => private_tip.clone(),
-                Some(head) => Some(tx.recorded_version(&self.principal, head, limits, &mut work, &mut parse).await?),
-            };
-            let view = tx.checkout_tree(&self.principal, &walk.shared, combined_version.as_ref().unwrap_or(&shared_head), &shared_head.hash, limits, &mut work, &mut parse).await?;
-            // A commit on a private branch, or one that starts a new one, records every
-            // tracked path of both scopes as private content in a check-in W.
-            let branch_mode = match (new_branch.filter(|_| !public), &on_branch, combined_version) {
-                (Some(name), _, _) => {
-                    // In a carried pair the new W follows L, and its base is the shared
-                    // head, so it holds the tree of the checkout.
-                    let mut commit = tx.branch_start(&self.principal, &walk, &at, name, limits, &mut work, &mut parse).await?;
-                    if view.carried {
-                        commit.base = shared_head.clone();
-                        tx.refuse_base_branch(&walk, &commit, width, &mut work).await?;
-                    }
-                    Some(commit)
-                }
-                (None, Some(name), Some(first)) => {
-                    let tip = tx.own_leaf(&walk, &at, name, true, width, &mut work).await?;
-                    if tip.hash != at {
-                        return Err(StorageError::state(would_fork(&at, &tip, &format!("private branch {name:?}"), open_line(&tip, &walk))));
-                    }
-                    if tip.closed {
-                        return Err(StorageError::state(closed_leaf(&at, &tip, &walk)));
-                    }
-                    let base = view.part.clone().ok_or(StorageError::state("recording private branch shape"))?;
-                    Some(BranchCommit { name: name.clone(), first, base, cancel: None })
-                }
-                _ => None,
-            };
-            // A shared commit also writes the private check-in that includes its S, after
-            // the tip of the private line. So its date follows that tip too, which is not
-            // a parent of the new S. A date that does not parse is refused with the
-            // manifest.
-            if public && let Some(tip) = &private_tip && !follows(request.date, &tip.date) {
-                return Err(StorageError::state(before_private_tip(&tip.hash, &tip.date)));
-            }
-            // The tracked rows hold the tree of the checkout.
-            tx.validate_recorded_tracking(checkout, (&view.tree, view.part.as_ref()), walk.generation, walk.pending, limits, &mut work).await?;
+            let public = branch_mode.is_none();
+            // The tracked rows hold the tree of the head.
+            tx.validate_recorded_tracking(checkout, &head, walk.generation, walk.pending, limits, &mut work).await?;
+            // The branch of the new check-in, which only its T cards of a new branch name.
             let branch = match (&branch_mode, &shared_mode) {
                 (Some(commit), _) => commit.name.clone(),
                 (None, Some(commit)) => commit.name.clone(),
-                (None, None) => walk.branch.clone(),
+                (None, None) => head_branch.clone(),
             };
-            // The shared tree that the commit builds on: the parent S of a shared branch,
-            // and otherwise the shared head.
-            let shared_tip = shared_mode.as_ref().map_or(shared_head.clone(), |commit| commit.parent.clone());
-            // The branch of the S that a new L includes, which a first L cancels.
-            let line_branch = shared_mode.as_ref().map_or(shared_branch.clone(), |commit| commit.name.clone());
-            // A tag of `commit --tag` is neither the branch of the new check-in nor a
-            // branch that one of its cards cancels: the branch of the parent of a new
-            // branch, or of the S of a first L.
-            let own_branch = match (&branch_mode, &shared_mode) {
-                (Some(commit), _) => commit.name.clone(),
-                (None, Some(commit)) => commit.name.clone(),
-                (None, None) if public => shared_branch.clone(),
-                (None, None) => walk.branch.clone(),
-            };
+            // A tag of `commit --tag` is neither the branch of the new check-in nor the
+            // branch that its card cancels.
             let cancelled = branch_mode.as_ref().and_then(|commit| commit.cancel.clone())
-                .or_else(|| shared_mode.as_ref().and_then(|commit| commit.cancel.clone()))
-                .or_else(|| (!public && branch_mode.is_none() && private_tip.is_none()).then(|| line_branch.clone()));
-            if let Some(tag) = tags.iter().find(|tag| **tag == own_branch || Some(*tag) == cancelled.as_ref()) {
+                .or_else(|| shared_mode.as_ref().and_then(|commit| commit.cancel.clone()));
+            if let Some(tag) = tags.iter().find(|tag| **tag == branch || Some(*tag) == cancelled.as_ref()) {
                 return Err(StorageError::state(format!("the tag {tag:?} is the branch of the new check-in, or a branch that it leaves; give the tag another name")));
             }
             let shared_root = walk.shared.clone();
-            let scopes = tx.read_path_scopes_budgeted(checkout, tracking, &mut work).await?;
             // Each row brings the size of its recorded version, as Fossil's
             // vfile_check_signature joins vfile to blob. An added path has no version.
             let tracked = bounded_rows(&mut tx,
@@ -584,80 +496,40 @@ impl LocalOwnerRepository {
                 if *deleted == 0 { kept.push(path); } else { marked.push(path); }
             }
             if kept.is_empty() && marked.is_empty() {
-                return Err(StorageError::state(format!("unsupported {} recording request", request.scope.token())));
+                return Err(StorageError::state("unsupported recording request"));
             }
             if kept.len() != unique.len() || kept.iter().any(|path|!unique.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
             }
-            // Every tracked path needs a scope.
-            let chosen: std::collections::BTreeMap<&str, PathScope> = scopes.iter().map(|s|(s.path.as_str(), s.scope)).collect();
-            let wanted = request.scope.token();
-            if scopes.len() != kept.len() + marked.len() || kept.iter().chain(&marked).any(|path|!chosen.contains_key(path.as_str())) {
-                let unscoped: Vec<&str> = kept.iter().chain(&marked).filter(|path| !chosen.contains_key(path.as_str())).map(String::as_str).collect();
-                return Err(StorageError::state(unscoped_paths(wanted, &unscoped)));
-            }
-            // The commit records the paths of its scope. An edit, an addition or a
-            // removal of a path of the other scope stays pending. A private commit does
-            // not record a file of the shared line that moves to the private scope: the
-            // next shared commit records that move, and the file keeps its version. A W
-            // records every path.
-            let in_shared = |path: &str| shared_tip.files.binary_search_by(|s| s.path.as_str().cmp(path)).is_ok();
-            // `scope` refuses to move a file that `rm` marked. A file that `rm` marked
-            // after its move would leave the line that does not hold it, so the commit
-            // refuses it before any read.
-            if branch_mode.is_none() && let Some(path) = marked.iter().find(|path| (chosen[path.as_str()] == PathScope::Shared) != in_shared(path)) {
-                let recorded = chosen[path.as_str()].other();
-                return Err(StorageError::state(marked_move(path, recorded)));
-            }
-            let records = |path: &str| branch_mode.is_some() || (chosen[path] == request.scope && (public || !in_shared(path)));
-            let paths: Vec<String> = kept.iter().filter(|path| records(path)).cloned().collect();
-            let removed: Vec<String> = marked.iter().filter(|path| records(path)).cloned().collect();
-            // The files of the scope that the commit does not read, so that it trusts no
-            // racy record of theirs when it stores its stamp.
-            let unread: Vec<String> = kept.iter().filter(|path| chosen[path.as_str()] == request.scope && !records(path)).cloned().collect();
-            // Each file of the shared line that moves to the private scope. A shared
-            // commit leaves it out of the new shared check-in.
-            let withdrawn: Vec<String> = if public { shared_tip.files.iter().filter(|f| chosen.get(f.path.as_str()) == Some(&PathScope::Private)).map(|f| f.path.clone()).collect() } else { Vec::new() };
-            // The first parent of the new check-in: the shared head for a shared commit,
-            // and the tip of the private line, or the shared head for the first private
-            // check-in. A W follows the version that the checkout is at.
-            let primary = match &branch_mode {
-                Some(commit) => &commit.first,
-                None if public => &shared_tip,
-                None => private_tip.as_ref().unwrap_or(&shared_tip),
+            // The commit records every tracked path, and each removal.
+            let paths = kept.clone();
+            let removed = marked.clone();
+            // The one parent of the new check-in: the head, or the check-in that a new
+            // branch starts from, which is the head too.
+            let primary = match (&branch_mode, &shared_mode) {
+                (Some(commit), _) => &commit.first,
+                (None, Some(commit)) => &commit.parent,
+                (None, None) => &head,
             };
-            // The recorded version of each path of the scope, which a file whose bytes
-            // are unchanged keeps.
-            // A shared commit keeps the versions of its S. A private commit keeps those of
-            // the private files of the checkout, and a W those of every file.
-            let current: std::collections::BTreeMap<&str, &RecordedFile> = if public { &shared_tip.files } else { &view.tree.files }.iter()
-                .filter(|f| public || branch_mode.is_some() || !in_shared(&f.path))
-                .map(|f|(f.path.as_str(),f)).collect();
+            // The recorded version of each path, which a file whose bytes are unchanged
+            // keeps.
+            let current: std::collections::BTreeMap<&str, &RecordedFile> = primary.files.iter().map(|f|(f.path.as_str(),f)).collect();
             let parent = manifest_parent;
-            let parents = match (&branch_mode, public, &private_tip) {
-                (Some(commit), _, _) => PrivateParents::Branch {
+            let parents = match &branch_mode {
+                Some(commit) => PrivateParents::Branch {
                     first: parent(&commit.first),
-                    base: (commit.base.hash != commit.first.hash).then(|| parent(&commit.base)),
                     start: commit.cancel.as_deref().map(|cancel| BranchStart { cancel: Some(cancel) }),
                     close,
                 },
-                (None, true, _) => PrivateParents::Shared {
-                    parent: parent(&shared_tip),
+                None => PrivateParents::Shared {
+                    parent: parent(primary),
                     start: shared_mode.as_ref().and_then(|commit| commit.cancel.as_deref()).map(|cancel| BranchStart { cancel: Some(cancel) }),
                     close,
                 },
-                (None, false, None) => PrivateParents::First{shared:parent(&shared_tip),paired:false,cancel:&line_branch},
-                (None, false, Some(previous)) => PrivateParents::Later{previous:parent(previous),shared:parent(&shared_tip)},
-            };
-            // The files that the new check-in carries at their version: for a private
-            // commit the tree of the shared head, and each private file that moves to the
-            // shared scope, which the next shared commit publishes.
-            let carried: Vec<&RecordedFile> = if public || branch_mode.is_some() { Vec::new() } else {
-                shared_tip.files.iter().chain(view.tree.files.iter().filter(|f| !in_shared(&f.path) && chosen.get(f.path.as_str()) == Some(&PathScope::Shared))).collect()
             };
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
-            check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).chain(carried.iter().map(|f|(f.path.as_str(),Some(f.hash.as_str())))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
+            check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
             let [row] = bindings.as_slice() else { return Err(StorageError::state("recording root binding unavailable")); };
             let [Value::Text(device),Value::Text(inode)] = row.as_slice() else { return Err(StorageError::state("recording root binding invalid")); };
@@ -817,37 +689,14 @@ impl LocalOwnerRepository {
                 from_preparation.push(prepared_read);
             }
             pass.finish()?;
-            // The tree of the new check-in: the files read, and the files that it carries.
+            // The tree of the new check-in: every file read.
             let read_files = files.len();
-            files.extend(carried.iter().map(|f| (*f).clone()));
             files.sort_by(|a, b| a.path.cmp(&b.path));
-            let mut changed = files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
-            // A private commit from a carried pair writes an L that includes the shared
-            // head, also when no file changed.
-            changed |= !public && branch_mode.is_none() && private_tip.as_ref().is_some_and(|tip| tip.last_parent() != Some(shared_tip.hash.as_str()));
-            // The rows of `g_checkin_scope` of a new W hold each path whose chosen scope
-            // differs from the rule that a path is shared when the base S holds it. A W
-            // whose rows differ from those of its first parent records a change of scope.
-            let scope_rows: Vec<(String, &'static str)> = match &branch_mode {
-                Some(commit) => {
-                    let rows: Vec<(String, &'static str)> = files.iter().filter_map(|file| {
-                        let shared = chosen.get(file.path.as_str()) == Some(&PathScope::Shared);
-                        let rule = commit.base.files.binary_search_by(|s| s.path.as_str().cmp(&file.path)).is_ok();
-                        (shared != rule).then(|| (file.path.clone(), if shared { "shared" } else { "private" }))
-                    }).collect();
-                    // The rows of the first parent, which an S or an L does not have. A first W
-                    // from a W keeps the base of that W, so the rows compare alike.
-                    let old = tx.checkin_scope_rows(&commit.first.hash, limits, &mut work).await?;
-                    let old: Vec<(String, String)> = old.iter().map(|row| super::private_branch::scope_row(row)).collect();
-                    changed |= old.len() != rows.len() || old.iter().zip(&rows).any(|(a, b)| a.0 != b.0 || a.1 != b.1);
-                    rows
-                }
-                None => Vec::new(),
-            };
+            let changed = files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
             // A new check-in is later than every check-in, so that the date order of the
             // history is the order of its receipts.
             let latest = latest_checkin(&mut tx, &mut work).await?;
-            let after = private_tip.as_ref().map_or(shared_tip.julian, |tip| tip.julian.max(shared_tip.julian)).max(latest);
+            let after = primary.julian.max(latest);
             if !changed {
                 // A manifest with no file checks the actor, the comment and the date as
                 // the full one does, so malformed metadata never passes. Its cost does
@@ -877,13 +726,6 @@ impl LocalOwnerRepository {
                 let counts = tx.recording_execute_each("UPDATE g_vfile SET mtime=?1,inode=?5,ctime=?6 WHERE checkout_id=?2 AND id=?3 AND pathname=?4 AND deleted=0",times,&mut work).await?;
                 if counts.iter().any(|count| *count != 1) { return Err(StorageError::state("recording tracked row changed")); }
                 if read {
-                    // The commit did not read the racy files of the other scope, nor a
-                    // file that moves to its scope from the shared line. A commit on a
-                    // private branch read every file.
-                    if branch_mode.is_none() {
-                        tx.forget_racy_times_of(checkout, Some(request.scope.other()), &mut work).await?;
-                    }
-                    tx.forget_racy_times_at(checkout, &unread, &mut work).await?;
                     tx.store_racy_stamp(checkout, began_second, &mut work).await?;
                 }
                 // Recheck each file whose time the commit stores, so that a file replaced
@@ -912,68 +754,25 @@ impl LocalOwnerRepository {
                 spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},
                 files: &files,
                 parents: match &branch_mode {
-                    Some(commit) => Parents{root:&shared_root,primary,included:(commit.base.hash != commit.first.hash).then_some(&commit.base),private:true,line_cancel: "trunk", branch:Some(BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
-                    None => Parents{root:&shared_root,primary,included:(!public).then_some(&shared_tip).filter(|_| private_tip.is_some()),private:!public,line_cancel:&line_branch, branch:shared_mode.as_ref().map(|commit| BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),rescoped:false,origin:(0,0.0),close})},
+                    Some(commit) => Parents{root:&shared_root,primary,included:None,private:true,branch:Some(BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),origin:(0,0.0),close})},
+                    None => Parents{root:&shared_root,primary,included:None,private:false,branch:shared_mode.as_ref().map(|commit| BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),origin:(0,0.0),close})},
                 },
                 after,
                 receipt,
                 ready: prepared.as_ref().map(|prepared| prepared as &dyn crate::storage::content::deltify::ReadyDeltas),
             };
-            let (rid, name, julian) = tx.write_check_in(&self.principal, commit, public.then_some(&mut published), plan, limits, &mut work, &mut parse, PHASES).await?;
+            let (rid, name, _) = tx.write_check_in(&self.principal, commit, public.then_some(&mut published), plan, limits, &mut work, &mut parse, PHASES).await?;
             // Each artifact that a shared commit made public, and the check-in itself, gets
             // one receipt that names the check-in.
             for hash in &published {
                 tx.recording_execute("INSERT INTO g_public_receipt(native_hash,validation_class,supporting_root) VALUES(?1,'local-explicit-publication',?2)",vec![Value::Text(hash.clone()),Value::Text(name.clone())],&mut work).await?;
             }
-            // A shared commit beside a private line writes the private check-in that
-            // includes the new S, in the same transaction and with the same receipt and
-            // date: the new S and each file of the current check-in whose chosen scope is
-            // private, at its recorded version. An edit of a private file stays pending.
-            // A file of the shared line that moves to the private scope is such a file,
-            // so a commit that withdraws one writes the first private check-in when the
-            // private line has none.
-            let mut paired = None;
-            let kept_private: Vec<RecordedFile> = if public { view.tree.files.iter().filter(|f| chosen.get(f.path.as_str()) == Some(&PathScope::Private)).cloned().collect() } else { Vec::new() };
-            for (path, scope) in &scope_rows {
-                tx.recording_execute("INSERT INTO g_checkin_scope(checkin,path,scope) VALUES(?1,?2,?3)",vec![Value::Text(name.clone()),Value::Text(path.clone()),Value::Text((*scope).into())],&mut work).await?;
-            }
-            if public && (private_tip.is_some() || !kept_private.is_empty()) {
-                let shared_new = RecordedCommit{rid,hash:name.clone(),date:request.date.to_vec(),julian,receipt,files:files.clone(),parents:vec![shared_tip.hash.clone()]};
-                let mut private_files = kept_private;
-                private_files.extend(files.iter().cloned());
-                private_files.sort_by(|a, b| a.path.cmp(&b.path));
-                // The first private check-in names the new S alone, and may have its
-                // date. A later one follows the tip of the private line.
-                let (spec_parents, parents, after) = match &private_tip {
-                    Some(previous) => (
-                        PrivateParents::Later{previous:parent(previous),shared:parent(&shared_new)},
-                        Parents{root:&shared_root,primary:previous,included:Some(&shared_new),private:true,line_cancel: "trunk", branch:None},
-                        previous.julian,
-                    ),
-                    None => (
-                        PrivateParents::First{shared:parent(&shared_new),paired:true,cancel:&line_branch},
-                        Parents{root:&shared_root,primary:&shared_new,included:None,private:true,line_cancel:&line_branch, branch:None},
-                        shared_tip.julian,
-                    ),
-                };
-                let commit = NewCheckIn {
-                    spec: PrivateManifestSpec{parents:spec_parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&walk.branch,tags:&[]},
-                    files: &private_files,
-                    parents,
-                    after,
-                    receipt, ready: None,
-                };
-                let (rid, name, _) = tx.write_check_in(&self.principal, commit, None, DeltaPlan::default(), limits, &mut work, &mut parse, PAIRED_PHASES).await?;
-                paired = Some((rid, name));
-            }
-            let (head_rid, head_name) = paired.clone().unwrap_or((rid, name.clone()));
-            let written = 1 + i64::from(paired.is_some());
-            let generation = i64::try_from(before.generation).ok().and_then(|n|n.checked_add(written)).ok_or_else(||StorageError::state("recording generation exhausted"))?;
-            let pending = i64::try_from(before.pending_version).ok().and_then(|n|n.checked_add(written)).ok_or_else(||StorageError::state("recording pending exhausted"))?;
+            let generation = i64::try_from(before.generation).ok().and_then(|n|n.checked_add(1)).ok_or_else(||StorageError::state("recording generation exhausted"))?;
+            let pending = i64::try_from(before.pending_version).ok().and_then(|n|n.checked_add(1)).ok_or_else(||StorageError::state("recording pending exhausted"))?;
             // Fossil checkin.c sets vid on every row in one statement, then changes the rows
             // whose version, mode or time differ. The key of the row selects it, so
             // the cost of a commit follows the files that changed.
-            let count=tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2",vec![Value::Integer(head_rid),Value::Text(checkout.into())],&mut work).await?;
+            let count=tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2",vec![Value::Integer(rid),Value::Text(checkout.into())],&mut work).await?;
             if count != (kept.len() + marked.len()) as u64 { return Err(StorageError::state("recording tracked row changed")); }
             for (file,((mtime,identity),_,_)) in files.iter().filter(|f| paths.binary_search(&f.path).is_ok()).zip(&observed) {
                 let row = rows.get(&file.path).ok_or_else(||StorageError::state("recording tracked row changed"))?;
@@ -983,45 +782,24 @@ impl LocalOwnerRepository {
                 if count!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
             debug_assert_eq!(read_files, observed.len());
-            // Fossil checkin.c: DELETE FROM vfile WHERE deleted. The scope of a removed
-            // path goes with its row, so a later add makes the path unselected again. A
-            // removal of a path of the other scope stays pending.
+            // Fossil checkin.c: DELETE FROM vfile WHERE deleted.
             for path in &removed {
-                for sql in ["DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND deleted=1","DELETE FROM g_path_scope WHERE checkout_id=?1 AND path=?2"] {
-                    if tx.recording_execute(sql,vec![Value::Text(checkout.into()),Value::Text(path.clone())],&mut work).await?!=1 { return Err(StorageError::state("recording tracked row changed")); }
-                }
+                if tx.recording_execute("DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND deleted=1",vec![Value::Text(checkout.into()),Value::Text(path.clone())],&mut work).await?!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
             if !removed.is_empty() { tx.compact_tracking_ids(checkout).await?; }
             recording_boundary(RecordingPhase::Inventory)?;
-            // A shared check-in is the shared head of the checkout, and the private
-            // check-in that includes it the combined head. A private check-in is the
-            // combined head, beside the unchanged shared head.
-            let mut args = vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)];
-            let heads = if let Some(commit) = &branch_mode {
-                // A W stands beside its base S.
-                args.push(Value::Text(commit.base.hash.clone()));
-                "UPDATE g_checkout SET shared_head=?7,combined_head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'"
-            } else if public {
-                args.push(paired.as_ref().map_or(Value::Null, |(_, name)| Value::Text(name.clone())));
-                "UPDATE g_checkout SET shared_head=?1,combined_head=?7,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'"
-            } else {
-                "UPDATE g_checkout SET combined_head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'"
-            };
+            // The new check-in is the one head of the working copy.
+            let args = vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)];
+            let heads = "UPDATE g_checkout SET head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'";
             let count=tx.recording_execute(heads,args,&mut work).await?;
             if count!=1 { return Err(StorageError::state("recording checkout changed")); }
             recording_boundary(RecordingPhase::Heads)?;
             let fingerprint=tx.recording_fingerprint(receipt,limits.parser.input_bytes,&mut work).await?;
-            for (key,value) in [("checkout",Value::Integer(head_rid)),("checkout-hash",Value::Text(head_name.clone())),("fingerprint",Value::Text(fingerprint))] {
+            for (key,value) in [("checkout",Value::Integer(rid)),("checkout-hash",Value::Text(name.clone())),("fingerprint",Value::Text(fingerprint))] {
                 if tx.recording_execute("UPDATE g_vvar SET value=?1 WHERE checkout_id=?2 AND name=?3",vec![value,Value::Text(checkout.into()),Value::Text(key.into())],&mut work).await?!=1 { return Err(StorageError::state("recording native vvar missing")); }
             }
             // The racy stamp names the second at which this commit began, as its receipt
-            // does. The commit did not read the racy files of the other scope, nor a file
-            // that moves to its scope from the shared line. A commit on a private branch
-            // read every file.
-            if branch_mode.is_none() {
-                tx.forget_racy_times_of(checkout, Some(request.scope.other()), &mut work).await?;
-            }
-            tx.forget_racy_times_at(checkout, &unread, &mut work).await?;
+            // does. The commit read every tracked file.
             tx.store_racy_stamp(checkout, began_second, &mut work).await?;
             // Fossil's commit clears the undo stack.
             tx.reset_undo(checkout, &mut work).await?;
@@ -1036,7 +814,7 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Poststate)?;
             // A dry run rolls back, so its view is the view before the commit.
             let view = if dry_run { request.expected.clone() } else { tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await? };
-            Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,paired:paired.map(|(_, name)| name),changed:stored,withdrawn})
+            Ok(PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored})
         }.await;
             let result = tx.record(result);
             let ended = if dry_run {
@@ -1148,7 +926,6 @@ impl WriteTransaction<'_> {
         recording_boundary(stored)?;
         self.project_recording(
             commit.parents,
-            commit.spec.branch,
             ProjectionInput {
                 rid,
                 artifact,
@@ -1545,126 +1322,12 @@ fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
     }
 }
 
-/// Refuse a commit while a file that `rm` marked also moves to the other scope.
-/// # Arguments
-/// * `path` - The file.
-/// * `recorded` - The scope of the line that holds it.
-/// # Returns
-/// The message, which names both ways out.
-pub(super) fn marked_move(path: &str, recorded: PathScope) -> String {
-    let word = shell_word(path);
-    format!(
-        "{path:?} is marked for removal and moves to the {} scope, so no commit can record both. \
-         Run gos v revert --path {word}, which keeps the file and its move. \
-         To remove the file instead, then run gos v scope --scope {} --path {word} and gos v rm --path {word}",
-        recorded.other().token(),
-        recorded.token()
-    )
-}
-
-/// Write a path as one word of a shell command, so that a suggested command works when
-/// it is pasted.
-/// # Arguments
-/// * `path` - The path.
-/// # Returns
-/// The path as it is when each of its characters is safe in a shell word, and otherwise
-/// the path in single quotes, with each single quote written as `'\''`.
-pub(super) fn shell_word(path: &str) -> std::borrow::Cow<'_, str> {
-    let safe = |c: char| c.is_ascii_alphanumeric() || "_./-+,:@%=".contains(c);
-    if !path.is_empty() && path.chars().all(safe) {
-        std::borrow::Cow::Borrowed(path)
-    } else {
-        std::borrow::Cow::Owned(format!("'{}'", path.replace('\'', "'\\''")))
-    }
-}
-
-/// Refuse a shared commit from a version behind the tip of the private line.
-/// # Arguments
-/// * `current` - The hash of the version that the checkout is at.
-/// * `tip` - The hash of the tip of the private line.
-/// # Returns
-/// The message of the refusal, which gives the steps to commit from the tip.
-pub(super) fn behind_private_tip(current: &str, tip: &str) -> String {
-    format!(
-        "would fork: the checkout is at {current}, behind the tip of the private line, {tip}. \
-         A shared commit writes the private check-in that includes it after that tip, so it must start from the tip. \
-         Run gos v update tip, then commit. \
-         To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \
-         run gos v update tip, copy the file back and commit."
-    )
-}
-
-/// Refuse a commit while a tracked path has no scope, and name the paths.
-/// # Arguments
-/// * `wanted` - The scope of the commit.
-/// * `unscoped` - The tracked paths with no scope, in pathname order.
-/// # Returns
-/// The refusal, which names up to five paths and the command that gives each a scope.
-fn unscoped_paths(wanted: &str, unscoped: &[&str]) -> String {
-    let mut message = format!("recording requires explicit {wanted} scope for every tracked path");
-    let Some(first) = unscoped.first() else {
-        return message;
-    };
-    let shown: Vec<String> = unscoped
-        .iter()
-        .take(5)
-        .map(|path| format!("{path:?}"))
-        .collect();
-    let noun = if unscoped.len() == 1 {
-        "path has"
-    } else {
-        "paths have"
-    };
-    message.push_str(&format!(
-        ": {} tracked {noun} no scope: {}",
-        unscoped.len(),
-        shown.join(", ")
-    ));
-    if unscoped.len() > 5 {
-        message.push_str(&format!(" and {} more", unscoped.len() - 5));
-    }
-    message.push_str(&format!(
-        ". Give each a scope with gos v scope --scope private --path {first:?}, or --scope shared to publish it; gos v status lists each path with no scope as unselected"
-    ));
-    message
-}
-
-/// Tell whether a native date is later than another. A date that does not parse
-/// counts as later, so that the check of the manifest refuses it with its own message.
-/// # Arguments
-/// * `date` - The date of the new check-in.
-/// * `earlier` - The date that it must follow.
-/// # Returns
-/// False only when both dates parse and `date` is not later than `earlier`.
-fn follows(date: &[u8], earlier: &[u8]) -> bool {
-    use crate::native_date::NativeDate;
-    match (NativeDate::parse(date), NativeDate::parse(earlier)) {
-        (Ok(date), Ok(earlier)) => date > earlier,
-        _ => true,
-    }
-}
-
-/// Refuse a shared commit whose date is not later than the tip of the private line.
-/// # Arguments
-/// * `tip` - The hash of the tip of the private line.
-/// * `date` - The date of that tip.
-/// # Returns
-/// The message of the refusal, which names the tip and the way out.
-pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
-    let date = String::from_utf8_lossy(date);
-    format!(
-        "shared manifest date must follow the tip of the private line, {tip}, of {date}. \
-         A shared commit also writes the private check-in that includes it, after that tip. \
-         Commit again with a --date-override later than {date}, or leave it out to use the clock."
-    )
-}
-
 /// Refuse a commit from a version that is not the tip that it must start from.
 /// # Arguments
-/// * `current` - The hash of the version that the checkout is at.
-/// * `tip` - The leaf of the line of the checkout.
-/// * `line` - The line of the tip: `private line`, `shared line`, or a branch.
-/// * `open` - The open leaf of another line of the same name, when the tip is closed
+/// * `current` - The hash of the version that the working copy is at.
+/// * `tip` - The leaf of the branch of the checkout.
+/// * `line` - The branch of the tip, such as `branch trunk`.
+/// * `open` - The open leaf of another branch of the same name, when the tip is closed
 ///   and one exists, so that the tip cannot be reopened.
 /// # Returns
 /// The refusal, which names the leaf of the line of the checkout, says when it is
@@ -1672,7 +1335,7 @@ pub(super) fn before_private_tip(tip: &str, date: &[u8]) -> String {
 pub(super) fn would_fork(current: &str, tip: &BranchTip, line: &str, open: Option<&str>) -> String {
     let tip = match (tip.closed, open) {
         (true, Some(open)) => format!(
-            "the leaf of its {line} is {}, which is closed, and another line of that name is open at {open}, so that leaf cannot be reopened. Run gos v update {open} to commit on the open line",
+            "the leaf of its {line} is {}, which is closed, and another leaf of that name is open at {open}, so that leaf cannot be reopened. Run gos v update {open} to commit on the open leaf",
             tip.hash
         ),
         (true, None) => format!(
@@ -1682,11 +1345,11 @@ pub(super) fn would_fork(current: &str, tip: &BranchTip, line: &str, open: Optio
         (false, _) => format!("the tip of its {line} is {}", tip.hash),
     };
     format!(
-        "would fork: the checkout is at {current}, and {tip}. \
-         Each line of work needs a name: commit with --branch NAME to start a new branch here. \
+        "would fork: the working copy is at {current}, and {tip}. \
+         Each chain of commits needs a name: commit with --branch NAME to start a new branch here. \
          Or run gos v update to move to the tip, then commit. \
-         To keep an edit made here, copy the file aside, drop the edit with gos v revert --path PATH, \
-         update, copy the file back and commit."
+         To keep an edit made here, copy the working file aside, drop the edit with gos v revert --path PATH, \
+         update, copy the working file back and commit."
     )
 }
 
@@ -1723,7 +1386,7 @@ fn closed_leaf(at: &str, tip: &BranchTip, walk: &super::recorded_history::Walk) 
     let name = &tip.name;
     let way = match open_line(tip, walk) {
         Some(open) => format!(
-            "Another line of that name is open at {open}, so this leaf cannot be reopened. Run gos v update {open} to commit on that line"
+            "Another leaf of that name is open at {open}, so this leaf cannot be reopened. Run gos v update {open} to commit on that leaf"
         ),
         None if walk.branch_tips.iter().any(|other| {
             other.name == *name && other.private == tip.private && other.hash != tip.hash
@@ -1742,13 +1405,14 @@ fn closed_leaf(at: &str, tip: &BranchTip, walk: &super::recorded_history::Walk) 
 /// takes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommitOptions<'a> {
-    /// The name of a new branch, for `commit --branch`: private for a private commit,
-    /// shared for a shared one.
+    /// The name of a new branch, for `commit --branch`. It is private, unless `shared`.
     pub branch: Option<&'a str>,
+    /// Start a shared branch with `branch`, for `commit --branch NAME --scope shared`,
+    /// from a public head. Without `branch` the commit refuses it.
+    pub shared: bool,
     /// Close the branch of the new check-in, for `commit --close`.
     pub close: bool,
-    /// The name of each tag of `commit --tag`, which the new check-in carries. That
-    /// check-in is the S of a shared commit, and otherwise the L or the W.
+    /// The name of each tag of `commit --tag`, which the new check-in carries.
     pub tags: &'a [&'a str],
     /// Roll the transaction back at the end.
     pub dry_run: bool,
@@ -1768,10 +1432,8 @@ pub(super) struct SharedCommit {
 pub(super) struct BranchCommit {
     /// The name of the branch.
     pub(super) name: String,
-    /// The first parent of the new W.
+    /// The one parent of the new W.
     pub(super) first: RecordedCommit,
-    /// Its base S.
-    pub(super) base: RecordedCommit,
     /// For the first W of a new branch, the branch that its T card cancels.
     pub(super) cancel: Option<String>,
 }
@@ -1875,27 +1537,6 @@ fn fits_event_row(actor: usize, comment: usize) -> Result<(), StorageError> {
 }
 
 #[cfg(test)]
-/// Check the order of two dates that a shared commit beside a private line compares.
-mod date_order {
-    use super::follows;
-
-    /// A later date follows, an equal or earlier one does not, and a date that does
-    /// not parse counts as later, so that the manifest refuses it.
-    /// # Panics
-    /// Panics if a pair gives the other answer.
-    #[test]
-    fn a_date_follows_only_a_strictly_earlier_one() {
-        let early = b"2026-11-20T00:00:01.000";
-        let late = b"2026-11-20T00:00:02.000";
-        assert!(follows(late, early));
-        assert!(!follows(early, early));
-        assert!(!follows(early, late));
-        assert!(follows(b"bad date", late));
-        assert!(follows(early, b"bad date"));
-    }
-}
-
-#[cfg(test)]
 /// Check the ceiling of one `event` row.
 mod event_row {
     use super::*;
@@ -1977,26 +1618,13 @@ pub(super) enum RecordingPhase {
     Poststate = 128,
     /// The old versions are deltas of the new ones, and each reads back.
     Deltas = 256,
-    /// The private check-in of a shared commit is stored.
-    PairedManifest = 512,
-    /// Its native links and event projections exist.
-    PairedProjections = 1024,
-    /// The tip of the private line is a delta of it, and reads back.
-    PairedDeltas = 2048,
 }
 
-/// The phases of the check-in of the scope of a commit: stored, projected, deltified.
+/// The phases of the check-in of a commit: stored, projected, deltified.
 pub(super) const PHASES: [RecordingPhase; 3] = [
     RecordingPhase::Manifest,
     RecordingPhase::Projections,
     RecordingPhase::Deltas,
-];
-
-/// The phases of the private check-in of a shared commit.
-const PAIRED_PHASES: [RecordingPhase; 3] = [
-    RecordingPhase::PairedManifest,
-    RecordingPhase::PairedProjections,
-    RecordingPhase::PairedDeltas,
 ];
 
 /// Describe one check-in that a commit writes.
@@ -2343,12 +1971,19 @@ mod rollback_controls {
     /// # Arguments
     /// No arguments.
     /// # Returns
-    /// Unit after exact entry and copy refusals, a branch tag that takes the next free
+    /// Unit after exact entry and copy refusals, the refusal of a second parent before
+    /// any write, a branch tag that takes the next free
     /// ID after tag 13, and a successful neighboring projection.
     /// # Panics
     /// Panics on an unexpected refusal, early write on budget failure or incomplete rollback.
     async fn staged_projection_bounds_and_tag_identity_roll_back_every_table() {
-        for case in ["entry-limit", "copy-budget", "tag-identity", "positive"] {
+        for case in [
+            "entry-limit",
+            "copy-budget",
+            "tag-identity",
+            "two-parents",
+            "positive",
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path().join("repo");
             let root = temp.path().join("root");
@@ -2379,7 +2014,7 @@ mod rollback_controls {
             let history = tx
                 .validate_recorded_history(
                     &owner.principal,
-                    &view.shared_head,
+                    &view.head,
                     b,
                     &mut fixture_work,
                     &mut fixture_parse,
@@ -2446,19 +2081,21 @@ mod rollback_controls {
                 .collect();
             let bytes = build_private_manifest(
                 &PrivateManifestSpec {
-                    parents: PrivateParents::First {
-                        cancel: "trunk",
-                        shared: ManifestParent {
+                    parents: PrivateParents::Branch {
+                        first: ManifestParent {
                             hash: &history.shared.hash,
                             date: &history.shared.date,
                         },
-                        paired: false,
+                        start: Some(BranchStart {
+                            cancel: Some("trunk"),
+                        }),
+                        close: false,
                     },
                     files: &references,
                     actor: b"Owner",
                     comment: b"projection",
                     date: b"2026-11-20T00:00:01",
-                    branch: &history.branch,
+                    branch: "feature",
                     tags: &[],
                 },
                 &mut work,
@@ -2517,12 +2154,18 @@ mod rollback_controls {
                     Parents {
                         root: &history.shared,
                         primary: &history.shared,
-                        included: None,
+                        // A second parent is a merge, which Gossil never writes.
+                        included: (case == "two-parents").then_some(&history.shared),
                         private: true,
-                        line_cancel: "trunk",
-                        branch: None,
+                        branch: Some(BranchParent {
+                            name: "feature",
+                            cancel: Some("trunk"),
+                            start: true,
+                            origin: (0, 0.0),
+                            close: false,
+                            extra: &[],
+                        }),
                     },
-                    &history.branch,
                     ProjectionInput {
                         rid,
                         artifact,
@@ -2541,6 +2184,13 @@ mod rollback_controls {
                     transaction_snapshot(&mut tx).await,
                     staged,
                     "projection wrote before entry preflight"
+                );
+            } else if case == "two-parents" {
+                assert_eq!(result.unwrap_err().operation, "recording exact parents");
+                assert_eq!(
+                    transaction_snapshot(&mut tx).await,
+                    staged,
+                    "projection wrote before the check of its parents"
                 );
             } else if case == "copy-budget" {
                 assert_eq!(result.unwrap_err().operation, "total decoded content limit");
@@ -2595,7 +2245,7 @@ mod rollback_controls {
                 assert_eq!(
                     tx.query_bound(
                         "SELECT tagid FROM tag WHERE tagname=?1",
-                        vec![Value::Text(format!("sym-{}", history.branch))]
+                        vec![Value::Text("sym-feature".into())]
                     )
                     .await
                     .unwrap(),
@@ -2629,6 +2279,30 @@ mod rollback_controls {
         }
     }
 
+    /// Commit every tracked file of the checkout `work`: on the new private branch
+    /// `feature` for `private`, and otherwise on the branch of the head.
+    /// # Arguments
+    /// * `owner` - The repository.
+    /// * `private` - Start the private branch `feature`.
+    /// * `request` - The request of the commit.
+    /// # Returns
+    /// The outcome of the commit.
+    /// # Errors
+    /// The refusals of the commit.
+    async fn commit_as(
+        owner: &mut LocalOwnerRepository,
+        private: bool,
+        request: PrivateRecordingRequest<'_>,
+    ) -> Result<PrivateRecordingOutcome, StorageError> {
+        let options = CommitOptions {
+            branch: private.then_some("feature"),
+            ..CommitOptions::default()
+        };
+        owner
+            .commit_with_options("work", request, options, bounds(), tracking())
+            .await
+    }
+
     /// Reset injection even when an assertion unwinds.
     struct Reset;
     impl Drop for Reset {
@@ -2643,6 +2317,63 @@ mod rollback_controls {
             RECORDING_FAILURE.with(|slot| slot.set(None));
         }
     }
+    #[tokio::test]
+    /// A library commit that asks for a shared branch with no name is refused before any
+    /// read of the working copy, and the SQLite file keeps every byte.
+    /// # Arguments
+    /// No arguments.
+    /// # Returns
+    /// Unit after the refusal.
+    /// # Panics
+    /// Panics if the commit is not refused, or the SQLite file changes.
+    async fn a_shared_start_needs_a_branch_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let b = bounds();
+        let repo = temp.path().join("repo");
+        let mut owner = LocalOwnerRepository::initialize(
+            &repo,
+            InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-11-20T00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: b.content,
+                parse_limits: b.parser,
+            },
+        )
+        .await
+        .unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let before = std::fs::read(&repo).unwrap();
+        let request = PrivateRecordingRequest {
+            clock: None,
+            expected: &view,
+            paths: &[],
+            actor: b"Owner",
+            comment: b"start",
+            date: b"2026-11-20T00:00:01",
+            hash_every_file: false,
+        };
+        let options = CommitOptions {
+            shared: true,
+            ..CommitOptions::default()
+        };
+        let error = owner
+            .commit_with_options("work", request, options, b, tracking())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.operation,
+            "a commit starts a shared branch only with a name; give --branch NAME"
+        );
+        assert_eq!(std::fs::read(&repo).unwrap(), before);
+    }
+
     #[tokio::test]
     /// The parse of a new check-in refuses an artifact with no date, and an artifact
     /// whose date does not follow the root. The manifest builder refuses an early date
@@ -2679,13 +2410,7 @@ mod rollback_controls {
         let mut work = Budget::new(b.content).unwrap();
         let mut parse = ParseWork::new(b.parser).unwrap();
         let mut history = tx
-            .validate_recorded_history(
-                &owner.principal,
-                &view.shared_head,
-                b,
-                &mut work,
-                &mut parse,
-            )
+            .validate_recorded_history(&owner.principal, &view.head, b, &mut work, &mut parse)
             .await
             .unwrap();
         // A cluster is a valid artifact with no D card.
@@ -2711,19 +2436,21 @@ mod rollback_controls {
         );
         let manifest = build_private_manifest(
             &PrivateManifestSpec {
-                parents: PrivateParents::First {
-                    cancel: "trunk",
-                    shared: ManifestParent {
+                parents: PrivateParents::Branch {
+                    first: ManifestParent {
                         hash: &history.shared.hash,
                         date: &history.shared.date,
                     },
-                    paired: false,
+                    start: Some(BranchStart {
+                        cancel: Some("trunk"),
+                    }),
+                    close: false,
                 },
                 files: &[],
                 actor: b"Owner",
                 comment: b"late",
                 date: b"2026-11-20T00:00:01",
-                branch: &history.branch,
+                branch: "feature",
                 tags: &[],
             },
             &mut work,
@@ -2758,24 +2485,21 @@ mod rollback_controls {
     /// # Panics
     /// Panics on any atomicity, counter or owner-proof regression.
     async fn every_recording_write_phase_rolls_back_every_table() {
-        // A private commit and a shared one, each at each phase.
-        for (scope, phase) in [PathScope::Private, PathScope::Shared]
-            .into_iter()
-            .flat_map(|scope| {
-                [
-                    RecordingPhase::Receipt,
-                    RecordingPhase::Payloads,
-                    RecordingPhase::Manifest,
-                    RecordingPhase::Projections,
-                    RecordingPhase::Deltas,
-                    RecordingPhase::Inventory,
-                    RecordingPhase::Heads,
-                    RecordingPhase::Fingerprint,
-                    RecordingPhase::Poststate,
-                ]
-                .map(|phase| (scope, phase))
-            })
-        {
+        // A commit that starts a private branch and one on trunk, each at each phase.
+        for (private, phase) in [true, false].into_iter().flat_map(|private| {
+            [
+                RecordingPhase::Receipt,
+                RecordingPhase::Payloads,
+                RecordingPhase::Manifest,
+                RecordingPhase::Projections,
+                RecordingPhase::Deltas,
+                RecordingPhase::Inventory,
+                RecordingPhase::Heads,
+                RecordingPhase::Fingerprint,
+                RecordingPhase::Poststate,
+            ]
+            .map(|phase| (private, phase))
+        }) {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path().join("repo");
             let root = temp.path().join("root");
@@ -2803,414 +2527,38 @@ mod rollback_controls {
                 .add_files("work", &["a"], &view, b, tracking())
                 .await
                 .unwrap();
-            let view = owner
-                .select_path_scopes(
-                    "work",
-                    &view,
-                    &[super::super::path_scope::PathScopeSelection {
-                        path: "a".into(),
-                        scope,
-                    }],
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap();
             let before = snapshot(&mut owner).await;
             let _reset = Reset;
             RECORDING_FAILURE.with(|slot| slot.set(Some(phase)));
-            let error = owner
-                .commit_private_tracked_files(
-                    "work",
-                    PrivateRecordingRequest {
-                        clock: None,
-                        hash_every_file: false,
-                        expected: &view,
-                        paths: &["a"],
-                        scope,
-                        actor: b"Owner",
-                        comment: b"rollback",
-                        date: b"2026-11-20T00:00:01",
-                    },
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap_err();
+            let error = commit_as(
+                &mut owner,
+                private,
+                PrivateRecordingRequest {
+                    clock: None,
+                    hash_every_file: false,
+                    expected: &view,
+                    paths: &["a"],
+                    actor: b"Owner",
+                    comment: b"rollback",
+                    date: b"2026-11-20T00:00:01",
+                },
+            )
+            .await
+            .unwrap_err();
             RECORDING_FAILURE.with(|slot| slot.set(None));
             assert_eq!(
                 error.operation, "injected recording failure",
-                "{scope:?} phase {phase:?}"
+                "private {private} phase {phase:?}"
             );
             assert_eq!(
                 snapshot(&mut owner).await,
                 before,
-                "{scope:?} phase {phase:?}"
+                "private {private} phase {phase:?}"
             );
             drop(owner);
             let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
             assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
             assert_eq!(std::fs::read(root.join("a")).unwrap(), b"payload");
-        }
-    }
-
-    #[tokio::test]
-    /// A shared commit beside a private tip writes the shared check-in and then the
-    /// private check-in that includes it. A failure after any phase of either rolls
-    /// back both, every table and the checkout. Without a failure it visits every phase,
-    /// the paired ones included.
-    /// # Panics
-    /// Panics if a failed commit changes any table, or if a clean one skips a phase.
-    async fn a_shared_commit_beside_a_private_tip_rolls_back_both_at_each_phase() {
-        let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repo");
-        let root = temp.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let root = std::fs::canonicalize(root).unwrap();
-        let old: Vec<u8> = (0..400)
-            .flat_map(|line| format!("private line {line}\n").into_bytes())
-            .collect();
-        std::fs::write(root.join("p"), &old).unwrap();
-        std::fs::write(root.join("s"), b"shared payload").unwrap();
-        let b = bounds();
-        let mut owner = LocalOwnerRepository::initialize(
-            &repo,
-            InitializeOptions {
-                repository_id: "0123456789abcdef0123456789abcdef01234567",
-                owner_id: "owner",
-                date: "2026-11-20T00:00:00",
-                user: b"Owner",
-                password: "secret",
-                sha1: false,
-                content_limits: b.content,
-                parse_limits: b.parser,
-            },
-        )
-        .await
-        .unwrap();
-        let view = owner.register_checkout("work", &root, b).await.unwrap();
-        let view = owner
-            .add_files("work", &["p", "s"], &view, b, tracking())
-            .await
-            .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[
-                    super::super::path_scope::PathScopeSelection {
-                        path: "p".into(),
-                        scope: PathScope::Private,
-                    },
-                    super::super::path_scope::PathScopeSelection {
-                        path: "s".into(),
-                        scope: PathScope::Shared,
-                    },
-                ],
-                b,
-                tracking(),
-            )
-            .await
-            .unwrap();
-        fn commit<'a>(
-            view: &'a CheckoutView,
-            scope: PathScope,
-            date: &'static [u8],
-        ) -> (PrivateRecordingRequest<'a>, AdmissionLimits, TrackingLimits) {
-            (
-                PrivateRecordingRequest {
-                    clock: None,
-                    hash_every_file: false,
-                    expected: view,
-                    paths: &["p", "s"],
-                    scope,
-                    actor: b"Owner",
-                    comment: b"paired",
-                    date,
-                },
-                bounds(),
-                tracking(),
-            )
-        }
-        let (request, limits, track) = commit(&view, PathScope::Private, b"2026-11-20T00:00:01");
-        let outcome = owner
-            .commit_private_tracked_files("work", request, limits, track)
-            .await
-            .unwrap();
-        assert!(matches!(outcome, PrivateRecordingOutcome::Recorded { .. }));
-        let view = owner.checkout_view("work", b).await.unwrap();
-        // A pending edit of the private file stays out of the shared commit.
-        let mut new = old.clone();
-        new.extend_from_slice(b"pending\n");
-        std::fs::write(root.join("p"), &new).unwrap();
-        let before = snapshot(&mut owner).await;
-        for phase in [
-            RecordingPhase::Receipt,
-            RecordingPhase::Payloads,
-            RecordingPhase::Manifest,
-            RecordingPhase::Projections,
-            RecordingPhase::Deltas,
-            RecordingPhase::PairedManifest,
-            RecordingPhase::PairedProjections,
-            RecordingPhase::PairedDeltas,
-            RecordingPhase::Inventory,
-            RecordingPhase::Heads,
-            RecordingPhase::Fingerprint,
-            RecordingPhase::Poststate,
-        ] {
-            let _reset = Reset;
-            RECORDING_FAILURE.with(|slot| slot.set(Some(phase)));
-            let (request, limits, track) = commit(&view, PathScope::Shared, b"2026-11-20T00:00:02");
-            let error = owner
-                .commit_private_tracked_files("work", request, limits, track)
-                .await
-                .unwrap_err();
-            RECORDING_FAILURE.with(|slot| slot.set(None));
-            assert_eq!(error.operation, "injected recording failure", "{phase:?}");
-            assert_eq!(snapshot(&mut owner).await, before, "{phase:?}");
-            assert_eq!(std::fs::read(root.join("p")).unwrap(), new, "{phase:?}");
-        }
-        drop(owner);
-        let mut owner = LocalOwnerRepository::open(&repo, b).await.unwrap();
-        assert_eq!(owner.checkout_view("work", b).await.unwrap(), view);
-        RECORDING_PHASES.with(|phases| phases.set(0));
-        let (request, limits, track) = commit(&view, PathScope::Shared, b"2026-11-20T00:00:02");
-        let outcome = owner
-            .commit_private_tracked_files("work", request, limits, track)
-            .await
-            .unwrap();
-        assert_eq!(RECORDING_PHASES.with(|visited| visited.get()), 4095);
-        let after = owner.checkout_view("work", b).await.unwrap();
-        let paired = after.combined_head.clone();
-        assert!(paired.is_some());
-        assert!(matches!(
-            outcome,
-            PrivateRecordingOutcome::Recorded { changed, paired: p, .. } if changed == ["s"] && p == paired
-        ));
-        assert_ne!(after.shared_head, view.shared_head);
-        // The edit of the private file stays pending, on disk.
-        assert_eq!(std::fs::read(root.join("p")).unwrap(), new);
-        owner.verify(b).await.unwrap();
-    }
-
-    #[tokio::test]
-    /// A shared commit that publishes a private file and withdraws a shared one rolls
-    /// back both moves, the full rewrite of the published version and the private
-    /// check-in, when it fails after any phase. This holds beside a private tip, and
-    /// for the first private check-in that a withdrawal writes when there is none.
-    /// Without a failure the published version is public and stored in full, its later
-    /// private version stays private, and the withdrawn file stays in the private
-    /// check-in.
-    /// # Panics
-    /// Panics if a failed commit changes any table, or if a clean one publishes the
-    /// wrong bytes or leaves a public delta of a private source.
-    async fn a_publication_and_a_withdrawal_roll_back_together_at_each_phase() {
-        use super::super::path_scope::PathScopeSelection;
-        let long = |tail: &str| -> Vec<u8> {
-            let mut text: Vec<u8> = (0..400)
-                .flat_map(|line| format!("line {line} of a long file\n").into_bytes())
-                .collect();
-            text.extend_from_slice(tail.as_bytes());
-            text
-        };
-        for beside_private in [true, false] {
-            let temp = tempfile::tempdir().unwrap();
-            let repo = temp.path().join("repo");
-            let root = temp.path().join("root");
-            std::fs::create_dir(&root).unwrap();
-            let root = std::fs::canonicalize(root).unwrap();
-            std::fs::write(root.join("p"), long("one")).unwrap();
-            std::fs::write(root.join("s"), long("shared")).unwrap();
-            let b = bounds();
-            let mut owner = LocalOwnerRepository::initialize(
-                &repo,
-                InitializeOptions {
-                    repository_id: "0123456789abcdef0123456789abcdef01234567",
-                    owner_id: "owner",
-                    date: "2026-11-20T00:00:00",
-                    user: b"Owner",
-                    password: "secret",
-                    sha1: false,
-                    content_limits: b.content,
-                    parse_limits: b.parser,
-                },
-            )
-            .await
-            .unwrap();
-            let view = owner.register_checkout("work", &root, b).await.unwrap();
-            let paths: &[&str] = if beside_private { &["p", "s"] } else { &["s"] };
-            let mut view = owner
-                .add_files("work", paths, &view, b, tracking())
-                .await
-                .unwrap();
-            let select = |path: &str, scope| PathScopeSelection {
-                path: path.into(),
-                scope,
-            };
-            let mut choices = vec![select("s", PathScope::Shared)];
-            if beside_private {
-                choices.push(select("p", PathScope::Private));
-            }
-            view = owner
-                .select_path_scopes("work", &view, &choices, b, tracking())
-                .await
-                .unwrap();
-            fn request<'a>(
-                view: &'a CheckoutView,
-                paths: &'a [&'a str],
-                scope: PathScope,
-                date: &'a [u8],
-            ) -> PrivateRecordingRequest<'a> {
-                PrivateRecordingRequest {
-                    clock: None,
-                    hash_every_file: false,
-                    expected: view,
-                    paths,
-                    scope,
-                    actor: b"Owner",
-                    comment: b"move",
-                    date,
-                }
-            }
-            owner
-                .commit_private_tracked_files(
-                    "work",
-                    request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:01"),
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap();
-            view = owner.checkout_view("work", b).await.unwrap();
-            if beside_private {
-                // Two private versions: the first is then a delta of the second.
-                for (date, text) in [
-                    (&b"2026-11-20T00:00:02"[..], "one"),
-                    (b"2026-11-20T00:00:03", "two"),
-                ] {
-                    std::fs::write(root.join("p"), long(text)).unwrap();
-                    owner
-                        .commit_private_tracked_files(
-                            "work",
-                            request(&view, paths, PathScope::Private, date),
-                            b,
-                            tracking(),
-                        )
-                        .await
-                        .unwrap();
-                    view = owner.checkout_view("work", b).await.unwrap();
-                }
-                // The first version is now a delta of the private second one.
-                let mut tx = owner.store.begin_write().await.unwrap();
-                let mut work = Budget::new(b.content).unwrap();
-                let one = native_name(&long("one"), &mut work).unwrap();
-                assert_eq!(
-                    tx.query(&format!("SELECT count(*) FROM delta d JOIN blob b ON b.rid=d.rid JOIN private p ON p.rid=d.srcid WHERE b.uuid='{one}'"))
-                        .await
-                        .unwrap(),
-                    vec![vec![Value::Integer(1)]]
-                );
-                tx.rollback().await.unwrap();
-                // The file goes back to its first bytes and moves to the shared scope.
-                std::fs::write(root.join("p"), long("one")).unwrap();
-                choices = vec![
-                    select("p", PathScope::Shared),
-                    select("s", PathScope::Private),
-                ];
-            } else {
-                choices = vec![select("s", PathScope::Private)];
-            }
-            view = owner
-                .select_path_scopes("work", &view, &choices, b, tracking())
-                .await
-                .unwrap();
-            let before = snapshot(&mut owner).await;
-            for phase in [
-                RecordingPhase::Receipt,
-                RecordingPhase::Payloads,
-                RecordingPhase::Manifest,
-                RecordingPhase::Projections,
-                RecordingPhase::Deltas,
-                RecordingPhase::PairedManifest,
-                RecordingPhase::PairedProjections,
-                RecordingPhase::PairedDeltas,
-                RecordingPhase::Inventory,
-                RecordingPhase::Heads,
-                RecordingPhase::Fingerprint,
-                RecordingPhase::Poststate,
-            ] {
-                let _reset = Reset;
-                RECORDING_FAILURE.with(|slot| slot.set(Some(phase)));
-                let error = owner
-                    .commit_private_tracked_files(
-                        "work",
-                        request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:04"),
-                        b,
-                        tracking(),
-                    )
-                    .await
-                    .unwrap_err();
-                RECORDING_FAILURE.with(|slot| slot.set(None));
-                assert_eq!(error.operation, "injected recording failure", "{phase:?}");
-                assert_eq!(snapshot(&mut owner).await, before, "{phase:?}");
-            }
-            drop(owner);
-            let mut owner = LocalOwnerRepository::open(&repo, b).await.unwrap();
-            assert_eq!(owner.checkout_view("work", b).await.unwrap(), view);
-            RECORDING_PHASES.with(|phases| phases.set(0));
-            let outcome = owner
-                .commit_private_tracked_files(
-                    "work",
-                    request(&view, paths, PathScope::Shared, b"2026-11-20T00:00:04"),
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(RECORDING_PHASES.with(|visited| visited.get()), 4095);
-            let PrivateRecordingOutcome::Recorded {
-                changed,
-                withdrawn,
-                paired,
-                ..
-            } = outcome
-            else {
-                panic!("the shared commit recorded nothing");
-            };
-            assert_eq!(withdrawn, ["s"]);
-            assert!(paired.is_some());
-            let mut tx = owner.store.begin_write().await.unwrap();
-            let mut work = Budget::new(b.content).unwrap();
-            let class = |name: &str| {
-                format!(
-                    "SELECT (SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid='{name}'),(SELECT count(*) FROM delta d JOIN blob b ON b.rid=d.rid WHERE b.uuid='{name}')"
-                )
-            };
-            if beside_private {
-                assert_eq!(changed, ["p"]);
-                // The published version is public and full. The later private version,
-                // which the person did not publish, stays private.
-                let one = native_name(&long("one"), &mut work).unwrap();
-                let two = native_name(&long("two"), &mut work).unwrap();
-                assert_eq!(
-                    tx.query(&class(&one)).await.unwrap(),
-                    vec![vec![Value::Integer(0), Value::Integer(0)]]
-                );
-                assert_eq!(
-                    tx.query(&class(&two)).await.unwrap()[0][0],
-                    Value::Integer(1)
-                );
-            } else {
-                assert!(changed.is_empty());
-            }
-            assert_eq!(
-                tx.query("SELECT count(*) FROM delta d WHERE d.rid NOT IN (SELECT rid FROM private) AND d.srcid IN (SELECT rid FROM private)")
-                    .await
-                    .unwrap(),
-                vec![vec![Value::Integer(0)]]
-            );
-            tx.rollback().await.unwrap();
-            owner.verify(b).await.unwrap();
         }
     }
 
@@ -3222,8 +2570,10 @@ mod rollback_controls {
     /// Panics if a failed commit changes any table, if the proof accepts a broken
     /// delta, or if the clean commit stores no delta.
     async fn a_commit_with_deltas_rolls_back_at_each_phase_and_on_a_failed_proof() {
-        // A private line and a shared one store the same deltas.
-        for scope in [PathScope::Private, PathScope::Shared] {
+        // Both check-ins hold this comment.
+        const COMMENT: &[u8] = &[b'c'; 400];
+        // A private branch and trunk store the same deltas.
+        for private in [true, false] {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path().join("repo");
             let root = temp.path().join("root");
@@ -3254,36 +2604,16 @@ mod rollback_controls {
                 .add_files("work", &["a"], &view, b, tracking())
                 .await
                 .unwrap();
-            let view = owner
-                .select_path_scopes(
-                    "work",
-                    &view,
-                    &[super::super::path_scope::PathScopeSelection {
-                        path: "a".into(),
-                        scope,
-                    }],
-                    b,
-                    tracking(),
-                )
-                .await
-                .unwrap();
             let request = |view, date: &'static [u8]| PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: true,
                 expected: view,
                 paths: &["a"],
-                scope,
                 actor: b"Owner",
-                comment: b"deltas",
+                comment: COMMENT,
                 date,
             };
-            owner
-                .commit_private_tracked_files(
-                    "work",
-                    request(&view, b"2026-11-20T00:00:01"),
-                    b,
-                    tracking(),
-                )
+            commit_as(&mut owner, private, request(&view, b"2026-11-20T00:00:01"))
                 .await
                 .unwrap();
             let view = owner.checkout_view("work", b).await.unwrap();
@@ -3315,13 +2645,17 @@ mod rollback_controls {
                 if phase.is_some() {
                     assert_eq!(
                         error.operation, "injected recording failure",
-                        "{scope:?} {phase:?}"
+                        "private {private} {phase:?}"
                     );
                 } else {
                     assert!(!super::super::recording_deltas::TAMPER.with(|slot| slot.get()));
                     assert_ne!(error.operation, "injected recording failure");
                 }
-                assert_eq!(snapshot(&mut owner).await, before, "{scope:?} {phase:?}");
+                assert_eq!(
+                    snapshot(&mut owner).await,
+                    before,
+                    "private {private} {phase:?}"
+                );
             }
             owner
                 .commit_private_tracked_files(
@@ -3333,18 +2667,14 @@ mod rollback_controls {
                 .await
                 .unwrap();
             let mut tx = owner.store.begin_write().await.unwrap();
-            // The old version of "a", and the first private manifest. The first shared
-            // manifest has no T cards, so a delta of it is not under three quarters of
-            // its size, and Fossil also keeps it full.
+            // The old version of "a", and the parent manifest. The long comment that
+            // both manifests hold makes the delta of the parent under three quarters of
+            // its size, so Fossil stores it as a delta too.
             assert_eq!(
                 tx.query_bound("SELECT count(*) FROM delta", vec![])
                     .await
                     .unwrap(),
-                vec![vec![Value::Integer(if scope == PathScope::Private {
-                    2
-                } else {
-                    1
-                })]]
+                vec![vec![Value::Integer(2)]]
             );
             tx.rollback().await.unwrap();
         }
@@ -3384,19 +2714,6 @@ mod rollback_controls {
             .add_files("work", &["a"], &view, b, tracking())
             .await
             .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[super::super::path_scope::PathScopeSelection {
-                    path: "a".into(),
-                    scope: PathScope::Private,
-                }],
-                b,
-                tracking(),
-            )
-            .await
-            .unwrap();
         let before = snapshot(&mut owner).await;
         // One actor byte and EVENT_ROW_BYTES comment bytes: one byte over the row.
         let comment = vec![b'x'; EVENT_ROW_BYTES];
@@ -3408,7 +2725,6 @@ mod rollback_controls {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
-                    scope: PathScope::Private,
                     actor: b"O",
                     comment: &comment,
                     date: b"2026-11-20T00:00:01",
@@ -3485,23 +2801,11 @@ mod rollback_controls {
                 .add_files("work", &["b", "z"], &view, b, tracking())
                 .await
                 .unwrap();
-            let selections: Vec<_> = ["b", "z"]
-                .iter()
-                .map(|path| super::super::path_scope::PathScopeSelection {
-                    path: (*path).into(),
-                    scope: PathScope::Private,
-                })
-                .collect();
-            let view = owner
-                .select_path_scopes("work", &view, &selections, b, tracking())
-                .await
-                .unwrap();
             let request = |view, date| PrivateRecordingRequest {
                 clock: None,
                 hash_every_file,
                 expected: view,
                 paths: &["b", "z"],
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"skip",
                 date,
@@ -3586,23 +2890,11 @@ mod rollback_controls {
             .add_files("work", &["a", "b"], &view, b, tracking())
             .await
             .unwrap();
-        let selections: Vec<_> = ["a", "b"]
-            .iter()
-            .map(|path| super::super::path_scope::PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        let view = owner
-            .select_path_scopes("work", &view, &selections, b, tracking())
-            .await
-            .unwrap();
         let request = || PrivateRecordingRequest {
             clock: None,
             hash_every_file: false,
             expected: &view,
             paths: &["a", "b"],
-            scope: PathScope::Private,
             actor: b"Owner",
             comment: b"swap",
             date: b"2026-11-20T00:00:01",
@@ -3703,17 +2995,6 @@ mod rollback_controls {
             .add_files("work", &["a", "b"], &view, b, tracking())
             .await
             .unwrap();
-        let selections: Vec<_> = ["a", "b"]
-            .iter()
-            .map(|path| super::super::path_scope::PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        let view = owner
-            .select_path_scopes("work", &view, &selections, b, tracking())
-            .await
-            .unwrap();
         Layout {
             _temp: temp,
             base,
@@ -3740,7 +3021,6 @@ mod rollback_controls {
                     hash_every_file: false,
                     expected: &layout.view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"alias",
                     date: b"2026-11-20T00:00:01",
@@ -4209,23 +3489,11 @@ mod rollback_controls {
             .add_files("work", &["a", "b"], &view, b, tracking())
             .await
             .unwrap();
-        let selections: Vec<_> = ["a", "b"]
-            .iter()
-            .map(|path| super::super::path_scope::PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        let view = owner
-            .select_path_scopes("work", &view, &selections, b, tracking())
-            .await
-            .unwrap();
         let request = |view, date| PrivateRecordingRequest {
             clock: None,
             hash_every_file: false,
             expected: view,
             paths: &["a", "b"],
-            scope: PathScope::Private,
             actor: b"Owner",
             comment: b"racy",
             date,
@@ -4327,23 +3595,11 @@ mod rollback_controls {
             .add_files("work", &["a", "b", "c"], &view, b, tracking())
             .await
             .unwrap();
-        let selections: Vec<_> = ["a", "b", "c"]
-            .iter()
-            .map(|path| super::super::path_scope::PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        let view = owner
-            .select_path_scopes("work", &view, &selections, b, tracking())
-            .await
-            .unwrap();
         let request = |view, date| PrivateRecordingRequest {
             clock: None,
             hash_every_file: false,
             expected: view,
             paths: &["a", "b", "c"],
-            scope: PathScope::Private,
             actor: b"Owner",
             comment: b"skip",
             date,
@@ -5033,7 +4289,7 @@ mod rollback_controls {
     /// # Arguments
     /// * `repo` - Disposable fixture database whose closed bytes may be restored.
     /// * `image` - Exact tracked/private baseline database bytes.
-    /// * `view` - Baseline all-seven expected view.
+    /// * `view` - Baseline all-six expected view.
     /// * `limits` - One distinct candidate cumulative ceiling on the commit call.
     /// # Returns
     /// Success flag, actual reached phase mask and every resulting table value.
@@ -5057,9 +4313,10 @@ mod rollback_controls {
                     hash_every_file: false,
                     expected: view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
-                    comment: b"bounded",
+                    // Longer than the comment of the parent, so that the new manifest is
+                    // the largest artifact that the commit parses.
+                    comment: b"bounded commit text",
                     date: b"2026-11-20T00:00:02",
                 },
                 limits,
@@ -5110,25 +4367,6 @@ mod rollback_controls {
             .add_files("work", &["a", "b"], &view, b, tracking())
             .await
             .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[
-                    super::super::path_scope::PathScopeSelection {
-                        path: "a".into(),
-                        scope: PathScope::Private,
-                    },
-                    super::super::path_scope::PathScopeSelection {
-                        path: "b".into(),
-                        scope: PathScope::Private,
-                    },
-                ],
-                b,
-                tracking(),
-            )
-            .await
-            .unwrap();
         let outcome = owner
             .commit_private_tracked_files(
                 "work",
@@ -5137,7 +4375,6 @@ mod rollback_controls {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"history prefix",
                     date: b"2026-11-20T00:00:01",
@@ -5217,29 +4454,6 @@ mod prepare_checks;
 mod julian_text_tests {
     //! Check the text of a Julian day in the date refusal.
     use super::julian_text;
-
-    /// The refusal of a path with no scope names up to five paths and the command to run.
-    #[test]
-    fn unscoped_paths_names_the_paths_and_the_command() {
-        use super::unscoped_paths;
-        assert_eq!(
-            unscoped_paths("private", &[]),
-            "recording requires explicit private scope for every tracked path"
-        );
-        assert_eq!(
-            unscoped_paths("private", &["a"]),
-            "recording requires explicit private scope for every tracked path: 1 tracked path has no scope: \"a\". Give each a scope with gos v scope --scope private --path \"a\", or --scope shared to publish it; gos v status lists each path with no scope as unselected"
-        );
-        let many = ["a", "b", "c", "d", "e", "f", "g"];
-        let message = unscoped_paths("shared", &many);
-        assert!(
-            message.contains(
-                ": 7 tracked paths have no scope: \"a\", \"b\", \"c\", \"d\", \"e\" and 2 more. "
-            ),
-            "{message}"
-        );
-        assert!(!message.contains("\"f\""), "{message}");
-    }
 
     /// A Julian day gives its UTC time, and a day out of range gives its number.
     #[test]

@@ -13,14 +13,14 @@
 //! `tests/capacity.rs` makes 5,000 check-ins in `gos`, Fossil and Git, and compares
 //! the times and the size of each repository (`just capacity`).
 use gossil::storage::{
-    AdmissionLimits, Limits, LocalOwnerRepository, PathScope, PrivateRecordingOutcome,
+    AdmissionLimits, CommitOptions, Limits, LocalOwnerRepository, PrivateRecordingOutcome,
     PrivateRecordingRequest, TrackingLimits,
 };
 use libsql::Value;
 use std::path::Path;
 use std::process::Output;
 
-/// The paths that one `add` or `scope` of the fixture names.
+/// The paths that one `add` of the fixture names.
 const BATCH: usize = 25;
 /// The one-file check-ins of the CLI page test, past two default pages.
 const CHECKINS: usize = 45;
@@ -119,7 +119,7 @@ fn ok(output: Output) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// Make a repository, open the checkout `work`, and track `files` private files.
+/// Make a repository, open the checkout `work`, and track `files` working files.
 /// # Arguments
 /// * `home` - An empty fixture home.
 /// * `files` - The count of tracked files.
@@ -144,14 +144,11 @@ fn fixture(home: &Path, files: usize) -> Vec<String> {
     let names: Vec<String> = (0..files).map(|n| format!("file{n:03}")).collect();
     for batch in names.chunks(BATCH) {
         let mut add = vec!["add"];
-        let mut scope = vec!["scope", "--scope", "private"];
         for name in batch {
             std::fs::write(root.join(name), "content").unwrap();
             add.extend(["--path", name]);
-            scope.extend(["--path", name]);
         }
         ok(vcs(home, &add));
-        ok(vcs(home, &scope));
     }
     names
 }
@@ -171,6 +168,9 @@ fn date(n: usize) -> String {
 }
 
 /// Commit check-ins `from` to `to`, not included, each changing the first file.
+///
+/// Check-in 0 starts the private branch `capacity` from the root, and each later
+/// check-in follows the head of the working copy on that branch.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `names` - Every tracked file.
@@ -184,19 +184,23 @@ async fn commit(home: &Path, names: &[String], from: usize, to: usize) {
     let mut view = owner.checkout_view("work", cli_limits()).await.unwrap();
     for n in from..to {
         std::fs::write(home.join("root").join(&names[0]), format!("content {n}")).unwrap();
+        let options = CommitOptions {
+            branch: (n == 0).then_some("capacity"),
+            ..CommitOptions::default()
+        };
         let outcome = owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"tester",
                     comment: format!("commit {n}").as_bytes(),
                     date: date(n).as_bytes(),
                 },
+                options,
                 cli_limits(),
                 tracking(),
             )
@@ -326,11 +330,11 @@ async fn a_long_history_prints_pages() {
     // The whole chain, newest first, ends with the shared root.
     let all = lines(home, &["--limit", "0"]);
     assert_eq!(all.len(), CHECKINS + 1);
-    let head = sql(home, "SELECT combined_head FROM g_checkout", vec![]).await;
+    let head = sql(home, "SELECT head FROM g_checkout", vec![]).await;
     assert_eq!(head, vec![vec![Value::Text(hash(&all[0]))]]);
     for (n, line) in all[..CHECKINS].iter().enumerate() {
         let comment = format!(
-            "\"comment\":\"commit {}\",\"private\":true,\"branch\":\"gossil-private/",
+            "\"comment\":\"commit {}\",\"private\":true,\"branch\":\"capacity\"",
             CHECKINS - 1 - n
         );
         assert!(line.contains(&comment), "{line}");
@@ -370,8 +374,6 @@ async fn a_long_history_prints_pages() {
         home,
         &[
             "commit",
-            "--scope",
-            "private",
             "--all-tracked",
             "--user",
             "tester",
@@ -429,8 +431,9 @@ async fn each_manifest_has_its_own_parser_ceilings() {
     tight.parser.cards = 3;
     let error = owner.recorded_timeline("work", tight).await.unwrap_err();
     assert_eq!(error.operation, "recording native artifact validation");
-    // Each parser ceiling alone: the smallest value that admits the newest entry
-    // also admits the whole chain, and one less refuses both.
+    // Each parser ceiling alone: the smallest value that admits the oldest check-in
+    // of the branch, whose manifest also holds the T cards of a new branch and so
+    // is the largest, also admits the whole chain, and one less refuses both.
     for axis in 0..4 {
         let set = |value: usize| {
             let mut limits = cli_limits();
@@ -446,7 +449,7 @@ async fn each_manifest_has_its_own_parser_ceilings() {
         while high - low > 1 {
             let mid = low + (high - low) / 2;
             if owner
-                .recorded_timeline_page("work", 0, 1, set(mid))
+                .recorded_timeline_page("work", 29, 1, set(mid))
                 .await
                 .is_ok()
             {

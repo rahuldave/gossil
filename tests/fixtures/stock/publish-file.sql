@@ -1,2 +1,2 @@
-DELETE FROM "private" WHERE rowid IS 2 AND "rid" IS 2;
-INSERT INTO "unclustered"(rowid,"rid") VALUES(2,2);
+DELETE FROM "private" WHERE rowid IS 5 AND "rid" IS 5;
+INSERT INTO "unclustered"(rowid,"rid") VALUES(5,5);

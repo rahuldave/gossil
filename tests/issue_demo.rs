@@ -91,13 +91,17 @@ fn vcs(home: &Path, verb: &[&str]) -> String {
     ok(home, &args)
 }
 
-/// Write one file, then add it, give every tracked file the private scope and commit it.
+/// Write one file, then add it and commit it on the private branch `demo`.
+///
+/// The first check-in starts the private branch with `--branch demo`, as
+/// `fossil commit --private --branch demo` does. Each later check-in goes to that branch,
+/// the branch of the working copy.
 /// # Arguments
 /// * `home` - The fixture home.
-/// * `file` - The file name in the checkout root.
+/// * `file` - The working file name in the root of the working copy.
 /// * `comment` - The check-in comment.
 /// * `date` - The check-in date.
-/// * `recorded` - The files that earlier check-ins recorded.
+/// * `recorded` - The working files that earlier check-ins recorded.
 /// # Returns
 /// The full hash of the new check-in.
 fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str]) -> String {
@@ -109,40 +113,30 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
         ),
         "{added}"
     );
-    assert!(
-        added.contains(&format!("A\tunselected\t\"{file}\"\n")),
-        "{added}"
-    );
+    assert!(added.contains(&format!("A\t\"{file}\"\n")), "{added}");
     for earlier in recorded {
-        assert!(
-            added.contains(&format!("R\tprivate\t\"{earlier}\"\n")),
-            "{added}"
-        );
+        assert!(added.contains(&format!("R\t\"{earlier}\"\n")), "{added}");
     }
     assert_eq!(added.lines().count(), 2 + recorded.len(), "{added}");
-    // `.` selects every tracked file. The files of earlier check-ins keep their private
-    // scope, and the command counts them.
-    assert_eq!(
-        vcs(home, &["scope", "--scope", "private", "--path", "."]),
-        format!("Selected scopes: {}\n", 1 + recorded.len())
-    );
-    early_commit_is_refused(home);
-    let committed = vcs(
-        home,
-        &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            comment,
-            "--date-override",
-            date,
-            "--allow-future",
-        ],
-    );
+    // The first check-in starts the private branch; the later ones are on it already.
+    let branch: &[&str] = if recorded.is_empty() {
+        &["--branch", "demo"]
+    } else {
+        &[]
+    };
+    early_commit_is_refused(home, branch);
+    let mut args = vec!["commit"];
+    args.extend(branch);
+    args.extend([
+        "--user",
+        "tester",
+        "--comment",
+        comment,
+        "--date-override",
+        date,
+        "--allow-future",
+    ]);
+    let committed = vcs(home, &args);
     let hash = committed
         .strip_prefix("Recorded private check-in: ")
         .and_then(|rest| rest.strip_suffix('\n'))
@@ -151,37 +145,35 @@ fn record(home: &Path, file: &str, comment: &str, date: &str, recorded: &[&str])
     hash.to_owned()
 }
 
-/// Require that `vcs commit` refuses a check-in dated before the empty root check-in.
+/// Require that `vcs commit` refuses a check-in dated before its parent.
 /// # Arguments
-/// * `home` - The fixture home, with one pending private file.
-fn early_commit_is_refused(home: &Path) {
+/// * `home` - The fixture home, with one pending addition.
+/// * `branch` - The `--branch` arguments of the commit, or none.
+fn early_commit_is_refused(home: &Path, branch: &[&str]) {
     let repo = home.join("repo.gossil");
-    let output = gos_in(
-        home,
-        &home.join("root"),
-        &[
-            "v",
-            "commit",
-            "--repository",
-            repo.to_str().unwrap(),
-            "--checkout",
-            "work",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            "Too early",
-            "--date-override",
-            "2000-01-01T00:00:00",
-        ],
-    );
+    let mut args = vec![
+        "v",
+        "commit",
+        "--repository",
+        repo.to_str().unwrap(),
+        "--checkout",
+        "work",
+    ];
+    args.extend(branch);
+    args.extend([
+        "--user",
+        "tester",
+        "--comment",
+        "Too early",
+        "--date-override",
+        "2000-01-01T00:00:00",
+    ]);
+    let output = gos_in(home, &home.join("root"), &args);
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.starts_with("private manifest date must follow all parents: the parent "),
+        stderr.starts_with("branch manifest date must follow all parents: the parent "),
         "{stderr}"
     );
     assert!(
@@ -474,8 +466,8 @@ fn demo() -> Demo {
     assert_eq!(
         vcs(home, &["status"]),
         "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\n\
-         R\tprivate\t\"NOTES.txt\"\n\
-         R\tprivate\t\"README.txt\"\n"
+         R\t\"NOTES.txt\"\n\
+         R\t\"README.txt\"\n"
     );
     // The tasks are unchanged after the check-in.
     assert_eq!(ok(home, &["i", "task", "list", "--all"]), all);
@@ -578,7 +570,7 @@ fn stock_fossil_reads_the_demo_repository() {
     assert!(integrity.contains("  4 tickets\n"), "{integrity}");
 
     // The timeline lists each check-in and one `New ticket` line for each task.
-    // `*UNPUBLISHED*` marks each private line, and only those.
+    // `*UNPUBLISHED*` marks each private check-in and ticket, and only those.
     let lists_the_demo = |timeline: &str| {
         let private_line = |needle: &str| {
             let line = timeline

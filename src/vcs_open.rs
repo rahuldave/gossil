@@ -153,7 +153,7 @@ pub(crate) fn limits() -> AdmissionLimits {
 /// paths and 2.5 on a cluster of 20,000 cards.
 pub(crate) const OWNED_RATIO: usize = 4;
 
-/// Give the one set of tracking ceilings of `add`, `status`, `scope` and `commit`.
+/// Give the one set of tracking ceilings of `add`, `status`, `rm` and `commit`.
 /// # Returns
 /// As many paths as [`ARTIFACT_CARDS`], paths of at most 4,096 bytes and 128
 /// components, a file of at most [`FILE_BYTES`], and a read buffer of 64 KiB. The
@@ -644,7 +644,7 @@ fn selection(options: &Options) -> Result<Selection, Error> {
     })
 }
 
-/// Admit the complete locator and exact native binding for tracking, scope and recording commands.
+/// Admit the complete locator and exact native binding for tracking and recording commands.
 /// Missing or incomplete markers require explicit recovery with `vcs open`.
 /// # Arguments
 /// * `repository` - Explicit existing repository path.
@@ -758,6 +758,11 @@ async fn admit(
     if read && owner.unadmitted_arrivals().await? {
         eprintln!("{ARRIVED}");
     }
+    // A read does not prove the public artifacts, so it names a private head that a stock
+    // `fossil publish` made public, and leaves the refusal to gos v verify and each write.
+    if read && owner.published_private_head(&view.head).await? {
+        eprintln!("{}", published_head(&view.head));
+    }
     // An update that a crash or a conflict interrupted is finished by the next
     // command that writes the checkout. A read only says so.
     if owner.unfinished_update(&view.checkout_id).await?.is_some() {
@@ -772,6 +777,18 @@ async fn admit(
         }
     }
     Ok((owner, view))
+}
+
+/// The note of a read whose working copy is at a private check-in that stock Fossil made
+/// public.
+/// # Arguments
+/// * `head` - The hash of the check-in.
+/// # Returns
+/// The note, which names the check-in and `gos v verify`.
+fn published_head(head: &str) -> String {
+    format!(
+        "NOTE: the working copy is at the check-in {head}, which Gossil wrote private and which is now public, as a stock fossil publish leaves it. gos v verify and each write refuse the SQLite file; run gos v verify to see the recovery."
+    )
 }
 
 /// The note of a read when stock Fossil added artifacts since the last write.
@@ -1027,7 +1044,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         .build()?
         .block_on(open(options))?;
     use std::io::Write;
-    // After the update of a first open, the head is the shared head that it moved to.
+    // After the update of a first open, the head is the check-in that it moved to.
     let view = opened
         .update
         .as_ref()
@@ -1044,7 +1061,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         view.checkout_id,
         view.registered_root.display(),
         view.repository_id,
-        view.shared_head
+        view.head
     ));
     if let Some(update) = &opened.update {
         text.push_str(&crate::vcs_update::update_text(update, false));

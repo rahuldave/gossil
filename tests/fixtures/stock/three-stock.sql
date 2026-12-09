@@ -15,7 +15,7 @@ INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux
 INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(2,4,6,1,2461376.875,NULL);
 INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(3,6,8,1,2461376.875694445,NULL);
 INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(4,8,10,1,2461376.876388889,NULL);
-INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(3,3,1,2461381.9671347337,NULL,'127.0.0.1');
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(3,3,1,2461383.575893495,NULL,'127.0.0.1');
 INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(5,8,2,0,1,'trunk',2461375.875,6);
 INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(6,12,2,0,1,NULL,2461375.875,6);
 INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(7,8,2,0,1,'trunk',2461375.875,8);

@@ -31,7 +31,7 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use gossil::storage::{
-    AdmissionLimits, IssueLimits, Limits, LocalOwnerRepository, PathScope, PrivateIssueRequest,
+    AdmissionLimits, IssueLimits, Limits, LocalOwnerRepository, PrivateIssueRequest,
     PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
 };
 use serde_json::{Value as Json, json};
@@ -80,9 +80,9 @@ const SMALL_TIER: &str = "the small tier runs gos only, to stay within its time"
 /// Each manifest was stored in full and then shrunk in place to a small delta, which left
 /// its page mostly empty. Since 0.56.1 a delta replaces its row, and SQLite merges the page.
 /// On 2026-12-08 the case gave 6.03 MB against 2.77 MB, 2.2 times. The rest is rows. Each
-/// shared commit writes two check-ins, S and L, where Fossil writes one, and two rows of
-/// `g_public_receipt`, which held 0.77 MB. A smaller receipt and no L for each shared
-/// commit need a new catalog.
+/// shared commit wrote two check-ins, S and L, where Fossil writes one, and two rows of
+/// `g_public_receipt`, which held 0.77 MB. Since one branch per working copy, the case
+/// makes its check-ins on trunk, and each commit writes one check-in, as Fossil does.
 ///
 /// In many-branches on 2026-12-07, with 1,000 branches and 1,000 tags, `tag list` took
 /// 0.042 s against 0.003 s, and an update to a branch by its name 0.57 s against
@@ -98,10 +98,6 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[
     (
         "branch-large-tree/updates-between-branches-within-2x-fossil",
         "an update that does not parse the manifests of the current and the target version in full",
-    ),
-    (
-        "long-history-shared/repository-within-1.5x-fossil",
-        "a shared commit that writes one check-in and a small receipt, as a new catalog would allow",
     ),
     (
         "many-branches/tag-list-within-2x-fossil",
@@ -1508,26 +1504,15 @@ fn git(place: &Place, args: &[&str]) -> Command {
     command
 }
 
-/// Give the verb and flags of a private `gos` commit at a date of November 2026.
+/// Give the verb and flags of a `gos` commit at a date of November 2026, which records
+/// on the branch of the head of the working copy.
 /// # Arguments
 /// * `seconds` - Seconds after 2026-11-21T00:00:00, below one day.
 /// # Returns
 /// The verb and its flags; the last one is the date.
 fn commit_verb(seconds: u32) -> Vec<String> {
-    commit_verb_in(seconds, "private")
-}
-
-/// Give the verb and flags of a `gos` commit of one scope at a date of November 2026.
-/// # Arguments
-/// * `seconds` - Seconds after 2026-11-21T00:00:00, below one day.
-/// * `scope` - `private` or `shared`.
-/// # Returns
-/// The verb and its flags; the last one is the date.
-fn commit_verb_in(seconds: u32, scope: &str) -> Vec<String> {
     [
         "commit",
-        "--scope",
-        scope,
         "--all-tracked",
         "--user",
         "tester",
@@ -1553,20 +1538,37 @@ fn commit_verb_in(seconds: u32, scope: &str) -> Vec<String> {
 /// # Returns
 /// The command.
 fn gos_commit_command(place: &Place, seconds: u32) -> Command {
-    gos_commit_command_in(place, seconds, "private")
+    let verb = commit_verb(seconds);
+    let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
+    gos_v(place, &verb)
 }
 
-/// Make a `gos v commit` command of one scope.
+/// Make a `gos v commit --branch capacity` command, which starts the private branch
+/// `capacity` from the head of the working copy.
 /// # Arguments
 /// * `place` - The folders of `gos`.
 /// * `seconds` - The date, in seconds after 2026-11-21T00:00:00.
-/// * `scope` - `private` or `shared`.
 /// # Returns
 /// The command.
-fn gos_commit_command_in(place: &Place, seconds: u32, scope: &str) -> Command {
-    let verb = commit_verb_in(seconds, scope);
+fn gos_start_command(place: &Place, seconds: u32) -> Command {
+    let mut verb = commit_verb(seconds);
+    verb.splice(1..1, ["--branch".to_owned(), "capacity".to_owned()]);
     let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
     gos_v(place, &verb)
+}
+
+/// Run a `gos` commit that starts the private branch `capacity` as one step. Each later
+/// [`gos_commit`] records on that branch.
+/// # Arguments
+/// * `case` - The case.
+/// * `place` - The folders of `gos`.
+/// * `name` - The name of the step.
+/// * `seconds` - The date, in seconds after 2026-11-21T00:00:00.
+/// # Returns
+/// The measured command.
+fn gos_start(case: &mut Case, place: &Place, name: &str, seconds: u32) -> Run {
+    let mut command = gos_start_command(place, seconds);
+    case.step("gos", name, &mut command, Expect::Success)
 }
 
 /// Run a `gos` commit as one step.
@@ -1599,33 +1601,14 @@ fn gos_no_change(case: &mut Case, place: &Place, name: &str, seconds: u32) -> Ru
     case.step("gos", name, &mut command, Expect::Exit(1))
 }
 
-/// Run a `gos` commit of one scope as one step.
-/// # Arguments
-/// * `case` - The case.
-/// * `place` - The folders of `gos`.
-/// * `name` - The name of the step.
-/// * `seconds` - The date, in seconds after 2026-11-21T00:00:00.
-/// * `scope` - `private` or `shared`.
-/// # Returns
-/// The measured command.
-fn gos_commit_in(case: &mut Case, place: &Place, name: &str, seconds: u32, scope: &str) -> Run {
-    let mut command = gos_commit_command_in(place, seconds, scope);
-    case.step("gos", name, &mut command, Expect::Success)
-}
-
-/// Say whether the output of a shared commit beside a private line names both check-ins.
+/// Say whether the output of a commit names one shared check-in and nothing else.
 /// # Arguments
 /// * `run` - The commit.
 /// # Returns
-/// True when the output is the line of the shared check-in, then the line of the private
-/// check-in, and nothing else.
-fn records_both(run: &Run) -> bool {
+/// True when the output is the one line of a shared check-in.
+fn records_shared(run: &Run) -> bool {
     let out = run.out();
-    let lines: Vec<&str> = out.lines().collect();
-    run.ok()
-        && lines.len() == 2
-        && lines[0].starts_with("Recorded shared check-in: ")
-        && lines[1].starts_with("Recorded private check-in: ")
+    run.ok() && out.lines().count() == 1 && out.starts_with("Recorded shared check-in: ")
 }
 
 /// Give the hash of a check-in from the output of `gos v commit`.
@@ -1660,67 +1643,16 @@ fn gos_init(case: &mut Case, place: &Place) -> bool {
     init.ok() && open.ok()
 }
 
-/// Track every file of a place with one add of the root, and select the shared scope of
-/// each file below `shared` and the private scope of each file below `private`.
-/// # Arguments
-/// * `case` - The case.
-/// * `place` - The folders of `gos`.
-/// # Returns
-/// True when every step succeeded.
-fn gos_track_both(case: &mut Case, place: &Place) -> bool {
-    let mut command = gos_v(place, &["add", "--dotfiles", "--path", "."]);
-    if !case.step("gos", "add", &mut command, Expect::Success).ok() {
-        return false;
-    }
-    let mut command = gos_v(place, &["scope", "--scope", "shared", "--path", "shared"]);
-    if !case
-        .step(
-            "gos",
-            "scope of the shared files",
-            &mut command,
-            Expect::Success,
-        )
-        .ok()
-    {
-        return false;
-    }
-    let mut command = gos_v(place, &["scope", "--scope", "private", "--path", "private"]);
-    case.step(
-        "gos",
-        "scope of the private files",
-        &mut command,
-        Expect::Success,
-    )
-    .ok()
-}
-
 /// Track every file of a place with one add of the root, as `fossil add --dotfiles .`
-/// does, and select the private scope of every tracked file with one scope of the root.
+/// does.
 /// # Arguments
 /// * `case` - The case.
 /// * `place` - The folders of `gos`.
 /// # Returns
-/// True when every step succeeded.
+/// True when the step succeeded.
 fn gos_track(case: &mut Case, place: &Place) -> bool {
-    gos_track_in(case, place, "private")
-}
-
-/// Track every file of a place with one add of the root, and select one scope for
-/// every tracked file with one scope of the root.
-/// # Arguments
-/// * `case` - The case.
-/// * `place` - The folders of `gos`.
-/// * `scope` - `private` or `shared`.
-/// # Returns
-/// True when every step succeeded.
-fn gos_track_in(case: &mut Case, place: &Place, scope: &str) -> bool {
     let mut command = gos_v(place, &["add", "--dotfiles", "--path", "."]);
-    if !case.step("gos", "add", &mut command, Expect::Success).ok() {
-        return false;
-    }
-    let mut command = gos_v(place, &["scope", "--scope", scope, "--path", "."]);
-    case.step("gos", "scope", &mut command, Expect::Success)
-        .ok()
+    case.step("gos", "add", &mut command, Expect::Success).ok()
 }
 
 /// Make a new Fossil repository at a place's root and open it there.
@@ -1845,9 +1777,9 @@ fn runtime() -> tokio::runtime::Runtime {
 /// # Arguments
 /// * `place` - The folders of `gos`.
 /// * `names` - Every tracked file.
-/// * `changes` - The check-ins to make: the file to change and the date in seconds.
-/// * `scope` - The scope that each commit records.
-fn library_commits(place: &Place, names: &[String], changes: &[(usize, u32)], scope: PathScope) {
+/// * `changes` - The check-ins to make: the file to change and the date in seconds. Each
+///   records on the branch of the head of the working copy.
+fn library_commits(place: &Place, names: &[String], changes: &[(usize, u32)]) {
     runtime().block_on(async {
         let mut owner = LocalOwnerRepository::open(&place.repo, cli_limits())
             .await
@@ -1865,7 +1797,6 @@ fn library_commits(place: &Place, names: &[String], changes: &[(usize, u32)], sc
                         hash_every_file: false,
                         expected: &view,
                         paths: &paths,
-                        scope,
                         actor: b"tester",
                         comment: format!("change {seconds}").as_bytes(),
                         date: date.as_bytes(),
@@ -1941,7 +1872,6 @@ fn library_tasks(place: &Place, numbers: std::ops::Range<u32>, description: &str
             .unwrap();
             let request = PrivateIssueRequest {
                 artifact: &artifact,
-                scope: PathScope::Private,
             };
             owner
                 .create_private_issue(request, issue_limits())
@@ -1979,7 +1909,7 @@ fn tree_case(
     let mut gos_moves = Moves::default();
     let mut fossil_moves = Moves::default();
     if gos_init(case, &g) && gos_track(case, &g) {
-        let run = gos_commit(case, &g, "commit", 1);
+        let run = gos_start(case, &g, "commit", 1);
         hashes[0] = checkin(&run);
         let mut times = Vec::new();
         for n in 0..EDITS {
@@ -2024,14 +1954,8 @@ fn tree_case(
         // and the tracked files are every file of the tree, dot files too.
         let out = run.out();
         let listed: Vec<&str> = out.lines().skip(1).collect();
-        let expected: Vec<String> = names
-            .iter()
-            .map(|name| format!("R\tprivate\t{name:?}"))
-            .collect();
-        let recorded = listed
-            .iter()
-            .filter(|line| line.starts_with("R\tprivate\t"))
-            .count();
+        let expected: Vec<String> = names.iter().map(|name| format!("R\t{name:?}")).collect();
+        let recorded = listed.iter().filter(|line| line.starts_with("R\t")).count();
         let first_difference = listed
             .iter()
             .zip(&expected)
@@ -2039,7 +1963,7 @@ fn tree_case(
             .or((listed.len() != expected.len()).then(|| listed.len().min(expected.len())));
         case.check(
             "status-lists-every-file-as-recorded",
-            "status lists each file of the tree, by its path, as recorded and private, and nothing else",
+            "status lists each file of the tree, by its path, as recorded, and nothing else",
             run.ok() && first_difference.is_none(),
             json!({
                 "recorded": recorded,
@@ -2243,9 +2167,8 @@ fn edit_files(root: &Path, names: &[String], edits: usize) -> Vec<Vec<u8>> {
 }
 
 /// In `gos`: update to the previous version, which changes one file, then back to the
-/// tip, then to `trunk`, then edit `edits` files and revert them. It checks that the
-/// update writes only the changed file, that the update to `trunk` keeps each private
-/// file, and that the revert brings back each edited file.
+/// tip, then edit `edits` files and revert them. It checks that the update writes only
+/// the changed file, and that the revert brings back each edited file.
 /// # Arguments
 /// * `case` - The case.
 /// * `place` - The folders of `gos`.
@@ -2304,23 +2227,6 @@ fn gos_update_and_revert(
         "an update back to the tip writes the bytes of the tip again",
         run.ok() && back == bytes,
         json!({"same": back == bytes, "stdout_tail": run.out().lines().last()}),
-    );
-    // Each file is private, and an update to `trunk` keeps each private file, so it
-    // writes no file.
-    let before = stamps(&place.root, names);
-    let mut command = gos_v(place, &["update", "trunk"]);
-    let run = case.step("gos", "update to trunk", &mut command, Expect::Success);
-    let after = stamps(&place.root, names);
-    let written = before
-        .iter()
-        .zip(&after)
-        .filter(|(old, new)| old != new)
-        .count();
-    case.check(
-        "update-to-trunk-keeps-the-private-files",
-        "an update to trunk keeps each private file and writes no file",
-        run.ok() && written == 0 && run.out().contains("Already up-to-date"),
-        json!({"written_count": written, "stdout_tail": run.out().lines().last()}),
     );
     // The diff from the version before joins every tracked file of both versions with
     // the working files, and only the changed file differs.
@@ -2509,7 +2415,7 @@ fn own_source(tier: Tier) {
     let mut case = Case::new(
         "own-source",
         tier,
-        "git archive of Gossil: add, scope, commit, one edit, commit, status, verify",
+        "git archive of Gossil: add, commit, one edit, commit, status, verify",
         json!({"commit": SOURCE}),
     );
     let tree = case.dir().join("tree");
@@ -2581,7 +2487,7 @@ fn many_files(tier: Tier) {
     let mut case = Case::new(
         "many-files",
         tier,
-        "files of 1 KB: add, scope, commit, one change, commit, status, update, revert, verify",
+        "files of 1 KB: add, commit, one change, commit, status, update, revert, verify",
         json!({"files": count, "file_bytes": 1024}),
     );
     let tree = case.dir().join("tree");
@@ -2605,37 +2511,27 @@ fn many_files(tier: Tier) {
     case.finish();
 }
 
-/// Shared files of 1 KB beside private ones: a shared commit of one changed line writes
-/// the shared check-in and the private check-in that includes it.
+/// Files of 1 KB on trunk: a commit of one changed line on trunk writes one public
+/// check-in, as `fossil commit` does.
 ///
-/// `gos` records every shared file in a shared commit, then every private file in a
-/// private commit, and then makes five shared commits, each after one changed line of
-/// a shared file. Fossil and Git track the same tree as one set of files, and commit the
-/// same change. The full tier compares the median shared commit with the median Fossil
-/// commit.
+/// `gos` records every file in a commit on trunk, then makes five commits on trunk,
+/// each after one changed line of a file. Fossil and Git track the same tree and commit
+/// the same change. The full tier compares the median `gos` commit with the median
+/// Fossil commit.
 /// # Arguments
-/// * `tier` - The tier: 2,000 shared and 100 private files in the small tier, and 20,000
-///   and 1,000 in the full tier.
+/// * `tier` - The tier: 2,000 files in the small tier, and 20,000 in the full tier.
 fn shared_commit(tier: Tier) {
-    let (shared, private) = if tier == Tier::Small {
-        (2_000, 100)
-    } else {
-        (20_000, 1_000)
-    };
+    let shared = if tier == Tier::Small { 2_000 } else { 20_000 };
     let mut case = Case::new(
         "shared-commit",
         tier,
-        "shared files of 1 KB beside private ones: add, scope, a shared and a private commit, shared commits after one changed line, status, verify",
-        json!({"shared_files": shared, "private_files": private, "file_bytes": 1024}),
+        "files of 1 KB on trunk: add, a commit of every file, commits after one changed line, status, verify",
+        json!({"shared_files": shared, "file_bytes": 1024}),
     );
     let tree = case.dir().join("tree");
     let shared_name = |n: u32| format!("shared/a{:02}/b{:02}/f{n:05}.txt", n / 1000, (n / 50) % 20);
     for n in 0..shared {
         text_file(&tree.join(shared_name(n)), 1024, &format!("file {n}"));
-    }
-    for n in 0..private {
-        let path = tree.join(format!("private/b{:02}/p{n:05}.txt", (n / 50) % 20));
-        text_file(&path, 1024, &format!("private file {n}"));
     }
     let changed = shared_name(shared / 2);
     let base = case.dir().join("run");
@@ -2643,67 +2539,40 @@ fn shared_commit(tier: Tier) {
     let g = place(&base, "gos", Some(&tree));
     let mut gos_median = None;
     let mut gos_ok = false;
-    if gos_init(&mut case, &g) && gos_track_both(&mut case, &g) {
-        let first = gos_commit_in(
-            &mut case,
-            &g,
-            "shared commit of every shared file",
-            1,
-            "shared",
-        );
-        let second = gos_commit_in(
-            &mut case,
-            &g,
-            "private commit of every private file",
-            2,
-            "private",
-        );
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
+        let first = gos_commit(&mut case, &g, "commit of every file on trunk", 1);
         let mut times = Vec::new();
-        let mut both = 0;
+        let mut public = 0;
         for n in 0..EDITS {
             append(&g.root.join(&changed), "changed line");
-            let name = format!("shared commit after one changed line, {} of {EDITS}", n + 1);
-            let run = gos_commit_in(&mut case, &g, &name, 3 + n, "shared");
-            both += usize::from(records_both(&run));
+            let name = format!("commit after one changed line, {} of {EDITS}", n + 1);
+            let run = gos_commit(&mut case, &g, &name, 2 + n);
+            public += usize::from(records_shared(&run));
             times.extend(run.ok().then_some(run.time.as_secs_f64()));
         }
         gos_median = (times.len() == EDITS as usize)
             .then(|| median(&times))
             .flatten();
         case.check(
-            "each-shared-commit-writes-both-check-ins",
-            "the first shared commit records one shared check-in, the private commit one private check-in, and each later shared commit both",
-            first.out().starts_with("Recorded shared check-in: ")
-                && first.out().lines().count() == 1
-                && second.out().starts_with("Recorded private check-in: ")
-                && second.out().lines().count() == 1
-                && both == EDITS as usize,
-            json!({"first": first.out(), "second": second.out(), "with_both": both, "commits": EDITS}),
+            "each-commit-writes-one-shared-check-in",
+            "the first commit and each later commit on trunk record one shared check-in each",
+            records_shared(&first) && public == EDITS as usize,
+            json!({"first": first.out(), "shared": public, "commits": EDITS}),
         );
         let mut command = gos_v(&g, &["status"]);
         let run = case.step("gos", "status", &mut command, Expect::Success);
-        // Each tracked file is recorded, with the scope of its folder.
+        // Each tracked file is recorded.
         let out = run.out();
         let listed: Vec<&str> = out.lines().skip(1).collect();
-        let expected: Vec<String> = names
-            .iter()
-            .map(|name| {
-                let scope = if name.starts_with("shared/") {
-                    "shared"
-                } else {
-                    "private"
-                };
-                format!("R\t{scope}\t{name:?}")
-            })
-            .collect();
+        let expected: Vec<String> = names.iter().map(|name| format!("R\t{name:?}")).collect();
         let first_difference = listed
             .iter()
             .zip(&expected)
             .position(|(line, wanted)| line != wanted)
             .or((listed.len() != expected.len()).then(|| listed.len().min(expected.len())));
         case.check(
-            "status-lists-every-file-in-its-scope",
-            "status lists each file of the tree as recorded, with the shared or the private scope of its folder, and nothing else",
+            "status-lists-every-file",
+            "status lists each file of the tree as recorded, and nothing else",
             run.ok() && first_difference.is_none(),
             json!({
                 "lines": listed.len(),
@@ -2716,12 +2585,11 @@ fn shared_commit(tier: Tier) {
             }),
         );
         let run = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
-        // The first shared and the first private commit record one check-in each, and each
-        // later shared commit two.
-        let expected = format!("verified: {} check-ins, ", 2 + 2 * EDITS);
+        // The first commit and each later commit record one check-in each.
+        let expected = format!("verified: {} check-ins, ", 1 + EDITS);
         case.check(
             "verify-counts-every-check-in",
-            "verify proves every check-in of both lines",
+            "verify proves every check-in on trunk",
             run.out().starts_with(&expected),
             json!({"stdout": run.out(), "expected_start": expected}),
         );
@@ -2794,9 +2662,9 @@ fn shared_commit(tier: Tier) {
     }
     case.check_time(
         "shared-commit-within-3x-fossil",
-        "the median gos shared commit after one changed line takes no longer than 3 times the median Fossil commit of the same change",
+        "the median gos commit on trunk after one changed line takes no longer than 3 times the median Fossil commit of the same change",
         gos_median.zip(fossil_median).map(|(g, f)| (g, 3.0 * f)),
-        "a shared commit of gos or a commit of Fossil after one changed line did not run or failed",
+        "a commit of gos on trunk or a commit of Fossil after one changed line did not run or failed",
         json!({
             "gos_median_s": gos_median.map(round),
             "fossil_median_s": fossil_median.map(round),
@@ -2840,13 +2708,13 @@ fn blob_state(repo: &Path, hash: &str) -> Option<(Option<i64>, bool)> {
     })
 }
 
-/// A large private file, stored as a delta of its next version, moves to the shared
-/// scope. The shared commit publishes it, and stores it in full first, so that no public
-/// artifact is a delta of a private one.
+/// A large working file on a private branch, stored as a delta of its next version, is
+/// added on `trunk`. The commit on `trunk` publishes it, and stores it in full first, so
+/// that no public artifact is a delta of a private one.
 ///
-/// `gos` commits the random file privately, then the file with one more line, so the
-/// first version becomes a delta of the second. It then writes the first version back,
-/// moves the file to the shared scope and makes a shared commit. Fossil makes the first
+/// `gos` commits the random working file on a private branch, then the working file with
+/// one more line, so the first version becomes a delta of the second. It then updates to
+/// `trunk`, writes the first version back, adds it and commits on `trunk`. Fossil makes the first
 /// two commits on its private branch, updates to trunk and commits the first version
 /// there, which makes the stored version public as `content_make_public` does. Fossil
 /// leaves that version a delta of the private one, so its own `test-integrity` refuses
@@ -2863,7 +2731,7 @@ fn publication(tier: Tier) {
     let mut case = Case::new(
         "publication",
         tier,
-        "a random private file stored as a delta of its next version: write the old version back, move it to the shared scope and publish it with a shared commit",
+        "a random working file on a private branch stored as a delta of its next version: update to trunk, write the old version back, add it and publish it with a commit on trunk",
         json!({"file_bytes": size}),
     );
     let tree = case.dir().join("tree");
@@ -2879,53 +2747,58 @@ fn publication(tier: Tier) {
     let g = place(&base, "gos", Some(&tree));
     let mut published = false;
     if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
-        let one = gos_commit(&mut case, &g, "commit of version 1", 1);
+        let one = gos_start(
+            &mut case,
+            &g,
+            "commit of version 1 on the private branch",
+            1,
+        );
         append(&g.root.join("data.bin"), "one more line");
-        let two = gos_commit(&mut case, &g, "commit of version 2", 2);
+        let two = gos_commit(
+            &mut case,
+            &g,
+            "commit of version 2 on the private branch",
+            2,
+        );
         let before = blob_state(&g.repo, &hash);
         case.check(
             "version-1-is-a-private-delta",
-            "before the move, version 1 is private and stored as a delta",
+            "before the commit on trunk, version 1 is private and stored as a delta",
             one.ok() && two.ok() && matches!(before, Some((Some(_), true))),
             json!({"delta_source": before.map(|b| b.0), "private": before.map(|b| b.1)}),
         );
-        // Write version 1 back: version 2 is version 1 with one more line.
+        // Keep version 1 aside: version 2 is version 1 with one more line.
+        let aside = case.dir().join("version-1.bin");
+        std::fs::copy(g.root.join("data.bin"), &aside).unwrap();
         std::fs::File::options()
             .write(true)
-            .open(g.root.join("data.bin"))
+            .open(&aside)
             .unwrap()
             .set_len(size)
             .unwrap();
-        let mut command = gos_v(&g, &["scope", "--scope", "shared", "--path", "data.bin"]);
-        case.step(
-            "gos",
-            "scope of the file to shared",
-            &mut command,
-            Expect::Success,
-        );
-        let run = gos_commit_in(
-            &mut case,
-            &g,
-            "shared commit that publishes version 1",
-            3,
-            "shared",
-        );
+        let mut command = gos_v(&g, &["update", "trunk"]);
+        case.step("gos", "update to trunk", &mut command, Expect::Success);
+        std::fs::rename(&aside, g.root.join("data.bin")).unwrap();
+        let mut command = gos_v(&g, &["add", "--path", "data.bin"]);
+        let name = "add of version 1 on trunk";
+        case.step("gos", name, &mut command, Expect::Success);
+        let run = gos_commit(&mut case, &g, "commit on trunk that publishes version 1", 3);
         let after = blob_state(&g.repo, &hash);
         let verify = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         published = run.ok() && verify.ok();
         case.check(
             "published-version-is-public-and-whole",
-            "the shared commit makes version 1 public and stores it in full, and verify passes",
-            records_both(&run) && verify.ok() && after == Some((None, false)),
+            "the commit on trunk makes version 1 public and stores it in full, and verify passes",
+            records_shared(&run) && verify.ok() && after == Some((None, false)),
             json!({"delta_source": after.map(|a| a.0), "private": after.map(|a| a.1), "verify": verify.out()}),
         );
         case.size("gos", "repository", &g.repo);
     }
     let id = "publication-peak-under-4x-file";
-    let text = "the peak resident memory of the shared commit that publishes the file is under 4 times the file";
+    let text = "the peak resident memory of the commit on trunk that publishes the file is under 4 times the file";
     match (
         tier,
-        file_memory_of(tier, &case.tools["gos"].steps, size, &["shared commit"]),
+        file_memory_of(tier, &case.tools["gos"].steps, size, &["commit on trunk"]),
     ) {
         // On 5 December 2026 the publication took 5.4 times a file of 10 MB above open in
         // the debug build, and 3.1 times a file of 100 MB in the release build. As for
@@ -3042,7 +2915,7 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let mut case = Case::new(
         id,
         tier,
-        "large files: add, scope, commit, verify, cat, diff, update to the shared root and back",
+        "large files: add, commit, verify, cat, diff, update to the shared root and back",
         json!({"random_bytes": random, "text_bytes": text}),
     );
     let tree = case.dir().join("tree");
@@ -3056,10 +2929,9 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let base = case.dir().join("run");
     let names = files(&tree);
     let g = place(&base, "gos", Some(&tree));
-    // The files are shared. An update to a shared version keeps each private file, so
-    // only shared files leave the checkout in an update to the shared root.
-    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
-        gos_commit_in(&mut case, &g, "commit", 1, "shared");
+    // The files are on trunk, so an update to the shared root removes each of them.
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
+        gos_commit(&mut case, &g, "commit", 1);
         case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         case.size("gos", "repository", &g.repo);
         // cat prints the largest file of the check-in through the chain reader.
@@ -3133,11 +3005,11 @@ fn large_file(tier: Tier, id: &'static str, random: u64, text: u64) {
     let (id, text) = match tier {
         Tier::Full => (
             "peak-under-4x-largest-file",
-            "the peak resident memory of each gos add, scope, commit, verify, cat and diff is under 4 times the largest file",
+            "the peak resident memory of each gos add, commit, verify, cat and diff is under 4 times the largest file",
         ),
         Tier::Small => (
             "peak-above-open-under-4x-largest-file",
-            "the peak resident memory of each gos add, scope, commit, verify, cat and diff, less the peak of gos open, is under 4 times the largest file",
+            "the peak resident memory of each gos add, commit, verify, cat and diff, less the peak of gos open, is under 4 times the largest file",
         ),
     };
     match file_memory(tier, &case.tools["gos"].steps, largest) {
@@ -3328,7 +3200,7 @@ const MASK_BYTES: u64 = 1 << 20;
 
 /// Judge the memory of the `gos` steps of large-file.
 ///
-/// The full tier compares the whole peak of each add, scope, commit, verify, cat and diff, as the plan
+/// The full tier compares the whole peak of each add, commit, verify, cat and diff, as the plan
 /// says. A file of 10 MB is too small for that, because a debug `gos` holds about 11 MB
 /// before it reads a byte. So the small tier subtracts the peak of `open`, a command that
 /// reads no file. On Linux the peak of a command is never lower than the memory of the test
@@ -3350,12 +3222,12 @@ fn file_memory(tier: Tier, steps: &[Json], largest: u64) -> (Option<bool>, Json)
         tier,
         steps,
         largest,
-        &["add", "scope", "commit", "verify", "cat", "diff"],
+        &["add", "commit", "verify", "cat", "diff"],
     )
 }
 
 /// Judge the memory of the `gos` steps whose names start with one of `verbs`, as
-/// [`file_memory`] judges add, scope, commit, verify, cat and diff.
+/// [`file_memory`] judges add, commit, verify, cat and diff.
 /// # Arguments
 /// * `tier` - The tier.
 /// * `steps` - The records of the `gos` steps.
@@ -3424,11 +3296,10 @@ fn file_memory_of(
 /// The two forms of the case long-history.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum History {
-    /// One private line: every commit is private.
+    /// One private branch: the first commit starts the branch `capacity`, and every
+    /// later commit records on it.
     Private,
-    /// Two lines: a shared commit of every shared file, a private commit of every
-    /// private file, then shared commits, each of which writes a shared check-in and the
-    /// private check-in that includes it.
+    /// Trunk: every commit records a public check-in on trunk, as `fossil commit` does.
     Shared,
 }
 
@@ -3441,12 +3312,10 @@ enum History {
 /// compare the memory of the page of the shared root, which walks every check-in, with
 /// that of the first page.
 ///
-/// The shared form, long-history-shared, tracks 50 shared and 50 private files. Its
-/// commits after the first two are shared commits of one changed shared file, so half of
-/// its check-ins are shared and half are private. Fossil and Git make the same edits, one
-/// commit for each, so their histories have half as many check-ins. A stock clone of the
-/// `gos` repository must pass `fossil test-integrity`, and hold the shared check-ins and
-/// no private artifact.
+/// The private form, long-history, makes its check-ins on a private branch. The shared
+/// form, long-history-shared, makes them on trunk, so each is a public check-in. A stock
+/// clone of its `gos` repository must pass `fossil test-integrity`, and hold every
+/// check-in and no private artifact.
 /// # Arguments
 /// * `tier` - The tier: 200 check-ins in the small tier, and 5,000 in the full tier, or
 ///   4,000 in the shared form.
@@ -3461,103 +3330,68 @@ fn long_history(tier: Tier, history: History) {
     let (id, title, size) = if shared {
         (
             "long-history-shared",
-            "a shared commit of 50 files of 2,000 bytes, a private commit of 50 more, then shared commits of one changed shared file each, which write a shared and a private check-in; then timeline -n 0, verify and a stock clone",
-            json!({"checkins": checkins, "shared_checkins": checkins / 2, "private_checkins": checkins / 2, "files": 100, "shared_files": 50, "file_bytes": 2000}),
+            "one-file check-ins on trunk on a tree of 100 files of 2,000 bytes, each a public check-in; then timeline -n 0, verify and a stock clone",
+            json!({"checkins": checkins, "files": 100, "file_bytes": 2000}),
         )
     } else {
         (
             "long-history",
-            "one-file check-ins on a tree of 100 files of 2,000 bytes, then timeline -n 0 and verify",
+            "one-file check-ins on a private branch on a tree of 100 files of 2,000 bytes, then timeline -n 0 and verify",
             json!({"checkins": checkins, "files": 100, "file_bytes": 2000}),
         )
     };
     let mut case = Case::new(id, tier, title, size);
     let tree = case.dir().join("tree");
-    let names: Vec<String> = (0..100)
-        .map(|n| match (shared, n < 50) {
-            (false, _) => format!("f{n:03}.txt"),
-            (true, true) => format!("shared/f{n:03}.txt"),
-            (true, false) => format!("private/f{n:03}.txt"),
-        })
-        .collect();
+    let names: Vec<String> = (0..100).map(|n| format!("f{n:03}.txt")).collect();
     for name in &names {
         text_file(&tree.join(name), 2000, name);
     }
     let base = case.dir().join("run");
-    // The shared form changes the shared files only, the first 50 names.
-    let modulus = if shared { 50 } else { 100 };
-    let changed = |k: u32| usize::try_from(k % modulus).unwrap();
-    // The date of each one-file commit, in seconds. The shared form makes its first two
-    // commits of every file, so its one-file commits start at 3, and each writes two
-    // check-ins.
-    let edits: Vec<u32> = if shared {
-        (3..=checkins / 2 + 1).collect()
-    } else {
-        (2..=checkins).collect()
-    };
+    let changed = |k: u32| usize::try_from(k % 100).unwrap();
+    // The date of each one-file commit, in seconds. The first commit records every file.
+    let edits: Vec<u32> = (2..=checkins).collect();
     let last = *edits.last().unwrap();
-    let scope = if shared { "shared" } else { "private" };
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ends = (None, None);
     // The peak of `gos v verify`, and the larger peak of the full checks of Fossil and Git
     // with the memory of the test process when it started that check.
     let (mut verify_peak, mut reference_peak) = (None, None::<(u64, u64)>);
     let mut gos_ok = false;
-    let tracked = if shared {
-        gos_init(&mut case, &g) && gos_track_both(&mut case, &g)
-    } else {
-        gos_init(&mut case, &g) && gos_track(&mut case, &g)
-    };
-    if tracked {
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
         if shared {
-            let first = gos_commit_in(
-                &mut case,
-                &g,
-                "shared commit 1, every shared file",
-                1,
-                "shared",
-            );
-            let second = gos_commit_in(
-                &mut case,
-                &g,
-                "private commit 2, every private file",
-                2,
-                "private",
-            );
+            let first = gos_commit(&mut case, &g, "commit 1 on trunk, every file", 1);
             case.check(
-                "first-commits-start-both-lines",
-                "the first shared commit records one shared check-in, and the first private commit one private check-in",
-                first.out().starts_with("Recorded shared check-in: ")
-                    && first.out().lines().count() == 1
-                    && second.out().starts_with("Recorded private check-in: ")
-                    && second.out().lines().count() == 1,
-                json!({"first": first.out(), "second": second.out()}),
+                "first-commit-is-shared",
+                "the first commit on trunk records one shared check-in",
+                records_shared(&first),
+                json!({"first": first.out()}),
             );
         } else {
-            gos_commit(&mut case, &g, "commit 1, every file", 1);
+            gos_start(
+                &mut case,
+                &g,
+                "commit 1, every file, which starts the private branch",
+                1,
+            );
         }
-        let series_name = if shared {
-            "shared commits 3 to the last, one shared file each"
-        } else {
-            "commits 2 to the last, one file each"
-        };
+        let series_name = series_name_of(shared);
         if tier == Tier::Full {
             let mut series = Series::new(series_name);
-            let mut pairs = 0;
+            let mut public = 0;
             for &k in &edits {
                 append(&g.root.join(&names[changed(k)]), &format!("change {k}"));
-                let mut command = gos_commit_command_in(&g, k, scope);
+                let mut command = gos_commit_command(&g, k);
                 let run = case.series_step(&mut series, &mut command, Expect::Success);
-                pairs += usize::from(records_both(&run));
+                public += usize::from(records_shared(&run));
             }
             gos_ends = ends(&series.times);
             case.series("gos", series);
             if shared {
                 case.check(
-                    "each-shared-commit-writes-both-check-ins",
-                    "each shared commit after the first private commit prints a shared and a private check-in",
-                    pairs == edits.len(),
-                    json!({"commits": edits.len(), "with_both": pairs}),
+                    "each-commit-writes-one-shared-check-in",
+                    "each commit on trunk after the first prints one shared check-in",
+                    public == edits.len(),
+                    json!({"commits": edits.len(), "shared": public}),
                 );
             }
         } else {
@@ -3565,25 +3399,20 @@ fn long_history(tier: Tier, history: History) {
                 .iter()
                 .map(|&k| (changed(k), k))
                 .collect();
-            let library_scope = if shared {
-                PathScope::Shared
-            } else {
-                PathScope::Private
-            };
-            library_commits(&g, &names, &changes, library_scope);
+            library_commits(&g, &names, &changes);
             case.notes.push(format!(
-                "gos made the {scope} commits {} to {} through the library writer",
+                "gos made the commits {} to {} through the library writer",
                 edits[0],
                 last - 1
             ));
             append(&g.root.join(&names[changed(last)]), "the last change");
-            let name = format!("{scope} commit {last}, one file");
-            let run = gos_commit_in(&mut case, &g, &name, last, scope);
+            let name = format!("commit {last}, one file");
+            let run = gos_commit(&mut case, &g, &name, last);
             if shared {
                 case.check(
-                    "each-shared-commit-writes-both-check-ins",
-                    "the last shared commit, through the CLI, prints a shared and a private check-in",
-                    records_both(&run),
+                    "each-commit-writes-one-shared-check-in",
+                    "the last commit on trunk, through the CLI, prints one shared check-in",
+                    records_shared(&run),
                     json!({"stdout": run.out()}),
                 );
             }
@@ -3632,7 +3461,7 @@ fn long_history(tier: Tier, history: History) {
         case.size("gos", "repository", &g.repo);
     }
     if shared {
-        stock_clone_of_the_shared_line(&mut case, &g, gos_ok, checkins / 2);
+        stock_clone_of_the_shared_line(&mut case, &g, gos_ok, checkins);
     }
     std::fs::remove_dir_all(&g.home).unwrap();
     if tier == Tier::Small {
@@ -3843,20 +3672,20 @@ fn check_above_baseline(
     }
 }
 
-/// Name the series of one-file commits of Fossil and Git in long-history.
+/// Name the series of one-file commits in long-history.
 /// # Arguments
 /// * `shared` - Whether the case is the shared form.
 /// # Returns
 /// The name of the series.
 fn series_name_of(shared: bool) -> &'static str {
     if shared {
-        "commits of one changed shared file each, the same edits as the shared commits of gos"
+        "commits 2 to the last on trunk, one file each"
     } else {
         "commits 2 to the last, one file each"
     }
 }
 
-/// Make a stock Fossil clone of a `gos` repository with a shared line, and check it.
+/// Make a stock Fossil clone of a `gos` repository with check-ins on trunk, and check it.
 ///
 /// The clone must pass `fossil test-integrity`, and hold each shared check-in and the
 /// shared root, and no private artifact.
@@ -4046,7 +3875,7 @@ fn deltas(tier: Tier) {
     let g = place(&base, "gos", Some(&tree));
     let mut gos_ok = false;
     if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
-        let one = gos_commit(&mut case, &g, "commit of version 1", 1);
+        let one = gos_start(&mut case, &g, "commit of version 1", 1);
         std::fs::write(g.root.join("text.txt"), &second).unwrap();
         let two = gos_commit(&mut case, &g, "commit of version 2", 2);
         let verify = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
@@ -4504,7 +4333,7 @@ fn busy_writer(tier: Tier) {
         for commit in [true, false] {
             let mut command = if commit {
                 append(&g.root.join("a.txt"), "changed");
-                gos_commit_command(&g, 1)
+                gos_start_command(&g, 1)
             } else {
                 gos(&g, &["i", "task", "list"])
             };
@@ -4643,7 +4472,7 @@ fn file_at_the_ceiling() {
     let mut case = Case::new(
         "file-at-ceiling",
         Tier::Full,
-        "a sparse file of 2,147,418,109 bytes: add, scope, commit, verify, and fossil test-integrity",
+        "a sparse file of 2,147,418,109 bytes: add, commit, verify, and fossil test-integrity",
         json!({"file_bytes": CEILING}),
     );
     case.set(
@@ -4660,7 +4489,7 @@ fn file_at_the_ceiling() {
     let g = place(&case.dir().join("run"), "gos", Some(&tree));
     let mut kept = false;
     if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
-        let commit = gos_commit(&mut case, &g, "commit", 1);
+        let commit = gos_start(&mut case, &g, "commit", 1);
         let verify = case.step("gos", "verify", &mut gos_verify(&g), Expect::Success);
         kept = commit.ok() && verify.ok();
     }
@@ -4802,15 +4631,15 @@ fn many_branches(tier: Tier) {
     let (mut verify_g, mut verify_line) = (None, None);
     let (mut branch_lines, mut tag_lines) = (None, None);
     let g = place(&base, "gos", Some(&tree));
-    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
-        gos_commit_in(&mut case, &g, "round 1 commit, every file", 3, "shared");
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
+        gos_commit(&mut case, &g, "round 1 commit, every file", 3);
         let mut commits = Series::new("commit on trunk of rounds 2 to the last, one file each");
         let mut branches = Series::new("branch new of each round, private when odd");
         let mut tags = Series::new("tag add --scope shared of each round");
         for k in 1..=rounds {
             if k > 1 {
                 append(&g.root.join(changed(k)), &format!("round {k}"));
-                let mut command = gos_commit_command_in(&g, 3 * k, "shared");
+                let mut command = gos_commit_command(&g, 3 * k);
                 case.series_step(&mut commits, &mut command, Expect::Success);
             }
             let name = round_name("br", k);
@@ -4881,7 +4710,7 @@ fn many_branches(tier: Tier) {
         for n in 0..EDITS {
             append(&g.root.join(&names[0]), "on the branch");
             let name = format!("commit on the branch, {} of {EDITS}", n + 1);
-            let run = gos_commit_in(&mut case, &g, &name, after + n, "shared");
+            let run = gos_commit(&mut case, &g, &name, after + n);
             times.extend(time_of(&run));
         }
         branch_commits = (times.len() == EDITS as usize)
@@ -4909,7 +4738,7 @@ fn many_branches(tier: Tier) {
         let tip = count_of(
             &g.repo,
             &format!(
-                "SELECT count(*) FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.value='{branch}' JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch'"
+                "SELECT count(*) FROM g_checkout c JOIN blob b ON b.uuid=c.head JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.value='{branch}' JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch'"
             ),
         );
         case.check(
@@ -4932,12 +4761,12 @@ fn many_branches(tier: Tier) {
     std::fs::remove_dir_all(&g.home).unwrap();
     // One line of as many check-ins, from the library writer, then five CLI commits.
     let l = place(&base, "gos-line", Some(&tree));
-    if gos_init(&mut case, &l) && gos_track_in(&mut case, &l, "shared") {
-        gos_commit_in(&mut case, &l, "one line: commit 1, every file", 1, "shared");
+    if gos_init(&mut case, &l) && gos_track(&mut case, &l) {
+        gos_commit(&mut case, &l, "one line: commit 1, every file", 1);
         let changes: Vec<(usize, u32)> = (2..=checkins)
             .map(|k| (usize::try_from(k % 100).unwrap(), k))
             .collect();
-        library_commits(&l, &names, &changes, PathScope::Shared);
+        library_commits(&l, &names, &changes);
         case.notes.push(format!(
             "gos made the check-ins 2 to {checkins} of the one line through the library writer"
         ));
@@ -4945,7 +4774,7 @@ fn many_branches(tier: Tier) {
         for n in 0..EDITS {
             append(&l.root.join(&names[0]), "on the line");
             let name = format!("one line: commit, {} of {EDITS}", n + 1);
-            let run = gos_commit_in(&mut case, &l, &name, after + n, "shared");
+            let run = gos_commit(&mut case, &l, &name, after + n);
             times.extend(time_of(&run));
         }
         line_commits = (times.len() == EDITS as usize)
@@ -5161,8 +4990,8 @@ fn branch_of_a_large_tree(tier: Tier) {
     let (mut new_g, mut new_f) = (None, None);
     let (mut moves_g, mut moves_f) = (None, None);
     let g = place(&base, "gos", Some(&tree));
-    if gos_init(&mut case, &g) && gos_track_in(&mut case, &g, "shared") {
-        gos_commit_in(&mut case, &g, "shared commit of every file", 1, "shared");
+    if gos_init(&mut case, &g) && gos_track(&mut case, &g) {
+        gos_commit(&mut case, &g, "shared commit of every file", 1);
         let before = count_of(&g.repo, "SELECT count(*) FROM blob");
         let date = gos_date(2);
         let mut command = gos_v(
@@ -5199,7 +5028,7 @@ fn branch_of_a_large_tree(tier: Tier) {
         case.step("gos", "update to the branch", &mut command, Expect::Success);
         append(&g.root.join(&changed), "on the branch");
         let edited = std::fs::read(g.root.join(&changed)).unwrap();
-        gos_commit_in(&mut case, &g, "commit on the branch", 3, "shared");
+        gos_commit(&mut case, &g, "commit on the branch", 3);
         let mut command = gos_v(&g, &["update", "trunk"]);
         let back = case.step("gos", "update to trunk", &mut command, Expect::Success);
         let on_trunk = std::fs::read(g.root.join(&changed)).unwrap();
@@ -5309,21 +5138,21 @@ fn small_large_file() {
 }
 
 #[test]
-/// The small tier: 2,000 shared files beside 100 private ones in `gos`.
+/// The small tier: commits on trunk of 2,000 files in `gos`.
 fn small_shared_commit() {
     shared_commit(Tier::Small);
 }
 
 #[test]
-/// The small tier: the publication of a private file of 10,000,000 bytes in `gos`, and the
-/// Fossil read of its repository.
+/// The small tier: the publication of a working file of 10,000,000 bytes from a private
+/// branch in `gos`, and the Fossil read of its repository.
 fn small_publication() {
     publication(Tier::Small);
 }
 
 #[test]
-/// The small tier: 100 shared and 100 private check-ins in `gos`, the last ones through the
-/// CLI, and a stock clone.
+/// The small tier: 200 check-ins on trunk in `gos`, the last one through the CLI, and a
+/// stock clone.
 fn small_long_history_shared() {
     long_history(Tier::Small, History::Shared);
 }
@@ -5408,21 +5237,22 @@ fn full_long_history() {
 
 #[test]
 #[ignore = "capacity run; run just capacity"]
-/// The full tier: 20,000 shared files beside 1,000 private ones.
+/// The full tier: commits on trunk of 20,000 files.
 fn full_shared_commit() {
     shared_commit(Tier::Full);
 }
 
 #[test]
 #[ignore = "capacity run; run just capacity"]
-/// The full tier: the publication of a private file of 100,000,000 bytes.
+/// The full tier: the publication of a working file of 100,000,000 bytes from a private
+/// branch.
 fn full_publication() {
     publication(Tier::Full);
 }
 
 #[test]
 #[ignore = "capacity run; run just capacity"]
-/// The full tier: 2,000 shared and 2,000 private check-ins of a tree of 100 files.
+/// The full tier: 4,000 check-ins on trunk of a tree of 100 files.
 fn full_long_history_shared() {
     long_history(Tier::Full, History::Shared);
 }
@@ -5802,7 +5632,7 @@ fn file_memory_needs_the_own_peak_of_open() {
 
 #[test]
 /// The memory of the updates of large-file judges the update steps only, and the memory
-/// of add, scope, commit, verify, cat and diff judges no update step.
+/// of add, commit, verify, cat and diff judges no update step.
 fn the_update_memory_judges_the_update_steps_only() {
     let mb = 1_000_000;
     let step = |name: &str, peak: u64| json!({"name": name, "peak_rss_bytes": peak * mb, "spawner_rss_bytes": 7 * mb});

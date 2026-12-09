@@ -103,14 +103,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
     );
     assert_eq!(view.checkout_id, "work");
     assert_eq!(view.registered_root, root);
-    assert_eq!(
-        (
-            view.combined_head.clone(),
-            view.generation,
-            view.pending_version
-        ),
-        (None, 0, 0)
-    );
+    assert_eq!((view.generation, view.pending_version), (0, 0));
     assert_eq!(owner.checkout_view("work", limits()).await.unwrap(), view);
     drop(owner);
     let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
@@ -132,7 +125,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
     );
     assert_eq!(
         rows(&c, "SELECT value FROM g_vvar WHERE name='checkout-hash'").await,
-        vec![vec![Value::Text(view.shared_head)]]
+        vec![vec![Value::Text(view.head)]]
     );
     let native = rows(&c, "SELECT value FROM g_vvar WHERE name='fingerprint'").await;
     let parts = rows(
@@ -159,7 +152,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
 
 #[tokio::test]
 /// Refuse missing and duplicate identities and an alias of a registered root, admit a
-/// second checkout at a folder that does not overlap, and retain the catalog 10
+/// second checkout at a folder that does not overlap, and retain the catalog 11
 /// private-write refusal.
 /// # Panics
 /// Panics if fixture setup fails or an asserted registration or admission result differs.
@@ -281,7 +274,7 @@ async fn registration_tamper_inventory_is_rejected() {
         ("DELETE FROM g_checkout_owner", false, true),
         ("DELETE FROM g_vvar WHERE name='fingerprint'", false, true),
         (
-            "INSERT INTO g_checkout SELECT 'extra',root||'/extra',shared_head,NULL,0,0,'ready' FROM g_checkout",
+            "INSERT INTO g_checkout SELECT 'extra',root||'/extra',head,0,0,'ready' FROM g_checkout",
             false,
             true,
         ),
@@ -307,12 +300,7 @@ async fn registration_tamper_inventory_is_rejected() {
             false,
             true,
         ),
-        ("UPDATE g_checkout SET shared_head='bad'", false, true),
-        (
-            "UPDATE g_checkout SET combined_head=shared_head",
-            false,
-            true,
-        ),
+        ("UPDATE g_checkout SET head='bad'", false, true),
         ("UPDATE g_checkout SET generation=1", false, true),
         ("UPDATE g_checkout SET pending_version=1", false, true),
         ("UPDATE g_checkout SET availability='blocked'", false, true),
@@ -397,8 +385,7 @@ async fn registration_tamper_inventory_is_rejected() {
             Err(e) => Some(e.to_string()),
         };
         assert_eq!(view.is_some(), view_refuses, "{sql}");
-        // A view that refuses gives the refusal of the full proof. Open refuses a
-        // combined head that is not private, such as the public shared head.
+        // A view that refuses gives the refusal of the full proof.
         if view_refuses {
             assert_eq!(view.as_deref(), Some(proof.as_str()), "{sql}");
         }
@@ -519,7 +506,7 @@ async fn exact_root_resolution_is_authorized_unique_and_read_only() {
     drop(owner);
     for sql in [
         "UPDATE g_checkout_owner SET owner_id='unauthorized'",
-        "INSERT INTO g_checkout SELECT 'second',root||'/other',shared_head,NULL,0,0,'ready' FROM g_checkout; UPDATE g_storage SET checkout_count=2",
+        "INSERT INTO g_checkout SELECT 'second',root||'/other',head,0,0,'ready' FROM g_checkout; UPDATE g_storage SET checkout_count=2",
     ] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("repo");
@@ -657,7 +644,7 @@ async fn sha1_head_and_finite_registration_limits_are_preserved() {
         .register_checkout("work", &root, bounds)
         .await
         .unwrap();
-    assert_eq!(view.shared_head.len(), 40);
+    assert_eq!(view.head.len(), 40);
     drop(owner);
     assert_eq!(
         LocalOwnerRepository::open(&path, bounds)
@@ -676,7 +663,7 @@ async fn sha1_head_and_finite_registration_limits_are_preserved() {
 /// Panics if fixture setup fails, rejection occurs at another stage, or durable state changes.
 async fn oversized_checkout_scalar_fields_are_rejected_before_row_materialization() {
     let mut mismatches = Vec::new();
-    for field in ["combined_head", "generation", "pending_version"] {
+    for field in ["generation", "pending_version"] {
         for (kind, value) in [
             ("text", Value::Text("x".repeat(8192))),
             ("blob", Value::Blob(vec![0; 8192])),
@@ -717,14 +704,12 @@ async fn oversized_checkout_scalar_fields_are_rejected_before_row_materializatio
                 mismatches.push(format!("{field}/{kind}: {error}"));
             }
             assert_eq!(rows(&c, &inventory).await, before);
-            let original = if field == "combined_head" {
-                Value::Null
-            } else {
-                Value::Integer(0)
-            };
-            c.execute(&format!("UPDATE g_checkout SET {field}=?1"), vec![original])
-                .await
-                .unwrap();
+            c.execute(
+                &format!("UPDATE g_checkout SET {field}=?1"),
+                vec![Value::Integer(0)],
+            )
+            .await
+            .unwrap();
             drop(c);
             assert_eq!(
                 LocalOwnerRepository::open(&path, limits())

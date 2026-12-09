@@ -22,7 +22,6 @@ filename
 forumpost
 forumthread
 g_admission
-g_checkin_scope
 g_checkout
 g_checkout_owner
 g_checkout_owner_owner
@@ -83,8 +82,6 @@ g_message_context
 g_message_context_target
 g_message_identity
 g_message_thread
-g_path_scope
-g_pending_path
 g_project_binding
 g_project_workspaces
 g_project_workspaces_path
@@ -114,9 +111,6 @@ g_change_point_member
 g_change_done
 g_change_landing
 g_record_diagnostic
-g_selector
-g_selector_member
-g_selector_revision
 g_stash
 g_stashfile
 g_storage

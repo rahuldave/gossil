@@ -8,9 +8,9 @@
 //! Run compile-absence and semantic controls separately; retain the checks of open and of the timeline.
 use gossil::artifact::ParseLimits;
 use gossil::storage::{
-    AdmissionLimits, CheckoutView, InitializeOptions, Limits, LocalOwnerRepository, PathScope,
-    PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, RecordedCheckin,
-    StorageError, TrackingLimits,
+    AdmissionLimits, CheckoutView, CommitOptions, InitializeOptions, Limits, LocalOwnerRepository,
+    PrivateRecordingOutcome, PrivateRecordingRequest, RecordedCheckin, StorageError,
+    TrackingLimits,
 };
 use libsql::Value;
 use std::{
@@ -75,6 +75,8 @@ struct Fixture {
     owner: LocalOwnerRepository,
     /// Complete expected public checkout snapshot.
     view: CheckoutView,
+    /// The hash of the shared root, the head before the first commit.
+    shared_root: String,
 }
 impl Fixture {
     /// Initialize and enroll two regular/binary paths without hidden scope selection.
@@ -129,31 +131,12 @@ impl Fixture {
             repo,
             root,
             owner,
+            shared_root: view.head.clone(),
             view,
         }
     }
-    /// Select explicit immutable private scope for each currently tracked fixture path.
-    /// # Arguments
-    /// * `paths` - Exact paths to select.
-    /// # Returns
-    /// Updates the retained expected checkout view.
-    /// # Panics
-    /// Panics on fixture setup failure.
-    async fn private(&mut self, paths: &[&str]) {
-        let selections: Vec<_> = paths
-            .iter()
-            .map(|path| PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        self.view = self
-            .owner
-            .select_path_scopes("work", &self.view, &selections, limits(), tracking())
-            .await
-            .unwrap();
-    }
-    /// Invoke the stable recording request with explicit all-tracked private intent.
+    /// Invoke the stable recording request with the complete tracked set. A commit at
+    /// the shared root starts the private branch `work`, and each later commit follows it.
     /// # Arguments
     /// * `paths` - Exact duplicate-free complete tracked set.
     /// * `date` - Explicit native date token.
@@ -168,19 +151,23 @@ impl Fixture {
         date: &[u8],
         comment: &[u8],
     ) -> Result<PrivateRecordingOutcome, StorageError> {
+        let options = CommitOptions {
+            branch: (self.view.head == self.shared_root).then_some("work"),
+            ..CommitOptions::default()
+        };
         self.owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths,
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment,
                     date,
                 },
+                options,
                 limits(),
                 tracking(),
             )
@@ -497,7 +484,6 @@ async fn root_only_is_one_exact_native_checkin_and_preserves_every_surface() {
 /// Panics if history reads working files, drops ancestors, changes bytes or mutates state.
 async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reopen() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     let shared = identity(&f.repo, "SELECT native_hash FROM g_public_receipt").await;
     let first = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"second recorded value").unwrap();
@@ -512,7 +498,6 @@ async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reop
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],
-                scope: PathScope::Private,
                 actor: actor.as_bytes(),
                 comment: comment.as_bytes(),
                 date: b"2026-11-20T00:00:02",
@@ -632,7 +617,6 @@ async fn missing_checkout_and_invalid_limits_refuse_without_mutation() {
 /// Panics if unsupported chronology is admitted or refusal damages existing ancestry.
 async fn equal_and_backward_dates_are_refusals_not_sorting_fixtures() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     let first = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"attempted changed capture").unwrap();
     let before = snapshot(&f.repo).await;
@@ -656,7 +640,8 @@ async fn equal_and_backward_dates_are_refusals_not_sorting_fixtures() {
 /// Refuse projection changes in the full proof and never repair corruption on a read.
 ///
 /// Another connection makes each change while the owner is open. Open admits each
-/// change but the generation and a private head that is no longer private. The timeline refuses a changed generation and a forged
+/// change but the generation, since the head of a working copy may be public or
+/// private. The timeline refuses a changed generation and a forged
 /// comment, and the full proof refuses every change.
 /// # Panics
 /// Panics if corruption is repaired or the full proof admits it.
@@ -670,8 +655,8 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
             "UPDATE g_checkout SET generation=generation+1",
             "unsupported recording checkout state",
         ),
-        // Open refuses a private head that is no longer private, and names the file
-        // that the change made public.
+        // The full proof refuses a private head that is no longer private, and names
+        // the working file that the change made public.
         (
             "DELETE FROM private",
             "was private content before the check-in",
@@ -686,7 +671,6 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         ),
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         assert_eq!(
             std::fs::metadata(&f.repo).unwrap().permissions().mode() & 0o777,
@@ -709,7 +693,7 @@ async fn corrupt_surfaces_refuse_verify_without_repair() {
         assert_eq!(tree(&f.root), files);
         drop(f.owner);
         let (opened, refusal) = proof::verify_refusal(&f.repo, limits()).await;
-        let admitted = !sql.contains("generation") && sql != "DELETE FROM private";
+        let admitted = !sql.contains("generation");
         let shown = if sql == "DELETE FROM private" && refusal.contains(expected) {
             expected
         } else {
@@ -755,7 +739,6 @@ const CUMULATIVE_PARTS: usize = 6;
 /// its predecessor.
 async fn cumulative_content_and_parser_limits_have_complete_history_boundaries(part: usize) {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"next").unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -893,7 +876,6 @@ async fn unicode_root_actor_and_short_private_comment_remain_exact() {
         card(&manifest(&f.repo, &shared).await, b'U'),
         "Róot 雪".as_bytes()
     );
-    f.private(&["a", "b"]).await;
     let head = match f
         .record(&["a", "b"], b"2026-11-20T00:00:01", b".")
         .await
@@ -956,7 +938,6 @@ async fn original_event_metadata_and_amendments_cannot_bypass_native_validation(
     }
     for mutation in shares::share(mutations, part, EVENT_PARTS) {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         assert_eq!(
             std::fs::metadata(&f.repo).unwrap().permissions().mode() & 0o777,

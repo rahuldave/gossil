@@ -338,9 +338,9 @@ impl super::LocalOwnerRepository {
     /// Name each open leaf of the shared branch of the checkout that stock Fossil
     /// added, for `status`.
     ///
-    /// The shared head of the checkout is on a branch, `trunk` or a shared branch. A
+    /// The head of the checkout is on a branch, `trunk` or a shared branch. A
     /// public open leaf of that branch with no receipt of publication is one that a
-    /// push, a pull or a `fossil commit` in the file added. When the shared head is a
+    /// push, a pull or a `fossil commit` in the file added. When the head is a
     /// leaf too, the two leaves are a fork. Otherwise the first leaf that follows the
     /// head is where the branch moved, and each other leaf is a fork. The queries read
     /// the leaves, the head and the check-ins after the head only, so their cost does
@@ -378,7 +378,7 @@ impl super::LocalOwnerRepository {
             let rows = bounded_rows(
                 &mut tx,
                 "WITH head AS (SELECT b.rid,coalesce((SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),'trunk') AS branch FROM blob b WHERE b.uuid=?1) SELECT CAST(b.uuid AS BLOB),CAST(head.branch AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),EXISTS(SELECT 1 FROM leaf h WHERE h.rid=head.rid) FROM head,leaf l JOIN blob b ON b.rid=l.rid JOIN event e ON e.objid=l.rid JOIN tagxref x ON x.rid=l.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=head.branch WHERE l.rid<>head.rid AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid) AND NOT EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid AND r.supporting_root=b.uuid) ORDER BY l.rid",
-                vec![Value::Text(view.shared_head.clone())],
+                vec![Value::Text(view.head.clone())],
                 limits.parser.entries.saturating_add(1),
                 limits.parser.input_bytes,
                 &mut budget,
@@ -397,7 +397,7 @@ impl super::LocalOwnerRepository {
                     || bounded_scalar(
                         &mut tx,
                         FOLLOWS,
-                        vec![Value::Text(hash.clone()), Value::Text(view.shared_head.clone())],
+                        vec![Value::Text(hash.clone()), Value::Text(view.head.clone())],
                         &mut budget,
                     )
                     .await?

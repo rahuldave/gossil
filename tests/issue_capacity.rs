@@ -8,7 +8,7 @@
 use gossil::gest_task_values::{TaskValueInputs, task_from_values};
 use gossil::native_date::NativeDate;
 use gossil::storage::{
-    AdmissionLimits, IssueLimits, Limits, LocalOwnerRepository, PathScope, PrivateIssueRequest,
+    AdmissionLimits, IssueLimits, Limits, LocalOwnerRepository, PrivateIssueRequest,
 };
 use serde_json::{Value as Json, json};
 use std::path::Path;
@@ -145,7 +145,6 @@ async fn fixture(home: &Path) -> String {
     gos(home, &["i", "init"]);
     std::fs::write(root.join("file"), "content").unwrap();
     vcs(home, &["add", "--path", "file"]);
-    vcs(home, &["scope", "--scope", "private", "--path", "file"]);
     let mut owner = LocalOwnerRepository::open(home.join("repo"), cli_limits().admission)
         .await
         .unwrap();
@@ -169,7 +168,6 @@ async fn create(home: &Path, project: &str, from: u32, to: u32) {
     for n in from..to {
         let request = PrivateIssueRequest {
             artifact: &task(n, project),
-            scope: PathScope::Private,
         };
         owner
             .create_private_issue(request, cli_limits())
@@ -178,27 +176,37 @@ async fn create(home: &Path, project: &str, from: u32, to: u32) {
     }
 }
 
-/// Commit the tracked file with new content.
+/// Commit the tracked file with new content on the private branch `capacity`.
+///
+/// Commit 0 starts the branch from the root, and each later commit follows the
+/// head of the working copy on that branch.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `n` - The number of the commit, which gives the content and the date.
 fn commit(home: &Path, n: u32) {
     std::fs::write(home.join("root").join("file"), format!("content {n}")).unwrap();
+    let branch: &[&str] = if n == 0 {
+        &["--branch", "capacity"]
+    } else {
+        &[]
+    };
     vcs(
         home,
         &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            &format!("commit {n}"),
-            "--date-override",
-            &format!("2099-01-01T00:{:02}:{:02}", n / 60, n % 60),
-            "--allow-future",
-        ],
+            &["commit"][..],
+            branch,
+            &[
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                &format!("commit {n}"),
+                "--date-override",
+                &format!("2099-01-01T00:{:02}:{:02}", n / 60, n % 60),
+                "--allow-future",
+            ],
+        ]
+        .concat(),
     );
 }
 

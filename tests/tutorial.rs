@@ -41,8 +41,8 @@ fn is_fossil(step: &Step) -> bool {
 /// * `steps` - The steps of the page.
 /// # Panics
 /// Panics when the page prints no version, runs no command of one of the verbs, no
-/// shared commit, no shared branch, no refused command, or no publication of a recorded
-/// private file.
+/// private branch, no public commit, a commit with `--scope`, no shared branch, no refused
+/// command, or no publication of a working file of a private branch.
 fn covers_every_feature(steps: &[Step]) {
     assert!(
         steps
@@ -54,7 +54,6 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v init ",
         "gos v open ",
         "gos v add ",
-        "gos v scope ",
         "gos v commit ",
         "gos v status ",
         "gos v timeline ",
@@ -99,34 +98,37 @@ fn covers_every_feature(steps: &[Step]) {
             "the tutorial runs no {verb}"
         );
     }
+    // The page starts a private branch with a commit, and records a public check-in on
+    // trunk with a plain commit, which takes no --scope.
+    assert!(steps.iter().any(|step| {
+        step.command.starts_with("gos v commit ")
+            && step.command.contains("--branch ")
+            && step.output.starts_with("Recorded private check-in: ")
+    }));
+    assert!(steps.iter().any(|step| {
+        step.command.starts_with("gos v commit ")
+            && !step.command.contains("--scope")
+            && step.output.starts_with("Recorded shared check-in: ")
+    }));
     assert!(
-        steps
+        !steps
             .iter()
-            .any(|step| step.command.contains("--scope shared") && step.command.contains("commit"))
+            .any(|step| step.command.starts_with("gos v commit ")
+                && step.command.contains("--scope"))
     );
     assert!(steps.iter().any(|step| {
         step.command.starts_with("gos v branch new ") && step.command.contains("--scope shared")
     }));
     assert!(steps.iter().any(|step| step.status == 1));
-    // The page publishes a recorded private file by its exact path, after a folder
-    // fails to change its scope, and the shared commit names the file.
+    // The page publishes the plan of a private branch: it copies the bytes onto trunk with
+    // cat, and the dry run and a later stock clone name the working file.
     let publish = steps
         .iter()
         .position(|step| {
-            step.command.starts_with("gos v scope ")
-                && step
-                    .command
-                    .ends_with("--scope shared --path agent-notes/plan.md")
+            step.command
+                .starts_with("gos v cat -r plans --path agent-notes/plan.md > ")
         })
         .expect("the tutorial publishes no private file");
-    assert!(steps[..publish].iter().any(
-        |step| step.status == 1 && step.command.ends_with("--scope shared --path agent-notes")
-    ));
-    assert!(
-        steps[publish..]
-            .iter()
-            .any(|step| step.output.contains("private>shared"))
-    );
     assert!(
         steps[publish..]
             .iter()
@@ -138,15 +140,23 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.starts_with("fossil ls ")
                 && step.output.contains("agent-notes/plan.md"))
     );
-    // The page adds an agentic file, which gets the private scope from its role, and a
-    // later stock clone does not hold it.
+    // Until step 6, add refuses an agentic working file, and a later stock clone does not
+    // hold it. `add .` on trunk holds back a new top-level folder and exits 3.
     let trace = steps
         .iter()
         .position(|step| {
-            step.command.starts_with("gos v add ")
-                && step.output.contains("A\tprivate\t\".agents/session.log\"")
+            step.command.starts_with("gos v add --path .agents/")
+                && step.status == 1
+                && step.output.contains("gossil-agentic-glob")
         })
-        .expect("the tutorial adds no agentic file");
+        .expect("the tutorial shows no refused agentic file");
+    assert!(steps.iter().any(|step| {
+        step.command == "gos v add --path ."
+            && step.status == 3
+            && step
+                .output
+                .contains("add held back the new top-level folder")
+    }));
     assert!(steps[trace..].iter().any(|step| {
         step.command.starts_with("fossil ls ")
             && step.output.contains("hello.py")

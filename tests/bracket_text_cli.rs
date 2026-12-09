@@ -130,7 +130,8 @@ fn project() -> tempfile::TempDir {
     temp
 }
 
-/// Record one new private file with a comment.
+/// Record one new working file with a comment on the private branch `notes`. A commit
+/// from `trunk` starts the branch.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `file` - The new file in the checkout root.
@@ -141,23 +142,24 @@ fn project() -> tempfile::TempDir {
 fn record(home: &Path, file: &str, comment: &str, date: &str) -> String {
     std::fs::write(home.join(ROOT).join(file), b"text\n").unwrap();
     vcs(home, &["add", "--path", file]);
-    vcs(home, &["scope", "--scope", "private", "--path", file]);
-    let out = vcs(
-        home,
-        &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            comment,
-            "--date-override",
-            date,
-            "--allow-future",
-        ],
-    );
+    let start: &[&str] = if vcs(home, &["branch", "current"]) == "trunk\n" {
+        &["--branch", "notes"]
+    } else {
+        &[]
+    };
+    let mut args = vec![
+        "commit",
+        "--all-tracked",
+        "--user",
+        "tester",
+        "--comment",
+        comment,
+        "--date-override",
+        date,
+        "--allow-future",
+    ];
+    args.extend_from_slice(start);
+    let out = vcs(home, &args);
     out.strip_prefix("Recorded private check-in: ")
         .and_then(|rest| rest.strip_suffix('\n'))
         .unwrap_or_else(|| panic!("{out}"))

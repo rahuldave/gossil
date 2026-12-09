@@ -133,31 +133,30 @@ fn bound(home: &Path) -> String {
     text(&rows(&home.join("repo"), "SELECT id FROM g_gest_projects")[0][0]).to_owned()
 }
 
-/// Add, scope and commit one new file with the CLI.
+/// Add and commit one new working file with the CLI. The first commit starts the
+/// private branch `notes`, and each later one extends it.
 /// # Arguments
 /// * `home` - The fixture home.
-/// * `n` - The number of the commit, which names the file and the date.
+/// * `n` - The number of the commit, which names the working file and the date.
 fn commit(home: &Path, n: usize) {
     let file = format!("file{n}");
     std::fs::write(home.join("root").join(&file), format!("content {n}")).unwrap();
     vcs(home, &["add", "--path", &file]);
-    vcs(home, &["scope", "--scope", "private", "--path", &file]);
-    vcs(
-        home,
-        &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            &format!("commit {n}"),
-            "--date-override",
-            &format!("2099-01-01T00:00:{n:02}"),
-            "--allow-future",
-        ],
-    );
+    let branch: &[&str] = if n == 1 { &["--branch", "notes"] } else { &[] };
+    let comment = format!("commit {n}");
+    let date = format!("2099-01-01T00:00:{n:02}");
+    let mut args = vec!["commit"];
+    args.extend_from_slice(branch);
+    args.extend_from_slice(&[
+        "--user",
+        "tester",
+        "--comment",
+        &comment,
+        "--date-override",
+        &date,
+        "--allow-future",
+    ]);
+    vcs(home, &args);
 }
 
 /// Read the rows of one query on a separate connection.
@@ -815,7 +814,7 @@ fn vcs_commands_work_beside_tasks() {
     commit(home, 2);
     ok(home, &["i", "task", "create", "After"]);
     let status = vcs(home, &["status"]);
-    assert!(status.contains("R\tprivate\t\"file2\""), "{status}");
+    assert!(status.contains("R\t\"file2\""), "{status}");
     assert_eq!(vcs(home, &["timeline"]).lines().count(), 3);
     assert_eq!(vcs(home, &["log"]).lines().count(), 3);
     vcs(home, &["info"]);

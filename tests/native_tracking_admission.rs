@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=10")
+            Some("CHECK constraint failed: storage_version=11")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {
@@ -257,7 +257,6 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
         "pending_version=0.5",
         "pending_version=0",
         "generation=1",
-        "combined_head='unsupported'",
     ] {
         mutations.push(format!("UPDATE g_checkout SET {assignment}"));
     }
@@ -269,9 +268,6 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
     mutations.push("DELETE FROM g_checkout_owner".into());
     mutations.push("DELETE FROM g_vvar".into());
     mutations.push("UPDATE g_storage SET storage_version=1".into());
-    mutations.push("INSERT INTO g_path_scope VALUES('work','first','shared',NULL)".into());
-    mutations.push("INSERT INTO g_path_scope VALUES('work','first','private',NULL)".into());
-    mutations.push("INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')".into());
     mutations.push(
         "INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')".into(),
     );
@@ -434,8 +430,7 @@ async fn catalog1_never_admits_native_pending_additions() {
         repository_id: "0123456789abcdef0123456789abcdef01234567".into(),
         checkout_id: "legacy".into(),
         registered_root: root.clone(),
-        shared_head: String::new(),
-        combined_head: None,
+        head: String::new(),
         generation: 0,
         pending_version: 0,
     };
@@ -531,16 +526,15 @@ async fn foreign_and_altered_expected_views_preserve_all_state() {
     let before = disk_state(&path).await;
     let foreign_before = disk_state(&foreign_path).await;
     let mut candidates = vec![foreign, initial];
-    for index in 0..7 {
+    for index in 0..6 {
         let mut changed = view.clone();
         match index {
             0 => changed.repository_id = "different-repository".into(),
             1 => changed.checkout_id = "different-checkout".into(),
             2 => changed.registered_root = foreign_root.clone(),
-            3 => changed.shared_head = "different-head".into(),
-            4 => changed.combined_head = Some("different-combined".into()),
-            5 => changed.generation = 1,
-            6 => changed.pending_version = view.pending_version + 1,
+            3 => changed.head = "different-head".into(),
+            4 => changed.generation = 1,
+            5 => changed.pending_version = view.pending_version + 1,
             _ => unreachable!(),
         }
         candidates.push(changed);
@@ -634,7 +628,7 @@ fn registration_text_boundary_runs_complete_raw_byte_matrix() {
     for (table, field) in [
         ("g_checkout", "checkout_id"),
         ("g_checkout", "root"),
-        ("g_checkout", "shared_head"),
+        ("g_checkout", "head"),
         ("g_checkout", "availability"),
         ("g_checkout_owner", "owner_id"),
         ("g_checkout_owner", "root_device"),

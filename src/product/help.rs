@@ -23,6 +23,18 @@ struct VcsCommand {
     own_help: bool,
 }
 
+/// Gives the help text of the temporary rules of `add`, which hold until step 6 of the
+/// build order, where compartments own path patterns.
+const ADD_RULES: &str = "\nUntil compartments come in a later release:
+  - A walk skips each new path that the config row gossil-agentic-glob matches, and
+    add refuses a named one, with status 1.
+  - On a shared branch, add of . adds new working files only below the top-level
+    folders that the working copy tracks. It prints each other new top-level folder or
+    working file, adds the rest, and exits with status 3. When the head holds no
+    file and no path is marked by rm, it adds every new working file.
+  - When the root of the working copy holds .git, add refuses every path, with status 1.
+";
+
 /// Lists each command of the `vcs` group that the product entry dispatches, in help order.
 const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
@@ -52,7 +64,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["add"],
         usage: "Usage: gossil vcs add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
-        summary: "Track files of a checkout, and every file under a directory, as fossil add does",
+        summary: "Track files of a checkout, and every file under a directory, as fossil add does, with three temporary rules",
         own_help: false,
     },
     VcsCommand {
@@ -64,31 +76,25 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["status"],
         usage: "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash]",
-        summary: "List the tracked files, their state, such as edited, removed or missing, and their scope",
-        own_help: false,
-    },
-    VcsCommand {
-        names: &["scope"],
-        usage: "Usage: gossil vcs scope [--repository REPO] [--checkout ID] --scope shared|private --path PATH [--path PATH ...]",
-        summary: "Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope",
+        summary: "List the tracked files and their state, such as edited, removed or missing",
         own_help: false,
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--scope private|shared] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
-        summary: "Record the tracked files of one scope: private by default, or publicly on the shared branch of the checkout with --scope shared",
+        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
+        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one",
         own_help: false,
     },
     VcsCommand {
         names: &["update"],
         usage: "Usage: gossil vcs update [VERSION] [--repository REPO] [--checkout ID] [-n|--dry-run] [-v|--verbose] [--latest] [--nosync]",
-        summary: "Move a clean checkout to a version, the tip of its branch by default, and write its files, keeping the private files at a shared version",
+        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files",
         own_help: false,
     },
     VcsCommand {
         names: &["checkout", "co"],
         usage: "Usage: gossil vcs checkout|co VERSION|--latest [--repository REPO] [--checkout ID]",
-        summary: "Move a clean checkout to a version and write its files, listing each one",
+        summary: "Move a clean working copy to a version and write its files, listing each one",
         own_help: false,
     },
     VcsCommand {
@@ -154,7 +160,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["roles"],
         usage: crate::vcs_roles::USAGE,
-        summary: "Show or set the path patterns whose new files get the private scope, such as .agents/*",
+        summary: "Show or set the path patterns of agentic files, such as .agents/*",
         own_help: false,
     },
     VcsCommand {
@@ -1064,6 +1070,9 @@ pub(super) fn command(name: &OsStr) -> Option<String> {
         let mut out = format!("{}\n\n{}.\n", command.usage, command.summary);
         if command.names.len() > 1 {
             out.push_str(&format!("Names: {}.\n", command.names.join(", ")));
+        }
+        if command.names[0] == "add" {
+            out.push_str(ADD_RULES);
         }
         out
     })

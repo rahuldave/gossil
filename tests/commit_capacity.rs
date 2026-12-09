@@ -142,25 +142,25 @@ fn fixture(home: &Path, files: usize, size: usize) -> Vec<String> {
     names
 }
 
-/// Track `names` and select the private scope for them, in batches of `batch`.
+/// Track `names`, in batches of `batch`.
 /// # Arguments
 /// * `home` - The fixture home.
-/// * `names` - The files.
+/// * `names` - The working files.
 /// * `batch` - The paths that one command names.
 fn track(home: &Path, names: &[String], batch: usize) {
     for batch in names.chunks(batch) {
         let mut add = vec!["add"];
-        let mut scope = vec!["scope", "--scope", "private"];
         for name in batch {
             add.extend(["--path", name]);
-            scope.extend(["--path", name]);
         }
         ok(vcs(home, &add));
-        ok(vcs(home, &scope));
     }
 }
 
-/// Run `gos v commit` of every tracked file.
+/// Run `gos v commit` of every tracked file on the private branch `capacity`.
+///
+/// The commit of day 21, the first of each test, starts the branch from the root
+/// with `--branch capacity`. Each later commit follows the head of the working copy.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `day` - The day of November 2026 of the date override.
@@ -168,20 +168,27 @@ fn track(home: &Path, names: &[String], batch: usize) {
 /// The finished process output.
 fn commit(home: &Path, day: u32) -> Output {
     let date = format!("2026-11-{day:02}T12:00:00");
+    let branch: &[&str] = if day == 21 {
+        &["--branch", "capacity"]
+    } else {
+        &[]
+    };
     vcs(
         home,
         &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            "save",
-            "--date-override",
-            &date,
-        ],
+            &["commit"][..],
+            branch,
+            &[
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                "save",
+                "--date-override",
+                &date,
+            ],
+        ]
+        .concat(),
     )
 }
 
@@ -266,8 +273,8 @@ fn refused(output: Output, message: &str) {
 }
 
 #[test]
-/// A checkout of 300 small files, past each old ceiling, goes through add, scope,
-/// status, commit, a second commit and verify, with `add` and `scope` of one batch.
+/// A checkout of 300 small files, past each old ceiling, goes through add, status,
+/// commit, a second commit and verify, with `add` of one batch.
 /// # Panics
 /// Panics if a command refuses or prints the wrong line.
 fn three_hundred_small_files_commit_twice() {
@@ -278,7 +285,7 @@ fn three_hundred_small_files_commit_twice() {
     let status = ok(vcs(home, &["status"]));
     let rows: Vec<&str> = status.lines().skip(1).collect();
     assert_eq!(rows.len(), 300);
-    assert!(rows.iter().all(|line| line.starts_with("A\tprivate\t")));
+    assert!(rows.iter().all(|line| line.starts_with("A\t")));
     assert!(ok(commit(home, 21)).starts_with("Recorded private check-in: "));
     std::fs::write(home.join("root").join(&names[7]), b"changed").unwrap();
     assert!(ok(commit(home, 22)).starts_with("Recorded private check-in: "));
@@ -288,13 +295,7 @@ fn three_hundred_small_files_commit_twice() {
         "No changes: no tracked file of the commit has changed, so it records nothing",
     );
     let status = ok(vcs(home, &["status"]));
-    assert_eq!(
-        status
-            .lines()
-            .filter(|l| l.starts_with("R\tprivate\t"))
-            .count(),
-        300
-    );
+    assert_eq!(status.lines().filter(|l| l.starts_with("R\t")).count(), 300);
     assert_eq!(
         verify(home),
         "verified: 2 check-ins, 0 issues, 16 tables compared\n"
@@ -375,18 +376,6 @@ fn a_large_file_gives_a_warning_and_no_question() {
     let out = vcs(home, &add);
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stderr), warning);
-    ok(vcs(
-        home,
-        &[
-            "scope",
-            "--scope",
-            "private",
-            "--path",
-            "large.bin",
-            "--path",
-            &names[0],
-        ],
-    ));
     let out = commit(home, 21);
     assert!(
         out.status.success(),
@@ -440,8 +429,8 @@ fn a_commit_waits_behind_a_held_write_lock() {
         .args([
             "--checkout",
             "work",
-            "--scope",
-            "private",
+            "--branch",
+            "capacity",
             "--all-tracked",
             "--user",
             "tester",
@@ -558,7 +547,7 @@ fn gos_changes(home: &Path, flags: &[&str]) -> Vec<(String, String)> {
         .filter_map(|line| {
             let mut parts = line.split('\t');
             let letter = parts.next()?;
-            let path = parts.nth(1)?.trim_matches('"');
+            let path = parts.next()?.trim_matches('"');
             (letter != "R").then(|| (letter.to_owned(), path.to_owned()))
         })
         .collect()

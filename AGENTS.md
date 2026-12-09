@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 10 repository and reads it again; its guide is
+  creation in a catalog 11 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -46,7 +46,7 @@ Read and follow @.agents/instructions/prose.md
   `gos v source add` and `gos v source list`, in `src/vcs_source.rs`, register a Git
   worktree and list the entries. `init` writes the `g_compartment` row `main`, and
   `issue init` the row `issues`. This build writes only the kind `compartment`, and
-  each other table of catalog 10 stays required-empty. `just record-oracle` checks an
+  each other table of catalog 11 stays required-empty. `just record-oracle` checks an
   entry with stock Fossil.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
@@ -154,8 +154,8 @@ or reopens a checkout and publishes or reconstructs its owner-local locator.
 It requires `--repository` and `--checkout`, with `--root` for first
 registration. A first registration refuses an ID or a root that overlaps
 another checkout, then updates to the tip of trunk or to `VERSION`, as
-`fossil open` does, through `MaterializeKind::Open` in `update.rs`. It carries no
-private file of the private line, unless `VERSION` names a private check-in. Open without `--root` binds a moved folder or a moved
+`fossil open` does, through `MaterializeKind::Open` in `update.rs`. A `VERSION` of a
+private branch puts the new working copy on that branch. Open without `--root` binds a moved folder or a moved
 repository file again, through `rebind_checkout` in
 `src/storage/repository/checkout_close.rs`, and refuses a copy.
 
@@ -170,28 +170,36 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 10, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6, 7, 8 or 9 with exit 78 and a message to create a new
-repository; there is no migration. Initialization writes the `ticket-table`
+New repositories start at catalog 11, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7, 8, 9 or 10 with exit 78 and a message to create a
+new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
 rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 10. The metered private put admits
-only catalog 10, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 11. The metered private put admits
+only catalog 11, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
-The private recording library requires the complete tracked set, explicit
-scopes and all seven expected checkout facts. Like Git, it does not read a
+One branch per working copy. A working copy has one head, the check-in that it is
+at, public or private, and its branch is the branch of that head. The head lives in
+`g_checkout.head`.
+
+No working file has a scope, and catalog 11 has no table that holds one. The design
+is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
+`compartment-addressing-amendment.md` of the specification. Compartments, which keep a private working file beside shared ones,
+come in a later step.
+
+The recording library requires the complete tracked set and all six fields of the
+expected `CheckoutView`. Like Git, it does not read a
 file whose size, time, inode and change time match its checkout record, unless the record is
 racy or `--hash` is given. It reads, hashes and stores each other file one at a
-time, under ceilings for each file, artifact and row,
-leaves the shared line as it is, and admits exact
-private history projections. Working files remain unchanged. CLI status
-prints A, R, E (edited), D (pending removal) or ! (missing) and the actual scope.
+time, under ceilings for each file, artifact and row, and admits exact
+history projections. Working files remain unchanged. CLI status
+prints A, R, E (edited), D (pending removal) or ! (missing), with no scope column.
 
 A commit reads, hashes and compresses its files, and makes the deltas of their old
 versions, before it takes the write lock. `prepare_commit` in
@@ -221,12 +229,12 @@ It also stores the racy stamp in the row `racy-stamp` of `g_vvar`, which
 admission accepts beside the three native keys. Each command that writes
 `g_vfile.mtime` must store the stamp.
 
-Both executable and group aliases accept `rm`, with the alias `forget`, `scope`
-and `commit`, and `scope` takes an explicit `--scope`. `rm`
+Both executable and group aliases accept `rm`, with the alias `forget`, and
+`commit`. `gos v scope` is gone. `rm`
 marks a recorded path `deleted=1` in `g_vfile`, as `fossil rm` does, and drops
 a pending addition at once; it never deletes a working file.
 
-Commit requires a scope for each tracked path, and a comment.
+Commit requires a comment.
 Without `--date-override`, or with `now`, a commit, a branch or a tag takes its
 date in its write transaction, through `clock_date` in `recording.rs` and
 `after_newest` in `src/date_option.rs`. The date is the clock in UTC, or one
@@ -242,57 +250,43 @@ such commands at once in 50 checkouts of a repository locked by `gos v lock`.
 `just clock-oracle` unlocks a copy, and checks with the pinned Fossil that a rebuild
 of the copy keeps their dates and their order.
 
-A commit records the paths of one scope, private without `--scope`. An edit of a
-path of the other scope stays pending, and a commit with nothing of its scope to
-record exits with status 1, as `fossil commit` does.
+A commit records every tracked file on the branch of the head, with the head as its
+one parent, in `record_tracked_files` of `recording.rs`. From the root or a public
+head it writes a public check-in S, byte for byte `fossil commit`. From a check-in W
+of a private branch it writes the next W, as `fossil commit` on a private branch does.
+A commit with nothing to record exits with status 1, as `fossil commit` does.
+
 It reads the comment from `-m`/`--comment`, or from a file or standard input with
 `-M`/`--message-file`, as `fossil commit -M` does, up to 999,994,880 bytes, so that
 the comment and the actor fit one row of `event`.
-It leaves each marked path out of the manifest, drops its row and scope, and
+It leaves each marked path out of the manifest, drops its row, and
 refuses a missing tracked file by name. `just remove-oracle` compares rm and
 commit with the pinned Fossil.
 
-`commit --scope shared` records a public check-in S on `trunk`, or on the shared
-branch of the checkout, with the same bytes and native rows as
-`fossil commit`. Beside a private line it then writes,
-in the same transaction, the private check-in L that names the private tip and
-S, with the date and the receipt of S. L has the `mlink` aux rows of
-`fossil rebuild`, from `expected_links` in
-`src/storage/repository/history_proof.rs`.
+`commit --branch NAME` starts a private branch from any head, as `fossil commit
+--private --branch NAME` does. `commit --branch NAME --scope shared` starts a shared
+branch from a public head. `--scope` in any other form exits 69 with `SCOPE_REFUSED`
+of `src/vcs_recording.rs`, before any write. `CommitOptions` carries `branch`,
+`shared`, `close`, `tags` and `dry_run`.
 
 The commit gives each new or
-published artifact a receipt in `g_public_receipt`, and moves `shared_head` and
-`combined_head` of `g_checkout`. `make_public` in
-`src/storage/content/deltify.rs` publishes an existing private file version.
+published artifact a receipt in `g_public_receipt`, and moves the head to the new
+check-in. `make_public` in
+`src/storage/content/deltify.rs` publishes an existing private file version whose
+bytes a public commit records.
 
-`walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks both
-lines. A commit starts from the private tip, from any shared check-in with no
-private line, or from the open tip of a private branch. A shared commit must
-also start from the open leaf of its shared branch. Any other start is refused as
-`would fork`, unless `--branch NAME` starts a branch there. A fossil commit flag
+`walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks
+`trunk`, each shared branch, each private branch and the stock side lines. A commit
+must start from the open leaf of the branch of the head. Any other start is refused
+as `would fork`, unless `--branch NAME` starts a branch there. A fossil commit flag
 that this build lacks and a positional FILE are refused.
 
-`scope` with the exact path of a file changes its stored scope, in
-`src/storage/repository/path_scope.rs`; a directory never does.
-
-`scope_moves`
-lists each file whose stored scope differs from the scope of its version.
-`status` prints it as `private>shared` or `shared>private`, and `update`,
-`checkout`, and `undo` or `redo` to another version refuse it as an unsaved
-change. A private commit
-records neither move. The next shared commit publishes the bytes on disk of a
-file that moves to shared, and leaves a file that moves to private out of S,
-while L keeps it. With no private line, such a withdrawal writes the first L,
-with S as its only parent. `validate_recorded_tracking` in
-`src/storage/repository/recorded_history.rs` returns the moves.
-
-`-n`/`--dry-run` rolls the commit back and prints the `PUBLISH` and `WITHDRAW`
-lines. `just shared-oracle` compares three shared check-ins with the pinned
-Fossil, its rebuild, its open and a stock clone. It also checks two lines with
-a rebuild, an open at each check-in, both clone forms, `FILE` and `file://`,
-and a push, for no private hash, path, branch or comment. Its third test,
-`stock_fossil_matches_a_change_of_scope`, moves a file each way and checks the
-manifests, the public set, a rebuild, both clone forms and a push. `verify` admits the cluster
+`-n`/`--dry-run` rolls the commit back, and for a public commit prints the `PUBLISH`
+line of each path whose bytes it would make public. `just shared-oracle` compares
+public check-ins with the pinned Fossil, its rebuild, its open and a stock clone.
+It checks a private branch beside them with a rebuild, an open at each check-in,
+both clone forms, `FILE` and `file://`, and a push. None of them may hold a private
+hash, path, branch or comment. `verify` admits the cluster
 artifact that a stock Fossil server writes into the Gossil file when a clone
 pulls and `unclustered` holds 100 rows or more, in `admit_clusters` of
 `src/storage/repository/history_proof.rs`. It also admits a checkout fingerprint
@@ -315,10 +309,14 @@ artifacts. `verify` runs it in both proofs, and each write runs it in
 `check_recording_state` of `recording_admission.rs`. Open and reads run it only
 when the check of a checkout registration refuses, through
 `registration_or_exposed`, so that a `fossil publish` of the private tip names
-the artifact. A second check in one write transaction skips the rule and
+the artifact. A read whose working copy is at a private check-in that a stock
+`fossil publish` made public goes on, and prints the note of `published_head` in
+`src/vcs_open.rs`, from `published_private_head` in `update.rs`.
+
+A second check in one write transaction skips the rule and
 `admit_arrivals` when the transaction wrote no watched table since they passed.
 `watched_writes` counts those writes with temporary triggers on every table
-except the eight of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
+except the seven of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
 to that list only when no write of it can change the verdict of either step, as
 the comment of the list explains.
 
@@ -360,7 +358,9 @@ A stock command that rewrites rows in place adds no artifact and no receive reco
 so a write does not see it and `verify` does. Fossil's `ticket_rebuild` runs in
 `fossil configuration pull ticket`, the ticket setup page and `fossil
 test-ticket-rebuild`. With the ticket settings that Gossil wrote, the proof admits its
-rows and those of `fossil test-crosslink`. It admits any `tkt_id`, through `issue_tables` of
+rows and those of `fossil test-crosslink`.
+
+The proof admits any `tkt_id`, through `issue_tables` of
 `issue_ticket.rs`, and an `event` date within 1e-8 of a day of the D card, through
 `event_matches` of `issue_ticket.rs` and `history_proof.rs`. The `mtime` of a check-in
 event, the root included, may also be lower than the D card by up to 30 steps of Fossil's
@@ -383,7 +383,7 @@ Admission in `recording_admission.rs` accepts a `backlink` row whose source is a
 public check-in or a wiki tag, and refuses any other row.
 
 `stock_leaves` gives the `NOTE:` and `WARNING:` lines of
-`status`. When the shared head of the checkout is no longer a leaf, the first
+`status`. When the head of the working copy is no longer a leaf, the first
 stock leaf in RID order that follows it gets the `NOTE:`, and each other leaf a
 `WARNING:` of a fork. `just shared-oracle` runs `tests/stock_fossil_writes.rs`, and the
 guide is the section "Public artifacts that stock Fossil adds" of `docs/vcs.md`.
@@ -391,8 +391,25 @@ guide is the section "Public artifacts that stock Fossil adds" of `docs/vcs.md`.
 `add` of a directory, or of `.` for the root, walks it as `fossil add DIR` does,
 in `Pass::walk` of `src/storage/repository/tracking/capture.rs`. It reads the
 settings `ignore-glob`, `clean-glob` and `dotfiles`, and takes `--dotfiles`,
-`--ignore` and `--clean`. Add reads no byte of a file. New paths stay
-unselected, except agentic paths, which get the private scope. `just add-oracle` compares the walk with `fossil add DIR`.
+`--ignore` and `--clean`. Add reads no byte of a file, and gives no path a scope.
+`just add-oracle` compares the walk with `fossil add DIR`.
+
+Three rules of `add_paths` are TEMPORARY until step 6 of the build order, where
+compartments own path patterns. Each message says so. `tests/vcs_add_directory_cli.rs`
+and `tests/path_roles_cli.rs` hold the cases.
+
+- `gossil-agentic-glob` guards add. `Pass::walk` skips each new path that the list
+  matches as `Found::Agentic`. Add refuses a named path that the list or a folder of
+  it matches, unless it is a tracked working file, through `Roles::guards` in
+  `path_roles.rs`. A named folder is refused even when it holds tracked working files. A tracked path stays tracked.
+- On a shared branch the walk of `.` adds new working files only below the top-level
+  folders that the working copy tracks. It gives each other new top-level name in
+  `AddOutcome::held`, and the CLI prints each one and exits 3 (`HELD_STATUS` in
+  `src/vcs_tracking.rs`). The tracked folders are those of the head check-in and of
+  every `g_vfile` row. A head with no file and no rm-marked row, even with pending adds,
+  and a private branch, take every new working file.
+- Add refuses every path, with exit 1, when the root holds `.git`. `Pass::git_worktree`
+  looks it up relative to the held root, with no gix.
 
 Every command reads content that Fossil stores as a delta, through the one chain
 reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
@@ -405,21 +422,19 @@ checks that both store the same deltas. A delta replaces its row by a `DELETE`
 and an `INSERT` with the same values, in `shrink_content`, so that SQLite merges
 the mostly empty page of an old manifest.
 
-`update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the checkout to
-any version of either line or of a branch. An update to an S keeps the private
-files, and the checkout is then the carried pair of that S and an L, from
-`checkout_tree` and `carry` in `update.rs`. `carry` refuses by name a private
-path that the S holds, before any write.
-
-Plain `update` stays on the branch of the checkout, through `plain_target`, and
-never goes back to an older L. `trunk` names the shared tip. An undo of a carried
-pair keeps its S in the `g_vvar` key `undo_shared`.
+`update` and `checkout`, or `co`, in `src/vcs_update.rs`, move the working copy to
+any version of any branch and write the tree of that version, as `fossil update`
+does. The version becomes the head, so the working copy is then on its branch.
+Plain `update` goes to the open leaf of the branch of the head, through
+`plain_target`. `trunk` names the tip of `trunk`, and `tip` the newest check-in.
+`prev` and `next` stay on the chain of commits of the version. The journal keeps one
+old and one new head, in `old_head` and `new_head` of `g_journal`.
 
 The engine is `src/storage/repository/update.rs`, and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
 transaction writes `g_journal` and `g_journal_file`, and the next write command
 finishes an update that stopped, through `finish_update`. A commit from a
-version that is not the tip is refused. `just update-oracle` compares the lines
-and the trees with the pinned Fossil.
+version that is not the leaf of its branch is refused. `just update-oracle` compares
+the chains of commits and the trees with the pinned Fossil.
 
 `revert`, `undo` and `redo` live in `src/storage/repository/undo.rs` and
 `src/vcs_revert.rs`. Revert and update save the state that they replace in
@@ -427,16 +442,16 @@ and the trees with the pinned Fossil.
 `undo_checkout` and `undo_cmdline` of `g_vvar`, as Fossil does. Each writes
 through the update journal, which reads bytes that the repository lacks from
 the saved row. A commit and a checkout clear the saved state. Admission checks
-the saved state in `check_undo_state`. `just update-oracle` also compares revert,
+the saved state in `check_undo_state`, with the three undo keys of Fossil. `just update-oracle` also compares revert,
 undo and redo with the pinned Fossil.
 
 `cat` in `src/vcs_cat.rs` prints recorded files of a version through
-`cat_files` in `src/storage/repository/file_read.rs`. It reads the lines of
-`update`, selects the version by the names of `update`, with the version of the
+`cat_files` in `src/storage/repository/file_read.rs`. It reads the tree of one
+version. It selects the version by the names of `update`, with the version of the
 checkout when `-r` is absent, as `fossil cat` does, and reads each `--path` through
 the one chain reader. It refuses a missing file in Fossil's words, and `-o`,
 `--out` and `-R` with status 69. `just cat-oracle` compares it with
-`fossil cat -R` at every version of both lines, and in a stock Fossil checkout
+`fossil cat -R` at every version of each branch, and in a stock Fossil checkout
 of a copy.
 
 `diff` in `src/vcs_diff.rs` shows the changes of tracked files through
@@ -495,42 +510,38 @@ a name other than `trunk` is a shared branch, and it refuses a public leaf of a
 Private branches: `src/storage/repository/private_branch.rs` holds `branch new`,
 `branch close` and `branch reopen`, and the admission of their control
 artifacts in `admit_controls`. `commit --branch NAME` writes the first check-in
-W of a branch in `record_tracked_files` of `recording.rs`. W holds the files of
-both scopes as private content. Its P card names its parent, then its base S
-last, and its first check-in has the T cards of `fossil commit --private
---branch`. A row of `g_checkin_scope` records a file whose scope differs from
-the rule that a path of S is shared. `refuse_base_branch` refuses a first W
-whose name is the shared branch of its base S, because Fossil would then take S
-out of `leaf`.
+W of a branch in `record_tracked_files` of `recording.rs`, from any head. W holds
+every tracked file as private content, and has exactly one parent. The first W has
+the T cards of `fossil commit --private --branch`, and cancels the branch of its
+parent. Each later W has no T card.
 
 Close and reopen write private control
 artifacts, where stock Fossil writes public ones. `just branch-oracle` checks
 the names, and a history of private branches against the pinned Fossil, a
 rebuild, an open at each W, both clone forms and a push. The design is the
-branch and tag amendment of the specification, and this build has all six of its slices.
+branch and tag amendment of the specification, as the one-branch decisions of
+`compartment-addressing-amendment.md` amend it.
 
 Shared branches: `branch new --scope shared`, in `new_shared_branch` of
-`private_branch.rs`, and `commit --scope shared --branch NAME` write a public
+`private_branch.rs`, and `commit --branch NAME --scope shared` write a public
 check-in with the T cards of `fossil branch new` and `fossil commit --branch`.
 `commit_with_options` in `recording.rs` takes `--branch` and `--close`, which
-adds `T +closed *`. A shared commit on any shared branch must be at the open
-leaf of its branch, and writes the S and then the L that includes it. A private
-commit there writes an L that includes the shared head. A first L cancels the
-branch of its S, such as `T -sym-release-1 *`.
+adds `T +closed *` and is refused on `trunk`. A plain commit on a shared branch must
+be at the open leaf of its branch, and writes the next S there.
 
 `branch close` and `branch reopen`
 write one public control artifact, with a receipt, for the shared leaves, and a
 private one for the private leaves. `shared_branch_facts` in
 `recorded_history.rs` proves each S of a shared branch. `just branch-oracle`
-also checks a history of shared branches, and the private line on `release-1`,
-against the pinned Fossil.
+also checks a history of shared branches, and a working copy that moves from
+`release-1` to a private branch, against the pinned Fossil.
 
 Tags: `src/vcs_tag.rs` parses `tag add`, `cancel`, `list` and `find`, and
 `src/storage/repository/tags.rs` plans and reads them. `save_control` in
 `private_branch.rs` writes each control artifact, private unless `--scope shared`
 on a public check-in, and `admit_controls` proves them, with a receipt for each
-public one. `commit --tag NAME` puts `T +sym-NAME *` in S only, or in the private
-check-in of a private commit. `validate_recorded_history` compares each
+public one. `commit --tag NAME` puts `T +sym-NAME *` in the new check-in, public or
+private. `validate_recorded_history` compares each
 `tagxref` row of a tag with its newest card. A new branch cancels only the branch
 of its basis. `just branch-oracle` also checks a history of tags against the
 pinned Fossil, a rebuild, both clone forms and a push.
@@ -541,10 +552,22 @@ of a first update lift the pending version to two above the new generation, in
 the receive records that Gossil wrote, with the time of each, and `g_admitted`,
 the mark of what the file admitted. Catalog 10 adds the tables of all five slices
 of the compartment addressing amendment of the specification, the column
-`compartment` of `g_path_scope`, and the ticket column `gossil_declaration`. A later
-change can still add a catalog. Each command
-refuses every catalog 7, 8 or 9 repository, by its schema fingerprint, with exit 78
-and a message to create a new repository.
+`compartment` of `g_path_scope`, and the ticket column `gossil_declaration`.
+
+Catalog 11 drops `g_path_scope`, `g_checkin_scope`, `g_pending_path`, the
+`g_selector` tables, `combined_head`, the pair columns of `g_journal`, the column
+`scope` of `g_undo_vfile` and `undo_head` of `g_checkout_compartment`. It renames
+`shared_head` to `head`, and the journal keeps `old_head` and `new_head`. Catalog 11
+keeps the lift of `next_pending` and the `CHECK` of `g_journal` that requires it. The
+lift served the scope step of an add, which is gone, so a later catalog can lower it.
+A later change can still add a catalog.
+
+Each command refuses every catalog 7, 8, 9 or 10 repository,
+by its marker or its schema fingerprint, with exit 78 and a message to create a new
+repository. `the_catalog_10_of_0_56_is_refused_with_exit_78` in
+`tests/catalog_line.rs` builds catalog 10 from `tests/fixtures/catalog10-from-11.sql`,
+and `the_catalog_10_fixture_has_the_fingerprints_of_catalog_10` checks that the fixture
+gives both catalog 10 fingerprints.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
@@ -554,7 +577,7 @@ Broader crosslinks, merge, propagating tags, hidden branches,
 sync, the other Gest commands and issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
-native ancestry of both lines, newest first, with the immutable shared root last. It preserves
+native ancestry of every branch, each check-in once, newest first, with the immutable shared root last. It preserves
 full hashes and exact native metadata bytes, and checks each event user and
 comment against the U and C cards of its manifest, within one transaction. It
 reads no working-file contents and
@@ -606,7 +629,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 10 with and without that exact trigger, by two
+catalog admits catalog 11 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -626,9 +649,8 @@ file was missing.
 Path roles: `src/storage/repository/path_roles.rs` holds the config row
 `gossil-agentic-glob` of COMP-09, an ordered Fossil glob list. `gos v init` writes
 `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, and an absent row is an empty list.
-`add_paths` in `tracking.rs` gives each new path that a pattern matches a private row of
-`g_path_scope` in the same transaction, and then advances the pending version twice, once
-for the add and once for the scope. `gos v roles show` and `gos v roles set`, in
+The patterns give no path a scope. `add_paths` in `tracking.rs` checks that the row holds a
+value that `encode` writes, and advances the pending version once. `gos v roles show` and `gos v roles set`, in
 `src/vcs_roles.rs`, take `--repository` or the repository of the locator, and need no
 checkout.
 
@@ -843,7 +865,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.56.3. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.57.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

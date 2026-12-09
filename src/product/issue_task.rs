@@ -27,7 +27,7 @@ use super::{IssueFailure, IssueRepository, open_issue_repository};
 use crate::gest_model::primitives::{Id, Priority, TaskStatus};
 use crate::gest_model::task::Model;
 use crate::gest_task_values::{TaskValueInputs, TaskValues, task_from_values};
-use crate::storage::{IssueLimits, PathScope, PrivateIssueRequest};
+use crate::storage::{IssueLimits, PrivateIssueRequest};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
@@ -712,7 +712,6 @@ async fn create_bounded(
         .create_private_issue(
             PrivateIssueRequest {
                 artifact: &artifact,
-                scope: PathScope::Private,
             },
             limits,
         )

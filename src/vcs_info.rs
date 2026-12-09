@@ -97,13 +97,11 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         .registered_root
         .to_str()
         .ok_or("registered root must be UTF-8")?;
-    let effective = view.combined_head.as_deref().unwrap_or(&view.shared_head);
-    let private = view.combined_head.as_deref().unwrap_or("none");
     let output = format!(
-        "repository: {}\nlocal-root: {}\ncheckout: {effective}\nshared-head: {}\nprivate-head: {private}\nfossil-lock: {}\n",
+        "repository: {}\nlocal-root: {}\ncheckout: {}\nfossil-lock: {}\n",
         serde_json::to_string(&options.repository)?,
         serde_json::to_string(root)?,
-        view.shared_head,
+        view.head,
         lock.word(),
     );
     std::io::stdout().lock().write_all(output.as_bytes())?;

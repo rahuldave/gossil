@@ -1128,9 +1128,33 @@ pub(in crate::storage::repository) struct WalkRules {
     /// The patterns of `--clean` or of the setting `clean-glob`, which `fossil add`
     /// also leaves out.
     pub(in crate::storage::repository) clean: crate::glob::Glob,
+    /// The list of the row `gossil-agentic-glob`, or `None` when the row is absent.
+    /// TEMPORARY until step 6 of the build order: the walk leaves out each path that
+    /// it matches, and reports it with [`Found::Agentic`].
+    pub(in crate::storage::repository) agentic: Option<crate::glob::Glob>,
 }
 
 impl WalkRules {
+    /// Say whether the list of `gossil-agentic-glob` matches an entry.
+    /// # Arguments
+    /// * `path` - The path relative to the root.
+    /// * `directory` - Whether the entry is a folder, which is also tried with a final `/`.
+    /// # Returns
+    /// Whether a pattern matches the path.
+    /// # Errors
+    /// Refuses a path over the candidate ceiling of the patterns.
+    fn agentic(&self, path: &str, directory: bool) -> Result<bool, StorageError> {
+        let Some(glob) = &self.agentic else {
+            return Ok(false);
+        };
+        let hit = |candidate: &str| {
+            glob.glob_match(candidate.as_bytes())
+                .map(|index| index > 0)
+                .map_err(|e| StorageError::caused("path role match", e))
+        };
+        Ok(hit(path)? || (directory && hit(&format!("{path}/"))?))
+    }
+
     /// Say whether a path matches an ignore or a clean pattern.
     /// # Arguments
     /// * `path` - The path relative to the root; a directory ends with `/`.
@@ -1160,6 +1184,10 @@ pub(in crate::storage::repository) enum Found {
     /// path is for display, with each byte that is not UTF-8 replaced. The bytes are
     /// the exact path, so they tell two such entries apart.
     Skipped(String, &'static str, Vec<u8>),
+    /// An entry that the list of `gossil-agentic-glob` matches, with its exact path and
+    /// whether it is a folder. The walk does not enter such a folder. TEMPORARY until
+    /// step 6 of the build order.
+    Agentic(String, Vec<u8>, bool),
 }
 
 /// Say whether a name is one that Fossil gives its checkout database and the
@@ -1279,6 +1307,20 @@ impl Pass<'_> {
         Ok(self.root.kind_within(path)? == Some(unix::Kind::Directory))
     }
 
+    /// Say whether the root of the working copy holds an entry `.git`, a folder, a file
+    /// as in a linked Git worktree, or any other kind.
+    ///
+    /// TEMPORARY until step 6 of the build order: add then refuses every path, because
+    /// Git holds the code. The lookup is relative to the held root, with no symlink
+    /// followed, and reads no Git data.
+    /// # Returns
+    /// Whether the entry is there.
+    /// # Errors
+    /// Refuses a failed lookup for a reason other than an absent entry.
+    pub(in crate::storage::repository) fn git_worktree(&self) -> Result<bool, StorageError> {
+        Ok(self.root.kind_within(".git")?.is_some())
+    }
+
     /// Walk a directory of the checkout, as `fossil add DIR` does, and give each
     /// regular file below it that add may track.
     ///
@@ -1296,6 +1338,11 @@ impl Pass<'_> {
     ///   database name counts when its size, after any symlink, is at least 1,024
     ///   bytes;
     /// - a FIFO, socket or device.
+    ///
+    /// TEMPORARY until step 6 of the build order, it also leaves out each path that the
+    /// list of the row `gossil-agentic-glob` matches, and a folder when a pattern
+    /// matches its path with or without a final `/`. It gives each with
+    /// [`Found::Agentic`].
     ///
     /// It reports a symlink, a name that is not UTF-8 and a path that Gossil does not
     /// track as skipped, with the reason, unless a pattern leaves it out first.
@@ -1393,6 +1440,13 @@ impl Pass<'_> {
                     || (entry.kind == unix::Kind::Directory
                         && rules.ignored(&format!("{child}/"))?))
             {
+                continue;
+            }
+            // TEMPORARY until step 6: the list of `gossil-agentic-glob` keeps a path out
+            // after the patterns of Fossil, and the walk tells why.
+            let folder = entry.kind == unix::Kind::Directory;
+            if child.len() <= limits.path_bytes && rules.agentic(&child, folder)? {
+                found.push(Found::Agentic(child, exact(), folder));
                 continue;
             }
             let Ok(name) = std::str::from_utf8(&entry.name) else {
@@ -2908,6 +2962,7 @@ mod tests {
             dotfiles,
             ignore: crate::glob::glob_create(Some(ignore.as_bytes()), limits).unwrap(),
             clean: crate::glob::glob_create(Some(clean.as_bytes()), limits).unwrap(),
+            agentic: None,
         }
     }
 
@@ -2934,6 +2989,9 @@ mod tests {
             match entry {
                 Found::File(path) => files.push(path),
                 Found::Skipped(path, reason, _) => skipped.push(format!("{path}: {reason}")),
+                Found::Agentic(path, _, folder) => {
+                    skipped.push(format!("{path}: agentic {folder}"))
+                }
             }
         }
         files.sort();
@@ -3122,6 +3180,73 @@ mod tests {
             );
         }
         pass.finish().unwrap();
+    }
+
+    /// The list of `gossil-agentic-glob` leaves out a file it matches, and a folder
+    /// whose path it matches with or without a final `/`, after the ignore patterns.
+    /// The walk does not enter such a folder. A pass finds `.git` at the root, as a
+    /// folder or a file, and nowhere else.
+    /// # Panics
+    /// Panics if a walk or a lookup differs.
+    #[test]
+    fn a_walk_leaves_out_the_agentic_paths_and_a_pass_finds_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        for file in [
+            ".claude/a.json",
+            ".claude/deep/b",
+            "scratch/s",
+            "trace/t",
+            "notes.txt",
+            "src/notes.txt",
+            "src/main.c",
+            "ign/x",
+            "sub/.git/config",
+        ] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), b"x").unwrap();
+        }
+        let opened = opened(&root);
+        let pass = Pass::begin(&opened, &[]).unwrap();
+        assert!(!pass.git_worktree().unwrap());
+        let limits = crate::glob::Limits {
+            list_bytes: 1024,
+            candidate_bytes: 4097,
+            patterns: 64,
+            expression_bytes: 4096,
+        };
+        let mut guarded = rules(true, "ign/*", "");
+        guarded.agentic = Some(
+            crate::glob::glob_create(Some(b".claude/*,scratch,notes.txt,ign/*"), limits).unwrap(),
+        );
+        let (files, skipped) = walked(&pass, "", &guarded);
+        assert_eq!(
+            files,
+            ["src/main.c", "src/notes.txt", "sub/.git/config", "trace/t"]
+        );
+        assert_eq!(
+            skipped,
+            [
+                ".claude: agentic true",
+                "notes.txt: agentic false",
+                "scratch: agentic true"
+            ]
+        );
+        pass.finish().unwrap();
+        for git in ["dir", "file"] {
+            let path = root.join(".git");
+            if git == "dir" {
+                std::fs::create_dir(&path).unwrap();
+            } else {
+                std::fs::write(&path, b"gitdir: elsewhere").unwrap();
+            }
+            let pass = Pass::begin(&opened, &[]).unwrap();
+            assert!(pass.git_worktree().unwrap(), "{git}");
+            pass.finish().unwrap();
+            if git == "dir" {
+                std::fs::remove_dir(&path).unwrap();
+            }
+        }
     }
 
     /// Fossil's checkout database names, with their suffixes, are reserved in any
@@ -3368,6 +3493,7 @@ mod tests {
             dotfiles: false,
             ignore: crate::glob::glob_create(Some(b"*.o"), limits).unwrap(),
             clean: crate::glob::glob_create(None, limits).unwrap(),
+            agentic: None,
         };
         let mut work = crate::storage::content::Budget::new(crate::storage::Limits {
             max_stored_bytes: 128,
@@ -3387,6 +3513,29 @@ mod tests {
             .unwrap_err()
             .operation,
             "add ignore pattern"
+        );
+        // A path over the candidate ceiling of the agentic patterns refuses the walk.
+        let wide = crate::glob::Limits {
+            candidate_bytes: 4096,
+            ..limits
+        };
+        let agentic = WalkRules {
+            dotfiles: false,
+            ignore: crate::glob::glob_create(None, wide).unwrap(),
+            clean: crate::glob::glob_create(None, wide).unwrap(),
+            agentic: Some(crate::glob::glob_create(Some(b".agents/*"), limits).unwrap()),
+        };
+        assert_eq!(
+            pass.walk(
+                "",
+                &agentic,
+                super::tests::limits(),
+                &mut work,
+                &mut Vec::new()
+            )
+            .unwrap_err()
+            .operation,
+            "path role match"
         );
         // Exhausted work refuses the walk too.
         let mut tiny = crate::storage::content::Budget::new(crate::storage::Limits {

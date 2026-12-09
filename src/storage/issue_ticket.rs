@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 10 repository.
+//! Store and replay private Gest task and project tickets in a catalog 11 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -45,7 +45,7 @@ use super::recorded_history::{
     bounded_rows, bounded_scalar, charge_retained_text, native_name, parse_recording_budgeted,
     scalar_i64, validate_retained_rows,
 };
-use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, PathScope, Principal, StorageError};
+use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, Principal, StorageError};
 use crate::artifact::{ArtifactType, ParsedArtifact};
 use crate::gest_artifact_values::{ArtifactValueInputs, ArtifactValues, artifact_from_values};
 use crate::gest_project_values::{ProjectValueInputs, ProjectValues, project_from_values};
@@ -140,8 +140,6 @@ const UNSUPPORTED: &str =
 pub struct PrivateIssueRequest<'a> {
     /// The complete creation artifact, as the task or project emitter writes it.
     pub artifact: &'a [u8],
-    /// The requested scope. This build writes [`PathScope::Private`] only.
-    pub scope: PathScope,
 }
 
 /// Ask for the project of `issue init`, which is one private project creation bound to a checkout.
@@ -842,45 +840,35 @@ fn compartment_row(id: &str, name: &str, role: &str, store: &str, backend: Value
 
 /// Give the ID of each tag above the 12 built-in tags, in the order of the receipts that created them.
 ///
-/// The first check-in creates the private branch tag. Each first check-in of a new
-/// branch creates its `sym-NAME` tag, each first use of a tag creates its `sym-NAME`
-/// tag, and each issue creates its `tkt-K` tag. Each takes the next free ID, so the
-/// IDs follow the receipt order.
+/// Each first check-in of a new branch creates its `sym-NAME` tag, each first use of a
+/// tag creates its `sym-NAME` tag, and each issue creates its `tkt-K` tag. Each takes
+/// the next free ID, so the IDs follow the receipt order.
 ///
 /// Within one receipt the order key orders them, then the rank, and then the name. The
 /// order key is 0 for each artifact of Gossil. It is the RID for a check-in, a wiki page
 /// or a control artifact that stock Fossil may have written. A push usually makes its
 /// tags in the order of the RIDs, and the proof accepts any order of them within one
-/// receipt. The rank is 0 for the name of a branch or of a control artifact, and 1 for a
-/// tag of an S or a W. It is 2 for the tag of the private line, 3 for a tag of an L and
-/// 4 for an issue.
+/// receipt. The rank is 0 for the name of a branch or of a control artifact, 1 for a
+/// tag of an S or a W, and 4 for an issue.
 /// # Arguments
-/// * `first_commit` - The receipt of the first private check-in, if any.
-/// * `branch` - The name of the private branch tag.
 /// * `issues` - Every admitted issue.
 /// * `names` - The receipt, the order key, the rank and the `sym-NAME` or `wiki-TITLE`
 ///   tag of each first check-in of a branch, private or shared, of each tag of a
 ///   check-in or a control artifact, and of each wiki page.
 /// # Returns
-/// The ID of the branch tag, or 0 without a check-in, each expected `(tagid, tagname)`
-/// row in ID order, and for each row the receipt of a tag that stock Fossil may have
-/// made, or `None`. Fossil numbers the tags of one pull in the order that it crosslinks
-/// the artifacts, and the rows do not record that order. So the tags of stock Fossil
-/// within one receipt may hold their IDs in any order.
+/// Each expected `(tagid, tagname)` row in ID order, and for each row the receipt of a
+/// tag that stock Fossil may have made, or `None`. Fossil numbers the tags of one pull
+/// in the order that it crosslinks the artifacts, and the rows do not record that
+/// order. So the tags of stock Fossil within one receipt may hold their IDs in any
+/// order.
 pub(super) fn assign_tags(
-    first_commit: Option<i64>,
-    branch: &str,
     issues: &[IssueFact],
     names: &[(i64, i64, u8, String)],
-) -> (i64, Vec<Vec<Value>>, Vec<Option<i64>>) {
-    // A shared commit that starts a branch and writes the first private check-in
-    // beside it makes both tags with one receipt: the name of the branch first, as
-    // the shared check-in comes first, then the tag of the private line. An issue never
-    // shares a receipt with a check-in.
+) -> (Vec<Vec<Value>>, Vec<Option<i64>>) {
+    // An issue never shares a receipt with a check-in.
     let mut created: Vec<(i64, i64, u8, &str)> = issues
         .iter()
         .map(|issue| (issue.receipt, 0, 4, issue.tag.as_str()))
-        .chain(first_commit.map(|receipt| (receipt, 0, 2, branch)))
         .chain(
             names
                 .iter()
@@ -891,7 +879,6 @@ pub(super) fn assign_tags(
     // A name that many first W of private branches share gets its tag at the first.
     let mut made = std::collections::BTreeSet::new();
     created.retain(|(_, _, _, name)| made.insert(*name));
-    let mut branch_id = 0;
     let groups = created
         .iter()
         .map(|(receipt, order, _, _)| (*order != 0).then_some(*receipt))
@@ -899,14 +886,9 @@ pub(super) fn assign_tags(
     let rows = created
         .into_iter()
         .zip(13..)
-        .map(|((_, _, _, name), id)| {
-            if name == branch {
-                branch_id = id;
-            }
-            vec![Value::Integer(id), Value::Text(name.into())]
-        })
+        .map(|((_, _, _, name), id)| vec![Value::Integer(id), Value::Text(name.into())])
         .collect();
-    (branch_id, rows, groups)
+    (rows, groups)
 }
 
 impl WriteTransaction<'_> {
@@ -1632,18 +1614,17 @@ impl LocalOwnerRepository {
     /// # Returns
     /// The stored ticket ID, native name and record.
     /// # Errors
-    /// Refuses a shared scope, the refusals of the checks of each command and an
-    /// artifact that is not one canonical creation. Also refuses a
-    /// ticket ID, tag, artifact or Gest ID that a row already holds, a task whose project
+    /// Gives the refusals of the checks of each command, and refuses an artifact that is
+    /// not one canonical creation. Also refuses a ticket ID, tag, artifact or Gest ID that a row already holds, a task whose project
     /// is missing or archived, exhausted ceilings and SQL failures. The refusal writes
     /// nothing.
     /// # Examples
     /// ```no_run
-    /// use gossil::storage::{IssueLimits, IssueTicket, LocalOwnerRepository, PathScope,
+    /// use gossil::storage::{IssueLimits, IssueTicket, LocalOwnerRepository,
     ///     PrivateIssueRequest, StorageError};
     /// async fn store(owner: &mut LocalOwnerRepository, artifact: &[u8], limits: IssueLimits)
     ///     -> Result<IssueTicket, StorageError> {
-    ///     owner.create_private_issue(PrivateIssueRequest { artifact, scope: PathScope::Private },
+    ///     owner.create_private_issue(PrivateIssueRequest { artifact },
     ///         limits).await
     /// }
     /// ```
@@ -1652,11 +1633,6 @@ impl LocalOwnerRepository {
         request: PrivateIssueRequest<'_>,
         limits: IssueLimits,
     ) -> Result<IssueTicket, StorageError> {
-        if request.scope != PathScope::Private {
-            return Err(StorageError::state(
-                "issue tickets are private only in this build",
-            ));
-        }
         self.write_private_issue(request.artifact, None, limits)
             .await
     }
@@ -1853,8 +1829,8 @@ impl LocalOwnerRepository {
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
-            // An issue write refuses the tables that must stay empty, and a row of
-            // `g_checkin_scope` that names no W, as each write of the VCS does.
+            // An issue write refuses a row in the tables that must stay empty, such as
+            // `g_change` and `g_purged`, as each write of the VCS does.
             tx.require_recording_empty_tables().await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
             fits_rows(&creation, row_ceiling())?;

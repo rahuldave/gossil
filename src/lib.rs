@@ -837,7 +837,7 @@ mod vcs_init;
 mod vcs_lock;
 /// Compose native registration and locator recovery for the product CLI.
 mod vcs_open;
-/// Adapt explicit scope selection and private all-tracked recording for product executables.
+/// Adapt the commit of every tracked file on the branch of the working copy for product executables.
 mod vcs_recording;
 /// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.
 mod vcs_revert;
@@ -851,7 +851,7 @@ mod vcs_tag;
 mod vcs_timeline;
 /// Adapt explicit tracking enrollment and complete tracked status for product executables.
 mod vcs_tracking;
-/// Move a clean checkout to a version with `update` and `checkout`.
+/// Move a clean working copy to a version with `update` and `checkout`.
 mod vcs_update;
 /// Choose the user of a write, and run `user default`.
 mod vcs_user;

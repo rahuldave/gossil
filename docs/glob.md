@@ -66,8 +66,10 @@ setting. JSON rendering remains a follow-up.
 [Add every file under a directory](cli.md#add-every-file-under-a-directory).
 
 Each `gos v add` also uses `glob_create` and `glob_match` for the path roles, the list
-in the config row `gossil-agentic-glob`. A new path that a pattern of that list matches
-gets the private scope. That list has the same ceilings. See
+in the config row `gossil-agentic-glob`. Until compartments come in a later release, add refuses a
+named path that the list matches, and a walk leaves such a path out. A working file that the working
+copy already tracks stays tracked, so a commit on `trunk` publishes it. That list has the same
+ceilings. See
 [Choose the agentic paths](cli.md#choose-the-agentic-paths).
 
 Unix arguments retain their exact bytes. On other platforms, the adapter

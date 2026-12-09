@@ -39,16 +39,10 @@ fn fixture(home: &Path) {
     ok(&vcs(home, &["add", "--path", "file"], true));
     ok(&vcs(
         home,
-        &["scope", "--scope", "private", "--path", "file"],
-        true,
-    ));
-    ok(&vcs(
-        home,
         &[
             "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
+            "--branch",
+            "work",
             "--user",
             "tester",
             "--comment",

@@ -6,9 +6,8 @@
 //! manifest, a fresh open and the full proof of `gos v verify`.
 use gossil::artifact::ParseLimits;
 use gossil::storage::{
-    AdmissionLimits, CheckoutView, InitializeOptions, Limits, LocalOwnerRepository, PathScope,
-    PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, StorageError,
-    TrackingLimits,
+    AdmissionLimits, CheckoutView, CommitOptions, InitializeOptions, Limits, LocalOwnerRepository,
+    PrivateRecordingOutcome, PrivateRecordingRequest, StorageError, TrackingLimits,
 };
 use libsql::Value;
 use std::path::{Path, PathBuf};
@@ -67,10 +66,13 @@ struct Fixture {
     owner: LocalOwnerRepository,
     /// The view that the last write returned.
     view: CheckoutView,
+    /// The hash of the shared root, the head of the working copy before its first commit.
+    shared_root: String,
 }
 
 impl Fixture {
-    /// Make a repository and a checkout that tracks `a`, `b` and `d/c`, all private.
+    /// Make a repository and a working copy that tracks `a`, `b` and `d/c`. Its first
+    /// commit starts the private branch `work`.
     /// # Returns
     /// The fixture, before its first commit.
     /// # Panics
@@ -106,10 +108,10 @@ impl Fixture {
             repo,
             root,
             owner,
+            shared_root: view.head.clone(),
             view,
         };
         fixture.add(&["a", "b", "d/c"]).await.unwrap();
-        fixture.private(&["a", "b", "d/c"]).await;
         fixture
     }
 
@@ -143,27 +145,8 @@ impl Fixture {
         Ok(())
     }
 
-    /// Choose the private scope of paths, and keep the new view.
-    /// # Arguments
-    /// * `paths` - The paths to choose.
-    /// # Panics
-    /// Panics if the choice is refused.
-    async fn private(&mut self, paths: &[&str]) {
-        let selections: Vec<_> = paths
-            .iter()
-            .map(|path| PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        self.view = self
-            .owner
-            .select_path_scopes("work", &self.view, &selections, limits(), tracking())
-            .await
-            .unwrap();
-    }
-
-    /// Commit the tracked paths that rm did not mark, as the CLI does.
+    /// Commit the tracked paths that rm did not mark, as the CLI does. A commit at the
+    /// shared root starts the private branch `work`, and each later commit follows it.
     /// # Arguments
     /// * `second` - The second of the date, after 2026-11-20T00:00:00.
     /// * `tracking` - The tracking ceilings of the commit.
@@ -184,20 +167,24 @@ impl Fixture {
             .map(String::as_str)
             .collect();
         let date = format!("2026-11-20T00:00:{second:02}");
+        let options = CommitOptions {
+            branch: (self.view.head == self.shared_root).then_some("work"),
+            ..CommitOptions::default()
+        };
         let outcome = self
             .owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"commit",
                     date: date.as_bytes(),
                 },
+                options,
                 limits(),
                 tracking,
             )
@@ -299,7 +286,7 @@ async fn manifest_paths(owner: &mut LocalOwnerRepository, hash: &str) -> Vec<Str
 
 #[tokio::test]
 /// A removal of one recorded file keeps the file on disk, marks its row, and the
-/// next commit leaves the path out of the manifest, drops its row and scope, and
+/// next commit leaves the path out of the manifest, drops its row, writes no scope, and
 /// writes the one removal row of `mlink` that Fossil writes.
 /// # Panics
 /// Panics if a step differs.
@@ -336,13 +323,6 @@ async fn remove_one_recorded_file() {
     assert_eq!(
         vfile(&f.repo).await,
         [(1, "a".into(), 0, true), (2, "d/c".into(), 0, true)]
-    );
-    assert_eq!(
-        rows(&f.repo, "SELECT path FROM g_path_scope ORDER BY path").await,
-        [
-            vec![Value::Text("a".into())],
-            vec![Value::Text("d/c".into())]
-        ]
     );
     // fid=0, the parent's rid of b as pid, and mperm=0.
     let removal = rows(
@@ -387,24 +367,16 @@ async fn commit_with_only_a_removal() {
 }
 
 #[tokio::test]
-/// A removal of an added path that was never committed drops its row and its scope
-/// at once, and numbers the other rows again from 1. When the last row goes before
+/// A removal of an added path that was never committed drops its row at once, and numbers the other rows again from 1. When the last row goes before
 /// the first commit, the pending version returns to 0.
 /// # Panics
-/// Panics if a row, a scope or the pending version differs.
+/// Panics if a row or the pending version differs.
 async fn remove_an_added_path_that_was_never_committed() {
     let mut f = Fixture::new().await;
     f.remove(&["a"]).await.unwrap();
     assert_eq!(
         vfile(&f.repo).await,
         [(1, "b".into(), 0, false), (2, "d/c".into(), 0, false)]
-    );
-    assert_eq!(
-        rows(&f.repo, "SELECT path FROM g_path_scope ORDER BY path").await,
-        [
-            vec![Value::Text("b".into())],
-            vec![Value::Text("d/c".into())]
-        ]
     );
     assert!(f.view.pending_version > 0);
     f.reopen_and_verify().await;
@@ -415,18 +387,17 @@ async fn remove_an_added_path_that_was_never_committed() {
     f.reopen_and_verify().await;
     // The checkout is as it was before the first add, so the paths can come back.
     f.add(&["a"]).await.unwrap();
-    f.private(&["a"]).await;
     let one = f.commit(1).await;
     assert_eq!(manifest_paths(&mut f.owner, &one).await, ["a"]);
     f.reopen_and_verify().await;
 }
 
 #[tokio::test]
-/// A path that is removed and added again before the commit stays tracked with its
-/// scope, and the commit changes nothing. After a commit that removed it, an add
-/// tracks the path again with no scope, and the next commit records it again.
+/// A path that is removed and added again before the commit stays tracked, and the
+/// commit changes nothing. After a commit that removed it, an add tracks the path
+/// again, and the next commit records it again.
 /// # Panics
-/// Panics if a row, a scope or a manifest differs.
+/// Panics if a row or a manifest differs.
 async fn remove_and_add_the_same_path() {
     let mut f = Fixture::new().await;
     f.commit(1).await;
@@ -451,16 +422,7 @@ async fn remove_and_add_the_same_path() {
             (3, "a".into(), 0, false)
         ]
     );
-    assert!(
-        f.owner
-            .path_scopes("work", limits(), tracking())
-            .await
-            .unwrap()
-            .iter()
-            .all(|scope| scope.path != "a")
-    );
     f.reopen_and_verify().await;
-    f.private(&["a"]).await;
     let back = f.commit(3).await;
     assert_eq!(manifest_paths(&mut f.owner, &back).await, ["a", "b", "d/c"]);
     f.reopen_and_verify().await;
@@ -564,10 +526,9 @@ async fn remove_every_file() {
             .err()
             .unwrap()
             .to_string(),
-        "unsupported private recording request"
+        "unsupported recording request"
     );
     f.add(&["b"]).await.unwrap();
-    f.private(&["b"]).await;
     let back = f.commit(3).await;
     assert_eq!(manifest_paths(&mut f.owner, &back).await, ["b"]);
     f.reopen_and_verify().await;
@@ -699,7 +660,7 @@ async fn verify_refuses_changed_removal_rows_and_counters() {
             // would pass without it.
             assert_eq!(
                 rows(&f.repo, "SELECT pending_version-generation FROM g_checkout").await,
-                [[Value::Integer(3)]]
+                [[Value::Integer(2)]]
             );
         }
         let repo = f.repo.clone();

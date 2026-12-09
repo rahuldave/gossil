@@ -187,7 +187,7 @@ remove-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_remove_cli stock_fossil_matches_removals -- --ignored --exact
 
-# Move a checkout forward, backward, to the root and back with gos v update and checkout and with the pinned Fossil reference, compare the lines and the trees byte for byte and mode for mode, and read the gos repository with stock Fossil; exit 5 means not-run.
+# Move a working copy forward, backward, to the root and back with gos v update and checkout and with the pinned Fossil reference, compare the chains of commits and the trees byte for byte and mode for mode, and read the gos repository with stock Fossil; exit 5 means not-run.
 update-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -231,7 +231,7 @@ backup-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test backup_cli stock_fossil_reads_a_backup -- --ignored --exact
 
-# Record three shared check-ins with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the shared check-ins, and that verify admits the cluster that a stock pull of 120 shared files writes. Then record shared check-ins beside private files, and check that a fossil rebuild gives the same rows, that fossil open gives each tree of both lines, that both forms of a stock clone and a push hold nothing private, and that gos still verifies. Then move a private file to the shared scope and a shared file to the private scope, and check that the shared manifests and the public blobs equal those of the Fossil commits, that a rebuild gives the same rows, that both forms of a stock clone and a push hold exactly the public set, and that no public blob is a delta of a private one. Last, let stock Fossil add public artifacts to a Gossil file, by a push, a pull, a commit in the file, a tag, a close, an amend, a wiki page, an unversioned file, a merge, a rename, a cherry-pick, a branch and a fork, and check that the reads work, that verify passes or names the true fault and its recovery, that the owner commits again, and that a push sends nothing private. A stock commit on trunk is also checked in two checkouts, each of which must see the new tip and update to it; exit 5 means not-run.
+# Record three check-ins on trunk with gos and with the pinned Fossil reference from one root, and check that the manifests are byte for byte the same, that the native rows equal those of the Fossil commits and of a fossil rebuild, that fossil open gives the tree of gos v checkout, that a stock clone holds the check-ins of trunk, and that verify admits the cluster that a stock pull of 120 shared files writes. just branch-oracle checks the check-ins of private branches. Last, let stock Fossil add public artifacts to a Gossil SQLite file, by a push, a pull, a commit in the SQLite file, a tag, a close, an amend, a wiki page, an unversioned file, a merge, a rename, a cherry-pick, a branch and a fork, and check that the reads work, that verify passes or names the true fault and its recovery, that the owner commits again, and that a push sends nothing private. A stock commit on trunk is also checked in two working copies, each of which must see the new tip and update to it; exit 5 means not-run.
 shared-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -241,8 +241,6 @@ shared-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_matches_shared_commits -- --ignored --exact
-    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_reads_shared_commits_beside_private_files -- --ignored --exact
-    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_shared_cli stock_fossil_matches_a_change_of_scope -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test stock_fossil_writes -- --ignored
 
 # Add a Git repository with gos v source add, then check its record rows against a stock rebuild, both stock clone forms, a stock push back and fossil test-integrity in the pinned Fossil reference; exit 5 means not-run.
@@ -278,7 +276,7 @@ delta-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test delta_storage_cli stock_fossil -- --ignored
 
-# Print each file of each version of both lines with gos v cat and with fossil cat -R on the same repository, by full hash and by prefix, then in a Fossil checkout of a copy at each version with no version and with prev, and compare the bytes, the exit status and the refusal; exit 5 means not-run.
+# Print each file of each version of each branch with gos v cat and with fossil cat -R on the same repository, by full hash and by prefix, then in a Fossil checkout of a copy at each version with no version and with prev, and compare the bytes, the exit status and the refusal; exit 5 means not-run.
 cat-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -300,7 +298,7 @@ path-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test infer_selection_cli stock_fossil_takes_the_same_paths_from_a_subfolder -- --ignored --exact
 
-# Compare branch and tag names, gos v branch, the timeline fields, private branches and shared branches with the pinned Fossil reference; exit 5 means not-run.
+# Compare branch and tag names, gos v branch, the timeline fields, private branches, shared branches and a working copy that moves between them with the pinned Fossil reference; exit 5 means not-run.
 branch-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -312,7 +310,6 @@ branch-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_reads_the_same_names -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_private_branches -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_shared_branches -- --ignored --exact
-    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_the_private_line_on_shared_branches -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_tags -- --ignored --exact
 
 # Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.

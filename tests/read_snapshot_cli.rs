@@ -77,7 +77,8 @@ fn repo(home: &Path) -> PathBuf {
     home.join("repo")
 }
 
-/// Commit the tracked file of the fixture with a new content and date.
+/// Commit the tracked working file of the fixture with a new content and date. The first
+/// check-in starts the private branch `notes`, and each later one extends it.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `n` - The number of the check-in, for the content, the comment and the date.
@@ -86,6 +87,7 @@ fn repo(home: &Path) -> PathBuf {
 fn commit_args(home: &Path, n: u32) -> Vec<String> {
     std::fs::write(home.join("root").join("file"), format!("content {n}\n")).unwrap();
     let repo = repo(home);
+    let branch: &[&str] = if n == 1 { &["--branch", "notes"] } else { &[] };
     [
         "v",
         "commit",
@@ -93,19 +95,23 @@ fn commit_args(home: &Path, n: u32) -> Vec<String> {
         repo.to_str().unwrap(),
         "--checkout",
         "work",
-        "--scope",
-        "private",
-        "--all-tracked",
-        "--user",
-        "tester",
-        "--comment",
-        &format!("check-in {n}"),
-        "--date-override",
-        &format!("2099-01-01T00:00:{n:02}"),
-        "--allow-future",
     ]
+    .into_iter()
+    .chain(branch.iter().copied())
     .map(String::from)
-    .to_vec()
+    .chain(
+        [
+            "--user",
+            "tester",
+            "--comment",
+            &format!("check-in {n}"),
+            "--date-override",
+            &format!("2099-01-01T00:00:{n:02}"),
+            "--allow-future",
+        ]
+        .map(String::from),
+    )
+    .collect()
 }
 
 /// Make a repository with one checkout, one project, two tasks and one check-in.
@@ -133,7 +139,6 @@ fn fixture(home: &Path) -> Vec<String> {
     ok(home, &["i", "task", "create", "Second"]);
     std::fs::write(root.join("file"), "content 1\n").unwrap();
     with("add", &["--path", "file"]);
-    with("scope", &["--scope", "private", "--path", "file"]);
     let args = commit_args(home, 1);
     ok(home, &args.iter().map(String::as_str).collect::<Vec<_>>());
     let listed: serde_json::Value =
@@ -165,7 +170,7 @@ fn reads(home: &Path, ids: &[String]) -> Vec<(Vec<String>, String)> {
     let prefix = ids[0][..8].to_owned();
     vec![
         (select("info"), "checkout: ".into()),
-        (select("status"), "R\tprivate\t\"file\"".into()),
+        (select("status"), "R\t\"file\"".into()),
         (select("timeline"), "check-in 1".into()),
         (select("log"), "check-in 1".into()),
         (
@@ -323,12 +328,11 @@ fn many_readers_run_at_once_beside_a_held_write_lock() {
 }
 
 #[test]
-/// A read-only owner keeps the state of its open. A commit, a `task create`, an `add` and a
-/// `scope` of other processes run beside it without waiting. The owner still reads one check-in
-/// after the root, two tasks and the old tracked state, and its full proof still passes on that
-/// state. The three reads of `status`, the changes, the scopes and the moves of scope, all
-/// read that state, so `status` never lists a mix of two states. A later owner reads the new
-/// state.
+/// A read-only owner keeps the state of its open. A commit, a `task create` and an `add` of
+/// other processes run beside it without waiting. The owner still reads one check-in after the
+/// root, two tasks and the old tracked state, and its full proof still passes on that state.
+/// The read of `status` reads that state too, so `status` never lists a mix of two states. A
+/// later owner reads the new state.
 /// # Panics
 /// Panics if a writer fails, or an owner reads a mixed or a later state.
 fn a_read_snapshot_keeps_the_old_state_while_others_write() {
@@ -372,43 +376,27 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
             (page.len(), tasks.len(), pending.len(), summary.checkins)
         })
     };
-    // The three reads of `status`: the changes, the chosen scopes and the moves of
-    // scope. The changes read the files on disk, so only their paths stay the same.
+    // The read of `status`: the changes. They read the working files, so only their
+    // paths stay the same.
     let status = |owner: &mut LocalOwnerRepository| {
         runtime.block_on(async {
             let changes = owner
                 .checkout_changes("work", false, admission, tracking())
                 .await
                 .unwrap();
-            let scopes = owner
-                .path_scopes("work", admission, tracking())
-                .await
-                .unwrap();
-            let moves = owner
-                .scope_moves("work", admission, tracking())
-                .await
-                .unwrap();
-            let paths: Vec<String> = changes.into_iter().map(|change| change.path).collect();
-            let scopes: Vec<String> = scopes
+            changes
                 .into_iter()
-                .map(|scope| format!("{} {:?}", scope.path, scope.scope))
-                .collect();
-            let moves: Vec<String> = moves
-                .into_iter()
-                .map(|change| format!("{} {:?}>{:?}", change.path, change.recorded, change.chosen))
-                .collect();
-            (paths, scopes, moves)
+                .map(|change| change.path)
+                .collect::<Vec<String>>()
         })
     };
     let mut old = runtime
         .block_on(LocalOwnerRepository::open_read_only(repo(home), admission))
         .unwrap();
     assert_eq!(state(&mut old), (2, 3, 0, 1));
-    // A file recorded in this second is racy, so the first status may list it.
-    let unmoved = (vec!["file Private".to_owned()], Vec::<String>::new());
-    let (paths, scopes, moves) = status(&mut old);
+    // A working file recorded in this second is racy, so the first status may list it.
+    let paths = status(&mut old);
     assert!(paths.iter().all(|path| path == "file"), "{paths:?}");
-    assert_eq!((scopes, moves), unmoved);
     let view = runtime
         .block_on(old.checkout_view("work", admission))
         .unwrap();
@@ -430,26 +418,10 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
             "added",
         ],
     );
-    ok(
-        home,
-        &[
-            "v",
-            "scope",
-            "--repository",
-            path.to_str().unwrap(),
-            "--checkout",
-            "work",
-            "--scope",
-            "shared",
-            "--path",
-            "file",
-        ],
-    );
     assert_eq!(state(&mut old), (2, 3, 0, 1));
-    // The snapshot sees neither the new path nor the new scope. The file on disk now
-    // holds the bytes of the new check-in, so the snapshot shows its edit.
-    let (paths, scopes, moves) = status(&mut old);
-    assert_eq!((scopes, moves), unmoved);
+    // The snapshot does not see the new path. The working file now holds the bytes of
+    // the new check-in, so the snapshot shows its edit.
+    let paths = status(&mut old);
     assert_eq!(paths, ["file"]);
     assert_eq!(
         runtime
@@ -462,15 +434,8 @@ fn a_read_snapshot_keeps_the_old_state_while_others_write() {
         .block_on(LocalOwnerRepository::open_read_only(repo(home), admission))
         .unwrap();
     assert_eq!(state(&mut new), (3, 4, 1, 2));
-    let (paths, scopes, moves) = status(&mut new);
+    let paths = status(&mut new);
     assert!(paths.contains(&"added".to_owned()), "{paths:?}");
-    assert_eq!(
-        (scopes, moves),
-        (
-            vec!["file Shared".to_owned()],
-            vec!["file Private>Shared".to_owned()],
-        )
-    );
 }
 
 /// The tracking ceilings of the test owners.

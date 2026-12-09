@@ -11,6 +11,15 @@ use std::{os::unix::fs::MetadataExt, path::Path};
 
 /// Describe fixed SQL queries that retain raw text bytes and native numeric values.
 struct SnapshotTable {
+    /// The table that the bounds read, which the test of the counts names.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "only the test of the column counts reads the name"
+        )
+    )]
+    table: &'static str,
     /// Number of physical columns, before type/value expansion.
     columns: usize,
     /// Scalar count and total retained byte lengths, evaluated before ownership.
@@ -21,127 +30,155 @@ struct SnapshotTable {
 /// their native type and byte length remain part of the sealed metadata.
 const AUTHORITY_TABLES: &[SnapshotTable] = &[
     SnapshotTable {
+        table: "sqlite_schema",
         columns: 5,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"type\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"tbl_name\" AS BLOB)),0)+coalesce(length(CAST(\"rootpage\" AS BLOB)),0)+coalesce(length(CAST(\"sql\" AS BLOB)),0)),0) FROM \"sqlite_schema\"",
     },
     SnapshotTable {
-        columns: 6,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"singleton\" AS BLOB)),0)+coalesce(length(CAST(\"repository_id\" AS BLOB)),0)+coalesce(length(CAST(\"storage_version\" AS BLOB)),0)+coalesce(length(CAST(\"projection_version\" AS BLOB)),0)+coalesce(length(CAST(\"policy_complete\" AS BLOB)),0)+coalesce(length(CAST(\"checkout_count\" AS BLOB)),0)),0) FROM \"g_storage\"",
+        table: "g_storage",
+        columns: 7,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"singleton\" AS BLOB)),0)+coalesce(length(CAST(\"repository_id\" AS BLOB)),0)+coalesce(length(CAST(\"storage_version\" AS BLOB)),0)+coalesce(length(CAST(\"projection_version\" AS BLOB)),0)+coalesce(length(CAST(\"policy_complete\" AS BLOB)),0)+coalesce(length(CAST(\"checkout_count\" AS BLOB)),0)+coalesce(length(CAST(\"closed_generation\" AS BLOB)),0)),0) FROM \"g_storage\"",
     },
     SnapshotTable {
+        table: "g_local_owner",
         columns: 2,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"singleton\" AS BLOB)),0)+coalesce(length(CAST(\"owner_id\" AS BLOB)),0)),0) FROM \"g_local_owner\"",
     },
     SnapshotTable {
+        table: "g_public_receipt",
         columns: 3,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"native_hash\" AS BLOB)),0)+coalesce(length(CAST(\"validation_class\" AS BLOB)),0)+coalesce(length(CAST(\"supporting_root\" AS BLOB)),0)),0) FROM \"g_public_receipt\"",
     },
     SnapshotTable {
-        columns: 7,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"root\" AS BLOB)),0)+coalesce(length(CAST(\"shared_head\" AS BLOB)),0)+coalesce(length(CAST(\"combined_head\" AS BLOB)),0)+coalesce(length(CAST(\"generation\" AS BLOB)),0)+coalesce(length(CAST(\"pending_version\" AS BLOB)),0)+coalesce(length(CAST(\"availability\" AS BLOB)),0)),0) FROM \"g_checkout\"",
+        table: "g_checkout",
+        columns: 6,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"root\" AS BLOB)),0)+coalesce(length(CAST(\"head\" AS BLOB)),0)+coalesce(length(CAST(\"generation\" AS BLOB)),0)+coalesce(length(CAST(\"pending_version\" AS BLOB)),0)+coalesce(length(CAST(\"availability\" AS BLOB)),0)),0) FROM \"g_checkout\"",
     },
     SnapshotTable {
+        table: "g_checkout_owner",
         columns: 4,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"owner_id\" AS BLOB)),0)+coalesce(length(CAST(\"root_device\" AS BLOB)),0)+coalesce(length(CAST(\"root_inode\" AS BLOB)),0)),0) FROM \"g_checkout_owner\"",
     },
     SnapshotTable {
+        table: "g_vvar",
         columns: 3,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"value\" AS BLOB)),0)),0) FROM \"g_vvar\"",
     },
     SnapshotTable {
+        table: "g_vfile",
         columns: 15,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"id\" AS BLOB)),0)+coalesce(length(CAST(\"vid\" AS BLOB)),0)+coalesce(length(CAST(\"chnged\" AS BLOB)),0)+coalesce(length(CAST(\"deleted\" AS BLOB)),0)+coalesce(length(CAST(\"isexe\" AS BLOB)),0)+coalesce(length(CAST(\"islink\" AS BLOB)),0)+coalesce(length(CAST(\"rid\" AS BLOB)),0)+coalesce(length(CAST(\"mrid\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"pathname\" AS BLOB)),0)+coalesce(length(CAST(\"origname\" AS BLOB)),0)+coalesce(length(CAST(\"mhash\" AS BLOB)),0)+coalesce(length(CAST(\"inode\" AS BLOB)),0)+coalesce(length(CAST(\"ctime\" AS BLOB)),0)),0) FROM \"g_vfile\"",
     },
     SnapshotTable {
-        columns: 3,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"path\" AS BLOB)),0)+coalesce(length(CAST(\"scope\" AS BLOB)),0)),0) FROM \"g_path_scope\"",
-    },
-    SnapshotTable {
+        table: "blob",
         columns: 5,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)+coalesce(length(CAST(\"rcvid\" AS BLOB)),0)+coalesce(length(CAST(\"size\" AS BLOB)),0)+coalesce(length(CAST(\"uuid\" AS BLOB)),0)+coalesce(length(CAST(length(\"content\") AS BLOB)),0)),0) FROM \"blob\"",
     },
     SnapshotTable {
+        table: "event",
         columns: 12,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"type\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"objid\" AS BLOB)),0)+coalesce(length(CAST(\"tagid\" AS BLOB)),0)+coalesce(length(CAST(\"uid\" AS BLOB)),0)+coalesce(length(CAST(\"bgcolor\" AS BLOB)),0)+coalesce(length(CAST(\"euser\" AS BLOB)),0)+coalesce(length(CAST(\"user\" AS BLOB)),0)+coalesce(length(CAST(\"ecomment\" AS BLOB)),0)+coalesce(length(CAST(\"comment\" AS BLOB)),0)+coalesce(length(CAST(\"brief\" AS BLOB)),0)+coalesce(length(CAST(\"omtime\" AS BLOB)),0)),0) FROM \"event\"",
     },
     SnapshotTable {
+        table: "tag",
         columns: 2,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tagid\" AS BLOB)),0)+coalesce(length(CAST(\"tagname\" AS BLOB)),0)),0) FROM \"tag\"",
     },
     SnapshotTable {
+        table: "tagxref",
         columns: 7,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tagid\" AS BLOB)),0)+coalesce(length(CAST(\"tagtype\" AS BLOB)),0)+coalesce(length(CAST(\"srcid\" AS BLOB)),0)+coalesce(length(CAST(\"origid\" AS BLOB)),0)+coalesce(length(CAST(\"value\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"tagxref\"",
     },
     SnapshotTable {
+        table: "leaf",
         columns: 1,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"leaf\"",
     },
     SnapshotTable {
+        table: "rcvfrom",
         columns: 5,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rcvid\" AS BLOB)),0)+coalesce(length(CAST(\"uid\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"nonce\" AS BLOB)),0)+coalesce(length(CAST(\"ipaddr\" AS BLOB)),0)),0) FROM \"rcvfrom\"",
     },
     SnapshotTable {
+        table: "private",
         columns: 1,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"private\"",
     },
     SnapshotTable {
+        table: "unclustered",
         columns: 1,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"unclustered\"",
     },
     SnapshotTable {
+        table: "unsent",
         columns: 1,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"rid\" AS BLOB)),0)),0) FROM \"unsent\"",
     },
     SnapshotTable {
+        table: "plink",
         columns: 5,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"pid\" AS BLOB)),0)+coalesce(length(CAST(\"cid\" AS BLOB)),0)+coalesce(length(CAST(\"isprim\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"baseid\" AS BLOB)),0)),0) FROM \"plink\"",
     },
     SnapshotTable {
+        table: "mlink",
         columns: 8,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"mid\" AS BLOB)),0)+coalesce(length(CAST(\"fid\" AS BLOB)),0)+coalesce(length(CAST(\"pmid\" AS BLOB)),0)+coalesce(length(CAST(\"pid\" AS BLOB)),0)+coalesce(length(CAST(\"fnid\" AS BLOB)),0)+coalesce(length(CAST(\"pfnid\" AS BLOB)),0)+coalesce(length(CAST(\"mperm\" AS BLOB)),0)+coalesce(length(CAST(\"isaux\" AS BLOB)),0)),0) FROM \"mlink\"",
     },
     SnapshotTable {
+        table: "filename",
         columns: 2,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"fnid\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)),0) FROM \"filename\"",
     },
     SnapshotTable {
+        table: "config",
         columns: 3,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"value\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)),0) FROM \"config\"",
     },
     SnapshotTable {
+        table: "user",
         columns: 11,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"uid\" AS BLOB)),0)+coalesce(length(CAST(\"login\" AS BLOB)),0)+coalesce(length(CAST(\"pw\" AS BLOB)),0)+coalesce(length(CAST(\"cap\" AS BLOB)),0)+coalesce(length(CAST(\"cookie\" AS BLOB)),0)+coalesce(length(CAST(\"ipaddr\" AS BLOB)),0)+coalesce(length(CAST(\"cexpire\" AS BLOB)),0)+coalesce(length(CAST(\"info\" AS BLOB)),0)+coalesce(length(CAST(\"mtime\" AS BLOB)),0)+coalesce(length(CAST(\"photo\" AS BLOB)),0)+coalesce(length(CAST(\"jx\" AS BLOB)),0)),0) FROM \"user\"",
     },
     SnapshotTable {
-        columns: 45,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tkt_id\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_uuid\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_mtime\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_ctime\" AS BLOB)),0)+coalesce(length(CAST(\"type\" AS BLOB)),0)+coalesce(length(CAST(\"status\" AS BLOB)),0)+coalesce(length(CAST(\"subsystem\" AS BLOB)),0)+coalesce(length(CAST(\"priority\" AS BLOB)),0)+coalesce(length(CAST(\"severity\" AS BLOB)),0)+coalesce(length(CAST(\"foundin\" AS BLOB)),0)+coalesce(length(CAST(\"private_contact\" AS BLOB)),0)+coalesce(length(CAST(\"resolution\" AS BLOB)),0)+coalesce(length(CAST(\"title\" AS BLOB)),0)+coalesce(length(CAST(\"comment\" AS BLOB)),0)+coalesce(length(CAST(\"archived_at\" AS BLOB)),0)+coalesce(length(CAST(\"assigned_to\" AS BLOB)),0)+coalesce(length(CAST(\"author_id\" AS BLOB)),0)+coalesce(length(CAST(\"author_type\" AS BLOB)),0)+coalesce(length(CAST(\"body\" AS BLOB)),0)+coalesce(length(CAST(\"completed_at\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"description\" AS BLOB)),0)+coalesce(length(CAST(\"email\" AS BLOB)),0)+coalesce(length(CAST(\"entity_id\" AS BLOB)),0)+coalesce(length(CAST(\"entity_type\" AS BLOB)),0)+coalesce(length(CAST(\"gest_id\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_deleted\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_key\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_kind\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_schema\" AS BLOB)),0)+coalesce(length(CAST(\"iteration_id\" AS BLOB)),0)+coalesce(length(CAST(\"label\" AS BLOB)),0)+coalesce(length(CAST(\"metadata\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"phase\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"rel_type\" AS BLOB)),0)+coalesce(length(CAST(\"resolved_at\" AS BLOB)),0)+coalesce(length(CAST(\"source_id\" AS BLOB)),0)+coalesce(length(CAST(\"source_type\" AS BLOB)),0)+coalesce(length(CAST(\"tag_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_type\" AS BLOB)),0)+coalesce(length(CAST(\"task_id\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)),0) FROM \"ticket\"",
+        table: "ticket",
+        columns: 46,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tkt_id\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_uuid\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_mtime\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_ctime\" AS BLOB)),0)+coalesce(length(CAST(\"type\" AS BLOB)),0)+coalesce(length(CAST(\"status\" AS BLOB)),0)+coalesce(length(CAST(\"subsystem\" AS BLOB)),0)+coalesce(length(CAST(\"priority\" AS BLOB)),0)+coalesce(length(CAST(\"severity\" AS BLOB)),0)+coalesce(length(CAST(\"foundin\" AS BLOB)),0)+coalesce(length(CAST(\"private_contact\" AS BLOB)),0)+coalesce(length(CAST(\"resolution\" AS BLOB)),0)+coalesce(length(CAST(\"title\" AS BLOB)),0)+coalesce(length(CAST(\"comment\" AS BLOB)),0)+coalesce(length(CAST(\"archived_at\" AS BLOB)),0)+coalesce(length(CAST(\"assigned_to\" AS BLOB)),0)+coalesce(length(CAST(\"author_id\" AS BLOB)),0)+coalesce(length(CAST(\"author_type\" AS BLOB)),0)+coalesce(length(CAST(\"body\" AS BLOB)),0)+coalesce(length(CAST(\"completed_at\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"description\" AS BLOB)),0)+coalesce(length(CAST(\"email\" AS BLOB)),0)+coalesce(length(CAST(\"entity_id\" AS BLOB)),0)+coalesce(length(CAST(\"entity_type\" AS BLOB)),0)+coalesce(length(CAST(\"gest_id\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_deleted\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_key\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_kind\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_schema\" AS BLOB)),0)+coalesce(length(CAST(\"iteration_id\" AS BLOB)),0)+coalesce(length(CAST(\"label\" AS BLOB)),0)+coalesce(length(CAST(\"metadata\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"phase\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"rel_type\" AS BLOB)),0)+coalesce(length(CAST(\"resolved_at\" AS BLOB)),0)+coalesce(length(CAST(\"source_id\" AS BLOB)),0)+coalesce(length(CAST(\"source_type\" AS BLOB)),0)+coalesce(length(CAST(\"tag_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_type\" AS BLOB)),0)+coalesce(length(CAST(\"task_id\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_declaration\" AS BLOB)),0)),0) FROM \"ticket\"",
     },
     SnapshotTable {
-        columns: 42,
-        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tkt_id\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_rid\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_mtime\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_user\" AS BLOB)),0)+coalesce(length(CAST(\"login\" AS BLOB)),0)+coalesce(length(CAST(\"username\" AS BLOB)),0)+coalesce(length(CAST(\"mimetype\" AS BLOB)),0)+coalesce(length(CAST(\"icomment\" AS BLOB)),0)+coalesce(length(CAST(\"archived_at\" AS BLOB)),0)+coalesce(length(CAST(\"assigned_to\" AS BLOB)),0)+coalesce(length(CAST(\"author_id\" AS BLOB)),0)+coalesce(length(CAST(\"author_type\" AS BLOB)),0)+coalesce(length(CAST(\"body\" AS BLOB)),0)+coalesce(length(CAST(\"completed_at\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"description\" AS BLOB)),0)+coalesce(length(CAST(\"email\" AS BLOB)),0)+coalesce(length(CAST(\"entity_id\" AS BLOB)),0)+coalesce(length(CAST(\"entity_type\" AS BLOB)),0)+coalesce(length(CAST(\"gest_id\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_deleted\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_key\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_kind\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_schema\" AS BLOB)),0)+coalesce(length(CAST(\"iteration_id\" AS BLOB)),0)+coalesce(length(CAST(\"label\" AS BLOB)),0)+coalesce(length(CAST(\"metadata\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"phase\" AS BLOB)),0)+coalesce(length(CAST(\"priority\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"rel_type\" AS BLOB)),0)+coalesce(length(CAST(\"resolved_at\" AS BLOB)),0)+coalesce(length(CAST(\"source_id\" AS BLOB)),0)+coalesce(length(CAST(\"source_type\" AS BLOB)),0)+coalesce(length(CAST(\"status\" AS BLOB)),0)+coalesce(length(CAST(\"tag_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_type\" AS BLOB)),0)+coalesce(length(CAST(\"task_id\" AS BLOB)),0)+coalesce(length(CAST(\"title\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)),0) FROM \"ticketchng\"",
+        table: "ticketchng",
+        columns: 43,
+        bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"tkt_id\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_rid\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_mtime\" AS BLOB)),0)+coalesce(length(CAST(\"tkt_user\" AS BLOB)),0)+coalesce(length(CAST(\"login\" AS BLOB)),0)+coalesce(length(CAST(\"username\" AS BLOB)),0)+coalesce(length(CAST(\"mimetype\" AS BLOB)),0)+coalesce(length(CAST(\"icomment\" AS BLOB)),0)+coalesce(length(CAST(\"archived_at\" AS BLOB)),0)+coalesce(length(CAST(\"assigned_to\" AS BLOB)),0)+coalesce(length(CAST(\"author_id\" AS BLOB)),0)+coalesce(length(CAST(\"author_type\" AS BLOB)),0)+coalesce(length(CAST(\"body\" AS BLOB)),0)+coalesce(length(CAST(\"completed_at\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"description\" AS BLOB)),0)+coalesce(length(CAST(\"email\" AS BLOB)),0)+coalesce(length(CAST(\"entity_id\" AS BLOB)),0)+coalesce(length(CAST(\"entity_type\" AS BLOB)),0)+coalesce(length(CAST(\"gest_id\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_deleted\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_key\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_kind\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_schema\" AS BLOB)),0)+coalesce(length(CAST(\"iteration_id\" AS BLOB)),0)+coalesce(length(CAST(\"label\" AS BLOB)),0)+coalesce(length(CAST(\"metadata\" AS BLOB)),0)+coalesce(length(CAST(\"name\" AS BLOB)),0)+coalesce(length(CAST(\"phase\" AS BLOB)),0)+coalesce(length(CAST(\"priority\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"rel_type\" AS BLOB)),0)+coalesce(length(CAST(\"resolved_at\" AS BLOB)),0)+coalesce(length(CAST(\"source_id\" AS BLOB)),0)+coalesce(length(CAST(\"source_type\" AS BLOB)),0)+coalesce(length(CAST(\"status\" AS BLOB)),0)+coalesce(length(CAST(\"tag_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_id\" AS BLOB)),0)+coalesce(length(CAST(\"target_type\" AS BLOB)),0)+coalesce(length(CAST(\"task_id\" AS BLOB)),0)+coalesce(length(CAST(\"title\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)+coalesce(length(CAST(\"gossil_declaration\" AS BLOB)),0)),0) FROM \"ticketchng\"",
     },
     SnapshotTable {
+        table: "g_gest_projects",
         columns: 5,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"scope_key\" AS BLOB)),0)+coalesce(length(CAST(\"id\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)+coalesce(length(CAST(\"archived_at\" AS BLOB)),0)),0) FROM \"g_gest_projects\"",
     },
     SnapshotTable {
+        table: "g_gest_tasks",
         columns: 12,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"scope_key\" AS BLOB)),0)+coalesce(length(CAST(\"id\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"title\" AS BLOB)),0)+coalesce(length(CAST(\"priority\" AS BLOB)),0)+coalesce(length(CAST(\"status\" AS BLOB)),0)+coalesce(length(CAST(\"description\" AS BLOB)),0)+coalesce(length(CAST(\"assigned_to\" AS BLOB)),0)+coalesce(length(CAST(\"metadata\" AS BLOB)),0)+coalesce(length(CAST(\"resolved_at\" AS BLOB)),0)+coalesce(length(CAST(\"created_at\" AS BLOB)),0)+coalesce(length(CAST(\"updated_at\" AS BLOB)),0)),0) FROM \"g_gest_tasks\"",
     },
     SnapshotTable {
+        table: "g_project_binding",
         columns: 3,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)+coalesce(length(CAST(\"root\" AS BLOB)),0)),0) FROM \"g_project_binding\"",
     },
     SnapshotTable {
+        table: "g_checkout_project",
         columns: 2,
         bounds: "SELECT count(*),coalesce(sum(coalesce(length(CAST(\"checkout_id\" AS BLOB)),0)+coalesce(length(CAST(\"project_id\" AS BLOB)),0)),0) FROM \"g_checkout_project\"",
     },
 ];
 
+/// The indexes in [`AUTHORITY_TABLES`] of the schema, `g_storage`, `g_local_owner` and
+/// `config`, which each check of the principal charges.
+const PRINCIPAL_TABLES: [usize; 4] = [0, 1, 2, 20];
+
 /// Find a row, in a table that a checkout owns, whose checkout ID is not the text ID
 /// of a registration. Its cost grows with the rows of the checkouts, which each command
 /// already reads, and not with the history.
-const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_path_scope x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_pending_path x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
+const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
 
 /// The query that checks that `g_admitted` holds its one row, and that the row names no
 /// RID and no receive ID above the largest of the file.
@@ -173,12 +210,11 @@ const MOVE_MARK: &str =
 /// in every check, skipped or not. `admit_arrivals` reads them in the full proof,
 /// which runs only when `ARRIVED` finds new rows of `blob` or `rcvfrom`, both watched.
 /// Add a table here only after the same reasoning holds for it.
-pub(super) const UNWATCHED_TABLES: [&str; 8] = [
+pub(super) const UNWATCHED_TABLES: [&str; 7] = [
     "g_checkout",
     "g_file_undo",
     "g_journal",
     "g_journal_file",
-    "g_path_scope",
     "g_undo_vfile",
     "g_vfile",
     "g_vvar",
@@ -309,7 +345,7 @@ impl WriteTransaction<'_> {
             // validate_principal owns schema rows and these complete policy tables.
             // Precharge the full surfaces before its existing fixed queries run.
             // A content read repeats this check, so each surface is reserved once per admission.
-            for index in [0, 1, 2, 21] {
+            for index in PRINCIPAL_TABLES {
                 let table = &AUTHORITY_TABLES[index];
                 let rows = self.query_bound(table.bounds, vec![]).await?;
                 let (_, bytes) = authority_bounds(&rows, table.columns)?;
@@ -588,7 +624,7 @@ impl WriteTransaction<'_> {
         width: usize,
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
-        let checkouts = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head) ORDER BY c.checkout_id", vec![], count, width, budget).await?;
+        let checkouts = bounded_rows(self, "SELECT c.checkout_id,c.head,b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=c.head ORDER BY c.checkout_id", vec![], count, width, budget).await?;
         // A head with no blob drops its row, so the count finds it.
         let selection = || StorageError::state("recording native checkout selection");
         ensure(
@@ -729,7 +765,7 @@ impl WriteTransaction<'_> {
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
         budget.charge_decoded(width.min(4096).saturating_add(256))?;
-        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS c.combined_head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE NOT EXISTS(SELECT 1 FROM g_journal j WHERE j.checkout_id=f.checkout_id)) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
+        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_head=c.head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE NOT EXISTS(SELECT 1 FROM g_journal j WHERE j.checkout_id=f.checkout_id)) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
         // The checkout ID is a key, so at most one row comes.
         let valid = state.iter().any(|row| match row.as_slice() {
             [
@@ -940,10 +976,10 @@ impl WriteTransaction<'_> {
     /// Check the registration of each checkout, and name a public artifact that shows
     /// private data when the check refuses.
     ///
-    /// `fossil publish` of the private tip of a checkout leaves the checkout at a head
-    /// that is no longer private, which the check of the registration refuses. The
-    /// refusal of [`WriteTransaction::refuse_exposed`] names the artifact and gives the
-    /// recovery, so it comes first.
+    /// A stock command can leave a registration that the check refuses, such as one
+    /// whose head is no longer a check-in. When a public artifact shows private data,
+    /// the refusal of [`WriteTransaction::refuse_exposed`] names the artifact and gives
+    /// the recovery, so it comes first.
     /// # Arguments
     /// * `principal` - Sealed owner binding.
     /// * `shared` - The hash of the shared root.
@@ -975,9 +1011,9 @@ impl WriteTransaction<'_> {
 
     /// Check exact owner/root and scalar boundaries independently of private history.
     ///
-    /// The shared head is the root, or a public check-in. A check-in of stock Fossil has
-    /// no receipt, and a checkout is at one after an update to it. A combined head is a
-    /// private check-in.
+    /// The one head of the working copy, in `head`, is the root or a check-in, public or
+    /// private. A check-in of stock Fossil has no receipt, and a checkout is at one after
+    /// an update to it.
     ///
     /// Before the first check-in, the pending version is 0 exactly when the checkout
     /// tracks nothing. After it, the version is above 0, and a commit that removed the
@@ -999,7 +1035,7 @@ impl WriteTransaction<'_> {
         // Admission reads no folder, so it checks the spelling of each root alone: an
         // absolute path with no NUL, no empty, `.` or `..` component and no final `/`.
         // The view of the selected checkout then checks its folder.
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.head)='text' AND (c.head IS ?3 OR (length(CAST(c.head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=c.head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+1) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
         if valid.is_empty() || valid.iter().any(|row| row != &vec![Value::Integer(1)]) {
             return Err(StorageError::state("unsupported recording checkout state"));
         }
@@ -1037,7 +1073,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 10 that this build does not write yet.
+            // The tables of catalog 11 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",
@@ -1154,25 +1190,12 @@ impl WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM g_message_context_target)",
             ),
             (
-                "g_pending_path",
-                "SELECT EXISTS(SELECT 1 FROM g_pending_path)",
-            ),
-            (
                 "g_project_workspaces",
                 "SELECT EXISTS(SELECT 1 FROM g_project_workspaces)",
             ),
             (
                 "g_record_diagnostic",
                 "SELECT EXISTS(SELECT 1 FROM g_record_diagnostic)",
-            ),
-            ("g_selector", "SELECT EXISTS(SELECT 1 FROM g_selector)"),
-            (
-                "g_selector_member",
-                "SELECT EXISTS(SELECT 1 FROM g_selector_member)",
-            ),
-            (
-                "g_selector_revision",
-                "SELECT EXISTS(SELECT 1 FROM g_selector_revision)",
             ),
             ("g_stash", "SELECT EXISTS(SELECT 1 FROM g_stash)"),
             ("g_stashfile", "SELECT EXISTS(SELECT 1 FROM g_stashfile)"),
@@ -1223,16 +1246,6 @@ impl WriteTransaction<'_> {
         if self.query_bound("SELECT EXISTS(SELECT 1 FROM backlink k WHERE NOT ((k.srctype=0 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=k.srcid AND e.type='ci') AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=k.srcid)) OR (k.srctype=2 AND EXISTS(SELECT 1 FROM tag t WHERE t.tagid=k.srcid AND t.tagname GLOB 'wiki-*'))))", vec![]).await? != vec![vec![Value::Integer(0)]] {
             return Err(StorageError::state(
                 "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
-            ));
-        }
-        // Each row of `g_checkin_scope` names a check-in W of a private branch: a
-        // private check-in whose branch is neither the private line nor `trunk`. The
-        // table holds a row only where a commit on a private branch chose another scope
-        // than the rule, so the scan stays small. The command that reads a W checks its
-        // rows against its tree, and `verify` checks every row.
-        if self.query_bound("SELECT EXISTS(SELECT 1 FROM g_checkin_scope s WHERE NOT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 WHERE b.uuid=s.checkin AND x.value NOT GLOB 'gossil-private/*' AND x.value<>'trunk'))", vec![]).await? != vec![vec![Value::Integer(0)]] {
-            return Err(StorageError::state(
-                "a row of g_checkin_scope names no check-in of a private branch",
             ));
         }
         Ok(())
@@ -1454,13 +1467,13 @@ mod tests {
             .await
             .unwrap();
         let mut tx = store.begin_write().await.unwrap();
-        tx.execute("CREATE TABLE g_path_scope(checkout_id TEXT,path TEXT,scope TEXT)")
+        tx.execute("CREATE TABLE g_vvar(checkout_id TEXT,name TEXT,value TEXT)")
             .await
             .unwrap();
-        tx.execute("INSERT INTO g_path_scope VALUES('','','')")
+        tx.execute("INSERT INTO g_vvar VALUES('','','')")
             .await
             .unwrap();
-        let table = &AUTHORITY_TABLES[8];
+        let table = &AUTHORITY_TABLES[6];
         let charge = 3 * 128 + 64;
         let mut work = budget(charge * 2 - 1);
         assert_eq!(
@@ -1486,6 +1499,46 @@ mod tests {
             tx.preflight_authority_table(table, &mut enough)
                 .await
                 .is_ok()
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    /// Each entry of [`AUTHORITY_TABLES`] counts and charges every column of its table in
+    /// the newest catalog, so the test fails on a column added without its count. The
+    /// indexes of [`PRINCIPAL_TABLES`] name the four tables of the principal.
+    #[tokio::test]
+    async fn authority_tables_count_every_column_of_the_newest_catalog() {
+        let mut store = LocalStore::open_inner(Path::new(":memory:"), false)
+            .await
+            .unwrap();
+        let mut tx = store.begin_write().await.unwrap();
+        tx.install_schema_newest().await.unwrap();
+        for table in AUTHORITY_TABLES {
+            let columns = tx
+                .query(&format!(
+                    "SELECT name FROM pragma_table_info('{}') ORDER BY cid",
+                    table.table
+                ))
+                .await
+                .unwrap();
+            assert_eq!(columns.len(), table.columns, "{}", table.table);
+            for column in columns {
+                let name = text_value(&column[0], table.table).unwrap();
+                assert!(
+                    table.bounds.contains(&format!("\"{name}\"")),
+                    "{} misses {name}",
+                    table.table
+                );
+            }
+            assert!(
+                table.bounds.ends_with(&format!("FROM \"{}\"", table.table)),
+                "{}",
+                table.table
+            );
+        }
+        assert_eq!(
+            PRINCIPAL_TABLES.map(|index| AUTHORITY_TABLES[index].table),
+            ["sqlite_schema", "g_storage", "g_local_owner", "config"]
         );
         tx.rollback().await.unwrap();
     }

@@ -1,6 +1,6 @@
--- Catalog10 checkout namespace, as in catalogs 7 to 9: the catalog1 checkout tables, and the inode and the
--- change time (ctime, in nanoseconds) of each file in g_vfile and g_undo_vfile.
--- g_undo_vfile also keeps the chosen scope of each saved pending addition.
+-- Catalog11 checkout namespace: the catalog1 checkout tables, and the inode and the change
+-- time (ctime, in nanoseconds) of each working file in g_vfile and g_undo_vfile. Catalogs 7
+-- to 10 also kept a scope in g_undo_vfile, which catalog 11 drops.
 -- Native fields retain spelling, affinity, defaults and nullable behavior.
 -- Explicit differences: checkout FK; composite scoped row IDs and uniques;
 -- native documentary REFERENCES omitted; vmerge sentinel IDs preserved.
@@ -52,7 +52,7 @@ CREATE TABLE g_undo_vfile(
  checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
  id INT, vid INT, chnged INT, deleted NUM, isexe NUM, islink NUM,
  rid INT, mrid INT, mtime INT, pathname TEXT, origname TEXT, mhash TEXT,
- inode INT, ctime INT, scope TEXT
+ inode INT, ctime INT
 );
 CREATE INDEX g_undo_vfile_checkout ON g_undo_vfile(checkout_id);
 CREATE TABLE g_undo_vmerge(

@@ -95,7 +95,7 @@ async fn cumulative_adds_survive_reopen_and_leave_working_bytes_live() {
         .add_files("work", &["alpha"], &second, limits(), tracking())
         .await
         .unwrap();
-    assert_eq!(third.shared_head, first.shared_head);
+    assert_eq!(third.head, first.head);
     assert_eq!(third.generation, 0);
     assert_eq!(third.pending_version, 2);
     assert_eq!(std::fs::read(root.join("zeta")).unwrap(), b"first");
@@ -283,7 +283,7 @@ async fn stale_snapshot_and_repository_inode_alias_are_refused() {
 async fn publication_counts(path: &Path) -> Vec<libsql::Value> {
     let db = libsql::Builder::new_local(path).build().await.unwrap();
     let c = db.connect().unwrap();
-    let mut rows=c.query("SELECT (SELECT count(*) FROM blob),(SELECT count(*) FROM event),(SELECT count(*) FROM plink),(SELECT count(*) FROM private),(SELECT count(*) FROM g_pending_path),(SELECT count(*) FROM g_path_scope)",()).await.unwrap();
+    let mut rows=c.query("SELECT (SELECT count(*) FROM blob),(SELECT count(*) FROM event),(SELECT count(*) FROM plink),(SELECT count(*) FROM private)",()).await.unwrap();
     let row = rows.next().await.unwrap().unwrap();
     (0..row.column_count())
         .map(|i| row.get_value(i).unwrap())
@@ -536,13 +536,6 @@ async fn totals_do_not_bound_add() {
         owner.tracked_paths("work", tiny, tracking()).await.unwrap(),
         ["a", "b"]
     );
-    assert!(
-        owner
-            .path_scopes("work", tiny, tracking())
-            .await
-            .unwrap()
-            .is_empty()
-    );
 }
 
 /// Add refuses a path that differs from a tracked path only by case, or whose
@@ -723,7 +716,10 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         )
         .await
         .unwrap();
+    // TEMPORARY until step 6: the head holds no working file and no path is marked by
+    // `rm`, so this is the first import, and pending adds do not end it.
     assert_eq!(next.added, ["d/.dot", "top"]);
+    assert_eq!((next.branch.as_str(), next.held.len()), ("trunk", 0));
     // Options replace the settings: no ignore and no clean pattern.
     let options = AddOptions {
         ignore: Some(String::new()),

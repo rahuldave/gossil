@@ -90,8 +90,8 @@ async fn recorded_history(
 ```
 
 Replace `work` with an existing checkout ID. Rows preserve native date, actor
-and comment bytes, and full verified hashes. The check-ins of both lines come
-newest first, and the shared empty root comes last. The shared empty root alone is a
+and comment bytes, and full verified hashes. The check-ins of every branch come
+newest first, each once, and the shared empty root comes last. The shared empty root alone is a
 valid result before the first commit. A missing checkout or an artifact over its ceiling returns an error
 rather than an empty or truncated history.
 

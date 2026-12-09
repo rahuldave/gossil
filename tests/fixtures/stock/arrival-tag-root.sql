@@ -1,6 +1,6 @@
-INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(15,15,10,148,'b3452b9d8d8c79a7f0e2cfed69852bbf3a52effa2ce02f582003f8d54773308d',x'00000094789c05c13b0ec2300c00d03da7c88e8afc499cba3347280b9b9db830802a1518b83def5d3201c98434415bb12e0516aa679e35adf9f4febda663df3f76cf55cadc311a51e300e3c2b514b52d36a9114c507bb0a22941474455c38161d44184487abae6c31edf67bae5e1de645031679f7978872acab8b16b03204f7ffc7526b4');
-INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(15,'g',2461382.153071633,15,NULL,NULL,NULL,NULL,'rahul',NULL,'Edit [5648c1e72273e0a3|5648c1e722]: Add tag "rootag".',NULL,NULL);
-INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461382.153071632,NULL,NULL);
-INSERT INTO "tag"(rowid,"tagid","tagname") VALUES(20,20,'sym-rootag');
-INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(21,20,1,15,1,NULL,2461382.153071632,1);
-INSERT INTO "unclustered"(rowid,"rid") VALUES(15,15);
+INSERT INTO "blob"(rowid,"rid","rcvid","size","uuid","content") VALUES(14,14,10,148,'d96cf57db957cc5125a24785089057f0f9297b0ef4b60ac4afb895277ff00116',x'00000094789c0dca3d0ec2300c06d03da7c88e8aeccff973678e5016362b756000552a30707b3abf778920948931912ec4736a73ae670885259edebfd7b46fdbc7ee3197d43a7b05aa389924c929a90d1f25bb0b287717655350676655e395ddd0a914a0f4708dbb3dbecf708b18ba8e6a55a0fd7874f0aa2ad4dc8bb584f007eeb02645');
+INSERT INTO "event"(rowid,"type","mtime","objid","tagid","uid","bgcolor","euser","user","ecomment","comment","brief","omtime") VALUES(14,'g',2461383.575662385,14,NULL,NULL,NULL,NULL,'rahul',NULL,'Edit [5648c1e72273e0a3|5648c1e722]: Add tag "rootag".',NULL,NULL);
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(10,10,1,2461383.5756623843,NULL,NULL);
+INSERT INTO "tag"(rowid,"tagid","tagname") VALUES(19,19,'sym-rootag');
+INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(17,19,1,14,1,NULL,2461383.5756623843,1);
+INSERT INTO "unclustered"(rowid,"rid") VALUES(14,14);

@@ -3,8 +3,7 @@
 use super::*;
 use crate::artifact::ParseLimits;
 use crate::storage::{
-    InitializeOptions, Limits, PathScope, PathScopeSelection, PrivateRecordingOutcome,
-    PrivateRecordingRequest,
+    CommitOptions, InitializeOptions, Limits, PrivateRecordingOutcome, PrivateRecordingRequest,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -180,7 +179,7 @@ impl Fixture {
             .await
             .unwrap();
         let mut fixture = Self {
-            versions: vec![view.shared_head.clone()],
+            versions: vec![view.head.clone()],
             _temp: temp,
             repository,
             root,
@@ -239,34 +238,28 @@ impl Fixture {
                 .add_files("work", &added, &self.view, limits, tracking)
                 .await
                 .unwrap();
-            let selections: Vec<_> = added
-                .iter()
-                .map(|p| PathScopeSelection {
-                    path: (*p).into(),
-                    scope: PathScope::Private,
-                })
-                .collect();
-            self.view = self
-                .owner
-                .select_path_scopes("work", &self.view, &selections, limits, tracking)
-                .await
-                .unwrap();
         }
         let paths: Vec<&str> = new.iter().copied().collect();
+        // The first commit starts the private branch `work`, and each later commit
+        // follows it.
+        let options = CommitOptions {
+            branch: (self.versions.len() == 1).then_some("work"),
+            ..CommitOptions::default()
+        };
         let outcome = self
             .owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"User",
                     comment: b"save",
                     date: date.as_bytes(),
                 },
+                options,
                 limits,
                 tracking,
             )
@@ -361,8 +354,8 @@ fn clear() {
     write::HOOK.with(|slot| *slot.borrow_mut() = None);
 }
 
-/// Moves forward and backward give exact trees, and a move to the root keeps the
-/// private files. Each empty directory goes, and the proof passes at each step.
+/// Moves forward and backward give exact trees, and a move to the root writes its
+/// empty tree. Each empty directory goes, and the proof passes at each step.
 #[tokio::test]
 async fn updates_move_between_versions_and_keep_the_proof() {
     let mut f = Fixture::new().await;
@@ -371,7 +364,7 @@ async fn updates_move_between_versions_and_keep_the_proof() {
     let outcome = f.update(&v1[..8]).await.unwrap();
     f.holds(V1);
     f.verified().await;
-    assert_eq!(f.view.combined_head.as_deref(), Some(v1.as_str()));
+    assert_eq!(f.view.head, v1);
     assert_eq!(f.view.generation, 4);
     let lines: Vec<(&str, &str)> = outcome
         .changes
@@ -390,7 +383,7 @@ async fn updates_move_between_versions_and_keep_the_proof() {
         ]
     );
     assert_eq!(outcome.modified, 4);
-    // A commit from an older version would fork the private line.
+    // A commit from an older version would fork the branch.
     std::fs::write(f.root.join("a"), b"fork").unwrap();
     let view = f.view.clone();
     let fork = f
@@ -402,7 +395,6 @@ async fn updates_move_between_versions_and_keep_the_proof() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "d/b", "m", "x"],
-                scope: PathScope::Private,
                 actor: b"User",
                 comment: b"fork",
                 date: b"2026-11-20T00:00:09",
@@ -418,20 +410,20 @@ async fn updates_move_between_versions_and_keep_the_proof() {
         fork.operation
     );
     std::fs::write(f.root.join("a"), b"one").unwrap();
-    // next, then the root, then the tip.
+    // next, then the root, then back, then the leaf of the branch.
     f.update("next").await.unwrap();
     f.holds(V2);
-    // Each private version includes the root, and an update to the root keeps the
-    // private files, so it gives the same version and writes nothing.
-    let shared = f.versions[0].clone();
-    let outcome = f.update(&shared).await.unwrap();
-    assert!(!outcome.wrote && outcome.modified == 0);
-    f.holds(V2);
+    // The root holds no file, so an update to it removes every working file.
+    let root = f.versions[0].clone();
+    let outcome = f.update(&root).await.unwrap();
+    assert!(outcome.wrote);
+    f.holds(&[]);
     f.verified().await;
-    assert_eq!(
-        f.view.combined_head.as_deref(),
-        Some(f.versions[2].as_str())
-    );
+    assert_eq!(f.view.head, root);
+    let v2 = f.versions[2].clone();
+    f.update(&v2).await.unwrap();
+    f.holds(V2);
+    assert_eq!(f.view.head, v2);
     let outcome = f.run(None, MaterializeKind::Update, false).await.unwrap();
     f.holds(V3);
     f.verified().await;
@@ -652,7 +644,7 @@ async fn a_retry_after_the_plan_names_the_planned_version() {
     let again = planned.lock().unwrap().clone().unwrap();
     let outcome = f.update(&again).await.unwrap();
     assert_eq!(outcome.to.hash, prev);
-    assert_eq!(f.view.combined_head.as_deref(), Some(prev.as_str()));
+    assert_eq!(f.view.head, prev);
     assert_ne!(prev, tip);
     f.verified().await;
 }
@@ -705,7 +697,7 @@ async fn a_crash_at_each_step_is_finished_by_recovery() {
         assert!(f.finish().await.unwrap(), "{point} {path}");
         f.holds(V1);
         f.verified().await;
-        assert_eq!(f.view.combined_head.as_deref(), Some(v1.as_str()));
+        assert_eq!(f.view.head, v1);
         assert!(!f.finish().await.unwrap());
     }
 }
@@ -897,7 +889,7 @@ async fn tamper(repository: &Path, sql: &str) {
 #[tokio::test]
 async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
     const RECOVERING: &str = "UPDATE g_checkout SET availability='recovering';";
-    const JOURNAL: &str = "INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,shared_head,combined_head,shared_head,combined_head,'pending' FROM g_checkout;";
+    const JOURNAL: &str = "INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,head,head,'pending' FROM g_checkout;";
     let refused = "the journal of an unfinished update does not match the checkout";
     let cases = [
         ("a journal on a ready checkout", JOURNAL.to_owned()),
@@ -912,19 +904,19 @@ async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
         (
             "a journal of another generation",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-2,pending_version-1,pending_version,generation-1,shared_head,combined_head,shared_head,combined_head,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-2,pending_version-1,pending_version,generation-1,head,head,'pending' FROM g_checkout;"
             ),
         ),
         (
             "a journal of another pending version",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version,pending_version+1,generation,shared_head,combined_head,shared_head,combined_head,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version,pending_version+1,generation,head,head,'pending' FROM g_checkout;"
             ),
         ),
         (
             "a journal of another head",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,shared_head,combined_head,shared_head,NULL,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,head,'0','pending' FROM g_checkout;"
             ),
         ),
         (
@@ -982,8 +974,8 @@ async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
     f.holds(V3);
 }
 
-/// After a crash, commit, rm and scope each refuse until the update finishes, and
-/// change nothing.
+/// After a crash, commit and rm each refuse until the update finishes, and change
+/// nothing.
 #[tokio::test]
 async fn writes_wait_for_an_unfinished_update() {
     let mut f = Fixture::new().await;
@@ -1008,7 +1000,6 @@ async fn writes_wait_for_an_unfinished_update() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "d/b", "m", "x"],
-                scope: PathScope::Private,
                 actor: b"User",
                 comment: b"x",
                 date: b"2026-11-20T00:00:09",
@@ -1023,21 +1014,7 @@ async fn writes_wait_for_an_unfinished_update() {
         .remove_files("work", &["a"], &view, limits, tracking)
         .await
         .unwrap_err();
-    let scope = f
-        .owner
-        .select_path_scopes(
-            "work",
-            &view,
-            &[PathScopeSelection {
-                path: "a".into(),
-                scope: PathScope::Private,
-            }],
-            limits,
-            tracking,
-        )
-        .await
-        .unwrap_err();
-    for error in [commit, rm, scope] {
+    for error in [commit, rm] {
         assert!(
             error.operation.contains("did not finish"),
             "{}",
@@ -1219,29 +1196,16 @@ async fn the_timeline_starts_at_the_tip_after_an_update() {
             .collect();
         assert_eq!(listed, tip_first, "{target}");
     }
-    // A commit at the shared root would fork the line too.
+    // The root stays the leaf of trunk, because the private branch leaves it, so a
+    // commit at the root records a public check-in on trunk.
     std::fs::write(f.root.join("n"), b"new").unwrap();
     f.view = f
         .owner
         .add_files("work", &["n"], &f.view, bounds(), tracking())
         .await
         .unwrap();
-    f.view = f
-        .owner
-        .select_path_scopes(
-            "work",
-            &f.view,
-            &[PathScopeSelection {
-                path: "n".into(),
-                scope: PathScope::Private,
-            }],
-            bounds(),
-            tracking(),
-        )
-        .await
-        .unwrap();
     let view = f.view.clone();
-    let fork = f
+    let outcome = f
         .owner
         .commit_private_tracked_files(
             "work",
@@ -1250,21 +1214,20 @@ async fn the_timeline_starts_at_the_tip_after_an_update() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["n"],
-                scope: PathScope::Private,
                 actor: b"User",
-                comment: b"fork",
+                comment: b"trunk",
                 date: b"2026-11-20T00:00:09",
             },
             bounds(),
             tracking(),
         )
         .await
-        .unwrap_err();
-    assert!(
-        fork.operation.starts_with("would fork"),
-        "{}",
-        fork.operation
-    );
+        .unwrap();
+    let PrivateRecordingOutcome::Recorded { private, .. } = outcome else {
+        panic!("no change");
+    };
+    assert!(!private);
+    f.verified().await;
 }
 
 /// With the repository inside the checkout, a version that holds a file at the name
@@ -1690,11 +1653,10 @@ async fn recovery_stops_at_each_kind_of_change() {
     }
 }
 
-/// A pending addition whose file is gone still refuses the move, with or without a
-/// scope, and keeps its row.
+/// A pending addition whose file is gone still refuses the move, and keeps its row.
 #[tokio::test]
 async fn a_missing_pending_addition_refuses_the_move() {
-    for scoped in [false, true] {
+    {
         let mut f = Fixture::new().await;
         let v1 = f.versions[1].clone();
         std::fs::write(f.root.join("n"), b"new").unwrap();
@@ -1704,23 +1666,11 @@ async fn a_missing_pending_addition_refuses_the_move() {
             .add_files("work", &["n"], &view, bounds(), tracking())
             .await
             .unwrap();
-        if scoped {
-            let view = f.view.clone();
-            let selection = [PathScopeSelection {
-                path: "n".into(),
-                scope: PathScope::Private,
-            }];
-            f.view = f
-                .owner
-                .select_path_scopes("work", &view, &selection, bounds(), tracking())
-                .await
-                .unwrap();
-        }
         std::fs::remove_file(f.root.join("n")).unwrap();
         let error = f.update(&v1).await.unwrap_err();
         assert!(
             error.operation.contains("ADDED    n"),
-            "{scoped}: {}",
+            "{}",
             error.operation
         );
         f.holds(V3);
@@ -1801,17 +1751,18 @@ async fn a_mode_change_never_follows_a_moved_directory() {
     assert_eq!(mode & 0o111, 0o111, "the moved file kept its bit");
 }
 
-/// A checkout whose current version is not a version of the private line is refused
-/// by the walk of every write and by the proof, and nothing is written.
+/// A working copy whose head is not a check-in of the history is refused when the
+/// SQLite file opens, since admission requires the head to be the root or a check-in,
+/// and nothing is written.
 #[tokio::test]
-async fn a_current_version_off_the_private_line_is_refused() {
+async fn a_head_that_is_no_checkin_is_refused() {
     let f = Fixture::new().await;
     // The checkout and its native keys both name the hash of a file, which is no
-    // check-in of the line.
+    // check-in of the history.
     tamper(
         &f.repository,
         "CREATE TEMP TABLE off AS SELECT rid,uuid FROM blob WHERE rid=(SELECT rid FROM g_vfile WHERE pathname='a');\
-         UPDATE g_checkout SET combined_head=(SELECT uuid FROM off);\
+         UPDATE g_checkout SET head=(SELECT uuid FROM off);\
          UPDATE g_vvar SET value=(SELECT CAST(rid AS TEXT) FROM off) WHERE name='checkout';\
          UPDATE g_vvar SET value=(SELECT uuid FROM off) WHERE name='checkout-hash';",
     )
@@ -1843,14 +1794,11 @@ async fn a_current_version_off_the_private_line_is_refused() {
             verify
         }
     };
-    assert_eq!(
-        message,
-        "recording checkout version is not on the private line"
-    );
+    assert_eq!(message, "unsupported recording checkout state");
     f.holds(V3);
 }
 
-/// `update current` moves to the tip, as an update with no version does, and
+/// `update current` moves to the leaf of the branch, as an update with no version does, and
 /// `checkout current` stays and writes nothing.
 #[tokio::test]
 async fn current_means_the_tip_for_update_and_here_for_checkout() {
@@ -1864,13 +1812,10 @@ async fn current_means_the_tip_for_update_and_here_for_checkout() {
         .unwrap();
     assert!(!stayed.wrote);
     f.holds(V1);
-    assert_eq!(f.view.combined_head.as_deref(), Some(v1.as_str()));
+    assert_eq!(f.view.head, v1);
     f.update("current").await.unwrap();
     f.holds(V3);
-    assert_eq!(
-        f.view.combined_head.as_deref(),
-        Some(f.versions[3].as_str())
-    );
+    assert_eq!(f.view.head, f.versions[3]);
 }
 
 /// The tests of revert, undo and redo, which share the fixture of the update.

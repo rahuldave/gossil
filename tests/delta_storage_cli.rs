@@ -100,7 +100,11 @@ fn verb(home: &Path, verb: &str, rest: &[&str]) -> String {
     ok(home, &args)
 }
 
-/// Commit every tracked file at one second of 2099-01-01.
+/// Commit every tracked file at one second of 2099-01-01, on the private branch `delta`.
+///
+/// The commit of second 1, the first of each history, starts the branch from the root
+/// with `--branch delta`, as `fossil commit --private` starts its branch. Each later
+/// commit follows the head of the working copy on that branch.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `second` - The second of the date.
@@ -108,21 +112,28 @@ fn verb(home: &Path, verb: &str, rest: &[&str]) -> String {
 /// Standard output.
 fn commit(home: &Path, second: u32) -> String {
     let date = format!("2099-01-01T00:00:{second:02}");
+    let branch: &[&str] = if second == 1 {
+        &["--branch", "delta"]
+    } else {
+        &[]
+    };
     verb(
         home,
         "commit",
         &[
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            "change",
-            "--date-override",
-            &date,
-            "--allow-future",
-        ],
+            branch,
+            &[
+                "--all-tracked",
+                "--user",
+                "tester",
+                "--comment",
+                "change",
+                "--date-override",
+                &date,
+                "--allow-future",
+            ],
+        ]
+        .concat(),
     )
 }
 
@@ -219,9 +230,6 @@ fn history(home: &Path) -> PathBuf {
                 "notes.txt",
             ];
             verb(home, "add", &paths);
-            let mut scope = vec!["--scope", "private"];
-            scope.extend(paths);
-            verb(home, "scope", &scope);
         }
         commit(home, version as u32 + 1);
     }
@@ -270,7 +278,7 @@ fn versions(repo: &Path, file: &str) -> Vec<i64> {
 
 #[test]
 /// With old file versions and old manifests stored as deltas, `status`, `timeline`,
-/// `verify`, `task list`, `task show`, `task create`, `add`, `scope`, `rm` and `commit`
+/// `verify`, `task list`, `task show`, `task create`, `add`, `rm` and `commit`
 /// all succeed. Every version reads back with its exact bytes. A commit of the
 /// oldest content again reads that version through its whole chain and stores no copy.
 fn every_command_reads_a_history_stored_as_deltas() {
@@ -278,9 +286,11 @@ fn every_command_reads_a_history_stored_as_deltas() {
     let home = temp.path();
     let repo = history(home);
     let before = deltify::contents(&repo);
-    // The commits stored five old versions of the large file and five old manifests as
-    // deltas. The small file and the first manifest's public parent stay full.
-    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 10);
+    // The commits stored five old versions of the large file and four old manifests as
+    // deltas. The small file and the public root stay full. The first manifest of the
+    // branch holds the T cards of a new branch, so its delta against the next is not
+    // under three quarters of its size, and it stays full, as `content_deltify` does.
+    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 9);
     let big_versions = versions(&repo, "big.txt");
     // The oldest version is the deepest link. Its chain passes every later version.
     let mut depth = 0;
@@ -312,7 +322,7 @@ fn every_command_reads_a_history_stored_as_deltas() {
     assert_eq!(deltify::contents(&repo), before);
 
     let status = verb(home, "status", &[]);
-    assert!(status.contains("R\tprivate\t\"big.txt\""), "{status}");
+    assert!(status.contains("R\t\"big.txt\""), "{status}");
     let timeline = verb(home, "timeline", &["-n", "0"]);
     assert_eq!(timeline.lines().count(), 7, "{timeline}");
     let repo_text = repo.to_str().unwrap();
@@ -344,11 +354,6 @@ fn every_command_reads_a_history_stored_as_deltas() {
     std::fs::write(root.join("big.txt"), big(0)).unwrap();
     std::fs::write(root.join("extra.txt"), "a new file\n").unwrap();
     verb(home, "add", &["--path", "extra.txt"]);
-    verb(
-        home,
-        "scope",
-        &["--scope", "private", "--path", "extra.txt"],
-    );
     verb(home, "rm", &["--path", "notes.txt"]);
     let blobs = integer(&repo, "SELECT count(*) FROM blob");
     assert!(commit(home, 30).starts_with("Recorded private check-in: "));
@@ -373,7 +378,7 @@ fn verify_refuses_each_broken_chain() {
     let home = temp.path();
     let repo = history(home);
     let original = deltify::contents(&repo);
-    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 10);
+    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 9);
     let big_versions = versions(&repo, "big.txt");
     let (oldest, second, newest) = (big_versions[0], big_versions[1], big_versions[5]);
     let name_of = |rid: i64| {
@@ -454,9 +459,10 @@ fn verify_refuses_each_broken_chain() {
         assert!(out.stdout.is_empty(), "{change}");
         assert_eq!(std::fs::read(&copy).unwrap(), before, "{change}");
     }
-    // The newest manifest, stored in full, named as a delta of the oldest: a loop that
-    // the timeline meets when it reads the manifests.
-    let (oldest_manifest, newest_manifest) = (manifests[0], manifests[5]);
+    // The newest manifest, stored in full, named as a delta of the oldest one stored as a
+    // delta, the second: a loop that the timeline meets when it reads the manifests. The
+    // first manifest of the branch is stored in full.
+    let (oldest_manifest, newest_manifest) = (manifests[1], manifests[5]);
     sql(
         &repo,
         &format!("INSERT INTO delta(rid,srcid) VALUES({newest_manifest},{oldest_manifest})"),
@@ -537,7 +543,7 @@ fn stock_fossil_reads_and_deltifies_a_gos_history() {
     // its own deltas.
     deltify::undeltify_all(&original);
     let before = deltify::contents(&repo);
-    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 10);
+    assert_eq!(integer(&repo, "SELECT count(*) FROM delta"), 9);
     let integrity = fossil(&reference, home, &["test-integrity", "-R", &repo_text]);
     assert!(integrity.contains("0 errors"), "{integrity}");
     assert!(integrity.contains("integrity-check: ok"), "{integrity}");
@@ -560,7 +566,7 @@ fn stock_fossil_reads_and_deltifies_a_gos_history() {
         args.push(&repo_text);
         fossil(&reference, home, &args);
         assert!(
-            integer(&repo, "SELECT count(*) FROM delta") >= 10,
+            integer(&repo, "SELECT count(*) FROM delta") >= 9,
             "{step} made no deltas"
         );
         assert!(
@@ -760,7 +766,6 @@ fn gos_scenario(home: &Path, steps: &[Step]) -> (PathBuf, BTreeMap<String, Vec<u
         write_step(&root, step);
         for file in &step.adds {
             verb(home, "add", &["--path", file]);
-            verb(home, "scope", &["--scope", "private", "--path", file]);
         }
         for file in &step.removes {
             verb(home, "rm", &["--path", file]);
@@ -880,7 +885,9 @@ fn commit_stores_old_versions_as_deltas_and_reads_every_version() {
         ),
         0
     );
-    // Each older manifest is a delta of the next newer one.
+    // Each older manifest is a delta of the next newer one, except the first of the
+    // branch, whose T cards of a new branch keep its delta over three quarters of its
+    // size, so it stays full, as `content_deltify` does.
     let manifests: Vec<i64> = sql(
         &repo,
         "SELECT objid FROM event WHERE type='ci' AND objid>1 ORDER BY mtime",
@@ -889,7 +896,14 @@ fn commit_stores_old_versions_as_deltas_and_reads_every_version() {
     .into_iter()
     .map(|row| *row[0].as_integer().unwrap())
     .collect();
-    for pair in manifests.windows(2) {
+    assert_eq!(
+        integer(
+            &repo,
+            &format!("SELECT count(*) FROM delta WHERE rid={}", manifests[0])
+        ),
+        0
+    );
+    for pair in manifests[1..].windows(2) {
         assert_eq!(
             integer(
                 &repo,
@@ -922,7 +936,6 @@ fn the_public_root_takes_no_private_source() {
     let root = home.join("root");
     std::fs::write(root.join("copy.txt"), &root_bytes).unwrap();
     verb(home, "add", &["--path", "copy.txt"]);
-    verb(home, "scope", &["--scope", "private", "--path", "copy.txt"]);
     commit(home, 20);
     assert_eq!(
         integer(&repo, "SELECT rid FROM g_vfile WHERE pathname='copy.txt'"),
@@ -1211,11 +1224,6 @@ fn one_add_of_two_paths(home: &Path, reference: Option<&Path>) -> PathBuf {
         let root = work.canonicalize().unwrap();
         verb(home, "open", &["--root", root.to_str().unwrap()]);
         verb(home, "add", &["--path", "b.txt", "--path", "a.txt"]);
-        verb(
-            home,
-            "scope",
-            &["--scope", "private", "--path", "b.txt", "--path", "a.txt"],
-        );
         commit(home, 1);
         for name in ["b.txt", "a.txt"] {
             std::fs::write(work.join(name), second(name)).unwrap();
@@ -1312,17 +1320,17 @@ fn stock_fossil_orders_one_add_of_two_paths_the_same_way() {
     assert_eq!(file_storage(&ours), file_storage(&theirs));
 }
 
-/// Make a repository with 30 shared and 30 private files, a shared and a private commit
-/// of every file, then shared commits of one changed shared file each.
+/// Make a repository with 60 files in two folders, one commit of every file on trunk,
+/// then commits on trunk of one changed file each.
 /// # Arguments
 /// * `home` - An empty fixture home.
-/// * `edits` - The count of shared commits after the first two.
+/// * `edits` - The count of commits after the first.
 /// # Returns
 /// The repository file.
-fn two_lines(home: &Path, edits: u32) -> PathBuf {
+fn trunk_history(home: &Path, edits: u32) -> PathBuf {
     let root = home.join("root");
     let repo = home.join("repo");
-    for folder in ["shared", "private"] {
+    for folder in ["one", "two"] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
         for n in 0..30 {
             std::fs::write(
@@ -1336,16 +1344,12 @@ fn two_lines(home: &Path, edits: u32) -> PathBuf {
     let root = root.canonicalize().unwrap();
     verb(home, "open", &["--root", root.to_str().unwrap()]);
     verb(home, "add", &["--path", "."]);
-    verb(home, "scope", &["--scope", "shared", "--path", "shared"]);
-    verb(home, "scope", &["--scope", "private", "--path", "private"]);
-    let commit_in = |second: u32, scope: &str| {
+    let commit_at = |second: u32| {
         let date = format!("2099-01-01T00:{:02}:{:02}", second / 60, second % 60);
         verb(
             home,
             "commit",
             &[
-                "--scope",
-                scope,
                 "--all-tracked",
                 "--user",
                 "tester",
@@ -1357,28 +1361,28 @@ fn two_lines(home: &Path, edits: u32) -> PathBuf {
             ],
         )
     };
-    commit_in(1, "shared");
-    commit_in(2, "private");
+    commit_at(1);
     for k in 0..edits {
-        let path = root.join("shared").join(format!("f{:02}.txt", k % 30));
+        let path = root.join("one").join(format!("f{:02}.txt", k % 30));
         let mut bytes = std::fs::read(&path).unwrap();
         bytes.extend_from_slice(format!("change {k}\n").as_bytes());
         std::fs::write(&path, bytes).unwrap();
-        commit_in(k + 3, "shared");
+        commit_at(k + 2);
     }
     repo
 }
 
 #[test]
-/// Each shared commit beside a private line stores two manifests in full, and the next
-/// commit makes both small deltas. The pages of the `blob` table stay at least half
+/// Each commit on trunk stores its manifest and the new version of one working file in
+/// full, and the next commit makes both small deltas. The pages of the `blob` table stay at least half
 /// full, so the file grows with the bytes that it holds, and not by one mostly empty
 /// page for each commit. Every version still reads back, and `verify` passes.
 fn the_pages_of_the_blob_table_stay_dense() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
-    let repo = two_lines(home, 40);
-    // Each of the 40 commits made the two manifests of the commit before it deltas.
+    let repo = trunk_history(home, 40);
+    // Each of the 40 commits made the manifest and the changed working file of the
+    // commit before it deltas.
     assert!(integer(&repo, "SELECT count(*) FROM delta") >= 80);
     let used = integer(
         &repo,

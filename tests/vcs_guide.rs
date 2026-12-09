@@ -34,15 +34,14 @@ fn guide() -> Vec<Step> {
 /// Panics when the page runs no command of one of the verbs or no refused command, or
 /// when its last command is not the stock Fossil read of a clone after a push.
 fn covers_every_feature(steps: &[Step]) {
-    // The guide walks init, open, add, scope, commit, edit, status, update to an older
-    // version, update back, cat, diff, revert, undo, redo, verify, and a backup and its
-    // restore. It then works on
-    // private and shared branches and tags, and shares through a clone.
+    // The guide walks init, open, add, commit, edit, status, update to an older version,
+    // update back, cat, diff, revert, undo, redo, verify, and a backup and its restore. It
+    // then commits on trunk, works on private and shared branches and tags, and shares
+    // through a clone.
     for verb in [
         "gos v init ",
         "gos v open ",
         "gos v add ",
-        "gos v scope ",
         "gos v commit ",
         "gos v status ",
         "gos v log ",
@@ -87,8 +86,20 @@ fn covers_every_feature(steps: &[Step]) {
             "the guide names no version with {prefix}"
         );
     }
-    // The guide ends with a push of a later shared commit to the stock clone, and the
-    // timeline of the clone after it.
+    // A commit takes --scope only to start a shared branch, and the guide starts a private
+    // branch with a commit.
+    assert!(!steps.iter().any(|step| {
+        step.command.starts_with("gos v commit ")
+            && step.command.contains("--scope")
+            && !step.command.contains("--branch")
+    }));
+    assert!(steps.iter().any(|step| {
+        step.command.starts_with("gos v commit ")
+            && step.command.contains("--branch ")
+            && step.output.starts_with("Recorded private check-in: ")
+    }));
+    // The guide ends with a push of a later public commit on trunk to the stock clone, and
+    // the timeline of the clone after it.
     let push = steps
         .iter()
         .rposition(|step| step.command.starts_with("fossil push "))
@@ -98,7 +109,7 @@ fn covers_every_feature(steps: &[Step]) {
             .iter()
             .rev()
             .find(|step| step.command.starts_with("gos v commit "))
-            .is_some_and(|step| step.command.contains("--scope shared"))
+            .is_some_and(|step| step.output.starts_with("Recorded shared check-in: "))
     );
     assert_eq!(push + 2, steps.len());
     assert!(steps[push + 1].command.starts_with("fossil timeline "));
@@ -125,11 +136,9 @@ fn run_in_home(steps: &[Step], fossil: Option<&Path>) -> (tempfile::TempDir, Pat
 /// * `home` - The fixture home.
 fn ends_with_the_files_of_the_page(home: &Path) {
     let work = home.join("demo/work");
-    // The checkout ends at the tip, with the bytes of the second private check-in.
-    assert_eq!(
-        std::fs::read_to_string(work.join("notes.txt")).unwrap(),
-        "Buy milk\nBuy bread\n"
-    );
+    // The working copy ends at the tip of trunk, which holds no working file of the
+    // private branch notes.
+    assert!(!work.join("notes.txt").exists());
     assert_eq!(
         std::fs::read_to_string(work.join("README.md")).unwrap(),
         "# Demo\n"

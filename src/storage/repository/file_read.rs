@@ -38,8 +38,8 @@ fn absent(path: &str, version: Option<&str>) -> StorageError {
 impl LocalOwnerRepository {
     /// Read the files of one version and give the bytes of each to `out`, in order.
     ///
-    /// One transaction makes the checks of each command, reads both lines of the
-    /// checkout and selects the version, as `update` does. With no name, it selects
+    /// One transaction makes the checks of each command, reads the branches of the
+    /// history and selects the version, as `update` does. With no name, it selects
     /// the version that the checkout is at. It then reads each named file of that
     /// version through the chain reader, and gives its bytes to `out` before it reads
     /// the next. So the memory of the read follows the largest file, and not the

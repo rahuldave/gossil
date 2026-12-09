@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 10 boundary.
+//! Admit this family only together with the immutable catalog 11 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -43,51 +43,36 @@ pub(super) struct RecordedCommit {
     pub(super) receipt: i64,
     /// Complete immutable file tree.
     pub(super) files: Vec<RecordedFile>,
-    /// The parents of the P card, in order. The shared root has none. A check-in of the
-    /// shared line names the one before it, or the root. The first private check-in
-    /// names its included S, and each later one names the private check-in before it and
-    /// then its included S.
+    /// The parents of the P card, in order. The shared root has none. A check-in of
+    /// Gossil names exactly one: the check-in before it on its branch, or the check-in
+    /// that a new branch starts from. A merge of stock Fossil names a second.
     pub(super) parents: Vec<String>,
 }
 
-impl RecordedCommit {
-    /// Give the last parent of the P card, which is the included S of a private check-in.
-    /// # Returns
-    /// The hash, or `None` for the shared root.
-    pub(super) fn last_parent(&self) -> Option<&str> {
-        self.parents.last().map(String::as_str)
-    }
-}
 /// Retain the authenticated history that the full proof read.
 pub(super) struct RecordedHistory {
     /// Authenticated empty public root, independently admitted by the caller.
     pub(super) shared: RecordedCommit,
-    /// The tips that the proof kept, oldest first: the tip of the shared line, then the
-    /// tip of the private line, each when the line has a check-in.
+    /// The tips that the proof kept, oldest first: the tip of `trunk`, when it has a
+    /// check-in, then the leaf of each other branch.
     pub(super) commits: Vec<RecordedCommit>,
-    /// The count of check-ins of both lines that the proof read.
+    /// The count of check-ins that the proof read.
     pub(super) checkins: usize,
-    /// Exact branch derived from the authenticated replica server-code.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the controls build manifests on the branch")
-    )]
-    pub(super) branch: String,
 }
 
-/// Name how much of the two lines [`WriteTransaction::walk_recorded_history`] reads.
+/// Name how much of the history [`WriteTransaction::walk_recorded_history`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reach {
-    /// Every check-in of both lines and the row of each of its files, for the full
+    /// Every check-in and the row of each of its files, for the full
     /// proof. The walk reads no file content, because the proof reads every stored
     /// artifact once before it.
     Proof,
-    /// At most the second number of check-ins, newest first across both lines, for a
+    /// At most the second number of check-ins, newest first across the branches, for a
     /// page of the timeline. The walk keeps no fact of the first number of them, which
     /// the page skips, apart from the hash, which it uses to find a loop. It reads no
     /// file content, and each check-in has an empty file list.
     Manifests(usize, usize),
-    /// The tip of each line and the parents of each tip, for a commit or an update. The
+    /// The tip of each branch and the parents of each tip, for a commit or an update. The
     /// walk reads the row of each of their files, and not its content.
     Parent,
 }
@@ -105,13 +90,11 @@ pub(super) struct BranchCards {
     pub(super) cancels: Vec<String>,
 }
 
-/// The kind of a line of check-ins that a walk reads.
+/// The kind of a chain of commits that a walk reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LineKind {
-    /// The shared line, `trunk`.
+    /// The chain of commits of `trunk`.
     Shared,
-    /// The private line, `gossil-private/<server-code>`.
-    Private,
     /// The check-ins of one private branch from its leaf back to its first check-in.
     Branch,
     /// The check-ins of one shared branch other than `trunk`, from its leaf back to its
@@ -137,15 +120,12 @@ pub(super) struct BranchTip {
 /// The tips that [`WriteTransaction::line_tips`] finds.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Tips {
-    /// The tip of the shared line, or `None` before its first check-in.
+    /// The tip of `trunk`, or `None` before its first check-in.
     pub(super) shared: Option<String>,
-    /// The tip of the private line, or `None` before its first check-in.
-    pub(super) private: Option<String>,
     /// The leaf of each private branch and of each shared branch other than `trunk`, in
     /// RID order.
     pub(super) branches: Vec<BranchTip>,
-    /// True when the repository has a check-in of a branch other than `trunk` and the
-    /// private line.
+    /// True when the repository has a check-in of a branch other than `trunk`.
     pub(super) any_branch: bool,
     /// Each other leaf of `trunk` that stock Fossil added beside the tip, a fork.
     pub(super) forks: Vec<String>,
@@ -196,26 +176,20 @@ impl WalkLine {
 
 /// What [`WriteTransaction::branch_facts`] gives for one W.
 struct BranchFacts {
-    /// The base S, when the W names it as a second parent.
-    base: Option<RecordedCommit>,
     /// The branch that the first W of a branch cancels.
     cancel: Option<String>,
     /// The other tags that the first S of a shared branch from stock Fossil cancels.
     extra: Vec<String>,
-    /// True when a later W has other scope rows than its first parent.
-    rescoped: bool,
-    /// The count of the scope rows of the W.
-    scope_rows: usize,
 }
 
 /// Hold the facts of one check-in that a walk kept, after it dropped the manifest.
 pub(super) struct WalkedCommit {
     /// The identity, date, receipt, files and parents of the check-in.
     pub(super) commit: RecordedCommit,
-    /// True for a private check-in: one of the private line or of a private branch.
+    /// True for a private check-in, a W of a private branch.
     pub(super) private: bool,
-    /// True for a check-in of a branch other than `trunk` and the private line: a W of
-    /// a private branch, or an S of a shared branch.
+    /// True for a check-in of a branch other than `trunk`: a W of a private branch, or
+    /// an S of a shared branch.
     pub(super) branch: bool,
     /// The T cards of a new branch, for a check-in that starts its branch.
     pub(super) start: Option<BranchCards>,
@@ -242,7 +216,7 @@ pub(super) struct WalkedCommit {
     pub(super) cherrypicks: Vec<(String, bool)>,
 }
 
-/// Hold what one walk of the two lines read.
+/// Hold what one walk of the branches read.
 ///
 /// The walk keeps the facts of each check-in, and not its manifest or the parse of
 /// the manifest. So its memory follows the facts that it keeps and the largest
@@ -252,15 +226,9 @@ pub(super) struct Walk {
     pub(super) shared: RecordedCommit,
     /// The U and C cards of the shared root, when it has them.
     pub(super) shared_cards: (Option<Vec<u8>>, Option<Vec<u8>>),
-    /// The private branch derived from the server code.
-    pub(super) branch: String,
-    /// The hash of the version that the checkout is at, or `None` when it has no
-    /// combined head and is at the shared root. It is the combined head, or the shared
-    /// head when the checkout has no combined head. The walk starts at the tips, which can be later versions.
+    /// The hash of the head of the working copy, or `None` when it is at the shared
+    /// root. The walk starts at the tips, which can be later versions.
     pub(super) current: Option<String>,
-    /// The shared head of the checkout. In a carried pair it is not the included S of
-    /// the combined head.
-    pub(super) shared_head: String,
     /// The generation of the checkout. Each update adds 1, and each commit adds the
     /// count of check-ins that it writes, so it is at least the count of check-ins.
     pub(super) generation: i64,
@@ -269,7 +237,7 @@ pub(super) struct Walk {
     /// The most check-ins that the history can hold: the sum of the generations of
     /// every checkout, and of the closed ones.
     pub(super) bound: i64,
-    /// The version of each checkout that the walk checks against the line, as
+    /// The head of each working copy that the walk checks against the branches, as
     /// `current` gives it: the selected checkout, or each checkout for the proof.
     pub(super) currents: Vec<Option<String>>,
     /// The leaf of each private branch and of each shared branch other than `trunk`, in
@@ -285,7 +253,7 @@ pub(super) struct Walk {
     pub(super) replay: Option<Replay>,
     /// The count of newest check-ins that the walk read and did not keep.
     pub(super) skipped: usize,
-    /// True when the walk reached the shared root on both lines, so it read every
+    /// True when the walk reached the shared root on each branch, so it read every
     /// check-in.
     pub(super) complete: bool,
 }
@@ -294,7 +262,7 @@ impl Walk {
     /// Keep the check-ins of the walk as a history.
     #[cfg(test)]
     /// # Returns
-    /// The shared root, the check-ins kept, oldest first, and the branch.
+    /// The shared root and the check-ins kept, oldest first.
     pub(super) fn history(self) -> RecordedHistory {
         RecordedHistory {
             shared: self.shared,
@@ -304,28 +272,25 @@ impl Walk {
                 .map(|walked| walked.commit)
                 .collect(),
             checkins: self.read,
-            branch: self.branch,
         }
     }
 
-    /// Give the tip of a line that a commit or the full proof kept.
-    /// # Arguments
-    /// * `private` - True for the private line, false for the shared line.
+    /// Give the tip of `trunk` that a commit or the full proof kept.
     /// # Returns
-    /// The newest kept check-in of the line, or `None` when the line has none.
-    pub(super) fn tip(&self, private: bool) -> Option<&RecordedCommit> {
+    /// The newest kept check-in of `trunk`, or `None` when it has none.
+    pub(super) fn trunk_tip(&self) -> Option<&RecordedCommit> {
         self.commits
             .iter()
             .rev()
-            .find(|walked| walked.private == private && !walked.branch)
+            .find(|walked| !walked.private && !walked.branch)
             .map(|walked| &walked.commit)
     }
 
-    /// Give the tip of the shared line, or the shared root when it has no check-in.
+    /// Give the tip of `trunk`, or the shared root when it has no check-in.
     /// # Returns
-    /// The newest kept check-in of the shared line, or the root.
+    /// The newest kept check-in of `trunk`, or the root.
     pub(super) fn trunk(&self) -> &RecordedCommit {
-        self.tip(false).unwrap_or(&self.shared)
+        self.trunk_tip().unwrap_or(&self.shared)
     }
 }
 
@@ -333,8 +298,8 @@ impl Walk {
 /// the checkout.
 const MISMATCH: &str = "recording generation/history mismatch";
 
-/// The refusal of check-ins whose receipts or parents do not form two lines.
-const PAIRED: &str = "recording exact paired parents";
+/// The refusal of check-ins whose parents do not form the branches.
+const EXACT_PARENTS: &str = "recording exact parents";
 
 /// Describe a newly inserted manifest and its complete captured file tree.
 pub(super) struct ProjectionInput<'a> {
@@ -351,20 +316,17 @@ pub(super) struct ProjectionInput<'a> {
 pub(super) struct Parents<'a> {
     /// The shared root.
     pub(super) root: &'a RecordedCommit,
-    /// The first parent: the check-in before it on its line, the root, or, for the first
-    /// private check-in, its included S.
+    /// The first parent: the check-in before it on its branch, or the check-in that a
+    /// new branch starts from.
     pub(super) primary: &'a RecordedCommit,
-    /// The included S of a later private check-in, which is its second parent.
+    /// The merged check-in of a merge of stock Fossil, its second parent. A check-in of
+    /// Gossil has none.
     pub(super) included: Option<&'a RecordedCommit>,
-    /// True for a private check-in.
+    /// True for a private check-in, a W.
     pub(super) private: bool,
-    /// For a check-in W of a private branch, the name of its branch and, for the first W
-    /// of the branch, its T cards of a new branch. Its base S is `included`, or the
-    /// first parent when it has one parent.
+    /// For a check-in of a branch other than `trunk`, the name of its branch and, for
+    /// the first check-in of the branch, its T cards of a new branch.
     pub(super) branch: Option<BranchParent<'a>>,
-    /// The branch that the card `T -sym-OLD *` of a first L cancels: the branch of its
-    /// S, or `trunk` for the root. Only a first L reads it.
-    pub(super) line_cancel: &'a str,
 }
 
 /// What a check-in W of a private branch adds to its parents.
@@ -377,9 +339,6 @@ pub(super) struct BranchParent<'a> {
     pub(super) cancel: Option<&'a str>,
     /// True for the first W of the branch, which has the T cards of a new branch.
     pub(super) start: bool,
-    /// True when its scope rows differ from those of its first parent, so a later W
-    /// whose tree equals that of its first parent still records a change of scope.
-    pub(super) rescoped: bool,
     /// The RID and the date of the first W of the branch, which the inherited tag rows
     /// of a later W name.
     pub(super) origin: (i64, f64),
@@ -390,29 +349,14 @@ pub(super) struct BranchParent<'a> {
     pub(super) extra: &'a [String],
 }
 
-impl Parents<'_> {
-    /// Give the included S of a private check-in: its second parent, or for the first
-    /// one its only parent.
-    /// # Returns
-    /// The included S, or `None` for a check-in of the shared line.
-    pub(super) fn shared_part(&self) -> Option<&RecordedCommit> {
-        self.private.then(|| self.included.unwrap_or(self.primary))
-    }
-}
-
 /// Check one recorded check-in against its parents, as replay writes it.
 ///
-/// A check-in must take a later receipt and a later date than both the check-in before
-/// it on its line and its S. A private check-in that the shared commit of its S
-/// wrote has the receipt and the date of that S instead. That S is its included S, or
-/// for a first private check-in its only parent, when that parent is not the root.
-/// A check-in must change a file against its first parent, unless it is a
-/// private check-in whose included S differs from that of its first parent. It must be the
-/// canonical manifest of its own parents, files, user, comment, date and branch. A
-/// file of the first parent that the check-in leaves out is a removal, as after
-/// `fossil rm`. The shared part of a private check-in is the tree of its included S:
-/// it holds each file of that S, with its hash and mode. The full proof checks each
-/// check-in this way, and a commit checks each tip.
+/// A check-in must take a later receipt and a later date than its one parent. It must
+/// change a file against its parent, unless it is the first check-in of a branch, which
+/// may keep the tree of its parent, as `branch new` writes it. It must be the canonical
+/// manifest of its own parent, files, user, comment, date and branch. A file of the
+/// parent that the check-in leaves out is a removal, as after `fossil rm`. The full
+/// proof checks each check-in this way, and a commit checks each tip.
 ///
 /// The manifest is canonical when the SHA3-256 of the manifest that replay builds is
 /// its name. Its bytes were checked against that name when they were read, so the
@@ -422,7 +366,6 @@ impl Parents<'_> {
 /// # Arguments
 /// * `read` - The facts of the check-in, and the length of its manifest.
 /// * `parents` - Its parents.
-/// * `branch` - The private branch.
 /// * `work` - The ledger of the operation.
 /// * `width` - The largest manifest that the build may make.
 /// # Returns
@@ -432,7 +375,6 @@ impl Parents<'_> {
 fn check_recorded_commit(
     read: (&WalkedCommit, usize),
     parents: Parents<'_>,
-    branch: &str,
     work: &mut Budget,
     width: usize,
 ) -> Result<(), StorageError> {
@@ -445,29 +387,10 @@ fn check_recorded_commit(
     }
     let commit = &walked.commit;
     let primary = parents.primary;
-    let shared_part = parents.shared_part();
-    // Issue receipts may fall between check-ins, so the chain only increases. A private
-    // check-in that the shared commit of its S wrote has the receipt and the date of
-    // that S. Its S is its included S, or for a first private check-in its only
-    // parent: a shared commit writes such a check-in when it moves a file of the shared
-    // line to the private scope. The root is no such S. Every other check-in is later
-    // than each parent, in its receipt and its date.
-    let shared = match (parents.private, parents.included) {
-        (true, Some(shared)) => Some(shared),
-        // The base S of a W that follows an S is that S, also the root.
-        (true, None) if parents.branch.is_some() => Some(primary),
-        (true, None) if primary.hash != parents.root.hash => Some(primary),
-        _ => None,
-    };
-    // A shared commit writes no W, so a W shares the receipt of no S.
-    let paired = parents.branch.is_none() && shared.is_some_and(|s| commit.receipt == s.receipt);
-    let receipt_ordered = if paired && parents.included.is_none() {
-        true
-    } else {
-        commit.receipt > primary.receipt
-            && (paired || shared.is_none_or(|s| commit.receipt > s.receipt))
-    };
-    if !receipt_ordered {
+    // A check-in of Gossil has one parent. Issue receipts may fall between check-ins,
+    // so the chain only increases.
+    ensure(parents.included.is_none(), EXACT_PARENTS)?;
+    if commit.receipt <= primary.receipt {
         return Err(StorageError::state("recording exact receipt sequence"));
     }
     work.charge_decoded(
@@ -476,35 +399,16 @@ fn check_recorded_commit(
             .and_then(|n| n.checked_add(commit.files.len().checked_mul(512)?))
             .ok_or_else(|| StorageError::state("recording projection capacity overflow"))?,
     )?;
-    // A check-in follows the check-in before it on its line, and its S. A private
-    // check-in that the shared commit of its S wrote has the date of that S.
     let dated = commit.julian.is_finite()
         && commit.julian >= parents.root.julian
-        && match shared.filter(|_| paired) {
-            Some(s) => {
-                commit.julian == s.julian
-                    && (parents.included.is_none() || commit.julian > primary.julian)
-            }
-            None => {
-                commit.julian > primary.julian && shared.is_none_or(|s| commit.julian > s.julian)
-            }
-        };
+        && commit.julian > primary.julian;
     if !dated {
         return Err(StorageError::state("recording SQL parent date ordering"));
     }
-    // A later private check-in that includes a new S may keep the tree of the one
-    // before it: a shared commit that moves files between the scopes writes one, as
-    // Fossil commits a merge that changes no file.
-    let merges_new_shared = parents
-        .included
-        .is_some_and(|shared| primary.last_parent() != Some(shared.hash.as_str()));
-    // The first W of a branch may keep the tree of its parent, as `branch new` writes
-    // it, and a later W may record a change of scope alone.
-    let new_branch = parents
-        .branch
-        .is_some_and(|branch| branch.start || branch.rescoped);
-    if !merges_new_shared
-        && !new_branch
+    // The first check-in of a branch may keep the tree of its parent, as `branch new`
+    // writes it.
+    let new_branch = parents.branch.is_some_and(|branch| branch.start);
+    if !new_branch
         && commit.files.len() == primary.files.len()
         && commit
             .files
@@ -516,25 +420,14 @@ fn check_recorded_commit(
             "recording unchanged historical commit unsupported",
         ));
     }
-    // The shared part of a private check-in is the tree of its included S. A W may
-    // change the files of its base S.
-    if let Some(shared) = shared_part.filter(|_| parents.branch.is_none())
-        && !holds_tree(&commit.files, &shared.files)
-    {
-        return Err(StorageError::state(
-            "recording private check-in differs from its included shared tree",
-        ));
-    }
     // A path of the parent that the check-in leaves out is a removal, as after
     // `fossil rm`. Each manifest is a full baseline, so a removal needs no card.
-    fn parent(commit: &RecordedCommit) -> ManifestParent<'_> {
-        ManifestParent {
-            hash: commit.hash.as_str(),
-            date: commit.date.as_slice(),
-        }
-    }
-    let manifest_parents = match (parents.private, parents.included) {
-        _ if let Some(branch) = parents.branch => {
+    let parent = ManifestParent {
+        hash: primary.hash.as_str(),
+        date: primary.date.as_slice(),
+    };
+    let manifest_parents = match parents.branch {
+        Some(branch) => {
             let start = branch
                 .start
                 .then_some(super::recording_manifest::BranchStart {
@@ -542,46 +435,29 @@ fn check_recorded_commit(
                 });
             if parents.private {
                 PrivateParents::Branch {
-                    first: parent(primary),
-                    base: parents.included.map(parent),
+                    first: parent,
                     start,
                     close: branch.close,
                 }
             } else {
                 PrivateParents::Shared {
-                    parent: parent(primary),
+                    parent,
                     start,
                     close: branch.close,
                 }
             }
         }
-        (false, _) => PrivateParents::Shared {
-            parent: parent(primary),
+        None if parents.private => return Err(StorageError::state(EXACT_PARENTS)),
+        None => PrivateParents::Shared {
+            parent,
             start: None,
             close: false,
-        },
-        (true, None) => PrivateParents::First {
-            cancel: parents.line_cancel,
-            shared: parent(primary),
-            paired,
-        },
-        (true, Some(shared)) => PrivateParents::Later {
-            previous: parent(primary),
-            shared: parent(shared),
         },
     };
     // A tag of `commit --tag` follows the rules of a new tag, and is neither the branch
     // of the check-in nor the branch that its card cancels.
-    let own = match parents.branch {
-        Some(named) => named.name,
-        None if parents.private => branch,
-        None => "trunk",
-    };
-    let cancel = match parents.branch {
-        Some(named) => named.cancel,
-        None if parents.private && parents.included.is_none() => Some(parents.line_cancel),
-        None => None,
-    };
+    let own = parents.branch.map_or("trunk", |named| named.name);
+    let cancel = parents.branch.and_then(|named| named.cancel);
     for tag in &walked.tags {
         super::private_branch::new_tag_name(tag)?;
         let of_branch = tag == own || Some(tag.as_str()) == cancel;
@@ -611,7 +487,7 @@ fn check_recorded_commit(
             actor,
             comment,
             date: &commit.date,
-            branch,
+            branch: own,
             tags: &walked.tags,
         },
         work,
@@ -621,19 +497,6 @@ fn check_recorded_commit(
         return Err(StorageError::state("recording noncanonical full manifest"));
     }
     Ok(())
-}
-
-/// Say whether a tree holds each file of another tree, with its hash and mode.
-/// # Arguments
-/// * `tree` - The larger tree, in path order.
-/// * `part` - The tree that it must hold, in path order.
-/// # Returns
-/// True when each file of `part` is in `tree` unchanged.
-pub(super) fn holds_tree(tree: &[RecordedFile], part: &[RecordedFile]) -> bool {
-    part.iter().all(|file| {
-        tree.binary_search_by(|other| other.path.as_str().cmp(&file.path))
-            .is_ok_and(|index| tree[index].hash == file.hash && tree[index].mode == file.mode)
-    })
 }
 
 /// Decode one exact signed integer scalar without coercion.
@@ -851,7 +714,7 @@ fn manifest_parents(
                 .map(|parent| String::from_utf8_lossy(parent).into_owned())
                 .collect()
         })
-        .ok_or(StorageError::state(PAIRED))
+        .ok_or(StorageError::state(EXACT_PARENTS))
 }
 
 /// Read the T cards of a new branch from a manifest.
@@ -911,8 +774,8 @@ pub(super) fn plain_tags(artifact: &crate::artifact::ParsedArtifact) -> Vec<Stri
 /// check-ins of a cherry-pick or a backout. Its T cards are those of a new branch, a
 /// close and the tags of `fossil commit --tag`. The parser has checked the grammar and
 /// the Z card, so this check names the first card that Gossil does not read. It also
-/// refuses a branch whose name starts with `gossil-private/`, which only Gossil's
-/// private line may hold.
+/// refuses a branch whose name starts with `gossil-private/`, a prefix that Gossil
+/// reserves.
 /// # Arguments
 /// * `artifact` - The parse of the manifest.
 /// * `hash` - The hash of the check-in, for the message.
@@ -1025,16 +888,16 @@ pub(super) fn near_date(stored: &Value, julian: f64) -> bool {
 pub(super) const FOREIGN_RECOVERY: &str = "Restore the backup that you made before the push or the stock command with gos v backup --repository REPO --restore BACKUP. A stock clone that holds the artifact sends it again on its next push: there, remove it with fossil purge checkins and its hash for a check-in, or fossil purge artifacts and its hash for another artifact, then make the change again with the commands that the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md lists";
 
 /// The recovery that the refusal of private content that stock Fossil made public names.
-pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before the push with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup";
+pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before the push with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup";
 
 /// The recovery from private bytes that a check-in of stock Fossil made public. Fossil
 /// makes public each file that a public check-in names, also when the sender held
 /// only its hash, so the file cannot show that the bytes came from outside.
-pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted";
+pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted";
 
 /// The recovery from private content that stock Fossil made public in place, as
 /// `fossil publish` does.
-pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a shared commit or gos v tag add --scope shared";
+pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared";
 
 /// The first public artifact that shows private data in the rows of Fossil, the part
 /// of [`WriteTransaction::refuse_exposed`] that SQL reads. Each row gives the RID and
@@ -1154,7 +1017,7 @@ fn current_on_line(
     (!complete || current.is_none_or(|head| seen.contains(head)))
         .then_some(())
         .ok_or(StorageError::state(
-            "recording checkout version is not on the private line",
+            "recording checkout head is not a check-in of the history",
         ))
 }
 
@@ -1187,32 +1050,23 @@ fn walk_fits_counters(
 }
 
 /// Check the receipt of a check-in against the check-in before it in the walk, which
-/// is newer. The receipts fall in the order of the walk. A private check-in and its
-/// included S share the receipt of the shared commit that wrote both, and the walk
-/// meets the private check-in first.
+/// is newer. The receipts fall in the order of the walk, since each commit writes one
+/// check-in under its own receipt.
 /// # Arguments
-/// * `last` - The receipt of the check-in before, whether it is private, and its
-///   last parent.
-/// * `next` - The receipt of the check-in, whether it is private, and its hash.
+/// * `last` - The receipt of the check-in before.
+/// * `receipt` - The receipt of the check-in.
 /// # Returns
 /// Success when the receipts fall.
 /// # Errors
-/// Refuses a later receipt, and an equal one that is not such a pair.
-fn walk_receipt_ordered(
-    last: Option<&(i64, bool, String)>,
-    next: (i64, bool, &str),
-) -> Result<(), StorageError> {
-    let (receipt, private, hash) = next;
-    let ordered = last.is_none_or(|(before, was_private, was_included)| {
-        receipt < *before
-            || (receipt == *before && *was_private && !private && was_included == hash)
-    });
-    ordered
+/// Refuses a later or an equal receipt.
+fn walk_receipt_ordered(last: Option<i64>, receipt: i64) -> Result<(), StorageError> {
+    last.is_none_or(|before| receipt < before)
         .then_some(())
         .ok_or(StorageError::state("recording exact receipt sequence"))
 }
 
-/// Refuse a leaf on a branch other than `trunk` and the private line.
+/// Refuse a leaf that no branch of Gossil may have: a private leaf of `trunk`, a leaf
+/// of a `gossil-private/` name, or a leaf with no branch.
 /// # Arguments
 /// * `hash` - The hash of the leaf.
 /// * `branch` - Its branch, or `None` when it has no `branch` tag.
@@ -1223,16 +1077,16 @@ fn other_branch(hash: &str, branch: Option<&str>, private: bool) -> String {
     let scope = if private { "private" } else { "shared" };
     match branch {
         Some(branch) if !private && branch.starts_with("gossil-private/") => format!(
-            "the shared check-in {hash} is a leaf of the branch {branch:?}, which no shared check-in may have, since the name is that of a private line; stock fossil commit --branch or fossil branch new with that name writes it. {FOREIGN_RECOVERY}"
+            "the shared check-in {hash} is a leaf of the branch {branch:?}, which no shared check-in may have, since Gossil reserves the prefix gossil-private/; stock fossil commit --branch or fossil branch new with that name writes it. {FOREIGN_RECOVERY}"
         ),
         Some(branch) => format!(
             "the {scope} check-in {hash} is a leaf of the branch {branch:?}, which no {scope} check-in may have"
         ),
-        None => format!("recording {scope} line has a leaf with no branch"),
+        None => format!("recording {scope} check-in {hash} is a leaf with no branch"),
     }
 }
 
-/// Give the only parent of a check-in of the shared line.
+/// Give the only parent of a check-in of `trunk`.
 /// # Arguments
 /// * `parents` - The parents of its P card.
 /// # Returns
@@ -1242,7 +1096,7 @@ fn other_branch(hash: &str, branch: Option<&str>, private: bool) -> String {
 fn shared_parent(parents: &[String]) -> Result<&str, StorageError> {
     match parents {
         [parent] => Ok(parent),
-        _ => Err(StorageError::state(PAIRED)),
+        _ => Err(StorageError::state(EXACT_PARENTS)),
     }
 }
 
@@ -1345,30 +1199,6 @@ fn content_identity(rows: &[Vec<Value>]) -> Result<(i64, i64), StorageError> {
         return Err(StorageError::state("recording content identity"));
     }
     Ok((*rid, *receipt))
-}
-
-/// Borrow the exact canonical replica identity from one config result.
-/// # Arguments
-/// * `rows` - Complete server-code query result.
-/// # Returns
-/// Borrowed forty-byte lowercase hexadecimal identity without allocation.
-/// # Errors
-/// Rejects missing/ambiguous rows, nontext values and noncanonical grammar.
-fn replica_identity(rows: &[Vec<Value>]) -> Result<&str, StorageError> {
-    let [identity] = rows else {
-        return Err(StorageError::state("recording replica missing"));
-    };
-    let [Value::Text(server)] = identity.as_slice() else {
-        return Err(StorageError::state("recording replica type"));
-    };
-    if server.len() != 40
-        || !server
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(StorageError::state("recording replica grammar"));
-    }
-    Ok(server)
 }
 
 /// Borrow decoded checkout facts from the same bounded provider result.
@@ -1695,10 +1525,6 @@ impl WriteTransaction<'_> {
                 "coalesce(length(CAST(pathname AS BLOB)),0)+coalesce(length(CAST(checkout_id AS BLOB)),0)+coalesce(length(CAST(origname AS BLOB)),0)+coalesce(length(CAST(mhash AS BLOB)),0)",
             ),
             (
-                "g_path_scope",
-                "coalesce(length(CAST(path AS BLOB)),0)+coalesce(length(CAST(scope AS BLOB)),0)+coalesce(length(CAST(checkout_id AS BLOB)),0)",
-            ),
-            (
                 "rcvfrom",
                 "coalesce(length(CAST(uid AS BLOB)),0)+coalesce(length(CAST(mtime AS BLOB)),0)+coalesce(length(CAST(nonce AS BLOB)),0)+coalesce(length(CAST(ipaddr AS BLOB)),0)",
             ),
@@ -1866,11 +1692,11 @@ impl WriteTransaction<'_> {
         Ok((files, receipts))
     }
 
-    /// Read one version of either line, or the shared root, with its files.
+    /// Read one check-in of a branch, or the shared root, with its files.
     ///
     /// It reads and parses the manifest, and the row of each file, and no file
     /// content. It keeps the parents of the P card, and checks nothing else, because the
-    /// caller found the version on a line.
+    /// caller found the version on a branch.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `hash` - The full hash of the version.
@@ -1910,59 +1736,19 @@ impl WriteTransaction<'_> {
         })
     }
 
-    /// Give the included S of a version: the last parent of a private check-in.
-    ///
-    /// The shared part of a private check-in is the tree of its included S, so the S
-    /// gives the scope of each of its files.
+    /// Read a check-in that the walk names but does not hold, such as the parent of the
+    /// first check-in of a branch or the merged check-in of a merge of stock Fossil,
+    /// through a cache of one version.
     /// # Arguments
     /// * `principal` - The authenticated owner.
-    /// * `version` - A version of either line, or the root.
-    /// * `root` - The shared root.
-    /// * `limits` - The content and parser ceilings.
-    /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
-    /// # Returns
-    /// The included S of a private check-in, or `None` for the root and a check-in of
-    /// the shared line.
-    /// # Errors
-    /// Refuses a private version with no parent, the refusals of
-    /// [`Self::recorded_version`], exhausted work and SQL failures.
-    pub(super) async fn included_shared(
-        &mut self,
-        principal: &Principal,
-        version: &RecordedCommit,
-        root: &RecordedCommit,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-        parse: &mut ParseWork,
-    ) -> Result<Option<RecordedCommit>, StorageError> {
-        if version.hash == root.hash || !self.artifact_is_private(&version.hash, work).await? {
-            return Ok(None);
-        }
-        let hash = version
-            .last_parent()
-            .ok_or(StorageError::state(PAIRED))?
-            .to_owned();
-        self.included_version(principal, &hash, root, &mut None, limits, work, parse)
-            .await
-            .map(Some)
-    }
-
-    /// Read the included S of a private check-in, through a cache of one version.
-    ///
-    /// Each private commit keeps the included S of the one before it, so the proof
-    /// reads each S about twice: once on the shared line, and once for the private
-    /// check-ins that include it.
-    /// # Arguments
-    /// * `principal` - The authenticated owner.
-    /// * `hash` - The hash of the S.
+    /// * `hash` - The hash of the check-in.
     /// * `root` - The shared root, which needs no read.
-    /// * `cache` - The S that the walk read last.
+    /// * `cache` - The check-in that the walk read this way last.
     /// * `limits` - The content and parser ceilings.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// The S, with its files.
+    /// The check-in, with its files.
     /// # Errors
     /// The refusals of [`Self::recorded_version`].
     #[allow(
@@ -1992,40 +1778,32 @@ impl WriteTransaction<'_> {
         Ok(version)
     }
 
-    /// Find the tip of each line.
+    /// Find the tip of `trunk` and the leaf of each other branch.
     ///
-    /// The tip of the shared line is its one leaf other than the shared root, and the
-    /// tip of the private line is its one leaf.
-    ///
-    /// The root is a leaf until the first check-in of the shared line follows it, as in
-    /// Fossil, since no check-in of its branch follows it before. Each commit keeps the
-    /// `leaf` table, as Fossil does, and the full proof checks it against the replay of
-    /// the history.
+    /// The tip of `trunk` is its one leaf other than the shared root. The root is a
+    /// leaf until the first check-in of `trunk` follows it, as in Fossil, since no
+    /// check-in of its branch follows it before. Each commit keeps the `leaf` table, as
+    /// Fossil does, and the full proof checks it against the replay of the history.
     ///
     /// The tips are read by branch, from the `branch` tag of each leaf in `tagxref`. A
-    /// branch name has at most one leaf in each scope (rule 4 of the branch and tag
-    /// amendment): one leaf for `trunk` and the private line, and at most one open leaf
-    /// for each other name. A private leaf of a name other than the private line is the
-    /// tip of a private branch, and a public leaf of a name other than `trunk` is the tip
-    /// of a shared branch. It refuses a public leaf of a `gossil-private/` name and a
-    /// leaf with no branch, by name.
+    /// branch name has at most one open leaf in each scope (rule 4 of the branch and tag
+    /// amendment). A private leaf is the tip of a private branch, and a public leaf of a
+    /// name other than `trunk` is the tip of a shared branch. It refuses a private leaf
+    /// of `trunk`, a leaf of a `gossil-private/` name and a leaf with no branch, by name.
     /// # Arguments
     /// * `shared_rid` - The RID of the shared root.
-    /// * `private_branch` - The name of the private line, `gossil-private/<server-code>`.
     /// * `limits` - The ceilings of one value and of the count of leaves.
     /// * `work` - The operation ledger.
     /// # Returns
-    /// The hash of the tip of the shared line and of the private line, each `None`
-    /// before the first check-in of its line, and the tip of each private and shared
-    /// branch.
+    /// The hash of the tip of `trunk`, `None` before its first check-in, and the tip of
+    /// each private and shared branch.
     /// # Errors
-    /// Refuses two tips of `trunk` or of the private line, two open leaves of one
-    /// branch in one scope, a leaf with no branch, a public leaf of a `gossil-private/`
-    /// name, a malformed hash and SQL failures.
+    /// Refuses two tips of `trunk`, two open leaves of one branch in one scope, a leaf
+    /// with no branch, a private leaf of `trunk`, a leaf of a `gossil-private/` name, a
+    /// malformed hash and SQL failures.
     pub(super) async fn line_tips(
         &mut self,
         shared_rid: i64,
-        private_branch: &str,
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<Tips, StorageError> {
@@ -2054,17 +1832,13 @@ impl WriteTransaction<'_> {
             // Each flag is the value of EXISTS, 0 or 1.
             let is_private = matches!(flag, Value::Integer(1));
             let closed = matches!(closed, Value::Integer(1));
-            // A private leaf of a branch other than the private line and `trunk` is the
-            // tip of a private branch, and a public leaf of a branch other than `trunk`
-            // and a private line the tip of a shared branch. Each name has at most one
-            // open leaf in each scope (rule 4).
+            // A private leaf of a branch other than `trunk` is the tip of a private
+            // branch, and a public leaf of a branch other than `trunk` the tip of a
+            // shared branch. No branch takes a `gossil-private/` name. Each name has at
+            // most one open leaf in each scope (rule 4).
             if let Some(name) = branch.as_deref()
                 && name != "trunk"
-                && (if is_private {
-                    name != private_branch
-                } else {
-                    !name.starts_with("gossil-private/")
-                })
+                && !name.starts_with("gossil-private/")
             {
                 if !closed && !open.insert((name.to_owned(), is_private)) {
                     // Stock Fossil can add a second open leaf of a shared branch, a fork,
@@ -2101,8 +1875,6 @@ impl WriteTransaction<'_> {
                 });
                 continue;
             }
-            let line = if is_private { "private" } else { "shared" };
-            let expected = if is_private { private_branch } else { "trunk" };
             // A read leaves out a public leaf of stock Fossil on a private name, which
             // `verify` and each write refuse.
             if self.lenient
@@ -2114,23 +1886,21 @@ impl WriteTransaction<'_> {
             {
                 continue;
             }
-            if branch.as_deref() != Some(expected) {
+            if is_private || branch.as_deref() != Some("trunk") {
                 return Err(StorageError::state(other_branch(
                     &hash,
                     branch.as_deref(),
                     is_private,
                 )));
             }
-            if !is_private && let Some(held) = tips.shared.clone() {
+            if let Some(held) = tips.shared.clone() {
                 // Stock Fossil can add a second leaf of `trunk`: a fork. The tip is the
                 // leaf that Gossil wrote, or the older one when stock Fossil wrote both,
                 // and each other leaf is a side line of the walk.
                 let new_foreign = self.foreign_checkin(&hash, work).await?;
                 let held_foreign = self.foreign_checkin(&held, work).await?;
                 if !new_foreign && !held_foreign {
-                    return Err(StorageError::state(format!(
-                        "recording {line} line has two tips"
-                    )));
+                    return Err(StorageError::state("recording branch trunk has two tips"));
                 }
                 if new_foreign {
                     tips.forks.push(hash);
@@ -2140,17 +1910,7 @@ impl WriteTransaction<'_> {
                 }
                 continue;
             }
-            let slot = if is_private {
-                &mut tips.private
-            } else {
-                &mut tips.shared
-            };
-            if slot.is_some() {
-                return Err(StorageError::state(format!(
-                    "recording {line} line has two tips"
-                )));
-            }
-            *slot = Some(hash);
+            tips.shared = Some(hash);
         }
         tips.any_branch = !tips.branches.is_empty();
         Ok(tips)
@@ -2245,9 +2005,10 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `hash` - The hash of the check-in.
-    /// * `kind` - The line of the check-in: shared, private or a private branch.
+    /// * `kind` - The line of the check-in: `trunk`, a private branch or a shared branch.
     /// * `check` - Read the row of each file, and check that the check-in is on its
-    ///   line: private on the private line and public on the shared line.
+    ///   branch: private on a private branch and public otherwise. A read takes the
+    ///   flag from the `private` table, so only the proof and a write check it.
     /// * `cards` - Keep the U and C cards.
     /// * `limits` - The content and parser ceilings.
     /// * `work` - The operation ledger.
@@ -2272,7 +2033,16 @@ impl WriteTransaction<'_> {
         work: &mut Budget,
         parse: &mut ParseWork,
     ) -> Result<(WalkedCommit, Option<usize>), StorageError> {
-        let private = matches!(kind, LineKind::Private | LineKind::Branch);
+        // A read takes the flag of each check-in from Fossil's `private` table, so that
+        // after a stock `fossil publish` of the leaf of a private branch the walk still
+        // shows each private check-in before it as private. The proof and each write
+        // take the flag from the chain of commits, and refuse a check-in that the
+        // table holds in the other scope.
+        let private = if self.lenient {
+            self.artifact_is_private(&hash, work).await?
+        } else {
+            kind == LineKind::Branch
+        };
         let named = matches!(kind, LineKind::Branch | LineKind::SharedBranch);
         let (rid, receipt, bytes) = self.recorded_content(principal, &hash, work).await?;
         if hash.len() != 64 {
@@ -2363,9 +2133,10 @@ impl WriteTransaction<'_> {
         } else {
             (None, None)
         };
-        if check && self.artifact_is_private(&hash, work).await? != private {
-            return Err(StorageError::state(PAIRED));
-        }
+        ensure(
+            !check || self.artifact_is_private(&hash, work).await? == private,
+            EXACT_PARENTS,
+        )?;
         Ok((
             WalkedCommit {
                 commit: RecordedCommit {
@@ -2393,23 +2164,20 @@ impl WriteTransaction<'_> {
         ))
     }
 
-    /// Walk the two lines of check-ins from their tips back to the shared root.
+    /// Walk the chain of commits of each branch from its tip back to the shared root.
     ///
     /// The walk reads and parses the shared root and the check-ins that `reach`
-    /// names. A check-in of the shared line names the one before it, or the root. A
-    /// private check-in names the one before it and then its included S, or, as the
-    /// first of its line, its included S alone. The tip of the private line includes
-    /// the tip of the shared line, or the root when the shared line has no check-in. The
-    /// walk refuses a history as soon as it reads more check-ins that Gossil wrote
-    /// than the sum of the generations of all checkouts, closed ones included. A
+    /// names. A check-in of `trunk` names the one before it, or the root. The first
+    /// check-in of any other branch names the check-in that the branch starts from,
+    /// and each later one the check-in before it on its branch. The walk refuses a
+    /// history as soon as it reads more check-ins that Gossil wrote than the sum of the generations of all checkouts, closed ones included. A
     /// stock check-in does not count.
     ///
     /// With [`Reach::Proof`] and [`Reach::Manifests`] the walk gives the check-ins of
-    /// both lines newest first by date, and a private check-in before its included S
-    /// when the two have one date. With [`Reach::Manifests`] it stops after its count
-    /// of check-ins. With [`Reach::Parent`] it reads only the tip of each line and their
-    /// parents. When a walk reaches the root on both lines, it checks that the
-    /// checkout is at one of the check-ins that it read, or at the root.
+    /// every branch newest first by date, each once. With [`Reach::Manifests`] it stops
+    /// after its count of check-ins. With [`Reach::Parent`] it reads only the tip of each
+    /// branch and their parents. When a walk reaches the root on each branch, it checks
+    /// that the checkout is at one of the check-ins that it read, or at the root.
     ///
     /// When each manifest is full or a delta of the next newer one, a page and a
     /// commit each cost what they read, and not the length of the history. A manifest
@@ -2423,17 +2191,15 @@ impl WriteTransaction<'_> {
     /// With [`Reach::Proof`] the walk checks each
     /// check-in against its parents through [`check_recorded_commit`] as soon as it has
     /// read them, then replays it through [`WriteTransaction::replay_checkin`], and drops
-    /// it unless it is the tip of its line. It reads the included S of a private
-    /// check-in again, through a cache of one S. So the proof holds one manifest at a
+    /// it unless it is the tip of its branch. It reads the second parent of a stock
+    /// merge again, through a cache of one check-in. So the proof holds one manifest at a
     /// time, the files of at most six check-ins, and a few facts of each other
     /// check-in. With [`Reach::Parent`] the walk checks each tip against its parents.
     /// With [`Reach::Manifests`] it keeps only the hash of each check-in that the page
     /// skips, and checks no check-in against its parents.
     ///
-    /// The proof also checks that the receipts fall in the order of the walk, with one
-    /// receipt for a private check-in and the included S that one shared commit wrote.
-    /// Then it checks that each included S is on the shared line, and that each private
-    /// check-in includes the S of the one before it or a later one.
+    /// The proof also checks that the receipts fall in the order of the walk, one
+    /// receipt for each check-in that Gossil wrote.
     ///
     /// The walk reads the identity of each file of a check-in that it checks, and no
     /// file content. The proof reads every stored artifact once, before the walk,
@@ -2441,17 +2207,17 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
     /// * `parse` - Caller-owned parser compartments.
-    /// * `reach` - How much of the two lines to read.
+    /// * `reach` - How much of the history to read.
     /// * `selected` - The checkout of the command, or `None` for the full proof, which
     ///   checks the version of every checkout.
     /// # Returns
     /// The walk gives these values:
-    /// - the shared root, the branch and the checkout facts
+    /// - the shared root and the checkout facts
     /// - the facts of each check-in kept, oldest first
     /// - the count of check-ins read, and the replay of the proof
     /// - the count of newest check-ins skipped, and whether the walk reached the shared root
@@ -2474,18 +2240,6 @@ impl WriteTransaction<'_> {
         selected: Option<&str>,
     ) -> Result<Walk, StorageError> {
         let width = limits.parser.input_bytes;
-        let identity = bounded_rows(
-            self,
-            "SELECT value FROM config WHERE name='server-code'",
-            vec![],
-            1,
-            width,
-            work,
-        )
-        .await?;
-        let server = replica_identity(&identity)?;
-        work.charge_decoded(server.len() + 15)?;
-        let branch = format!("gossil-private/{server}");
         let (srid, sreceipt, sbytes) = self.recorded_content(principal, shared_hash, work).await?;
         charge_manifest_retention(&sbytes, work)?;
         let root = parse_recording_budgeted(self, &sbytes, parse, work).await?;
@@ -2508,12 +2262,11 @@ impl WriteTransaction<'_> {
             files: vec![],
             parents: vec![],
         };
-        // The checkout is at its combined head, or at its shared head when it has no
-        // combined head. `None` names the root.
+        // The working copy is at its one head. `None` names the root.
         let count = self.checkout_inventory().await?;
         let checkouts = bounded_rows(
             self,
-            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version,shared_head FROM g_checkout ORDER BY checkout_id",
+            "SELECT checkout_id,CASE WHEN head IS NOT ?1 THEN head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
             vec![Value::Text(shared_hash.into())],
             count,
             width,
@@ -2531,11 +2284,7 @@ impl WriteTransaction<'_> {
         for row in &checkouts {
             // Admission checked the shape of each row, so these refusals guard a
             // changed database.
-            let shape = || StorageError::state("recording checkout shape");
-            let (head, rest) = row.split_last().ok_or(shape())?;
-            let head = head.as_text().ok_or(shape())?;
-            let rest = vec![rest.to_vec()];
-            let one = checkout_facts(&rest)?;
+            let one = checkout_facts(std::slice::from_ref(row))?;
             bound = bound
                 .checked_add(*one.generation)
                 .ok_or(StorageError::state(MISMATCH))?;
@@ -2544,7 +2293,6 @@ impl WriteTransaction<'_> {
                 one.cursor,
                 *one.generation,
                 *one.pending,
-                head.clone(),
             ));
         }
         let index = match selected {
@@ -2558,17 +2306,15 @@ impl WriteTransaction<'_> {
         };
         // The full proof selects the first checkout by ID, and checks each checkout
         // after the walk.
-        let (_, current, generation, pending, shared_head) = facts.swap_remove(index);
+        let (_, current, generation, pending) = facts.swap_remove(index);
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
         self.lenient = !self.writes() && reach != Reach::Proof;
-        let tips = self.line_tips(srid, &branch, limits, work).await?;
+        let tips = self.line_tips(srid, limits, work).await?;
         let mut walk = Walk {
             shared,
             shared_cards,
-            branch,
             current,
-            shared_head,
             generation,
             pending,
             bound,
@@ -2595,10 +2341,10 @@ impl WriteTransaction<'_> {
         Ok(walk)
     }
 
-    /// Read the tip of each line and the parents of each tip, and check each tip against
-    /// its parents, for a commit or an update.
+    /// Read the tip of `trunk` and its parent, and check the tip against its parent,
+    /// for a commit or an update.
     ///
-    /// It reads no check-in of a private branch. A command that builds on one reads
+    /// It reads no check-in of another branch. A command that builds on one reads
     /// it and its parents through [`Self::branch_checkin`].
     /// # Arguments
     /// * `principal` - The authenticated owner.
@@ -2610,8 +2356,7 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Success after each check.
     /// # Errors
-    /// Refuses more check-ins than the generation, a private tip that does not
-    /// include the tip of the shared line, and each refusal of
+    /// Refuses more check-ins than the generation, and each refusal of
     /// [`check_recorded_commit`].
     async fn walk_tips(
         &mut self,
@@ -2623,7 +2368,7 @@ impl WriteTransaction<'_> {
         parse: &mut ParseWork,
     ) -> Result<(), StorageError> {
         let width = limits.parser.input_bytes;
-        let (shared_tip, private_tip) = (tips.shared, tips.private);
+        let shared_tip = tips.shared;
         let mut seen = BTreeSet::new();
         // A history with a private branch has more check-ins than the tips and their
         // parents.
@@ -2660,7 +2405,7 @@ impl WriteTransaction<'_> {
                 .commit
                 .parents
                 .first()
-                .ok_or(StorageError::state(PAIRED))?
+                .ok_or(StorageError::state(EXACT_PARENTS))?
                 .clone();
             if !tip.foreign {
                 shared_parent(&tip.commit.parents)?;
@@ -2693,82 +2438,8 @@ impl WriteTransaction<'_> {
                     primary: &parent,
                     included: None,
                     private: false,
-                    line_cancel: "trunk",
                     branch: None,
                 },
-                &walk.branch,
-                work,
-                width,
-            )?;
-            walk.commits.push(tip);
-        }
-        if let Some(hash) = private_tip {
-            counted(&hash, &mut seen)?;
-            let (tip, length) = self
-                .read_walked(
-                    principal,
-                    hash,
-                    LineKind::Private,
-                    true,
-                    true,
-                    limits,
-                    work,
-                    parse,
-                )
-                .await?;
-            tally(&tip)?;
-            // The private tip includes an S of any shared branch, or the root: the S of
-            // the last commit, which need not be the tip of `trunk`.
-            let trunk = walk.trunk().clone();
-            let hash = tip.commit.last_parent().unwrap_or_default().to_owned();
-            let included = if hash == trunk.hash {
-                trunk
-            } else if hash == walk.shared.hash {
-                walk.shared.clone()
-            } else {
-                ensure(!self.artifact_is_private(&hash, work).await?, PAIRED)?;
-                self.recorded_version(principal, &hash, limits, work, parse)
-                    .await?
-            };
-            // The walk read each check-in only when the included S is one that it saw.
-            complete &= included.hash == walk.shared.hash || seen.contains(&included.hash);
-            // The parse admits one parent or two, and the last is the included S.
-            let previous = match tip.commit.parents.as_slice() {
-                [previous, _] => {
-                    counted(previous, &mut seen)?;
-                    let (previous, _) = self
-                        .read_walked(
-                            principal,
-                            previous.clone(),
-                            LineKind::Private,
-                            true,
-                            false,
-                            limits,
-                            work,
-                            parse,
-                        )
-                        .await?;
-                    tally(&previous)?;
-                    complete &= matches!(previous.commit.parents.as_slice(), [first] if *first == walk.shared.hash || seen.contains(first));
-                    Some(previous.commit)
-                }
-                _ => None,
-            };
-            // A first L cancels the branch of its S.
-            let cancel = self
-                .shared_branch_name(&walk.shared, &included, width, work)
-                .await?;
-            check_recorded_commit(
-                (&tip, length.unwrap_or_default()),
-                Parents {
-                    root: &walk.shared,
-                    primary: previous.as_ref().unwrap_or(&included),
-                    included: previous.as_ref().map(|_| &included),
-                    private: true,
-                    line_cancel: &cancel,
-                    branch: None,
-                },
-                &walk.branch,
                 work,
                 width,
             )?;
@@ -2833,133 +2504,75 @@ impl WriteTransaction<'_> {
             .commit
             .parents
             .first()
-            .ok_or(StorageError::state(PAIRED))?
+            .ok_or(StorageError::state(EXACT_PARENTS))?
             .clone();
         let parent = if first == walk.shared.hash {
             walk.shared.clone()
         } else {
+            // The proof reads the parent through `read_walked`, which refuses a name
+            // that is not SHA3-256, so a command that builds on the branch refuses it
+            // too.
+            if first.len() != 64 {
+                return Err(StorageError::state("recording manifest hash policy"));
+            }
             self.recorded_version(principal, &first, limits, work, parse)
                 .await?
         };
-        let mut cache = None;
         let facts = self
-            .branch_facts(
-                principal,
-                (&walked, name),
-                &parent,
-                (&walk.shared, &mut cache, &walk.branch),
-                limits,
-                work,
-                parse,
-            )
+            .branch_facts((&walked, name), &parent, &walk.shared, width, work)
             .await?;
         let parents = Parents {
             root: &walk.shared,
             primary: &parent,
-            included: facts.base.as_ref(),
+            included: None,
             private: walked.private,
-            line_cancel: "trunk",
             branch: Some(BranchParent {
                 name,
                 cancel: facts.cancel.as_deref(),
                 start: walked.start.is_some(),
-                rescoped: facts.rescoped,
                 origin: (0, 0.0),
                 close: walked.close,
                 extra: &facts.extra,
             }),
         };
-        check_recorded_commit(
-            (&walked, length.unwrap_or_default()),
-            parents,
-            name,
-            work,
-            width,
-        )?;
+        check_recorded_commit((&walked, length.unwrap_or_default()), parents, work, width)?;
         Ok(walked.commit)
     }
 
     /// Check the facts of a W that its manifest does not show alone, and give what its
     /// check needs.
     ///
-    /// The first parent of a later W is a W of its branch, with the same base S. The
-    /// first W of a branch follows an S, an L or a W of another branch, and cancels
-    /// the branch of that parent. Its base S is that S, or the base S of that parent.
-    /// A W names its base S as its last parent, and has one parent only when it follows
-    /// its base S. Each row of `g_checkin_scope` of the W names a path of its tree and
-    /// differs from the rule that a path is shared when the base S holds it.
+    /// A W names exactly one parent. The first parent of a later W is a W of its
+    /// branch. The first W of a branch follows any check-in: the root, an S or a W of
+    /// another branch, and cancels the branch of that parent.
     /// # Arguments
-    /// * `principal` - The authenticated owner.
     /// * `held` - The W and the name of its branch.
-    /// * `parent` - Its first parent.
-    /// * `shared` - The shared root, the cache of the last S read, and the name of the
-    ///   private line.
-    /// * `limits` - The content and parser ceilings.
+    /// * `parent` - Its parent.
+    /// * `root` - The shared root.
+    /// * `width` - The ceiling of one value.
     /// * `work` - The operation ledger.
-    /// * `parse` - The parser ledger.
     /// # Returns
-    /// The base S when the W names it as a second parent, the cancel, whether the scope
-    /// rows differ from those of the first parent, and the count of its scope rows.
+    /// The cancel of a first W.
     /// # Errors
     /// Refuses each fact that differs, and the refusals of the reads.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one check of a W takes its parents and the ledgers"
-    )]
     async fn branch_facts(
         &mut self,
-        principal: &Principal,
         held: (&WalkedCommit, &str),
         parent: &RecordedCommit,
-        shared: (&RecordedCommit, &mut Option<RecordedCommit>, &str),
-        limits: AdmissionLimits,
+        root: &RecordedCommit,
+        width: usize,
         work: &mut Budget,
-        parse: &mut ParseWork,
     ) -> Result<BranchFacts, StorageError> {
         const SHAPE: &str = "recording private branch shape";
         let (walked, name) = held;
-        let (root, cache, private_line) = shared;
-        let width = limits.parser.input_bytes;
-        let commit = &walked.commit;
         let parent_public =
             parent.hash == root.hash || !self.artifact_is_private(&parent.hash, work).await?;
         if !walked.private {
             return self
-                .shared_branch_facts(
-                    walked,
-                    name,
-                    parent,
-                    (root, parent_public, private_line),
-                    limits,
-                    work,
-                )
+                .shared_branch_facts(walked, name, parent, (root, parent_public), width, work)
                 .await;
         }
-        // A W that follows its base S names it alone; every other W names its first
-        // parent and then the base S of that parent. The first W of a branch from a
-        // carried pair follows L, and names the shared head of that pair, which the
-        // proof requires to be an S of a shared branch.
-        let shape = commit.parents.len() <= 2
-            && match commit.parents.get(1) {
-                None => parent_public,
-                Some(last) => {
-                    !parent_public
-                        && (parent.last_parent() == Some(last.as_str()) || walked.start.is_some())
-                }
-            };
-        ensure(shape, SHAPE)?;
-        let base = match commit.parents.as_slice() {
-            [_, last] => {
-                let base = self
-                    .included_version(principal, last, root, cache, limits, work, parse)
-                    .await?;
-                let public =
-                    base.hash == root.hash || !self.artifact_is_private(&base.hash, work).await?;
-                ensure(public, SHAPE)?;
-                Some(base)
-            }
-            _ => None,
-        };
+        ensure(walked.commit.parents.len() == 1, SHAPE)?;
         let parent_branch = if parent.hash == root.hash {
             Some("trunk".to_owned())
         } else {
@@ -2967,13 +2580,14 @@ impl WriteTransaction<'_> {
         };
         let cancel = match &walked.start {
             // The first W of a branch takes a new name, and cancels the branch of its
-            // first parent, which is never the private line's name for a W.
+            // parent.
             Some(cards) => {
                 let old = parent_branch.unwrap_or_default();
                 let named = cards.name == name
                     && cards.name != old
                     && cards.cancel.as_deref() == Some(old.as_str())
-                    && name != private_line
+                    && cards.cancels.len() == 1
+                    && !name.starts_with("gossil-private/")
                     && name != "trunk";
                 ensure(named, SHAPE)?;
                 Some(old)
@@ -2985,39 +2599,9 @@ impl WriteTransaction<'_> {
                 None
             }
         };
-        // The scope rows of the W.
-        let own = self.checkin_scope_rows(&commit.hash, limits, work).await?;
-        let base_files: &[RecordedFile] = match &base {
-            Some(base) => &base.files,
-            None => &parent.files,
-        };
-        for row in &own {
-            let [path, scope] = columns(row, SHAPE)?;
-            let path = text_value(path, SHAPE)?;
-            let scope = text_value(scope, SHAPE)?;
-            let in_tree = commit
-                .files
-                .binary_search_by(|file| file.path.as_str().cmp(&path))
-                .is_ok();
-            let in_base = base_files
-                .binary_search_by(|file| file.path.as_str().cmp(&path))
-                .is_ok();
-            let rule = if in_base { "shared" } else { "private" };
-            ensure(
-                in_tree && (scope == "shared" || scope == "private") && scope != rule,
-                "recording private branch scope row differs from the rule",
-            )?;
-        }
-        // A later W whose tree equals that of its first parent records a change of
-        // scope, so its rows differ from those of its parent.
-        let rescoped = walked.start.is_none()
-            && self.checkin_scope_rows(&parent.hash, limits, work).await? != own;
         Ok(BranchFacts {
-            base,
             cancel,
             extra: Vec::new(),
-            rescoped,
-            scope_rows: own.len(),
         })
     }
 
@@ -3027,17 +2611,16 @@ impl WriteTransaction<'_> {
     /// An S of a shared branch names one public parent. The first S of a branch follows
     /// an S of any shared branch, or the root, and cancels its branch, as
     /// `fossil commit --branch` and `fossil branch new` do. A later S follows an S of its
-    /// branch. An S has no row of `g_checkin_scope`.
+    /// branch.
     /// # Arguments
     /// * `walked` - The S.
     /// * `name` - The name of its branch.
     /// * `parent` - Its parent.
-    /// * `shared` - The shared root, whether the parent is public, and the name of the
-    ///   private line.
-    /// * `limits` - The ceilings of one value and of the count of paths.
+    /// * `shared` - The shared root, and whether the parent is public.
+    /// * `width` - The ceiling of one value.
     /// * `work` - The operation ledger.
     /// # Returns
-    /// The cancel of a first S, with no base S and no scope row.
+    /// The cancel of a first S.
     /// # Errors
     /// Refuses each fact that differs, and SQL failures.
     async fn shared_branch_facts(
@@ -3045,13 +2628,12 @@ impl WriteTransaction<'_> {
         walked: &WalkedCommit,
         name: &str,
         parent: &RecordedCommit,
-        shared: (&RecordedCommit, bool, &str),
-        limits: AdmissionLimits,
+        shared: (&RecordedCommit, bool),
+        width: usize,
         work: &mut Budget,
     ) -> Result<BranchFacts, StorageError> {
         const SHAPE: &str = "recording shared branch shape";
-        let width = limits.parser.input_bytes;
-        let (root, parent_public, private_line) = shared;
+        let (root, parent_public) = shared;
         let parents = walked.commit.parents.len();
         let shape = (parents == 1 || (walked.foreign && parents == 2)) && parent_public;
         ensure(shape, SHAPE)?;
@@ -3074,7 +2656,6 @@ impl WriteTransaction<'_> {
                 let named = cards.name == name
                     && cards.name != old
                     && cancelled
-                    && name != private_line
                     && !name.starts_with("gossil-private/")
                     && name != "trunk";
                 ensure(named, SHAPE)?;
@@ -3091,67 +2672,27 @@ impl WriteTransaction<'_> {
                 None
             }
         };
-        let rows = self
-            .checkin_scope_rows(&walked.commit.hash, limits, work)
-            .await?;
-        ensure(
-            rows.is_empty(),
-            "recording private branch scope row differs from the rule",
-        )?;
-        Ok(BranchFacts {
-            base: None,
-            cancel,
-            extra,
-            rescoped: false,
-            scope_rows: 0,
-        })
-    }
-
-    /// Read the rows of `g_checkin_scope` of one check-in, in path order.
-    /// # Arguments
-    /// * `hash` - The hash of the check-in.
-    /// * `limits` - The ceilings of one row and of the count of paths.
-    /// * `work` - The operation ledger.
-    /// # Returns
-    /// The path and the scope of each row, as blobs.
-    /// # Errors
-    /// Refuses more rows than paths of one checkout, and SQL failures.
-    pub(super) async fn checkin_scope_rows(
-        &mut self,
-        hash: &str,
-        limits: AdmissionLimits,
-        work: &mut Budget,
-    ) -> Result<Vec<Vec<Value>>, StorageError> {
-        bounded_rows(
-            self,
-            "SELECT CAST(path AS BLOB),CAST(scope AS BLOB) FROM g_checkin_scope WHERE checkin=?1 ORDER BY path",
-            vec![Value::Text(hash.into())],
-            limits.parser.entries.saturating_add(1),
-            limits.parser.input_bytes,
-            work,
-        )
-        .await
+        Ok(BranchFacts { cancel, extra })
     }
 
     /// Say whether a hash names a check-in W of a private branch.
     /// # Arguments
     /// * `hash` - The full hash.
-    /// * `private_line` - The name of the private line.
     /// * `work` - The operation ledger.
     /// # Returns
-    /// True for a private check-in whose branch is neither the private line nor `trunk`.
+    /// True for a private check-in whose branch is not `trunk` and has no
+    /// `gossil-private/` name.
     /// # Errors
     /// Refuses SQL failures.
     pub(super) async fn names_w(
         &mut self,
         hash: &str,
-        private_line: &str,
         work: &mut Budget,
     ) -> Result<bool, StorageError> {
         Ok(bounded_scalar(
             self,
-            "SELECT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 WHERE b.uuid=?1 AND x.value<>?2 AND x.value NOT GLOB 'gossil-private/*' AND x.value<>'trunk')",
-            vec![Value::Text(hash.into()), Value::Text(private_line.into())],
+            "SELECT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 WHERE b.uuid=?1 AND x.value NOT GLOB 'gossil-private/*' AND x.value<>'trunk')",
+            vec![Value::Text(hash.into())],
             work,
         )
         .await?
@@ -3163,7 +2704,8 @@ impl WriteTransaction<'_> {
     /// * `hash` - The full hash.
     /// * `work` - The operation ledger.
     /// # Returns
-    /// True for a public check-in whose branch is neither `trunk` nor a private line.
+    /// True for a public check-in whose branch is not `trunk` and has no
+    /// `gossil-private/` name.
     /// # Errors
     /// Refuses SQL failures.
     pub(super) async fn names_shared_branch(
@@ -3183,12 +2725,11 @@ impl WriteTransaction<'_> {
 
     /// Walk every line newest first, for a page of the timeline or the full proof.
     ///
-    /// The lines are the shared line, the private line and one line for each leaf of
-    /// a private branch, from the leaf back to the first W of its branch. The walk
-    /// holds the next check-in of each line, and gives the newest one. A private
-    /// check-in comes before its included S when the two have one date. It reads the
-    /// next check-in of a line only when it needs it, so a page of a history of one
-    /// line reads only its count.
+    /// The lines are `trunk`, one line for each leaf of another branch, from the leaf
+    /// back to the first check-in of its branch, and the side lines of stock Fossil.
+    /// The walk holds the next check-in of each line, and gives the newest one, so it
+    /// gives each check-in once. It reads the next check-in of a line only when it
+    /// needs it, so a page of a history of one line reads only its count.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `walk` - The walk, which takes the kept check-ins, oldest first.
@@ -3225,12 +2766,8 @@ impl WriteTransaction<'_> {
             Reach::Proof | Reach::Parent => (0, usize::MAX, true),
         };
         let root = walk.shared.clone();
-        // Line 0 is the shared line, line 1 the private line, and each later line a
-        // private branch from one of its leaves.
-        let mut lines = vec![
-            WalkLine::new(LineKind::Shared, tips.shared, None),
-            WalkLine::new(LineKind::Private, tips.private, None),
-        ];
+        // Line 0 is `trunk`, and each later line a branch from one of its leaves.
+        let mut lines = vec![WalkLine::new(LineKind::Shared, tips.shared, None)];
         for tip in tips.branches {
             let kind = if tip.private {
                 LineKind::Branch
@@ -3279,17 +2816,14 @@ impl WriteTransaction<'_> {
             line.first = leaf;
             lines.push(line);
         }
-        let mut replay = proof.then(|| Replay::new(&root, &walk.branch, width));
+        let mut replay = proof.then(|| Replay::new(&root, width));
         let mut cache = None;
         let mut seen = BTreeSet::new();
-        // Each S of the shared line, newest first, the included S of each private
-        // check-in, newest first, the base S of each W, and each S of a shared branch
-        // other than `trunk`.
-        let mut shared_line: BTreeSet<String> = BTreeSet::new();
-        let mut branch_line: BTreeSet<String> = BTreeSet::new();
-        let mut included: Vec<String> = Vec::new();
+        // The parent of the first check-in of each branch, the stop of each side line
+        // and the merged check-in of each merge of stock Fossil, each of which must be
+        // a check-in that the walk reads, or the root.
         let mut bases: Vec<String> = Vec::new();
-        let mut last: Option<(i64, bool, String)> = None;
+        let mut last: Option<i64> = None;
         let mut kept: Vec<WalkedCommit> = Vec::new();
         let mut opened = 0u64;
         let mut read = 0usize;
@@ -3322,10 +2856,7 @@ impl WriteTransaction<'_> {
                         (child, &mut kept, line),
                         &parent,
                         (&root, &mut cache),
-                        (
-                            replay.as_mut().ok_or(StorageError::state(MISMATCH))?,
-                            &walk.branch,
-                        ),
+                        replay.as_mut().ok_or(StorageError::state(MISMATCH))?,
                         limits,
                         work,
                         parse,
@@ -3334,8 +2865,8 @@ impl WriteTransaction<'_> {
                 }
                 line.head = Some(head);
             }
-            // The newest head goes first, and a private check-in before its included S
-            // when the two have one date.
+            // The newest head goes first, and a W before an S when the two have one
+            // date.
             let mut best: Option<(usize, f64, u8)> = None;
             for (index, line) in lines.iter().enumerate() {
                 let Some((head, _)) = &line.head else {
@@ -3344,7 +2875,6 @@ impl WriteTransaction<'_> {
                 let rank = match line.kind {
                     LineKind::Shared | LineKind::SharedBranch => 0,
                     LineKind::Branch => 1,
-                    LineKind::Private => 2,
                 };
                 let julian = head.commit.julian;
                 if best.is_none_or(|(_, j, r)| julian > j || (julian == j && rank > r)) {
@@ -3361,14 +2891,9 @@ impl WriteTransaction<'_> {
             let kind = lines[index].kind;
             let hash = walked.commit.hash.clone();
             first_visit(&mut seen, &hash, &root.hash)?;
-            // The next check-in of the line, or `None` at the root, at the first
-            // private check-in and at the first W of a branch. The parse admits one
-            // parent or two.
+            // The next check-in of the line, or `None` at the root and at the first
+            // check-in of a branch. The parse admits one parent or two.
             let next = match kind {
-                LineKind::Private => match walked.commit.parents.as_slice() {
-                    [previous, _] => Some(previous.clone()),
-                    _ => None,
-                },
                 LineKind::Shared => {
                     // A merge of stock Fossil names its second parent after the first.
                     let parent = if walked.foreign {
@@ -3376,7 +2901,7 @@ impl WriteTransaction<'_> {
                             .commit
                             .parents
                             .first()
-                            .ok_or(StorageError::state(PAIRED))?
+                            .ok_or(StorageError::state(EXACT_PARENTS))?
                             .as_str()
                     } else {
                         shared_parent(&walked.commit.parents)?
@@ -3397,39 +2922,26 @@ impl WriteTransaction<'_> {
             {
                 bases.push(stop);
             }
-            match kind {
-                LineKind::Private => {
-                    included.push(walked.commit.last_parent().unwrap_or_default().to_owned());
-                }
-                LineKind::Shared => {
-                    shared_line.insert(hash.clone());
-                }
-                LineKind::SharedBranch => {
-                    branch_line.insert(hash.clone());
-                }
-                LineKind::Branch => {
-                    bases.push(walked.commit.last_parent().unwrap_or_default().to_owned());
-                }
+            // The first check-in of a branch follows a check-in that the walk must read
+            // on another line, or the root.
+            if walked.start.is_some()
+                && matches!(kind, LineKind::Branch | LineKind::SharedBranch)
+                && let Some(first) = walked.commit.parents.first()
+            {
+                bases.push(first.clone());
             }
             // The second parent of a merge of stock Fossil is a public check-in that
-            // the walk must read on another line, as an included S is.
+            // the walk must read on another line.
             if walked.foreign
                 && let [_, merged] = walked.commit.parents.as_slice()
             {
                 bases.push(merged.clone());
             }
             if proof && !walked.foreign {
-                // The receipts fall in the order of the walk. A private check-in of the
-                // private line and its included S share the receipt of the shared commit
-                // that wrote both. No shared commit writes a W. Stock Fossil keeps no
-                // such order, so its check-ins take no part.
-                let paired = kind == LineKind::Private;
-                walk_receipt_ordered(last.as_ref(), (walked.commit.receipt, paired, &hash))?;
-                last = Some((
-                    walked.commit.receipt,
-                    paired,
-                    walked.commit.last_parent().unwrap_or_default().to_owned(),
-                ));
+                // The receipts fall in the order of the walk, one for each check-in.
+                // Stock Fossil keeps no such order, so its check-ins take no part.
+                walk_receipt_ordered(last, walked.commit.receipt)?;
+                last = Some(walked.commit.receipt);
             }
             lines[index].cursor = next.clone();
             read += 1;
@@ -3437,16 +2949,9 @@ impl WriteTransaction<'_> {
                 if next.is_some() {
                     lines[index].waiting = Some((walked, length));
                 } else {
-                    // The first parent is the root, the included S of the first private
-                    // check-in, or the check-in that the first W of a branch follows.
+                    // The first parent is the root, the stop of a side line, or the
+                    // check-in that the first check-in of a branch follows.
                     let parent = match kind {
-                        LineKind::Private => {
-                            let hash = walked.commit.last_parent().unwrap_or_default().to_owned();
-                            self.included_version(
-                                principal, &hash, &root, &mut cache, limits, work, parse,
-                            )
-                            .await?
-                        }
                         LineKind::Shared | LineKind::SharedBranch
                             if lines[index].stop.is_some() =>
                         {
@@ -3464,7 +2969,7 @@ impl WriteTransaction<'_> {
                                 .commit
                                 .parents
                                 .first()
-                                .ok_or(StorageError::state(PAIRED))?
+                                .ok_or(StorageError::state(EXACT_PARENTS))?
                                 .clone();
                             if first == root.hash {
                                 root.clone()
@@ -3479,10 +2984,7 @@ impl WriteTransaction<'_> {
                         ((walked, length), &mut kept, &mut lines[index]),
                         &parent,
                         (&root, &mut cache),
-                        (
-                            replay.as_mut().ok_or(StorageError::state(MISMATCH))?,
-                            &walk.branch,
-                        ),
+                        replay.as_mut().ok_or(StorageError::state(MISMATCH))?,
                         limits,
                         work,
                         parse,
@@ -3505,14 +3007,10 @@ impl WriteTransaction<'_> {
                 current_on_line(true, current.as_ref(), &seen)?;
             }
             if proof {
-                // Each included S of an L, and each base S of a W, is an S of a shared
-                // branch, or the root. An included S need not follow the included S of
-                // the L before it, since an update can move the private line to any S.
-                for hash in included.iter().chain(&bases) {
-                    let shared = *hash == root.hash
-                        || shared_line.contains(hash)
-                        || branch_line.contains(hash);
-                    ensure(shared, PAIRED)?;
+                // The parent of the first check-in of each branch, and where each side
+                // line joins, is a check-in that some line reads, or the root.
+                for hash in &bases {
+                    ensure(*hash == root.hash || seen.contains(hash), EXACT_PARENTS)?;
                 }
             }
         }
@@ -3564,8 +3062,8 @@ impl WriteTransaction<'_> {
     /// * `held` - The check-in and the length of its manifest, the check-ins kept, and
     ///   the line of the check-in.
     /// * `parent` - Its first parent.
-    /// * `shared` - The shared root, and the cache of the last included S.
-    /// * `replay` - The replay, and the private branch.
+    /// * `shared` - The shared root, and the cache of the last merged check-in read.
+    /// * `replay` - The replay.
     /// * `limits` - The content and parser ceilings.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
@@ -3591,29 +3089,20 @@ impl WriteTransaction<'_> {
         ),
         parent: &RecordedCommit,
         shared: (&RecordedCommit, &mut Option<RecordedCommit>),
-        replay: (&mut Replay, &str),
+        replay: &mut Replay,
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
     ) -> Result<(), StorageError> {
         let ((mut walked, length), kept, line) = held;
         let (root, cache) = shared;
-        let (replay, branch) = replay;
         let private = walked.private;
+        let width = limits.parser.input_bytes;
         if matches!(line.kind, LineKind::Branch | LineKind::SharedBranch) {
             let name = line.name.clone().unwrap_or_default();
             let facts = self
-                .branch_facts(
-                    principal,
-                    (&walked, &name),
-                    parent,
-                    (root, cache, branch),
-                    limits,
-                    work,
-                    parse,
-                )
+                .branch_facts((&walked, &name), parent, root, width, work)
                 .await?;
-            replay.scope_rows += facts.scope_rows;
             let merged = self
                 .foreign_merge(principal, &walked, (root, cache), limits, work, parse)
                 .await?;
@@ -3634,62 +3123,35 @@ impl WriteTransaction<'_> {
             let parents = Parents {
                 root,
                 primary: parent,
-                included: facts.base.as_ref().or(merged.as_ref()),
+                included: merged.as_ref(),
                 private,
-                line_cancel: "trunk",
                 branch: Some(BranchParent {
                     name: &name,
                     cancel: facts.cancel.as_deref(),
                     start: walked.start.is_some(),
-                    rescoped: facts.rescoped,
                     origin,
                     close: walked.close,
                     extra: &facts.extra,
                 }),
             };
-            check_recorded_commit(
-                (&walked, length.unwrap_or_default()),
-                parents,
-                &name,
-                work,
-                limits.parser.input_bytes,
-            )?;
+            check_recorded_commit((&walked, length.unwrap_or_default()), parents, work, width)?;
             self.replay_checkin(replay, &mut walked, parents, work)
                 .await?;
         } else {
-            // A first L cancels the branch of its S, which is its first parent.
-            let cancel = if private && walked.commit.parents.len() == 1 {
-                self.shared_branch_name(root, parent, limits.parser.input_bytes, work)
-                    .await?
-            } else {
-                "trunk".to_owned()
-            };
-            // A later private check-in includes the S of its last parent.
-            let included = if private && walked.commit.parents.len() == 2 {
-                let hash = walked.commit.last_parent().unwrap_or_default().to_owned();
-                Some(
-                    self.included_version(principal, &hash, root, cache, limits, work, parse)
-                        .await?,
-                )
-            } else {
-                self.foreign_merge(principal, &walked, (root, cache), limits, work, parse)
-                    .await?
-            };
+            // A check-in of `trunk` is public, and only a merge of stock Fossil names
+            // a second parent.
+            ensure(!private, EXACT_PARENTS)?;
+            let included = self
+                .foreign_merge(principal, &walked, (root, cache), limits, work, parse)
+                .await?;
             let parents = Parents {
                 root,
                 primary: parent,
                 included: included.as_ref(),
                 private,
-                line_cancel: &cancel,
                 branch: None,
             };
-            check_recorded_commit(
-                (&walked, length.unwrap_or_default()),
-                parents,
-                branch,
-                work,
-                limits.parser.input_bytes,
-            )?;
+            check_recorded_commit((&walked, length.unwrap_or_default()), parents, work, width)?;
             self.replay_checkin(replay, &mut walked, parents, work)
                 .await?;
         }
@@ -3708,9 +3170,10 @@ impl WriteTransaction<'_> {
     /// Stock Fossil adds them as a fork of `trunk`, a second leaf beside the tip, or as
     /// the side of a merge, whose second parent is the only way to them. Each side line
     /// runs from its head back by first parents to the check-in where it joins another
-    /// line. Each of its check-ins must be one of stock Fossil. A check-in of Gossil
-    /// that no line reaches is the side of a merge from the leaf of stock Fossil, which
-    /// the walk does not read.
+    /// line. A side line may hold a check-in of Gossil on purpose: a commit of Gossil
+    /// that a merge of stock Fossil took as its second parent, after a stock check-in
+    /// took the leaf. The walk reads it as any other check-in, and
+    /// [`Self::settle_checkin`] proves it against its parent.
     /// # Arguments
     /// * `ends` - The tip of each line.
     /// * `forks` - The other leaves of `trunk`.
@@ -3721,7 +3184,7 @@ impl WriteTransaction<'_> {
     /// The head of each side line, the check-in that ends it, and whether the head is a
     /// leaf.
     /// # Errors
-    /// Refuses a check-in of Gossil on a side line, and SQL failures.
+    /// Refuses SQL failures.
     async fn side_lines(
         &mut self,
         ends: &[String],
@@ -3744,9 +3207,9 @@ impl WriteTransaction<'_> {
         }
         let rows = bounded_rows(
             self,
-            "WITH RECURSIVE main(rid) AS (SELECT b.rid FROM blob b WHERE b.uuid IN (SELECT value FROM json_each(?1)) UNION SELECT p.pid FROM plink p JOIN main m ON p.cid=m.rid WHERE p.isprim=1) SELECT CAST(b.uuid AS BLOB),(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=e.objid AND p.isprim=1),EXISTS(SELECT 1 FROM leaf l WHERE l.rid=e.objid),NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid AND r.supporting_root=b.uuid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<>?2 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=e.objid) AND e.objid NOT IN main ORDER BY e.objid",
+            "WITH RECURSIVE main(rid) AS (SELECT b.rid FROM blob b WHERE b.uuid IN (SELECT value FROM json_each(?1)) UNION SELECT p.pid FROM plink p JOIN main m ON p.cid=m.rid WHERE p.isprim=1) SELECT CAST(b.uuid AS BLOB),(SELECT CAST(c.uuid AS BLOB) FROM plink p JOIN blob c ON c.rid=p.pid WHERE p.cid=e.objid AND p.isprim=1),EXISTS(SELECT 1 FROM leaf l WHERE l.rid=e.objid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND e.objid<>?2 AND NOT EXISTS(SELECT 1 FROM private v WHERE v.rid=e.objid) AND e.objid NOT IN main ORDER BY e.objid",
             vec![
-                Value::Text(serde_json::to_string(ends).map_err(|_| StorageError::state(PAIRED))?),
+                Value::Text(serde_json::to_string(ends).map_err(|_| StorageError::state(EXACT_PARENTS))?),
                 Value::Integer(root.rid),
             ],
             limits.parser.entries.saturating_add(1),
@@ -3756,10 +3219,9 @@ impl WriteTransaction<'_> {
         .await?;
         let mut side: BTreeMap<String, (String, bool)> = BTreeMap::new();
         for row in &rows {
-            let [hash, parent, leaf, foreign] = columns(row, PAIRED)?;
-            let hash = text_value(hash, PAIRED)?;
-            let _ = foreign;
-            let parent = text_value(parent, PAIRED)?;
+            let [hash, parent, leaf] = columns(row, EXACT_PARENTS)?;
+            let hash = text_value(hash, EXACT_PARENTS)?;
+            let parent = text_value(parent, EXACT_PARENTS)?;
             side.insert(hash, (parent, matches!(leaf, Value::Integer(1))));
         }
         // A head is a side check-in that is the first parent of no other one.
@@ -3780,7 +3242,6 @@ impl WriteTransaction<'_> {
             }
             lines.push((head.clone(), stop.clone(), *leaf));
         }
-        let _ = forks;
         Ok(lines)
     }
 
@@ -3814,7 +3275,7 @@ impl WriteTransaction<'_> {
         let text = |index: usize| {
             rows.first()
                 .and_then(|row| row.get(index))
-                .and_then(|value| text_value(value, PAIRED).ok())
+                .and_then(|value| text_value(value, EXACT_PARENTS).ok())
                 .unwrap_or_default()
         };
         let (user, date) = (text(0), text(1));
@@ -3882,7 +3343,7 @@ impl WriteTransaction<'_> {
         )
         .await?;
         for row in rows {
-            let hash = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            let hash = text_value(row.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
             let (_, _, bytes) = self.recorded_content(principal, &hash, work).await?;
             let manifest = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
             if manifest.tags().iter().any(|tag| {
@@ -3933,7 +3394,7 @@ impl WriteTransaction<'_> {
     /// [`super::stock_artifacts::refuse_unread_events`]. The rule reads every row of
     /// `blob`, `tagxref`, `plink`, `cherrypick` and `mlink` with an index, so its cost
     /// grows with the history. A read shows the artifact, unless the check of a checkout
-    /// registration refuses, as after `fossil publish` of the private tip.
+    /// registration refuses.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `work` - The operation ledger.
@@ -3996,7 +3457,7 @@ impl WriteTransaction<'_> {
         )
         .await?
         {
-            let name = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            let name = text_value(row.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
             if row.get(1) == Some(&Value::Integer(1)) {
                 private_names.insert(name);
             } else {
@@ -4009,7 +3470,7 @@ impl WriteTransaction<'_> {
         self.validate_recording_principal_budgeted(principal, work)
             .await?;
         for control in &controls {
-            let hash = text_value(control.first().unwrap_or(&Value::Null), PAIRED)?;
+            let hash = text_value(control.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
             let public = control.get(1) == Some(&Value::Integer(1));
             let foreign = control.get(2) == Some(&Value::Integer(1));
             let bytes = self
@@ -4062,7 +3523,7 @@ impl WriteTransaction<'_> {
         )
         .await?
         {
-            let hash = text_value(row.first().unwrap_or(&Value::Null), PAIRED)?;
+            let hash = text_value(row.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
             let bytes = self.recorded_bytes_of_checked_principal(&hash, work).await?;
             let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
             for tag in artifact.tags() {
@@ -4114,7 +3575,7 @@ impl WriteTransaction<'_> {
         };
         let text = |index: usize| {
             row.get(index)
-                .and_then(|value| text_value(value, PAIRED).ok())
+                .and_then(|value| text_value(value, EXACT_PARENTS).ok())
                 .unwrap_or_default()
         };
         let (artifact, named, kind, user, date) = (text(2), text(3), text(4), text(5), text(6));
@@ -4189,7 +3650,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -4216,9 +3677,7 @@ impl WriteTransaction<'_> {
         let width = limits.parser.input_bytes;
         // A control artifact that sets a tag of stock Fossil is refused by the name of
         // its tag, before the walk finds the rows that the tag gave a check-in.
-        let mut controls = self
-            .admit_controls(principal, "", limits, work, parse)
-            .await?;
+        let mut controls = self.admit_controls(principal, limits, work, parse).await?;
         // The wiki pages of stock Fossil, and a refusal that names any other kind of
         // artifact that only stock Fossil writes.
         let wiki = self.admit_wiki(principal, limits, work, parse).await?;
@@ -4226,7 +3685,6 @@ impl WriteTransaction<'_> {
         // the newest check-in only.
         let Walk {
             shared,
-            branch,
             commits,
             read,
             replay,
@@ -4328,18 +3786,6 @@ impl WriteTransaction<'_> {
             ensure(same, "recording native projection differs")?;
         }
         controls.targets = expected.len();
-        // Each row of `g_checkin_scope` belongs to a W, which the walk checked (rule 8).
-        let scope_rows = bounded_scalar(
-            self,
-            "SELECT count(*) FROM g_checkin_scope NOT INDEXED",
-            vec![],
-            work,
-        )
-        .await?;
-        const FOREIGN: &str =
-            "recording a row of g_checkin_scope names no check-in of a private branch";
-        let counted = usize::try_from(scope_rows).ok() == Some(facts.scope_rows);
-        ensure(counted, FOREIGN)?;
         // The fingerprint names the newest receipt when a commit or an update wrote it.
         let receipts: BTreeSet<i64> = facts
             .checkins
@@ -4349,11 +3795,9 @@ impl WriteTransaction<'_> {
             .chain(clusters.receipts.iter().copied())
             .chain(controls.receipts.iter().copied())
             .collect();
-        // The first private check-in makes the tag of the private branch. A check-in
-        // of the shared line makes no tag.
         // The tags that the check-ins and the control artifacts name for the first time,
-        // each at its receipt: the name of a new branch, then a tag of an S or a W,
-        // then a tag of an L. The tag `closed` is one of the 12 built-in tags.
+        // each at its receipt: the name of a new branch, then a tag of an S or a W.
+        // The tag `closed` is one of the 12 built-in tags.
         let names: Vec<(i64, i64, u8, String)> = facts
             .branch_names
             .iter()
@@ -4362,7 +3806,7 @@ impl WriteTransaction<'_> {
                 facts
                     .own_tags
                     .iter()
-                    .map(|own| (own.receipt, own.order, own.rank, own.tagname.clone())),
+                    .map(|own| (own.receipt, own.order, 1, own.tagname.clone())),
             )
             .chain(
                 controls
@@ -4377,12 +3821,7 @@ impl WriteTransaction<'_> {
                     .map(|(receipt, rid, name)| (*receipt, *rid, 0, name.clone())),
             )
             .collect();
-        let (branch_tag, tags, tag_groups) = assign_tags(
-            facts.first_private,
-            &format!("sym-{branch}"),
-            &issues.facts,
-            &names,
-        );
+        let (tags, tag_groups) = assign_tags(&issues.facts, &names);
         // The root is a leaf until the first check-in of `trunk` follows it.
         let trunk = commits
             .iter()
@@ -4391,12 +3830,10 @@ impl WriteTransaction<'_> {
             shared,
             commits: commits.into_iter().map(|walked| walked.commit).collect(),
             checkins: read,
-            branch,
         };
-        // The leaves are the tip of each line: the shared line, or the root before its
-        // first check-in, the private line, and each private or shared branch. The root
-        // stays a leaf beside the other lines, since no check-in of its branch follows
-        // it.
+        // The leaves are the tip of each line: `trunk`, or the root before its first
+        // check-in, and each private or shared branch. The root stays a leaf beside the
+        // other lines, since no check-in of its branch follows it.
         let mut leaves: Vec<i64> = history.commits.iter().map(|commit| commit.rid).collect();
         if !trunk {
             leaves.push(history.shared.rid);
@@ -4412,7 +3849,6 @@ impl WriteTransaction<'_> {
                 shared_hash: history.shared.hash.clone(),
                 shared_receipt: history.shared.receipt,
                 replay: facts,
-                branch_tag,
                 tags,
                 tag_groups,
                 leaves,
@@ -4425,12 +3861,12 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        // Each checkout is checked against the history: its version, its tree, its
-        // keys, its journal and its undo state.
+        // Each checkout is checked against the history: its head, its tree, its keys,
+        // its journal and its undo state.
         let count = self.checkout_inventory().await?;
         let checkouts = bounded_rows(
             self,
-            "SELECT checkout_id,CASE WHEN combined_head IS NULL AND shared_head IS NOT ?1 THEN shared_head ELSE combined_head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
+            "SELECT checkout_id,CASE WHEN head IS NOT ?1 THEN head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
             vec![Value::Text(history.shared.hash.clone())],
             count,
             width,
@@ -4498,29 +3934,6 @@ impl WriteTransaction<'_> {
                 }
             },
         };
-        // The tracked rows hold the tree of the pair, which may be carried.
-        let shared_head = bounded_rows(
-            self,
-            "SELECT shared_head FROM g_checkout WHERE checkout_id=?1",
-            vec![Value::Text(checkout_id.to_owned())],
-            1,
-            width,
-            work,
-        )
-        .await?;
-        let shared_head =
-            super::update::one_text(&shared_head, "recording sole checkout required")?;
-        let pair = self
-            .checkout_tree(
-                principal,
-                &history.shared,
-                selected,
-                &shared_head,
-                limits,
-                work,
-                parse,
-            )
-            .await?;
         // The racy stamp, the default user and the undo keys may stand beside the
         // three native keys.
         let vars = super::undo::without_undo_keys(super::default_user::without_default_user(
@@ -4573,15 +3986,8 @@ impl WriteTransaction<'_> {
         if vars != expected_vars {
             return Err(StorageError::state("recording native checkout selection"));
         }
-        self.validate_recorded_tracking(
-            checkout_id,
-            (&pair.tree, pair.part.as_ref()),
-            generation,
-            pending,
-            limits,
-            work,
-        )
-        .await?;
+        self.validate_recorded_tracking(checkout_id, selected, generation, pending, limits, work)
+            .await?;
         self.check_journal_state(checkout_id, width, work).await?;
         self.check_undo_state(checkout_id, width, work).await?;
         Ok(())
@@ -4589,50 +3995,40 @@ impl WriteTransaction<'_> {
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
     ///
-    /// Each recorded file must have a chosen scope. Its recorded scope is shared for a
-    /// file of a check-in of the shared line, and for a file of the included S of a
-    /// private check-in, and private otherwise. A chosen scope that differs is a move
-    /// that the next shared commit records.
+    /// The one head of the working copy, in `head`, is the selected version.
     /// # Arguments
     /// * `checkout` - Sole independently authenticated checkout identity.
-    /// * `selected` - Exact S or current L manifest, and the included S of an L.
+    /// * `selected` - The exact manifest of the head, or the root.
     /// * `generation` - Exact private manifest count.
     /// * `pending` - Persisted mutation counter, bounded by reachable minimum steps.
     /// * `limits` - Complete finite inventory/path ceilings.
     /// * `work` - Shared operation allowance.
     /// # Returns
-    /// Each recorded file whose chosen scope differs from its recorded scope. The
-    /// method returns them after it accepts all recorded rows, some of them marked
-    /// removed, and the zero-RID new additions and partial scopes.
+    /// Success after it accepts all recorded rows, some of them marked removed, and the
+    /// zero-RID new additions.
     /// # Errors
-    /// Rejects unsupported scalar/null fields, missing tree entries, a recorded file
-    /// with no scope, orphan scopes, aliases, foreign rows, duplicate IDs, pending paths
-    /// and exhausted bounds.
+    /// Rejects a head that differs, unsupported scalar/null fields, missing tree
+    /// entries, aliases, foreign rows, duplicate IDs and exhausted bounds.
     pub(super) async fn validate_recorded_tracking(
         &mut self,
         checkout: &str,
-        selected: (&RecordedCommit, Option<&RecordedCommit>),
+        selected: &RecordedCommit,
         generation: i64,
         pending: i64,
         limits: AdmissionLimits,
         work: &mut Budget,
-    ) -> Result<Vec<super::path_scope::ScopeMove>, StorageError> {
-        let (selected, shared_part) = selected;
-        // The heads of the checkout are the pair that the selected version gives: a
-        // private check-in beside its included S, or a public version alone.
-        let (shared_head, combined_head) = super::update::checkout_pair(selected, shared_part);
-        let paired = bounded_scalar(
+    ) -> Result<(), StorageError> {
+        let headed = bounded_scalar(
             self,
-            "SELECT count(*) FROM g_checkout WHERE checkout_id=?1 AND shared_head IS ?2 AND combined_head IS ?3",
+            "SELECT count(*) FROM g_checkout WHERE checkout_id=?1 AND head IS ?2",
             vec![
                 Value::Text(checkout.into()),
-                Value::Text(shared_head.into()),
-                combined_head.map_or(Value::Null, |head| Value::Text(head.into())),
+                Value::Text(selected.hash.clone()),
             ],
             work,
         )
         .await?;
-        if paired != 1 {
+        if headed != 1 {
             return Err(StorageError::state(
                 "recording checkout heads differ from the selected version",
             ));
@@ -4701,22 +4097,16 @@ impl WriteTransaction<'_> {
         if recorded.len() != selected.files.len() {
             return Err(StorageError::state("recording selected file missing"));
         }
-        let scopes = self
-            .read_path_scopes_budgeted(checkout, bounds, work)
-            .await?;
-        let scoped: BTreeMap<&str, super::path_scope::PathScope> =
-            scopes.iter().map(|s| (s.path.as_str(), s.scope)).collect();
         // A commit adds the number of its check-ins to both counters, so the steps
-        // before it stay counted. The first check-in needs an add and a scope before it.
-        // An addition and a scope of a file of the other scope stay pending through a
-        // commit, so they may be those first steps. A checkout whose first step is an
-        // update gets the same two steps from that update. A marked file was recorded,
-        // so its `rm` came after a check-in and needs one more step.
+        // before it stay counted. The first check-in needs an add before it. A checkout
+        // whose first step is an update gets that step, and one more, from that update.
+        // A marked file was recorded, so its `rm` came after a check-in and needs one
+        // more step.
         let minimum = if generation == 0 {
-            i64::from(!rows.is_empty()) + i64::from(!scopes.is_empty())
+            i64::from(!rows.is_empty())
         } else {
             generation
-                .checked_add(2)
+                .checked_add(1)
                 .and_then(|n| n.checked_add(i64::from(any_removed)))
                 .ok_or_else(|| StorageError::state("recording minimum counter overflow"))?
         };
@@ -4725,60 +4115,7 @@ impl WriteTransaction<'_> {
         if pending < minimum || (generation == 0 && rows.is_empty() && pending != 0) {
             return Err(StorageError::state("recording pending counter unreachable"));
         }
-        // Each file of the shared part is recorded shared, and each other file of a
-        // private check-in is recorded private. The root has no file. Each recorded file
-        // has a chosen scope, which may differ: the next shared commit records the move.
-        let public =
-            !selected.files.is_empty() && !self.artifact_is_private(&selected.hash, work).await?;
-        let shared_paths: BTreeSet<&str> = shared_part
-            .map(|part| part.files.iter().map(|f| f.path.as_str()).collect())
-            .unwrap_or_default();
-        // A check-in W of a private branch may hold a row of `g_checkin_scope` for a
-        // path whose chosen scope differs from the rule that a path is shared when the
-        // base S holds it. Each row must name a path of the W and differ from the rule.
-        let rows = if public || selected.parents.is_empty() {
-            Vec::new()
-        } else {
-            self.checkin_scope_rows(&selected.hash, limits, work)
-                .await?
-        };
-        let mut chosen_rows = BTreeMap::new();
-        for row in &rows {
-            const ROW: &str = "recording a row of g_checkin_scope differs from the rule";
-            let [path, scope] = columns(row, ROW)?;
-            let path = text_value(path, ROW)?;
-            // The schema admits only the scopes shared and private.
-            let shared = text_value(scope, ROW)? == "shared";
-            let differs = by_path.contains_key(path.as_str())
-                && shared != shared_paths.contains(path.as_str());
-            ensure(differs, ROW)?;
-            chosen_rows.insert(path, shared);
-        }
-        let moves = super::path_scope::scope_moves(
-            selected.files.iter().map(|file| file.path.as_str()),
-            |path| {
-                public
-                    || chosen_rows
-                        .get(path)
-                        .copied()
-                        .unwrap_or_else(|| shared_paths.contains(path))
-            },
-            &scoped,
-        )?;
-        if bounded_scalar(
-            self,
-            "SELECT count(*) FROM g_pending_path WHERE checkout_id=?1",
-            vec![Value::Text(checkout.into())],
-            work,
-        )
-        .await?
-            != 0
-        {
-            return Err(StorageError::state(
-                "recording pending-path authority unsupported",
-            ));
-        }
-        Ok(moves)
+        Ok(())
     }
 
     /// Compute the version-one native checksum using one exact retained witness.
@@ -4945,16 +4282,14 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Install the exact native crosslinks for a newly inserted full manifest of either line.
+    /// Install the exact native crosslinks for a newly inserted full manifest.
     ///
-    /// A check-in of the shared line gets one `plink` row, the `mlink` rows against its
-    /// parent and the two tags that it inherits from the root, as Fossil's crosslink
-    /// gives a trunk child. A private check-in gets a `plink` row for each parent, the
-    /// `mlink` rows of [`super::history_proof::expected_links`] and the three tags of
-    /// its T cards.
+    /// A check-in of `trunk` gets one `plink` row, the `mlink` rows against its parent
+    /// and the two tags that it inherits from the root, as Fossil's crosslink gives a
+    /// trunk child. A check-in of another branch gets one `plink` row, the `mlink` rows
+    /// of [`super::history_proof::expected_links`] and the tags of its branch.
     /// # Arguments
     /// * `parents` - The parents of the new check-in, from the authenticated history.
-    /// * `branch` - The private branch.
     /// * `projection` - Newly inserted manifest identity, its parse, which this method
     ///   takes and frees before the event row, and the complete file tree.
     /// * `limits` - Finite native/parser bounds.
@@ -4968,7 +4303,6 @@ impl WriteTransaction<'_> {
     pub(super) async fn project_recording(
         &mut self,
         parents: Parents<'_>,
-        branch: &str,
         projection: ProjectionInput<'_>,
         limits: AdmissionLimits,
         work: &mut Budget,
@@ -4994,6 +4328,11 @@ impl WriteTransaction<'_> {
         let (actor, comment) = artifact.into_user_and_comment();
         let previous = parents.primary;
         let root = parents.root;
+        // A check-in of Gossil has one parent, and a W is on a private branch.
+        ensure(
+            parents.included.is_none() && (!parents.private || parents.branch.is_some()),
+            EXACT_PARENTS,
+        )?;
         // Fossil's crosslink copies each propagating tag of the primary parent to the
         // child. This build writes only the tags of the branch, so it refuses a parent
         // with another propagating tag, which stock Fossil can add, before any write.
@@ -5024,19 +4363,6 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        // A later private check-in names its included S as its second parent.
-        if let Some(merge) = parents.included {
-            self.recording_execute(
-                "INSERT INTO plink(pid,cid,isprim,mtime,baseid) VALUES(?1,?2,0,?3,NULL)",
-                vec![
-                    Value::Integer(merge.rid),
-                    Value::Integer(rid),
-                    Value::Real(julian),
-                ],
-                work,
-            )
-            .await?;
-        }
         let commit = RecordedCommit {
             rid,
             hash: String::new(),
@@ -5059,8 +4385,7 @@ impl WriteTransaction<'_> {
             )
             .await?;
         }
-        let links =
-            super::history_proof::expected_links(&commit, previous, parents.included, &[], 0);
+        let links = super::history_proof::expected_links(&commit, previous, None, &[], 0);
         for link in &links {
             let fnid = bounded_scalar(
                 self,
@@ -5118,72 +4443,19 @@ impl WriteTransaction<'_> {
                 .await?;
             return self.project_plain_tags(rid, julian, &tags, work).await;
         }
-        if !parents.private {
-            // Fossil's crosslink gives a trunk child with no T card the two tags of the
-            // root, inherited: no source, the root as origin and the date of the root.
-            for (id, value) in [(8, Value::Text("trunk".into())), (12, Value::Null)] {
-                self.recording_execute("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,2,0,?2,?3,?4,?5)",vec![Value::Integer(id),Value::Integer(root.rid),value,Value::Real(root.julian),Value::Integer(rid)],work).await?;
-            }
-            // The new check-in follows its parent on its branch, so the parent, the root
-            // or the tip of the shared line, is no longer a leaf.
-            self.recording_execute(
-                "DELETE FROM leaf WHERE rid=?1",
-                vec![Value::Integer(previous.rid)],
-                work,
-            )
-            .await?;
-            self.recording_execute(
-                "INSERT INTO leaf(rid) VALUES(?1)",
-                vec![Value::Integer(rid)],
-                work,
-            )
-            .await?;
-            return self.project_plain_tags(rid, julian, &tags, work).await;
+        // Fossil's crosslink gives a trunk child with no T card the two tags of the
+        // root, inherited: no source, the root as origin and the date of the root.
+        for (id, value) in [(8, Value::Text("trunk".into())), (12, Value::Null)] {
+            self.recording_execute("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,2,0,?2,?3,?4,?5)",vec![Value::Integer(id),Value::Integer(root.rid),value,Value::Real(root.julian),Value::Integer(rid)],work).await?;
         }
+        // The new check-in follows its parent on its branch, so the parent, the root
+        // or the tip of `trunk`, is no longer a leaf.
         self.recording_execute(
-            "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
-            vec![Value::Text(format!("sym-{branch}"))],
+            "DELETE FROM leaf WHERE rid=?1",
+            vec![Value::Integer(previous.rid)],
             work,
         )
         .await?;
-        let tag = bounded_scalar(
-            self,
-            "SELECT tagid FROM tag WHERE tagname=?1",
-            vec![Value::Text(format!("sym-{branch}"))],
-            work,
-        )
-        .await?;
-        // A first L cancels the branch of its S, and a later L cancels `trunk`. The tag
-        // of that branch exists, since its S has it.
-        let cancel = if parents.included.is_some() {
-            12
-        } else {
-            bounded_scalar(
-                self,
-                "SELECT tagid FROM tag WHERE tagname=?1",
-                vec![Value::Text(format!("sym-{}", parents.line_cancel))],
-                work,
-            )
-            .await?
-        };
-        // Issues may hold lower tag IDs. The post-state admission checks this ID.
-        for (id, type_, value) in [
-            (8, 2, Value::Text(branch.to_owned())),
-            (cancel, 0, Value::Null),
-            (tag, 2, Value::Null),
-        ] {
-            self.recording_execute("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,?2,?3,?3,?4,?5,?3)",vec![Value::Integer(id),Value::Integer(type_),Value::Integer(rid),value,Value::Real(julian)],work).await?;
-        }
-        // The private check-in before it is no longer a leaf. The first one follows an
-        // S of another branch, which stays a leaf.
-        if parents.included.is_some() {
-            self.recording_execute(
-                "DELETE FROM leaf WHERE rid=?1",
-                vec![Value::Integer(previous.rid)],
-                work,
-            )
-            .await?;
-        }
         self.recording_execute(
             "INSERT INTO leaf(rid) VALUES(?1)",
             vec![Value::Integer(rid)],
@@ -5378,9 +4650,9 @@ mod controls {
         assert!(!near_date(&Value::Text("2461000".to_owned()), 2_461_000.0));
     }
 
-    /// The walk helpers refuse a repeated check-in, a merge on trunk and a private line
-    /// that names the shared line out of order. A manifest gives its parents only when
-    /// it has one or two, each a lowercase hash.
+    /// The walk helpers refuse a repeated check-in, a merge on trunk and receipts out of
+    /// order. A manifest gives its parents only when it has one or two, each a
+    /// lowercase hash.
     /// # Panics
     /// Panics if a helper admits a refused shape or refuses an admitted one.
     #[tokio::test]
@@ -5388,23 +4660,17 @@ mod controls {
         let refuses = |result: Result<(), StorageError>, message: &str| {
             assert_eq!(result.unwrap_err().operation, message);
         };
-        walk_receipt_ordered(None, (9, false, "s")).unwrap();
-        let before = (5, true, "s".to_owned());
-        walk_receipt_ordered(Some(&before), (4, true, "l")).unwrap();
-        walk_receipt_ordered(Some(&before), (5, false, "s")).unwrap();
-        for next in [(6, false, "s"), (5, false, "other"), (5, true, "s")] {
+        walk_receipt_ordered(None, 9).unwrap();
+        walk_receipt_ordered(Some(5), 4).unwrap();
+        for next in [5, 6] {
             refuses(
-                walk_receipt_ordered(Some(&before), next),
+                walk_receipt_ordered(Some(5), next),
                 "recording exact receipt sequence",
             );
         }
-        refuses(
-            walk_receipt_ordered(Some(&(5, false, "x".to_owned())), (5, false, "x")),
-            "recording exact receipt sequence",
-        );
         let mut seen = BTreeSet::new();
         first_visit(&mut seen, "a", "root").unwrap();
-        let line = "recording checkout version is not on the private line";
+        let line = "recording checkout head is not a check-in of the history";
         let head = "a".to_owned();
         let other = "b".to_owned();
         current_on_line(true, Some(&head), &seen).unwrap();
@@ -5429,7 +4695,7 @@ mod controls {
         let hashes = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         assert_eq!(shared_parent(&hashes(&["p"])).unwrap(), "p");
         for parents in [&[][..], &["p", "q"]] {
-            refuses(shared_parent(&hashes(parents)).map(|_| ()), PAIRED);
+            refuses(shared_parent(&hashes(parents)).map(|_| ()), EXACT_PARENTS);
         }
         struct Dates;
         impl crate::artifact::DateProvider for Dates {
@@ -5462,80 +4728,19 @@ mod controls {
                     .unwrap();
             match admitted {
                 Some(expected) => assert_eq!(manifest_parents(&artifact).unwrap(), expected),
-                None => refuses(manifest_parents(&artifact).map(|_| ()), PAIRED),
+                None => refuses(manifest_parents(&artifact).map(|_| ()), EXACT_PARENTS),
             }
         }
     }
 
-    /// A private check-in must hold the whole tree of the shared check-in that it
-    /// includes.
-    /// # Panics
-    /// Panics if a private check-in without a file of its included S is admitted.
-    #[test]
-    fn a_private_check_in_must_hold_its_included_tree() {
-        let file = |path: &str, rid| RecordedFile {
-            path: path.into(),
-            hash: format!("{rid:064x}"),
-            rid,
-            mode: 0,
-        };
-        let commit = |rid: i64, julian, files| RecordedCommit {
-            rid,
-            hash: format!("{rid:064x}"),
-            date: vec![],
-            julian,
-            receipt: rid,
-            files,
-            parents: vec![],
-        };
-        let root = commit(1, 1.0, vec![]);
-        let previous = commit(2, 2.0, vec![file("p", 20)]);
-        let shared = commit(3, 3.0, vec![file("s", 30)]);
-        // The private check-in changes p and leaves out the file s of its included S.
-        let walked = WalkedCommit {
-            commit: commit(4, 4.0, vec![file("p", 21)]),
-            private: true,
-            user: None,
-            comment: None,
-            receipts: Vec::new(),
-            branch: false,
-            start: None,
-            close: false,
-            tags: Vec::new(),
-            foreign: false,
-            renames: Vec::new(),
-            cherrypicks: Vec::new(),
-        };
-        let error = check_recorded_commit(
-            (&walked, 0),
-            Parents {
-                root: &root,
-                primary: &previous,
-                included: Some(&shared),
-                private: true,
-                line_cancel: "trunk",
-                branch: None,
-            },
-            "gossil-private/x",
-            &mut Budget::new(bounds().content).unwrap(),
-            bounds().parser.input_bytes,
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.operation,
-            "recording private check-in differs from its included shared tree"
-        );
-    }
-
-    /// A private check-in that the shared commit of its S wrote has the receipt and the
-    /// date of that S. That S is the only parent of a first private check-in, but never
-    /// the root. Every other private check-in is later than its S in both. A later
-    /// private check-in may keep the tree of the one before it only when it includes a
-    /// new S.
+    /// A check-in of Gossil has one parent, and a later receipt and a later date than
+    /// that parent.
+    /// Only the first check-in of a branch may keep the tree of its parent, and a
+    /// private check-in is on a private branch.
     /// # Panics
     /// Panics if a rule refuses an allowed check-in or admits a refused one.
     #[test]
-    fn a_scope_move_may_share_a_receipt_and_keep_a_private_tree() {
+    fn a_check_in_has_one_parent_and_follows_it() {
         let file = |path: &str, rid| RecordedFile {
             path: path.into(),
             hash: format!("{rid:064x}"),
@@ -5552,14 +4757,21 @@ mod controls {
                 files,
                 parents: parents.iter().map(|parent| parent.hash.clone()).collect(),
             };
-        let check = |walked: RecordedCommit, parents: Parents<'_>| {
+        /// Check one check-in, and give its refusal.
+        /// # Arguments
+        /// * `walked` - The check-in.
+        /// * `parents` - Its parents.
+        /// # Returns
+        /// The refusal. A check-in that passes each rule of the parents reaches the
+        /// build of its manifest, which refuses it for its missing U card.
+        fn check(walked: RecordedCommit, parents: Parents<'_>) -> String {
             let walked = WalkedCommit {
                 commit: walked,
-                private: true,
+                private: parents.private,
                 user: None,
                 comment: None,
                 receipts: Vec::new(),
-                branch: false,
+                branch: parents.branch.is_some(),
                 start: None,
                 close: false,
                 tags: Vec::new(),
@@ -5570,86 +4782,55 @@ mod controls {
             check_recorded_commit(
                 (&walked, 0),
                 parents,
-                "gossil-private/x",
                 &mut Budget::new(bounds().content).unwrap(),
                 bounds().parser.input_bytes,
             )
             .unwrap_err()
             .operation
-        };
-        let root = commit(1, 1, 1.0, vec![], &[]);
-        let shared = commit(2, 5, 2.0, vec![file("s", 20)], &[&root]);
-        let first = |receipt, julian, primary| {
-            check(
-                // It keeps the withdrawn file w beside the tree of its S.
-                commit(
-                    3,
-                    receipt,
-                    julian,
-                    vec![file("s", 20), file("w", 40)],
-                    &[primary],
-                ),
-                Parents {
-                    root: &root,
-                    primary,
-                    included: None,
-                    private: true,
-                    line_cancel: "trunk",
-                    branch: None,
-                },
-            )
-        };
+        }
+        const PASSES: &str = "recording actor missing";
         const RECEIPT: &str = "recording exact receipt sequence";
         const DATE: &str = "recording SQL parent date ordering";
-        // The receipt and the date of a non-root S pass, and the check goes on to the
-        // cards. So do a later receipt and a later date.
-        assert_eq!(first(5, 2.0, &shared), "recording actor missing");
-        assert_eq!(first(6, 3.0, &shared), "recording actor missing");
-        // The receipt of its S with a later date, or a later receipt with the date of
-        // its S, is no check-in that one shared commit wrote.
-        assert_eq!(first(5, 3.0, &shared), DATE);
-        assert_eq!(first(6, 2.0, &shared), DATE);
-        assert_eq!(first(4, 3.0, &shared), RECEIPT);
-        // No shared commit writes a private check-in beside the root.
-        assert_eq!(first(1, 1.0, &root), RECEIPT);
-        assert_eq!(first(2, 1.0, &root), DATE);
-        // The private tree is kept, and the included S is new.
-        let previous = commit(3, 5, 3.0, vec![file("p", 30), file("s", 20)], &[&shared]);
-        let swapped = commit(4, 6, 4.0, vec![file("p", 30)], &[&shared]);
-        let later = |receipt, julian, included: &RecordedCommit| {
-            check(
-                commit(
-                    5,
-                    receipt,
-                    julian,
-                    vec![file("p", 30), file("s", 20)],
-                    &[&previous, included],
-                ),
-                Parents {
-                    root: &root,
-                    primary: &previous,
-                    included: Some(included),
-                    private: true,
-                    line_cancel: "trunk",
-                    branch: None,
-                },
-            )
+        let root = commit(1, 1, 1.0, vec![], &[]);
+        let parent = commit(2, 5, 2.0, vec![file("s", 20)], &[&root]);
+        let trunk = |included| Parents {
+            root: &root,
+            primary: &parent,
+            included,
+            private: false,
+            branch: None,
         };
-        // Two files swap scopes: the new S holds p, and the private tree is the same.
-        assert_eq!(later(6, 4.0, &swapped), "recording actor missing");
-        // The receipt of the new S needs its date, and a later receipt a later date.
-        assert_eq!(later(6, 5.0, &swapped), DATE);
-        assert_eq!(later(7, 4.0, &swapped), DATE);
-        assert_eq!(later(7, 5.0, &swapped), "recording actor missing");
-        // A paired check-in still follows the check-in before it on its line.
-        let behind = commit(4, 6, 3.0, vec![file("p", 30)], &[&shared]);
-        assert_eq!(later(6, 3.0, &behind), DATE);
-        assert_eq!(later(5, 4.0, &swapped), RECEIPT);
-        // The same included S with the same tree is no change.
+        let changed = |receipt, julian| commit(3, receipt, julian, vec![file("s", 21)], &[&parent]);
+        assert_eq!(check(changed(6, 3.0), trunk(None)), PASSES);
+        assert_eq!(check(changed(5, 3.0), trunk(None)), RECEIPT);
+        assert_eq!(check(changed(6, 2.0), trunk(None)), DATE);
+        // A second parent is a merge, which Gossil never writes.
+        assert_eq!(check(changed(6, 3.0), trunk(Some(&root))), EXACT_PARENTS);
+        // The same tree is no change, except on the first check-in of a branch.
+        let same = commit(3, 6, 3.0, vec![file("s", 20)], &[&parent]);
         assert_eq!(
-            later(7, 5.0, &shared),
+            check(same.clone(), trunk(None)),
             "recording unchanged historical commit unsupported"
         );
+        let start = BranchParent {
+            name: "feature",
+            cancel: Some("trunk"),
+            start: true,
+            origin: (0, 0.0),
+            close: false,
+            extra: &[],
+        };
+        let branch = |private, branch| Parents {
+            root: &root,
+            primary: &parent,
+            included: None,
+            private,
+            branch,
+        };
+        assert_eq!(check(same.clone(), branch(true, Some(start))), PASSES);
+        assert_eq!(check(same, branch(false, Some(start))), PASSES);
+        // A private check-in is on a private branch.
+        assert_eq!(check(changed(6, 3.0), branch(true, None)), EXACT_PARENTS);
     }
 
     /// Refuse a manifest length whose parser charge cannot be counted, before any charge.
@@ -5929,16 +5110,18 @@ mod controls {
             }
         }
         let empty_hash = crate::content_hash::hex(&crate::content_hash::sha3(&empty, 256).unwrap());
-        let branch = format!("gossil-private/{}", "2".repeat(40));
+        let branch = "feature";
         let private = build_private_manifest(
             &PrivateManifestSpec {
-                parents: PrivateParents::First {
-                    cancel: "trunk",
-                    shared: ManifestParent {
+                parents: PrivateParents::Branch {
+                    first: ManifestParent {
                         hash: &empty_hash,
                         date: b"2026-11-20T00:00:00",
                     },
-                    paired: false,
+                    start: Some(super::super::recording_manifest::BranchStart {
+                        cancel: Some("trunk"),
+                    }),
+                    close: false,
                 },
                 files: &[ManifestFile {
                     path: "a",
@@ -5948,7 +5131,7 @@ mod controls {
                 actor: b"Owner",
                 comment: b"private",
                 date: b"2026-11-20T00:00:01",
-                branch: &branch,
+                branch,
                 tags: &[],
             },
             &mut Budget::new(b.content).unwrap(),
@@ -6022,9 +5205,7 @@ mod controls {
     /// # Panics
     /// Panics if a later check-in decodes the file again, or the corrupt row passes.
     async fn proof_decodes_each_content_once_and_still_refuses_a_corrupt_one() {
-        use crate::storage::{
-            PathScope, PathScopeSelection, PrivateRecordingRequest, TrackingLimits,
-        };
+        use crate::storage::{PrivateRecordingRequest, TrackingLimits};
         const BIG: usize = 64 * 1024;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");
@@ -6056,26 +5237,13 @@ mod controls {
             .add_files("work", &["big", "small"], &view, b, tracking)
             .await
             .unwrap();
-        view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &["big", "small"].map(|path| PathScopeSelection {
-                    path: path.into(),
-                    scope: PathScope::Private,
-                }),
-                b,
-                tracking,
-            )
-            .await
-            .unwrap();
         // Run the whole proof of `verify` on the chain, and give its decoded bytes.
         async fn decoded(
             owner: &mut LocalOwnerRepository,
             b: AdmissionLimits,
         ) -> Result<u64, String> {
-            let shared = owner.checkout_view("work", b).await.unwrap().shared_head;
             let mut tx = owner.store.begin_write().await.unwrap();
+            let shared = root_hash(&mut tx).await;
             let mut work = Budget::new(b.content).unwrap();
             let mut parse = ParseWork::per_artifact(b.parser).unwrap();
             let walk = tx
@@ -6099,7 +5267,6 @@ mod controls {
                         hash_every_file: false,
                         expected: &view,
                         paths: &["big", "small"],
-                        scope: PathScope::Private,
                         actor: b"Owner",
                         comment: b"c",
                         date: date.as_bytes(),
@@ -6140,149 +5307,6 @@ mod controls {
         );
     }
 
-    #[tokio::test]
-    /// Unsupported pending authority is refused at the private selected-history boundary.
-    /// # Arguments
-    /// No arguments.
-    /// # Returns
-    /// Unit after real selected history, native remove-row types and complete rollback.
-    /// # Panics
-    /// Panics on an admitted pending row, wrong guard, mutation or failed restored reopen.
-    async fn selected_tracking_refuses_pending_authority_without_repair() {
-        use crate::storage::{
-            PathScope, PathScopeSelection, PrivateRecordingRequest, TrackingLimits,
-        };
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repo");
-        let root = temp.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let root = std::fs::canonicalize(root).unwrap();
-        std::fs::write(root.join("a"), b"payload").unwrap();
-        let mode = std::fs::metadata(root.join("a"))
-            .unwrap()
-            .permissions()
-            .mode();
-        let mut owner = initialized(&repo).await;
-        let b = bounds();
-        let tracking = TrackingLimits {
-            paths: 8,
-            path_bytes: 4096,
-            components: 32,
-            retained_bytes: 1 << 20,
-            io_buffer_bytes: 1024,
-        };
-        let view = owner.register_checkout("work", &root, b).await.unwrap();
-        let view = owner
-            .add_files("work", &["a"], &view, b, tracking)
-            .await
-            .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[PathScopeSelection {
-                    path: "a".into(),
-                    scope: PathScope::Private,
-                }],
-                b,
-                tracking,
-            )
-            .await
-            .unwrap();
-        owner
-            .commit_private_tracked_files(
-                "work",
-                PrivateRecordingRequest {
-                    clock: None,
-                    hash_every_file: false,
-                    expected: &view,
-                    paths: &["a"],
-                    scope: PathScope::Private,
-                    actor: b"Owner",
-                    comment: b"selected",
-                    date: b"2026-11-20T00:00:01",
-                },
-                b,
-                tracking,
-            )
-            .await
-            .unwrap();
-        let view = owner.checkout_view("work", b).await.unwrap();
-        let mut tx = owner.store.begin_write().await.unwrap();
-        let original = snapshot_tables(&mut tx).await;
-        let mut work = Budget::new(b.content).unwrap();
-        let mut parse = ParseWork::new(b.parser).unwrap();
-        let history = tx
-            .validate_recorded_history(
-                &owner.principal,
-                &view.shared_head,
-                b,
-                &mut work,
-                &mut parse,
-            )
-            .await
-            .unwrap();
-        let selected = history
-            .commits
-            .last()
-            .expect("real selected private commit");
-        assert_eq!(selected.files.len(), 1);
-        let generation = i64::try_from(view.generation).unwrap();
-        let pending = i64::try_from(view.pending_version).unwrap();
-        tx.validate_recorded_tracking(
-            "work",
-            (selected, Some(&history.shared)),
-            generation,
-            pending,
-            b,
-            &mut work,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            tx.query("SELECT count(*) FROM g_pending_path")
-                .await
-                .unwrap(),
-            vec![vec![Value::Integer(0)]]
-        );
-        // This schema-valid row is deliberately outside the admitted producer family.
-        tx.execute("INSERT INTO g_pending_path(checkout_id,path,action,selected_hash,selected_mode,selected_scope,old_path) VALUES('work','a','remove',NULL,NULL,'private',NULL)").await.unwrap();
-        assert_eq!(tx.query("SELECT checkout_id,path,action,typeof(selected_hash),typeof(selected_mode),selected_scope,typeof(old_path) FROM g_pending_path").await.unwrap(), vec![vec![
-            Value::Text("work".into()), Value::Text("a".into()), Value::Text("remove".into()),
-            Value::Text("null".into()), Value::Text("null".into()), Value::Text("private".into()), Value::Text("null".into()),
-        ]]);
-        let unsupported = snapshot_tables(&mut tx).await;
-        refuses(
-            tx.validate_recorded_tracking(
-                "work",
-                (selected, Some(&history.shared)),
-                generation,
-                pending,
-                b,
-                &mut work,
-            )
-            .await,
-            "recording pending-path authority unsupported",
-        );
-        assert_eq!(snapshot_tables(&mut tx).await, unsupported);
-        tx.rollback().await.unwrap();
-        let mut tx = owner.store.begin_write().await.unwrap();
-        assert_eq!(snapshot_tables(&mut tx).await, original);
-        tx.rollback().await.unwrap();
-        drop(owner);
-        let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
-        assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
-        assert_eq!(std::fs::read(root.join("a")).unwrap(), b"payload");
-        assert_eq!(
-            std::fs::metadata(root.join("a"))
-                .unwrap()
-                .permissions()
-                .mode(),
-            mode
-        );
-    }
-
     /// Replace a selected fixture manifest while keeping its native projections consistent.
     /// # Arguments
     /// * `tx` - Private fixture mutation transaction, never a public producer operation.
@@ -6318,7 +5342,7 @@ mod controls {
                 1,
             ),
             (
-                "UPDATE g_checkout SET combined_head=?1 WHERE checkout_id='work' AND combined_head=?2",
+                "UPDATE g_checkout SET head=?1 WHERE checkout_id='work' AND head=?2",
                 vec![Value::Text(name.into()), Value::Text(prior.into())],
                 1,
             ),
@@ -6347,10 +5371,22 @@ mod controls {
         }
     }
 
+    /// Read the hash of the shared root, the empty check-in of RID 1.
+    /// # Arguments
+    /// * `tx` - The transaction.
+    /// # Returns
+    /// The hash of the root.
+    /// # Panics
+    /// Panics if the root is missing.
+    async fn root_hash(tx: &mut WriteTransaction<'_>) -> String {
+        let rows = tx.query("SELECT uuid FROM blob WHERE rid=1").await.unwrap();
+        let hash = rows.first().and_then(|row| row.first());
+        text_value(hash.unwrap_or(&Value::Null), "root hash").unwrap()
+    }
+
     /// Run one independent replay trial and verify its complete fixture remains unchanged.
     /// # Arguments
     /// * `owner` - Retained fixture owner; this private control does not reuse its admission proof.
-    /// * `shared` - Original unchanged immutable-root identity from the real fixture.
     /// * `decoded` - Fresh trial's finite cumulative decoded allowance.
     /// * `snapshot` - Complete intentionally chronology-invalid fixture table values.
     /// # Returns
@@ -6359,7 +5395,6 @@ mod controls {
     /// Panics on any other failure, accepted history or persistent fixture mutation.
     async fn replay_reaches_date_guard(
         owner: &mut LocalOwnerRepository,
-        shared: &str,
         decoded: u64,
         snapshot: &[(String, Vec<Vec<Value>>)],
     ) -> bool {
@@ -6372,10 +5407,11 @@ mod controls {
             ..b
         };
         let mut tx = owner.store.begin_write().await.unwrap();
+        let shared = root_hash(&mut tx).await;
         let mut work = Budget::new(limits.content).unwrap();
         let mut parse = ParseWork::new(limits.parser).unwrap();
         let result = tx
-            .validate_recorded_history(&owner.principal, shared, limits, &mut work, &mut parse)
+            .validate_recorded_history(&owner.principal, &shared, limits, &mut work, &mut parse)
             .await;
         let error = tx
             .record(result)
@@ -6408,9 +5444,7 @@ mod controls {
     /// # Panics
     /// Panics on invalid native fixture syntax, a different guard, mutation or failed reopen.
     async fn replay_reservation_precedes_chronology_without_resetting_work() {
-        use crate::storage::{
-            PathScope, PathScopeSelection, PrivateRecordingRequest, TrackingLimits,
-        };
+        use crate::storage::{PrivateRecordingRequest, TrackingLimits};
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path().join("repo");
@@ -6436,31 +5470,22 @@ mod controls {
             .add_files("work", &["a"], &view, b, tracking)
             .await
             .unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[PathScopeSelection {
-                    path: "a".into(),
-                    scope: PathScope::Private,
-                }],
-                b,
-                tracking,
-            )
-            .await
-            .unwrap();
+        // The first check-in of a private branch, whose T cards give it three tag rows.
         owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"replay",
                     date: b"2026-11-20T00:00:01",
+                },
+                crate::storage::CommitOptions {
+                    branch: Some("feature"),
+                    ..crate::storage::CommitOptions::default()
                 },
                 b,
                 tracking,
@@ -6468,17 +5493,14 @@ mod controls {
             .await
             .unwrap();
         let view = owner.checkout_view("work", b).await.unwrap();
-        let original_name = view
-            .combined_head
-            .as_ref()
-            .expect("real private selection")
-            .clone();
+        let original_name = view.head.clone();
         let mut tx = owner.store.begin_write().await.unwrap();
         let original = snapshot_tables(&mut tx).await;
+        let shared = root_hash(&mut tx).await;
         let history = tx
             .validate_recorded_history(
                 &owner.principal,
-                &view.shared_head,
+                &shared,
                 b,
                 &mut Budget::new(b.content).unwrap(),
                 &mut ParseWork::new(b.parser).unwrap(),
@@ -6518,8 +5540,7 @@ mod controls {
             text.lines().filter(|line| line.starts_with("D ")).count(),
             1
         );
-        // A private check-in is never earlier than its S. Only the one that the shared
-        // commit of its S wrote has the date of that S.
+        // A check-in is never earlier than its parent.
         let root_date = "2000-01-01T00:00:00";
         let cards: Vec<_> = text
             .lines()
@@ -6561,26 +5582,21 @@ mod controls {
         tx.commit().await.unwrap();
         let mut low = 1;
         let mut high = b.content.max_total_decoded_bytes;
-        assert!(!replay_reaches_date_guard(&mut owner, &view.shared_head, low, &unsupported).await);
-        assert!(replay_reaches_date_guard(&mut owner, &view.shared_head, high, &unsupported).await);
+        assert!(!replay_reaches_date_guard(&mut owner, low, &unsupported).await);
+        assert!(replay_reaches_date_guard(&mut owner, high, &unsupported).await);
         // Each midpoint is a separate transaction and operation, never a reset ledger.
         while high - low > 1 {
             let middle = low + (high - low) / 2;
-            if replay_reaches_date_guard(&mut owner, &view.shared_head, middle, &unsupported).await
-            {
+            if replay_reaches_date_guard(&mut owner, middle, &unsupported).await {
                 high = middle;
             } else {
                 low = middle;
             }
         }
         assert_eq!(low + 1, high);
-        assert!(
-            !replay_reaches_date_guard(&mut owner, &view.shared_head, high - 1, &unsupported).await
-        );
-        assert!(replay_reaches_date_guard(&mut owner, &view.shared_head, high, &unsupported).await);
-        assert!(
-            replay_reaches_date_guard(&mut owner, &view.shared_head, high + 1, &unsupported).await
-        );
+        assert!(!replay_reaches_date_guard(&mut owner, high - 1, &unsupported).await);
+        assert!(replay_reaches_date_guard(&mut owner, high, &unsupported).await);
+        assert!(replay_reaches_date_guard(&mut owner, high + 1, &unsupported).await);
         let mut tx = owner.store.begin_write().await.unwrap();
         rewrite_replay_fixture(
             &mut tx,
@@ -6683,14 +5699,14 @@ mod controls {
     }
 
     #[test]
-    /// Positive native IDs and canonical replicas never accept SQL affinity coercion.
+    /// Positive native IDs never accept SQL affinity coercion.
     /// # Arguments
     /// No arguments.
     /// # Returns
-    /// Unit after exact identity and grammar controls.
+    /// Unit after exact identity controls.
     /// # Panics
     /// Panics on an accepted invalid identity or a rejected valid boundary.
-    fn content_and_replica_decoders_are_exact() {
+    fn content_decoder_is_exact() {
         assert_eq!(
             content_identity(&[vec![Value::Integer(1), Value::Integer(1)]]).unwrap(),
             (1, 1)
@@ -6700,7 +5716,6 @@ mod controls {
                 content_identity(&rows),
                 "recording full content unavailable",
             );
-            refuses(replica_identity(&rows), "recording replica missing");
         }
         for row in [
             vec![],
@@ -6710,25 +5725,6 @@ mod controls {
             vec![Value::Integer(1), Value::Integer(-1)],
         ] {
             refuses(content_identity(&[row]), "recording content identity");
-        }
-        for row in [vec![], vec![Value::Null], vec![Value::Blob(vec![b'a'; 40])]] {
-            refuses(replica_identity(&[row]), "recording replica type");
-        }
-        let valid = vec![vec![Value::Text(
-            "0123456789abcdef0123456789abcdef01234567".into(),
-        )]];
-        assert_eq!(replica_identity(&valid).unwrap().len(), 40);
-        for name in [
-            "a".repeat(39),
-            "a".repeat(41),
-            "A".repeat(40),
-            "g".repeat(40),
-            "\0".repeat(40),
-        ] {
-            refuses(
-                replica_identity(&[vec![Value::Text(name)]]),
-                "recording replica grammar",
-            );
         }
     }
 
@@ -6964,6 +5960,82 @@ mod controls {
             before
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    /// The proof refuses a check-in that it reads as part of a private branch when
+    /// Fossil's `private` table does not list it, so the check-in is public. The test
+    /// reads a public check-in on `trunk` as a check-in of a private branch, and the
+    /// read writes no row.
+    /// # Arguments
+    /// No arguments.
+    /// # Returns
+    /// Unit after the refusal.
+    /// # Panics
+    /// Panics if the commit fails, the read admits the check-in, or the read writes a row.
+    async fn a_check_in_of_a_private_branch_must_be_private() {
+        use crate::storage::{PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let mut owner = initialized(&temp.path().join("repo")).await;
+        let b = bounds();
+        let tracking = TrackingLimits {
+            paths: 8,
+            path_bytes: 4096,
+            components: 32,
+            retained_bytes: 1 << 20,
+            io_buffer_bytes: 1024,
+        };
+        std::fs::write(root.join("a"), b"a").unwrap();
+        let view = owner.register_checkout("work", &root, b).await.unwrap();
+        let view = owner
+            .add_files("work", &["a"], &view, b, tracking)
+            .await
+            .unwrap();
+        let request = PrivateRecordingRequest {
+            clock: None,
+            hash_every_file: false,
+            expected: &view,
+            paths: &["a"],
+            actor: b"Owner",
+            comment: b"c",
+            date: b"2026-11-20T00:00:01",
+        };
+        let outcome = owner
+            .commit_private_tracked_files("work", request, b, tracking)
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            PrivateRecordingOutcome::Recorded { private: false, .. }
+        ));
+        // The head of the working copy is the new public check-in.
+        let native_name = owner.checkout_view("work", b).await.unwrap().head;
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let before = tx.query("SELECT * FROM blob ORDER BY rid").await.unwrap();
+        let mut work = Budget::new(b.content).unwrap();
+        let mut parse = ParseWork::new(b.parser).unwrap();
+        refuses(
+            tx.read_walked(
+                &owner.principal,
+                native_name,
+                LineKind::Branch,
+                true,
+                false,
+                b,
+                &mut work,
+                &mut parse,
+            )
+            .await
+            .map(|_| ()),
+            EXACT_PARENTS,
+        );
+        assert_eq!(
+            tx.query("SELECT * FROM blob ORDER BY rid").await.unwrap(),
+            before
+        );
     }
 
     #[tokio::test]
@@ -7252,7 +6324,6 @@ mod controls {
             .create_private_issue(
                 crate::storage::PrivateIssueRequest {
                     artifact: &artifact,
-                    scope: crate::storage::PathScope::Private,
                 },
                 limits,
             )
@@ -7283,7 +6354,6 @@ mod controls {
                 .create_private_issue(
                     crate::storage::PrivateIssueRequest {
                         artifact: &artifact,
-                        scope: crate::storage::PathScope::Private,
                     },
                     limits,
                 )

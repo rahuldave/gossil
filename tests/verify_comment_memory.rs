@@ -41,20 +41,14 @@ fn the_proof_holds_two_copies_of_a_long_comment() {
     ));
     std::fs::write(root.join("file"), "content").unwrap();
     ok(&vcs(home, &["add", "--path", "file"], true));
-    ok(&vcs(
-        home,
-        &["scope", "--scope", "private", "--path", "file"],
-        true,
-    ));
     let message = home.join("message");
     std::fs::write(&message, "c".repeat(COMMENT)).unwrap();
     ok(&vcs(
         home,
         &[
             "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
+            "--branch",
+            "work",
             "--user",
             "tester",
             "--message-file",

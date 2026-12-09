@@ -3,16 +3,17 @@
 [API: `LocalOwnerRepository`](api/storage.qmd#LocalOwnerRepository) gives the exact contract.
 
 The storage API creates an empty native repository without a checkout. After
-registration, its catalog 10 library can track paths, select explicit scopes and
-record the complete private tracked tree through one owned libSQL transaction.
-It also records shared check-ins on `trunk` and on shared branches, beside the
-private line, as the section [shared recording](#shared-recording) says. General artifact
+registration, its catalog 11 library can track paths and record the complete
+tracked tree on the branch of the working copy, through one owned libSQL transaction.
+A working copy is on one branch. A commit there records a public check-in on `trunk`
+or on a shared branch, as the section [shared recording](#shared-recording) says, or a
+private check-in on a private branch. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog 10 starts without a checkout
+and supports bounded private content bytes. Catalog 11 starts without a checkout
 and supports any number of later registrations. Generic catalog1 content writes remain
-separate from catalog 10 recording.
+separate from catalog 11 recording.
 
 ## Initialize without a checkout
 
@@ -23,7 +24,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 [`vcs init` CLI adapter](cli.md#initialize-a-repository) supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog 10 contract; it does not bind a checkout.
+environment. It uses this strict catalog 11 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
@@ -38,16 +39,16 @@ init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.
 
-This constructor installs catalog 10 with `checkout_count=0`. Its only nonempty
+This constructor installs catalog 11 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner`, `g_public_receipt`, `g_receive`,
 `g_admitted` and `g_compartment`, which holds the row `main`.
 [Check a repository](#check-a-repository) says what open, each command and
-`gos v verify` check in a catalog 10 repository.
+`gos v verify` check in a catalog 11 repository.
 
 The full proof of `gos v verify` authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
 remaining local tables must be empty, except for the exact registration,
-tracking, scope and private recording inventories described below. The full
+tracking and recording inventories described below. The full
 proof refuses extra native content or indexed history outside that family.
 
 It accepts private issue tickets written before, between or after check-ins. It
@@ -59,14 +60,14 @@ the repository.
 
 No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the `storage_version` value of `g_storage`, names catalog2,
-catalog4, catalog5, catalog6, catalog7, catalog8 or catalog9. The message names the catalog found and catalog 10, and the CLI exits 78.
+catalog4, catalog5, catalog6, catalog7, catalog8, catalog9 or catalog10. The message names the catalog found and catalog 11, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.
 
-Open refuses an unknown marker, such as 3 or 11, and a missing marker
+Open refuses an unknown marker, such as 3 or 12, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog 10.
+Generic private content writes through this handle refuse catalog 11.
 
 The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
@@ -79,7 +80,7 @@ Templates, global preferences and project display fields are outside this API.
 
 After checkout-free initialization, call
 `LocalOwnerRepository::register_checkout(checkout_id, root, limits)` to register
-one existing directory against the shared root. A repository at catalog 10 holds
+one existing directory against the shared root. A repository at catalog 11 holds
 any number of checkouts. The API refuses catalog1, an ID that is already
 registered, and a root that is, holds or lies inside the root of another
 checkout, including an alias of the same root.
@@ -106,20 +107,14 @@ Earlier writes roll back on failure. The lifecycle rules still govern commit
 and cleanup uncertainty.
 
 The returned `CheckoutView` owns the repository ID, checkout ID, canonical root,
-shared head, combined head, generation and pending version.
-The combined head selects the owner's private tree together with the files of
-the shared check-in that it names.
-At registration, the shared head is the public initial root, the combined head
-is absent, and both counters are zero.
+head, generation and pending version. The head is the one check-in that the
+working copy is at, public or private. The branch of the head is the branch of the
+working copy. At registration, the head is the public initial root, and both
+counters are zero.
 
-A later private recording advances
-the combined head while the shared head stays fixed. A
-[shared recording](#shared-recording) advances the shared head. With no private
-line, it leaves the combined head absent. Beside a private line, it also writes
-a private check-in, which becomes the combined head. An [update](#update-journal) moves the combined head to
-another version of the private line, or moves the shared head to another shared
-check-in and keeps the combined head. With no private line, the combined head is
-absent.
+A recording moves the head to the new check-in. An [update](#update-journal) moves
+it to the version that the update writes. The head lives in the column `head` of
+`g_checkout`.
 
 `checkout_view(checkout_id, limits)` authenticates
 that exact persisted registration. `checkout_view_for_root(root, limits)`
@@ -138,7 +133,7 @@ with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.
 
-Reopen accepts any number of catalog 10 registrations. It checks the
+Reopen accepts any number of catalog 11 registrations. It checks the
 checkout and owner rows against `checkout_count`, and the three native keys of
 each checkout against its head. It reads no folder. The view of one checkout
 then checks the canonical root, device and inode of that checkout only, so a
@@ -153,13 +148,13 @@ with a check-in other than its shared root. A task or a tag does not count.
 the new root, device and inode, and refuses when the old folder still
 authenticates. The [CLI guide](cli.md#close-a-checkout) gives the commands. The full proof of `gos v verify` checks the
 supported recording history. Generic private content writes still refuse
-catalog 10.
+catalog 11.
 
 ## Track native pending additions
 
 This source checkout exposes `LocalOwnerRepository::add_paths`, `LocalOwnerRepository::add_files`,
 `LocalOwnerRepository::remove_files` and `LocalOwnerRepository::pending_adds`,
-with `AddOptions`, `AddOutcome`, `SkippedPath`, `TrackingLimits` and `PendingAdd`.
+with `AddOptions`, `AddOutcome`, `SkippedPath`, `HeldPath`, `TrackingLimits` and `PendingAdd`.
 
 Call `add_paths(checkout, paths, options, wanted, limits, tracking)` with the exact
 `CheckoutView` from this owner as `wanted`, plus finite admission and tracking
@@ -182,17 +177,30 @@ generation or pending version are stale, or if the owner changed. It also checks
 must stay empty, such as the pending removes, is empty.
 Use the returned view for the next mutation.
 
+Until compartments come in a later release, three temporary rules hold:
+
+- When the root of the checkout holds `.git`, the method refuses every path, before any
+  write, because Git holds the code of that checkout.
+- It refuses a named path that the config row `gossil-agentic-glob` matches, unless the
+  checkout already tracks it. A walk gives each such new path as a `SkippedPath`.
+- On a shared branch, the walk of `.` adds new working files only below the top-level
+  folders that the checkout tracks. `AddOutcome::held` holds each other new top-level folder
+  or working file, as a `HeldPath`, and `AddOutcome::branch` names the branch of the head.
+
+The [CLI guide](cli.md#temporary-rules-of-add-until-compartments) gives the details of these
+rules.
+
 `remove_files(checkout, paths, wanted, limits, tracking)` stops tracking files,
 as `fossil rm` does, and takes the same `wanted` view. It marks a recorded path
 as removed, with `deleted=1` on its `g_vfile` row. For a pending addition, it
-deletes the row and the scope at once. It then numbers the rows of the checkout again from 1 in their
+deletes the row at once. It then numbers the rows of the checkout again from 1 in their
 old order, because admission requires IDs with no gap. If one path is not
 tracked, it refuses the whole batch.
 
 A batch that changes a row advances `pending_version` once. A batch that drops
 the last row before the first commit sets it back to 0, the value of a fresh
 registration. `add_paths` of a marked
-path sets `deleted=0` again and keeps its scope. A walk of a directory skips a
+path sets `deleted=0` again. A walk of a directory skips a
 marked path, as `fossil add DIR` does.
 
 `removed_paths` lists the marked paths. `missing_paths` lists each tracked path
@@ -220,21 +228,18 @@ update, checkout and revert call the same check before they write a file.
 
 `pending_adds(checkout, limits, tracking)` returns the complete bounded pending
 inventory in pathname order. `tracked_paths` lists both pending and recorded
-paths, marked or not, and `path_scopes` reads only explicit scope choices.
+paths, marked or not.
 `PendingAdd::executable` records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.
 
-Only this producer's exact catalog 10 state is admitted. New `g_vfile` rows use
-the current combined-head `vid`, or the initial root before recording. They use
+Only this producer's exact catalog 11 state is admitted. New `g_vfile` rows use
+the head of the working copy as their `vid`. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
 New batches retain earlier rows and advance
-`pending_version` once, or twice when the batch stores the private scope of an agentic
-path. Existing-only batches recheck files but change no state.
+`pending_version` once. Existing-only batches recheck files but change no state.
 
-`g_pending_path` remains empty. A new path has no `g_path_scope` row, except a new
-agentic path, which gets a private row. Add preserves earlier explicit choices.
-Catalog1 rules remain unchanged.
+Add writes no scope for a path. Catalog1 rules remain unchanged.
 
 No file bytes, canonical artifacts, receipts or file-containing check-ins are
 stored by add. Working bytes remain unchanged.
@@ -415,17 +420,15 @@ must satisfy the [CLI path contract](cli.md#add-explicit-paths-and-inspect-pendi
 The identity of the database comes from the private `FileIdentity` of the store.
 A caller cannot give another identity.
 
-New additions have unselected scope, except a new path that a pattern of the config
-row `gossil-agentic-glob` matches. Add gives such a path the private scope in the same
-transaction. An absent scope row means neither shared nor private. Add alone authorizes
-no recording or sync.
+A new addition has no scope. The next commit records it on the branch of the working
+copy. Add alone authorizes no recording or sync.
 
 ## Private recording library
 
-Call `initialize`, `register_checkout`, `add_files`, `select_path_scopes`, then
-`commit_private_tracked_files`. Registration, add, scope selection and changed
-recording return checkout views. Pass the most recent returned view as the
-expected view and set `request.scope` to `PathScope::Private`.
+Call `initialize`, `register_checkout`, `add_files`, then
+`commit_private_tracked_files`, or `commit_with_options` to start a branch.
+Registration, add and changed recording return checkout views. Pass the most
+recent returned view as the expected view.
 The [storage API](api/storage.qmd#LocalOwnerRepository) gives the exact signatures.
 Supply finite `AdmissionLimits` for content and parsing, plus `TrackingLimits`
 for path counts, path sizes and the bytes of one working file.
@@ -445,16 +448,21 @@ files, more than the C files that one checkout may track`. Commit refuses a
 request of more than `paths` paths with `the checkout tracks N files, more than
 the C files that one checkout may track`.
 
-Private recording saves the current bytes and executable modes of every tracked
-file of the private scope that is not marked. The private check-in also holds the
-files of the tip of the shared line, so it is a complete snapshot.
+Recording saves the current bytes and executable modes of every tracked
+file that is not marked, so the check-in is a complete snapshot. It records the
+check-in on the branch of the head of the working copy, with the head as its one
+parent:
 
-Scope is each path's explicit shared or private choice. Private means owner-local history.
-Shared means public history on `trunk` or on a shared branch, which the section
-[shared recording](#shared-recording) describes. Every tracked path must have a
-scope before the recorder can run. A commit records the paths of the scope of the
-request. An edit, an addition or a removal of a path of the other scope stays
-pending.
+- From the root, or a check-in of `trunk` or of a shared branch, it records a public
+  check-in S on that branch, which the section [shared recording](#shared-recording)
+  describes.
+- From a check-in of a private branch, it records a private check-in W on that branch.
+- With `CommitOptions::branch`, it records the first W of a new private branch from
+  any head. With `branch` and `shared`, it records the first S of a new shared branch
+  from a public head.
+
+A working file has no scope of its own. A later step brings compartments, which keep
+a private working file beside shared ones.
 
 The library checkpoint has passed its recorded checks; the CLI checkpoint still
 needs final qualification. The examples describe source contracts and establish
@@ -462,50 +470,27 @@ no release or installation.
 See [development status](development-plan.md#private-recording-qualification) for
 the accepted tracking baseline and remaining work.
 
-`select_path_scopes(checkout, wanted, selections, limits, tracking)` persists
-explicit choices for tracked paths. An equal batch is a checked no-op. A
-selection whose path is the exact path of a file changes its stored scope,
-and the batch refuses that change for a file that `rm` marked. A path that only lies below a selected directory
-keeps its stored scope, and a conflict there rejects the whole batch. A batch
-with new or changed choices advances `pending_version` once. Like add, scope selection checks that each table that
-must stay empty is empty.
-
-`select_scopes(checkout, wanted, paths, scope, limits, tracking)` gives one
-scope to tracked files and to each tracked path below a named directory.
-`CHECKOUT_ROOT` selects every tracked path. The method selects among the rows of `g_vfile`,
-including a path that `rm` marked, and reads no directory.
-
-Each selected path follows the rules of `select_path_scopes`, in one
-transaction. If a selected path has a different stored scope, the method
-refuses the whole call and names the first such path in path order. It also
-refuses a path with no tracked path at or below it, and two paths that select
-one tracked path. It writes new rows in path order. `ScopeOutcome` gives the
-new view, the count of selected paths and the count of new choices. The CLI
-scope command uses this method.
-
-`path_scopes` reads only explicit choices, and `tracked_paths` returns the
-complete ordered tracked inventory. Neither read infers missing scopes.
+`tracked_paths` returns the complete ordered tracked inventory.
 
 `commit_private_tracked_files(checkout, request, limits, tracking)` requires
-`PathScope::Private` and a duplicate-free set of all tracked paths that are not
+a duplicate-free set of all tracked paths that are not
 marked removed. The set is empty when every row is marked. The commit rejects a
-checkout with no tracked row at all. Each path, marked or not, must have a
-persisted private choice. Before it reads any file, the commit refuses a
+checkout with no tracked row at all. Before it reads any file, the commit refuses a
 tracked path that is missing from disk, and names it.
 
 The manifest leaves each marked path out, and the commit then deletes its row
-and its scope and numbers the rows again. For each such path, the commit writes
+and numbers the rows again. For each such path, the commit writes
 the `mlink` row that Fossil writes for a file that a check-in drops. That row has
 `fid=0` and `mperm=0`, and its `pid` is the RID of the file in the primary
 parent. A commit whose only change is a removal records a check-in, and does not
 return `NoChange`. A commit that removes every file stores a manifest with no F
 card, which Fossil accepts.
 
-`request.expected` supplies all seven `CheckoutView` fields. They are repository ID, checkout ID, registered root,
-shared head, combined head, generation and pending version. Stale expectations
+`request.expected` supplies all six `CheckoutView` fields. They are repository ID, checkout ID, registered root,
+head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.
 
-Catalog1 stores loose private content bytes without a file tree. Catalog 10
+Catalog1 stores loose private content bytes without a file tree. Catalog 11
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
@@ -515,12 +500,7 @@ Fossil's comment format uses `[` to start a link, and Fossil fills the
 recorder writes no `backlink` row. Only a stock check-in or wiki page adds one.
 
 The date must use the [native date grammar](task-ticket.md#date-domain) and
-be strictly later than every parent, including under native SQL date conversion.
-A shared commit beside a private line also writes the private check-in that names
-the new shared check-in, with the date and the receipt of that shared check-in.
-That private check-in is the one check-in whose date may equal the date of a
-parent, the shared check-in that it names last. So the date of a shared commit
-must also be later than the tip of the private line, which is not its parent.
+be strictly later than its parent, including under native SQL date conversion.
 Each new check-in, of a commit or of `branch new`, must also be later than every
 check-in of the repository, those of private branches included, so that the order
 of the dates is the order of the receipts. A command with an earlier or equal
@@ -574,11 +554,6 @@ left with the checkout keys that it expects. `LocalOwnerRepository::default_user
 then the row `default-user` of `config`, then the first environment value that names a
 login of the table `user`, in the order of Fossil's `user_select`. The
 [CLI reference](cli.md#find-the-checkout-the-paths-and-the-user) gives the rules.
-
-A commit reads only the files of its own scope. So before it stores the stamp, it
-calls `forget_racy_times_of` for the other scope. That call sets `g_vfile.mtime`
-to 0 on each record of the other scope that is racy under the old stamp. An edit
-of the other scope that kept the size and the time of its file then stays pending.
 
 An update, a revert, an undo or a redo stores a new stamp, but it does not read
 each racy file. So before it stores the stamp, it calls `forget_racy_times`,
@@ -668,7 +643,7 @@ writes the new time at `status`. Gossil's status writes nothing.
 A request explicitly supplies all tracked paths and the current view:
 
 ```rust
-use gossil::storage::{CheckoutView, PathScope, PrivateRecordingRequest};
+use gossil::storage::{CheckoutView, PrivateRecordingRequest};
 
 fn request<'a>(
     view: &'a CheckoutView,
@@ -677,16 +652,16 @@ fn request<'a>(
     PrivateRecordingRequest {
         expected: view,
         paths,
-        scope: PathScope::Private,
         actor: b"Owner",
         comment: b"Save notes",
         date: b"2026-11-20T12:00:01",
+        clock: None, // `Some` dates the commit by the clock in its write transaction.
         hash_every_file: false, // `true` reads every file, as `--hash` does.
     }
 }
 ```
 
-Select private scope first. Use a date later than every check-in of the
+Use a date later than every check-in of the
 repository, private branches included. Pass the request to
 `commit_private_tracked_files` with explicit limits.
 
@@ -708,16 +683,14 @@ of the same file took 5.32 GB. Up to 0.28.8 the commit took 5.28 GB. It parsed
 the manifest twice, each parse copied it, and the event row copied the comment
 once more.
 
-Call the initial shared empty root S and private recordings L1, L2 and so on.
-For example, recording edited notes creates L2. The shared empty root S remains
-immutable. The first private manifest L1 has the shared head of the checkout as its
-parent, which is S before any shared commit. Later manifests have parents Lprev,
-then the shared head, which may be on any shared branch. Every private manifest contains the complete
-tree, with the files of that shared check-in.
+Call the shared empty root R, a public check-in S and a private check-in W. Each
+new check-in names the head of the working copy as its one parent. From R or an S,
+a commit writes the next S on the branch of the head. From a W, it writes the next
+W on its private branch. Every manifest contains the complete tree.
 
-The second parent keeps the shared base explicit, while the first parent
-follows private history. The section [two lines](#two-lines) gives the rules of a
-private line beside shared check-ins. A commit reads only its parent and the parent of that
+The sections
+[shared recording](#shared-recording) and [private branches](#private-branches)
+give the cards. A commit reads only its parent and the parent of that
 parent, so its cost does not grow with the history. It checks every field of
 the tracked rows and the tables that must stay empty.
 
@@ -732,13 +705,13 @@ A commit reads the row of each file of the parent, and not its content. A file
 whose hash is unchanged keeps that row. So a commit trusts the stored content of
 the files that it carries forward. If that content is corrupt, the commit still
 passes, and the full proof refuses the repository. Later additions use the
-current combined-head RID as their `vid`.
+RID of the head as their `vid`.
 
 A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog 10 recording stores each new version in full. Then it stores the old
+Catalog 11 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 [delta storage](#delta-storage) gives the rules.
 
@@ -757,21 +730,19 @@ and the racy stamp.
 Changed recording writes one local receipt, payloads, manifest and projections
 atomically. It advances both generation and pending version once for each
 check-in that it writes. Working files remain unchanged.
-The section [shared recording](#shared-recording) describes a shared request.
+The section [shared recording](#shared-recording) describes a public check-in.
 Synchronization remains unsupported.
 
 Catalog1 content
 operations keep their separate contract. The source CLI exposes
-[scope selection and private recording](cli.md#select-scopes-and-record-private-files)
-and inspects recorded states through [status](cli.md#add-explicit-paths-and-inspect-pending-additions).
+[recording](cli.md#commit-the-working-files) and inspects recorded states through [status](cli.md#add-explicit-paths-and-inspect-pending-additions).
 A failed write of the CLI receipt to standard output leaves the recorded history durable.
 
 ## Shared recording
 
-`commit_private_tracked_files` with `request.scope` set to `PathScope::Shared`
-records a public check-in on the shared branch of the checkout. That branch is
-`trunk`, unless the checkout is at a check-in of another shared branch, as the
-section [shared branches](#shared-branches) says. `dry_run_tracked_files` takes
+`commit_private_tracked_files` from a public head records a public check-in S on
+the branch of the head. That branch is `trunk`, unless the head is a check-in of
+another shared branch, as the section [shared branches](#shared-branches) says. `dry_run_tracked_files` takes
 the same arguments, runs the whole commit and rolls its transaction back. It returns the
 outcome of the commit with the view from before it.
 
@@ -808,57 +779,20 @@ measures a shared commit that publishes a private file of 100,000,000 bytes,
 stored as a delta. The commit took 3.1 times the file, under the limit of 4.
 [The capacity page](capacity.md) gives the case.
 
-After a commit with no private line, `shared_head` of `g_checkout` is the new
-check-in and `combined_head` is null.
+After the commit, the head of the working copy, the column `head` of
+`g_checkout`, is the new check-in.
 
-### Two lines
+### One branch per working copy
 
-A repository can hold a shared line and a private line beside each other:
-
-- S, the shared line on `trunk` or on another shared branch, holds the shared
-  files. Each S names the previous S of its branch, or the root.
-- L, the private line on the branch `gossil-private/SERVER-CODE`, holds the
-  private files and the files of one S. The first L names the shared head of the
-  checkout when it was written. A later L names the previous L, then the shared
-  head, as a merge in Fossil does. That S may be on any shared branch.
-
-A commit must start from the tip of the private line, whatever the shared head
-is. A shared commit must also start from the open leaf of the branch of the shared
-head, which is the tip of `trunk` on `trunk`. With no private line, a private
-commit may start from any shared check-in. A commit from any other version would
-fork. A shared commit behind the private tip gives a message that
-names `gos v update tip` and the steps to keep an edit.
-
-A shared commit from the private tip writes S and then L in one transaction:
-
-1. It writes S as a commit with no private line does.
-2. It writes L, which names the private tip and S. L holds the files of S and
-   the private files of the private tip. A pending edit of a private file stays
-   out of L.
-3. It stores the old versions of L as deltas of the new ones. No public artifact
-   is a delta of a private one.
-
-S and L have the date and the receipt of the commit. So the date of the commit
-must be later than the private tip, though that tip is not a parent of S. The
-commit refuses an earlier or equal date before it reads a file. Only an L that a
-shared commit writes has the date and the receipt of its S.
-A failure at any phase rolls back both check-ins.
-
-The native rows of L are those of `fossil rebuild`. Its `plink` rows name the
-previous L as primary and S as the merge parent. Its `mlink` rows follow
-`add_mlink` of Fossil. It writes a row against the primary parent for each file
-that changed, and an auxiliary row against S for each such file that is new or
-changed against S. A file that the merge adds gets the parent -1.
-
-L has the three
-tag rows of the private branch. S replaces its parent in `leaf`. L replaces the
-private tip in `leaf`.
+A working copy is on one branch, the branch of its head. A commit must start from
+the open leaf of that branch, which is the tip of `trunk` on `trunk`. A commit from
+any other version would fork, and its message names the leaf. `--branch NAME`
+starts a new branch there instead.
 
 Each command finds the tips by branch. It reads the `branch` tag of each row of
-`leaf` from `tagxref`. `trunk` and the private line each have one leaf. Each
-other branch has at most one open leaf in each scope. The scope of a leaf is
-private when the `private` table holds it. A public leaf of a branch other than
-`trunk` is the leaf of a shared branch.
+`leaf` from `tagxref`. `trunk` has one leaf. Each other branch has at most one open
+leaf in each scope. The scope of a leaf is private when the `private` table holds
+it. A public leaf of a branch other than `trunk` is the leaf of a shared branch.
 
 Each command that walks the history, such as `timeline`, `update` or `commit`,
 refuses a public leaf of a `gossil-private/` name, and a leaf with no branch, by
@@ -866,106 +800,24 @@ name. `status`, the read commands of `branch` and `tag list` with no version wal
 history, so they do not refuse such a leaf. `branch list` lists such a branch, and
 `branch info` prints its leaf.
 
-`fossil rebuild` moves the `event` time of S 25 ms earlier, because a parent and
-a child of one date get that fudge in a rebuild. `fossil commit` writes no fudge,
-and Gossil writes none either.
-
-After a shared commit, `shared_head` is S and `combined_head` is L. After a
-private commit, `combined_head` is the new L, and `shared_head` stays. Update,
-checkout, revert, undo and redo move that pair.
-
-A private target sets the combined head, and the shared head to the S that it
-names second, or to the root. A public target sets the shared head and keeps the
-combined head. From a check-in W of a private branch, it sets the combined head to the tip of the private line
-instead. With no private line it sets no combined head. Each gives a file of that S the shared scope, and each
-other file the private scope.
-
-### Carried pair
-
-When the shared head is not the S that the combined head L includes, the pair is
-carried. Its tree holds each file of the shared head and each private file of L.
-A private file of L is a file of L that the S of L does not hold.
-
-`checkout_tree` in `update.rs` reads the tree of the checkout. It calls `carry`, which refuses a pair
-whose shared head holds the path of a private file of L, as a file or as a
-directory. `target_pair` makes the same check with `collisions`, so an update
-refuses such a target by name before any write.
-
-The `g_vfile` rows, the stored scopes and `vid` name L, as at any private
-check-in. `checkout-hash` of `g_vvar` names L too. `verify` proves the
-tracked rows against the tree of the pair.
-
-A private commit from a carried pair writes an L whose P cards name L and the
-shared head, also when no file changed. A shared commit writes S on the branch of
-the shared head and then the L that includes it. A commit with `--branch` writes a
-first W whose P cards name L and the shared head, which is the base S of the W.
-Only a first W may name a base S that differs from the S that its first parent
-includes.
-
-The saved state of an undo names the version in `undo_checkout`, as Fossil does.
-For a carried pair it also names the shared head in the `g_vvar` key
-`undo_shared`, which Fossil does not have. Admission accepts that key only beside
-the three keys of Fossil, and only when it names a public check-in or the root.
-
-### Change of scope
-
-The stored scope of a recorded file can differ from the scope of its version.
-Gossil calls this difference a pending change of scope. `scope_moves(checkout, limits, tracking)`
-lists each one as a `ScopeMove` with the path, the recorded scope and the chosen
-scope. The recorded scope is shared when the tree of the shared head holds the
-path, and private otherwise. `status` prints them, and `update` and `checkout`
-refuse them as unsaved changes. `undo` and `redo` refuse them only when they move
-to another version, and the undo of a revert keeps them.
-
-A private commit records neither kind of move. It carries a file that moves to
-the shared scope at its private version. It does not read a file of S that moves
-to the private scope. It sets the time 0 on the racy record of
-each such file before it stores its stamp, as it does for the other scope.
-
-A shared commit records both kinds:
-
-1. S holds each file that moves to the shared scope, with its bytes on disk.
-   `recording_put` makes those bytes public. When they were stored as a delta of
-   a private source, the commit stores them in full first. Older private versions
-   of the file stay private.
-2. S leaves out each file that moves to the private scope. The result names each
-   such file in `withdrawn`.
-3. L holds the tree of S, plus each file of the current version whose chosen
-   scope is private, at that version. When there is no private tip and a file
-   was withdrawn, L is the first private check-in, with S as its only parent.
-   It has the date and the receipt of S.
-
-A commit refuses a file that `rm` marked and whose scope changed, because no
-commit can record both. A shared commit also refuses a file whose bytes are a
-private artifact that is also, or only, an issue, a tag or a check-in. It finds such an
-artifact in `event`, `plink`, `ticketchng` or `tagxref`.
+Update, checkout, revert, undo and redo set the head to the version whose tree
+they write. The journal of an update keeps one old and one new head.
 
 Open finds the root as the one artifact with rid 1, no parent in `plink`, no
 `private` row and a receipt of itself. So open checks no shared check-in, and its
-cost does not grow with the history. The shared head must be the root, or a public
-check-in. A stock check-in has no receipt, and a checkout can be at one after
-`gos v update`. A combined head must be private. Open admits
-several receipts.
+cost does not grow with the history. The head must be the root or a check-in. A
+stock check-in has no receipt, and a working copy can be at one after
+`gos v update`. Open admits several receipts.
 
-`verify` replays the shared line as it replays the private one. It also proves
-these rules of a shared commit:
+`verify` replays the history of every branch. It also proves these rules:
 
-- Each shared check-in is public and has a receipt. It names one parent, the
-  previous shared check-in or the root.
-- Each private check-in names the previous private check-in, then a shared
-  check-in, and holds the tree of that shared check-in. The shared check-ins
-  that the private line names never go back. A private check-in has a later
-  receipt and a later date than each parent, with one exception. The S of a
-  private check-in is the shared check-in that it names second, or its only
-  parent for a first private check-in. The private check-in that the shared
-  commit of its S wrote has the receipt and the date of that S. That S is
-  never the root. When it names a private check-in first, it still has a
-  later receipt and a later date than that one. A private check-in may keep the
-  tree of its primary parent only when it names a new shared check-in, as when
-  two files swap scopes.
-- The heads of the checkout are the pair of the version that it is at. Each
-  recorded file has a stored scope. It may differ from the scope of its line,
-  which is a pending change of scope.
+- Each public check-in that Gossil wrote has a receipt. It names one parent, a
+  public check-in or the root.
+- Each check-in W of a private branch names one parent. The first W of a branch
+  has the T cards of a new branch, as the section [private branches](#private-branches)
+  says. The parent of a first W is the root or a check-in that some branch reads.
+- A check-in has a later receipt and a later date than its parent.
+- The head of each working copy is a check-in of the history.
 - The `private` table holds exactly each private check-in, each private file
   version and each private ticket.
 - Each public artifact that Gossil wrote has a receipt. Each receipt names a public
@@ -974,8 +826,12 @@ these rules of a shared commit:
   [stock artifacts](#stock-artifacts) says.
 - `unclustered` holds each public artifact that no cluster names, and no private
   artifact.
-- `leaf` holds exactly the tip of each line, and the root when the shared line has
+- `leaf` holds exactly the tip of each branch, and the root when `trunk` has
   no check-in.
+
+A public commit refuses a file whose bytes are a private artifact that is also, or
+only, an issue, a tag or a check-in. It finds such an artifact in `event`, `plink`,
+`ticketchng` or `tagxref`.
 
 ## Local owner and shared view
 
@@ -1019,7 +875,7 @@ do not extend the supported public graph or implement their corresponding
 product operations.
 
 `AdmissionLimits` bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog 10 open checks only the facts
+validates its root. Catalog 11 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -1037,7 +893,7 @@ an unsupported general graph cannot grant shared access.
 
 ## Check a repository
 
-Gossil checks a catalog 10 repository in three places, which are open, each
+Gossil checks a catalog 11 repository in three places, which are open, each
 command and `gos v verify`.
 
 1. **Open** checks only the facts whose cost does not grow with the history.
@@ -1238,7 +1094,7 @@ artifact, and not the size of every artifact or every row of the history. It als
 keeps a few bytes for each check-in and each issue, about 200 bytes for each
 check-in.
 
-The proof walks the private chain from the newest check-in to the oldest. When
+The proof walks each branch from the newest check-in to the oldest. When
 the walk has read the parent of a check-in, it checks the check-in against its
 parent. Then it reads the `plink`, `mlink`, `event` and `tagxref` rows of the
 check-in by their key and compares them with the replay. The proof then drops the
@@ -1283,7 +1139,7 @@ proof:
 
 1. a defect of a manifest or of the chain, newest first
 2. a history of more check-ins that Gossil wrote than the bound of the walk, a generation above 0
-   with no check-in, or a checkout version that is on neither line
+   with no check-in, or a head that is on no branch that the walk reads
 3. a defect of an issue or of the project binding
 4. a first use of a file artifact under another receipt, or a user or comment
    that is not UTF-8, of the oldest check-in first
@@ -1312,7 +1168,7 @@ page, besides the page cache.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Each catalog 10 command
+the `blob` row of the target holds the compressed delta. Each catalog 11 command
 reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
@@ -1393,8 +1249,8 @@ manifest a delta of about 200 bytes.
 
 An `UPDATE` that makes a row smaller leaves its page as it is. New rows go to the
 last page, because each new RID is the largest. So the page of the old manifest
-stays mostly empty. A shared commit beside a private line stores two manifests, so
-up to 0.56.0 the file grew by about one mostly empty page for each commit. In a run
+stays mostly empty. Up to 0.56.0, when a shared commit also wrote a private
+check-in and so stored two manifests, the SQLite file grew by about one mostly empty page for each commit. In a run
 of 400 shared commits, 82 percent of the pages of `blob` were unused.
 
 So a commit stores a delta by a `DELETE` of the row and then an `INSERT` of the row,
@@ -1557,7 +1413,7 @@ Open makes none of these checks, so its cost does not grow with the history.
 ## Read recorded checkout ancestry
 
 `LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)`
-returns one page of the ancestry of an explicit existing catalog 10 checkout, as a
+returns one page of the ancestry of an explicit existing catalog 11 checkout, as a
 `Vec<RecordedCheckin>`. The page skips the newest `offset` entries and then holds
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
@@ -1565,8 +1421,8 @@ returns the whole chain, as the page with offset 0 and limit 0. Each row has
 `hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>` and
 `private: bool`. The generated [Rust API](api/index.qmd) gives the exact signatures.
 
-The ancestry holds the check-ins of both lines, newest first, and ends with the
-immutable shared empty root S. On a tie of dates, the private check-in comes first.
+The ancestry holds each check-in of every branch once, newest first, and ends with the
+immutable shared empty root S.
 
 The tip is the newest check-in, and the
 checkout can be at an older version after an [update](#update-journal). The root
@@ -1575,11 +1431,10 @@ is the last entry, with `private == false`. Every private row has
 when the page reaches it. Before any recording, S is the sole entry. An
 offset past S gives an empty page.
 
-The reader follows each line from its tip by its first parents, and merges the two
-lines by date. Each line has strictly increasing dates. Only a private check-in
-that a shared commit wrote has the date of its shared check-in. No private
-check-in has a date earlier than that of its shared check-in. A commit checks the dates of its parents, and the full proof refuses an equal or
-backward date anywhere else in the history.
+The reader follows each branch from its tip by its parents, and merges the
+branches by date. Each check-in has a later date than its parent. A commit checks
+the date of its parent, and the full proof refuses an equal or backward date
+anywhere in the history.
 
 Hashes are full verified native identities. Dates preserve native D-card bytes;
 actor and comment preserve the decoded native U-card and C-card bytes exactly.
@@ -1587,7 +1442,7 @@ The supported metadata is UTF-8 without NUL, but these public fields remain byte
 vectors. The reader does not normalize dates, abbreviate hashes or use edited
 display metadata.
 
-The reader walks the manifests from the tips of both lines to the end of the page.
+The reader walks the manifests from the tip of each branch to the end of the page.
 It reads the manifests of the skipped entries too, because each manifest names
 its parent. It reads the event row of each entry of the page, and refuses an
 event whose user or comment is not the U or C card of its manifest.
@@ -1597,8 +1452,8 @@ the count passes the bound of the walk. The bound is the sum of the generations 
 `closed_generation`. A stock check-in does not count. Each update adds 1 to
 a generation, and each commit adds the count of check-ins that it writes, so the
 history can be shorter than the bound. When the walk reaches S, the reader
-also refuses a generation above 0 with no check-in, and a checkout whose version
-is on neither line.
+also refuses a generation above 0 with no check-in, and a working copy whose head
+is on no branch that the walk reads.
 
 It reads no file content,
 and nothing past the end of the page. The full proof of `gos v verify` checks
@@ -1687,12 +1542,9 @@ The source [diff command](cli.md#show-the-changes-of-files) exposes this method.
 
 ## Update journal
 
-`LocalOwnerRepository::update_checkout` moves a checkout to another version of
-the private or the shared line. On the private line, the `combined_head` of
-`g_checkout` names the current version, which need not be the tip, and the
-`shared_head` names the shared check-in that it includes. On the shared
-line, the `shared_head` names it and `combined_head` is NULL. At the shared root,
-`combined_head` is NULL.
+`LocalOwnerRepository::update_checkout` moves a working copy to another version of
+any branch, and writes the tree of that version. The `head` of `g_checkout`
+then names that version, public or private, which need not be the tip.
 
 Each move
 adds 1 to `generation` and to `pending_version`. The first move of a checkout
@@ -1701,14 +1553,14 @@ generation, as `branch new` does. So every checkout with a generation has the
 least pending version of one whose first step was a commit. Each checkout has
 its own journal row, so only the next write command of a checkout finishes an
 update that stopped in that checkout. A commit adds the count of
-check-ins that it writes. The tip of each line is a leaf of the `leaf` table.
+check-ins that it writes. The tip of each branch is a leaf of the `leaf` table.
 
 The update writes in two transactions:
 
 1. The plan transaction writes one `g_journal` row and one `g_journal_file` row
    for each path that changes, with its kind, hash and mode before and after.
    In the same transaction it rewrites `g_vfile` for the new version, updates
-   the scopes and the `g_vvar` rows, and sets `availability` to `recovering`.
+   the `g_vvar` rows, and sets `availability` to `recovering`.
    It also stores the racy stamp, which is the second at which the update read
    `julianday('now')`. It reads that time before it checks the first file for an
    edit. An update saves the state that it replaces for undo, and a checkout
@@ -1760,9 +1612,7 @@ the tip, because the check-in would fork the line.
 - `g_file_undo` holds one row for each saved path, with `existsflag`, `isExe`
   and the bytes in `content`. `redoflag` is 1 after an undo.
 - `g_undo_vfile` holds the rows of `g_vfile` before the command. Each racy
-  row is saved with the time 0, so a later stamp does not trust it. The column
-  `scope` holds the chosen scope of a pending addition, and is NULL on every
-  other row, so an undo gives the addition its scope again.
+  row is saved with the time 0, so a later stamp does not trust it.
 - The `g_vvar` key `undo_available` is 1 when undo is available and 2 when
   redo is. `undo_checkout` names the version to go back to, and
   `undo_cmdline` holds the command line.
@@ -1800,53 +1650,28 @@ A revert that changes no file and no row keeps the saved state.
 `commit_private_tracked_files` and a checkout clear it, as Fossil's
 `undo_reset` does.
 
-Admission accepts either no undo keys and empty tables, or the three keys with
-rows of the shape that undo writes, and the key `undo_shared` of a carried pair
-beside them. `undo_checkout` must name a check-in, and
+Admission accepts either no undo keys and empty tables, or the three keys of
+Fossil with rows of the shape that undo writes. `undo_checkout` must name a check-in, and
 each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
-checks the saved version against the line before it swaps. It gives each file
-the scope of the line of that version.
+checks the saved version against the history before it swaps.
 
 ## Private branches
 
 A check-in W of a private branch is a private manifest, written as
-`fossil commit --private --branch NAME` writes one. It holds every tracked file
-of both scopes, and each new file version is private content.
-
-Its base is a shared check-in S. When W follows S, S is its only parent. When W
-follows an L or another W, its P card names that parent first and S last, and its
-base is the base of the parent. A first W at a carried pair follows the L, and its
-base is the shared head of the pair. So the base is always the last parent, and a
-later version can move a W onto a newer S by a new P card, with no other change to
-the form.
-
-When the first W names S as its second parent, the branch name of W must differ
-from the shared branch of S. When Fossil decides whether S is a leaf, it counts
-each child with the same branch name, and a merge child too. So a stock rebuild
-would take S out of `leaf`. `commit --branch` and `branch new` refuse that name
-with status 1, in `refuse_base_branch` of `private_branch.rs`.
+`fossil commit --private --branch NAME` writes one. It holds every tracked file,
+and each new file version is private content. It has exactly one parent. The parent is the
+root, a public check-in, or another W, of its own branch or of another private branch.
 
 The first W of a branch has the T cards `*branch * NAME`, `*sym-NAME *` and
 `-sym-OLD *`, where OLD is the branch of the parent. A later W has no T card. Its
-native rows are those of `fossil rebuild`. Its `plink` rows name the parent as
-primary and S as the merge parent, and its `mlink` rows follow the rule of L,
-with auxiliary rows against S.
+native rows are those of `fossil rebuild`, with one `plink` row and `mlink` rows with
+no auxiliary row.
 
 On the first W, its `tagxref` rows set `branch` and `sym-NAME` and cancel
 `sym-OLD`. Each later W has copies of the first two.
 `unsent` and `private` hold each artifact of W, and `unclustered` holds none.
-W gets no row of `g_public_receipt`. After a commit at W, `shared_head` is its
-base and `combined_head` is W.
-
-A file of W has the shared scope when its base holds the path, and the private
-scope otherwise. When the scope of the file differs from that rule, a row of
-`g_checkin_scope` holds the check-in, the path and the scope. Update reads those
-rows to give each file its scope, and `scope_moves` compares the stored scope with
-them. A commit at W records nothing when its files and its rows of
-`g_checkin_scope` match those of W. `verify` checks that each row names a W and a
-file of it, and that its scope differs from the rule. It cannot find a deleted row, nor an added row that names
-a file of a W and differs from the rule, because the table is the only record of
-that choice.
+W gets no row of `g_public_receipt`. After a commit at W, the head of the working
+copy is W.
 
 A branch has at most one open leaf. So `branch reopen` refuses a closed leaf when
 another open leaf holds its name. It also refuses two leaves of one name in one
@@ -1873,28 +1698,25 @@ which the section [stock artifacts](#stock-artifacts) describes.
 
 A check-in of a shared branch other than `trunk` is a public manifest, written as
 `fossil commit --branch NAME` or `fossil branch new` writes one. It holds the
-shared files only. Its P card names one parent, a public check-in. Its native
+tracked files as public content. Its P card names one parent, a public check-in. Its native
 rows, its `unclustered` and `unsent` rows and its receipts are those of a shared
 check-in of trunk. Its tag rows are those of a check-in W of a private branch.
 The first check-in sets `branch` and `sym-NAME` and cancels `sym-OLD`, and each
 later one copies the first two.
 
-A check-in L of the private line may include a check-in of any shared branch. The
-first L names it as its only parent, and a later L as its last parent. The first
-L cancels the branch of its S, such as `T -sym-release-1 *`, and so writes the
-bytes of `fossil commit --private --branch gossil-private/SERVER-CODE`. A later L
-cancels `trunk`, on any branch. A W may also follow a check-in of a shared branch, and
-then names it as its base. A check-in of a shared branch has no row of
-`g_checkin_scope`.
+A W may follow a check-in of a shared branch, and then names it as its one parent.
 
 `commit --close` adds the card `T +closed *`, after the cards of the branch and
 before the cancel. Its native row is a `closed` row of `tagxref` with the
 check-in as its source, and the value NULL.
 
-A shared branch has at most one open leaf, and so does each private branch. So
-one name may have an open leaf in each scope. `branch close` and `branch reopen`
-write one control artifact for the leaves of each scope. The artifact of the
-shared leaves is public. It is in `unclustered` and `unsent`, and it gets a
+A shared branch has at most one open leaf, and so does each private branch. A new
+branch takes no name of an open branch of either scope. The proof still admits one
+open leaf of a name in each scope, which a stock write can make. A reopen refuses a
+leaf whose name an open leaf of either scope holds.
+
+`branch close` and `branch reopen` write one control artifact for the leaves of
+each scope. The artifact of the shared leaves is public. It is in `unclustered` and `unsent`, and it gets a
 receipt of itself in `g_public_receipt`, with the class of the check-ins. The
 artifact of the private leaves is private, as the previous section says.
 
@@ -1923,13 +1745,10 @@ tag of a private check-in is always private.
 
 `commit --tag NAME` adds the card `T +sym-NAME *` to the new check-in, after
 the cards of the branch and `+closed`, and before the cancel of a branch. The
-check-in gets a row of `tagxref` of type 1 with itself as its source. In a
-shared commit only S has the card.
+check-in gets a row of `tagxref` of type 1 with itself as its source.
 
 Within one commit, a new `tag` row of a tag
-of S or W takes its ID after the name of a new branch, and before the name of
-the private line that the same commit starts. A tag of L takes its ID after that
-name. `verify` checks these IDs. A rebuild numbers the tags in its own order.
+of S or W takes its ID after the name of a new branch. `verify` checks these IDs. A rebuild numbers the tags in its own order.
 
 `verify` checks that each row of `tagxref` of a tag is the row that the newest
 card gives. That card is the card of the check-in itself, or the newest control
@@ -2023,8 +1842,8 @@ So the check of a check-in event, the root included, takes an `mtime` within
 than those 30 rounds, through `fudged_date` in `recorded_history.rs`. The check of
 the root still requires `omtime` to equal the D card exactly.
 
-Three kinds of stock artifact would show private data, and one would break the
-private line. `refuse_exposed` in `recorded_history.rs` holds the one rule for the
+Three kinds of stock artifact would show private data, and one would take a
+branch name that Gossil reserves. `refuse_exposed` in `recorded_history.rs` holds the one rule for the
 first three, and `verify` and each write run that same function. The rule refuses:
 
 - a public artifact that names a private artifact as the target of a T card of a
@@ -2074,8 +1893,7 @@ that a public check-in names, even when the sender held only its hash. So a
 crafted check-in that names the hash of a private file or of a private task
 makes it public on a push, and no fact of the file tells that apart from a
 sender that held the bytes. The message says to restore the backup with `gos v backup --restore`, and to publish
-the file with `gos v scope` and a shared commit if the bytes are meant to be
-public. The crosslink leaves the empty file out of `unclustered`, and the walk
+the working file with a commit on `trunk` if the bytes are meant to be public. The crosslink leaves the empty file out of `unclustered`, and the walk
 accepts it with no row there.
 
 `tagxref` keeps only the newest card of each tag, so the rule parses the T cards
@@ -2108,14 +1926,14 @@ indexes. On a file of 300,000 blobs, half of them public with a receipt, the rul
 took about 315 ms, and a revert took about 330 ms where `status` took 10 ms.
 
 The rule also parses each control artifact, which costs about 0.75 ms each in a
-release build. With 3,000 stock tags, `gos v scope` took 2.24 s where `status`
-took 10 ms.
+release build. With 3,000 stock tags, a write such as the former `gos v scope` took
+2.24 s where `status` took 10 ms.
 
 When the check of a checkout registration refuses, a command runs the rule
-first, a read and open included, so the message names the artifact. `fossil publish` of the private tip of a
-checkout leaves the checkout at a head that is no longer private. The message
-then names an artifact that the publish made public, such as the check-in that
-names its private parent.
+first, a read and open included, so the message names the artifact. `fossil publish` of the private
+check-in that a working copy is at leaves no fault that the check of the registration sees. A read then
+goes on, and prints a note that names that check-in and `gos v verify`. `gos v verify` and each write
+refuse the SQLite file by name.
 
 ### Admission at arrival
 
@@ -2197,9 +2015,9 @@ transaction wrote no watched table since they passed. Another connection cannot 
 while the transaction holds the write lock. So with no watched write, the two steps
 would read the same rows and give the same verdict.
 
-The watched tables are all the tables of the file except eight tables of the
-checkouts. Those eight are `g_checkout`, `g_file_undo`, `g_journal`, `g_journal_file`,
-`g_path_scope`, `g_undo_vfile`, `g_vfile` and `g_vvar`. An update, a revert, an undo
+The watched tables are all the tables of the SQLite file except seven tables of the
+working copies. Those seven are `g_checkout`, `g_file_undo`, `g_journal`,
+`g_journal_file`, `g_undo_vfile`, `g_vfile` and `g_vvar`. An update, a revert, an undo
 and a redo write only those. The two steps read them only in checks whose verdict
 such a write cannot change. Step 2 counts the rows of `g_checkout`, and the check of
 the checkouts makes the same count again in every check. Step 3 reads them in the full
@@ -2253,25 +2071,21 @@ costs about one `verify`. The next commit took 0.037 s again.
 
 ## Schema and remaining work
 
-Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 10
-substitutes `adapter-catalog10.sql` for the catalog1 adapter. That file adds the
+Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 11
+substitutes `adapter-catalog11.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
-which stay empty in this build. It also adds `g_checkin_scope`, which maps a
-check-in of a private branch and a path to the scope of that file in the
-check-in. The section [private branches](#private-branches) gives its rows.
-`verify` and each write command refuse a row that names no check-in of a
-private branch.
+which stay empty in this build.
 
-Catalog 10 also substitutes `checkout-catalog10.sql` for `checkout.sql`. It adds the
+Catalog 11 also substitutes `checkout-catalog11.sql` for `checkout.sql`. It adds the
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
-of each file and its change time in nanoseconds, as the status of the file gives
-them, and a row holds both or neither. A repository at catalog 6 has neither column, and
-each command refuses it with exit 78.
+of each working file and its change time in nanoseconds, as the status of the working
+file gives them, and a row holds both or neither. A repository at catalog 6 has neither
+column, and each command refuses it with exit 78.
 
-Since 0.43.0 the file also adds the column
-`scope` to `g_undo_vfile`, in place, with no new catalog number. A catalog 7
-repository of 0.42.0 or earlier lacks it, so its schema has another fingerprint,
-and each command refuses it with exit 78 too.
+From 0.43.0 to 0.56.3 the SQLite file also held the column `scope` of `g_undo_vfile`, added in
+place with no new catalog number. A catalog 7 repository of 0.42.0 or earlier lacks
+it, so its schema has another fingerprint, and each command refuses it with exit 78
+too.
 
 Catalog 8, of 0.45.0, was catalog 7 with several checkouts. `g_storage` gained
 `closed_generation`, the sum of the generations of the closed checkouts, so the
@@ -2280,28 +2094,34 @@ walk is the sum of the generations of all checkouts and `closed_generation`.
 The `g_journal` check lets the first update of a checkout lift its pending
 version, as the section [update journal](#update-journal) says.
 
-Catalog 9, of 0.46.0, is catalog 8 with the tables `g_receive` and `g_admitted`.
+Catalog 9, of 0.46.0, was catalog 8 with the tables `g_receive` and `g_admitted`.
 Its files were `adapter-catalog9.sql` and `checkout-catalog9.sql`, which catalog 10 replaced. `g_receive`
 holds the ID and the time of each receive record that Gossil wrote, in the
 transaction that writes the `rcvfrom` row. `g_admitted` holds the mark of what the
-file admitted. The sections [stock artifacts](#stock-artifacts) and
+SQLite file admitted. The sections [stock artifacts](#stock-artifacts) and
 [admission at arrival](#admission-at-arrival) give their use.
-Each command refuses a repository at catalog 7 or 8 with exit 78, and there is no
-migration.
 
-Catalog 10, of 0.56.0, is catalog 9 with the tables of the compartment addressing
-amendment of the specification, for all five of its slices. Its files are
-`adapter-catalog10.sql` and `checkout-catalog10.sql`. It adds the local tables
-`g_source_location`, `g_current_change`, `g_checkout_compartment` and `g_purged`, and
-the derived tables `g_compartment`, `g_change`, `g_change_record` and the other
-`g_change_` tables. It also adds the column `compartment` to `g_path_scope`, NULL for
-the compartment `main`, and the ticket column `gossil_declaration`.
+Catalog 10, of 0.56.0 to 0.56.3, was catalog 9 with the tables of the compartment
+addressing amendment of the specification, for all five of its slices. It added the
+local tables `g_source_location`, `g_current_change`, `g_checkout_compartment` and
+`g_purged`, and the derived tables `g_compartment`, `g_change`, `g_change_record` and
+the other `g_change_` tables. It also added the column `compartment` to
+`g_path_scope`, and the ticket column `gossil_declaration`.
+
+Catalog 11 is catalog 10 with one head for each working copy. It drops the tables
+`g_path_scope`, `g_checkin_scope` and `g_pending_path`, which held a scope for a path,
+and the selector tables `g_selector`, `g_selector_revision` and `g_selector_member`.
+It drops the column `combined_head` of `g_checkout` and renames `shared_head` to
+`head`. `g_journal` keeps one old and one new head, `old_head` and `new_head`, in place
+of the four columns `old_shared`, `old_combined`, `new_shared` and `new_combined`. It drops the column `scope` of `g_undo_vfile` and
+the column `undo_head` of `g_checkout_compartment`. It keeps every other table of
+catalog 10.
 
 Initialization writes the `g_compartment` row `main`, and `issue init` the row `issues`.
 `gos v source add` writes the rows of a Git entry. Each other new table stays empty in
 this build, and each write and `verify` refuse a row there. Each command refuses a
-repository at catalog 9 with exit 78, and there is no migration. A later change can
-add another catalog.
+repository at catalog 7, 8, 9 or 10 with exit 78, by its marker or by the fingerprint
+of its schema, and there is no migration. A later change can add another catalog.
 
 `gos v source list` proves the ticket of each entry as `gos v verify --issue` does. It then
 compares the `g_compartment` row of the entry with the row that the declaration and the title
@@ -2321,7 +2141,7 @@ it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.
 
 The [issue ticket writer](issue-ticket.md) stores one private task or project
-ticket in a catalog 10 repository. `open` admits a repository that holds such
+ticket in a catalog 11 repository. `open` admits a repository that holds such
 tickets beside private check-ins, and the project binding that `issue init` writes.
 
 `LocalOwnerRepository::verify` runs the full proof on demand, and
@@ -2362,12 +2182,12 @@ native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
-for the record readers of catalog 10. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
+for the record readers of catalog 11. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
 
 ## Recommendations
 
 Prefer `initialize`, then `register_checkout` when one native empty-root
-registration is needed. Use `create` for catalog1 private content operations. For private recording,
-select scopes explicitly and pass the latest complete view and every tracked
-path to the library recorder. Set finite admission limits, then consult the
+registration is needed. Use `create` for catalog1 private content operations. For recording,
+pass the latest complete view and every tracked path to the library recorder, and
+start a private branch with `CommitOptions::branch` before a private check-in. Set finite admission limits, then consult the
 [generated API](api/index.qmd) for repository creation, admission and content methods.

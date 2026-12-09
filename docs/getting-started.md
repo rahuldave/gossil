@@ -5,10 +5,13 @@ A delta encodes target bytes as new bytes and copies from an origin file.
 This exercise needs no repository and does not change Git history.
 
 Gossil is intended to keep agent files, issues and their history alongside
-Git. Its command line initializes and opens repositories, tracks files and directories,
-selects their scopes, records private and shared history and has three delta diagnostics.
+Git. Its command line initializes and opens repositories, and tracks files and directories.
+It records public check-ins on `trunk` and private check-ins on a private branch, and has
+three delta diagnostics.
 The Rust library also supports artifact parsing, local storage and task, project
-and author conversion. Try the delta commands below. To keep versions of your own
+and author conversion.
+
+Try the delta commands below. To keep versions of your own
 files, read [Keep versions of your files](vcs.md), which starts from an empty folder.
 Read [working with repositories](working-with-repositories.md) for the intended
 file and issue workflows.
@@ -164,17 +167,16 @@ failure, because database commit and locator publication have distinct outcomes.
 Use [add and status](cli.md#add-explicit-paths-and-inspect-pending-additions)
 to track files. Add tracks each named file, and each file under a named
 directory, as `fossil add DIR` does. Add stores tracking metadata without changing working
-files or storing file content. Status lists every tracked path with its state and
-actual scope. The state is a pending addition, a recorded path, a pending
+files or storing file content. Status lists every tracked path with its state.
+The state is a pending addition, a recorded path, a pending
 removal or a missing file.
 
-New paths have unselected scope. The exception is an agentic path, a path of the work of an agent
-such as `.agents/plan.md`, which gets the private scope. The section [choose the agentic paths](cli.md#choose-the-agentic-paths) gives the
-patterns. [`rm`](cli.md#stop-tracking-files)
+A path has no scope. A working copy is on one branch, and the next commit records each
+tracked path on that branch. [`rm`](cli.md#stop-tracking-files)
 stops tracking a file at the next commit and leaves it on disk.
 
-The [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-select scopes and record the complete private tracked tree. The
+The [commit command](cli.md#commit-the-working-files) records the complete tracked
+tree on the branch of the working copy. `commit --branch NAME` starts a private branch. The
 [development guide](development-plan.md#private-recording-qualification) records the
 qualification boundary between source, release and installation.
 
@@ -198,24 +200,25 @@ cd "$recording_trial/work"
 printf 'first plan\n' > plan.md
 printf 'first review\n' > review.md
 recording_gos v add --repository "$recording_trial/history.gossil" --checkout work --path plan.md --path review.md
-recording_gos v scope --repository "$recording_trial/history.gossil" --checkout work --scope private --path plan.md --path review.md
-recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --scope private --all-tracked --user alice --comment 'Save notes' --date-override '2026-11-21T12:00:00'
+recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --user alice --comment 'Save notes' --date-override '2026-11-21T12:00:00' --branch notes
 printf 'revised plan\n' > plan.md
-recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --scope private --all-tracked --user alice --comment 'Revise plan' --date-override '2026-11-22T12:00:00'
+recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --user alice --comment 'Revise plan' --date-override '2026-11-22T12:00:00'
 recording_gos v open --repository "$recording_trial/history.gossil" --checkout work
 recording_gos v status --repository "$recording_trial/history.gossil" --checkout work
-recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --scope private --all-tracked --user alice --comment 'Check unchanged tree' --date-override '2026-11-23T12:00:00'
+recording_gos v commit --repository "$recording_trial/history.gossil" --checkout work --user alice --comment 'Check unchanged tree' --date-override '2026-11-23T12:00:00'
 ```
 
-Scope prints `Selected scopes: 2`. Each changed commit prints
-`Recorded private check-in: HASH`, where `HASH` identifies that check-in.
+The first commit starts the private branch `notes`, and the second adds to it. Each
+prints `Recorded private check-in: HASH`, where `HASH` identifies that check-in.
+A commit without `--branch` from the empty root would record a public check-in on `trunk`.
+
 The final commit prints `No changes` on standard error and exits with status 1, as
 `fossil commit` does. Each output ends with a newline.
-Status lists both paths as `R` with private scope, because no file changed after
+Status lists both paths as `R`, because no file changed after
 the last commit. It lists an edited file as `E`.
 
 The second commit captures the edit without re-adding the file. Reopen preserves
-the files and private history, and the shared head still names the empty root.
+the files and the private history, and the working copy stays on the branch `notes`.
 These dates follow the deterministic root and each previous parent. A later
 commit, including a no-change check, needs a later date. Or leave out
 `--date-override`, and the commit takes the time of the clock.
@@ -234,16 +237,13 @@ recording_gos vcs info --repository "$recording_trial/history.gossil" --checkout
 ```
 
 The command prints the supplied repository path and canonical checkout root as
-JSON strings, then the current checkout, shared head and private head. Its last line,
+JSON strings, then the head of the working copy. Its last line,
 `fossil-lock`, says whether [`gos v lock`](cli.md#lock-a-repository-against-stock-fossil)
 locked the file against stock Fossil. A new repository prints `fossil-lock: unlocked`.
-Before a private recording, the private head is `none` and checkout equals the
-shared head. After a private recording, checkout equals the private combined head.
 
-After `gos v update` to an older private version, checkout and the private head both name
-that version and not the tip. After an update to a version of the shared line, such as `trunk` or the shared
-root, checkout names that version and the private head is `none`.
-Edits without a commit do not change these recorded IDs. See the
+After a commit, `checkout` names the new check-in. After `gos v update` to an older
+version, it names that version and not the tip.
+Edits without a commit do not change this recorded ID. See the
 [exact info contract](cli.md#inspect-current-recorded-checkout-identity) for output and failure rules.
 
 ## Read the recorded ancestry

@@ -2,8 +2,7 @@
 //!
 //! The order is that of the branch and tag amendment, section "Version names":
 //!
-//! 1. `tip` and `latest`, the tip of the private line, or the tip of `trunk` when the
-//!    private line has no check-in.
+//! 1. `tip` and `latest`, the newest check-in of the repository, as in Fossil.
 //! 2. `trunk`, the tip of the shared branch `trunk`.
 //! 3. `current`, `prev`, `previous` and `next`.
 //! 4. `private:NAME` and `shared:NAME`, the newest check-in of that scope with the

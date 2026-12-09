@@ -6,7 +6,7 @@ The `storage` module opens local libSQL files and owns one write transaction
 at a time. Its low-level lifecycle API also supports the validated
 [native storage boundary](native-storage.md). That boundary installs the complete
 schema and implements empty-root initialization, one native directory registration,
-explicit tracking and scopes, private file recording and bounded catalog1 content
+explicit tracking, file recording on the branch of the working copy and bounded catalog1 content
 operations. The [native storage guide](native-storage.md) defines the catalog formats.
 Opening that higher-level repository validates its stored root and authority metadata.
 Migration and broader adapters remain unimplemented.

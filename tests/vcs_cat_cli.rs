@@ -1,16 +1,16 @@
 //! Check `gos v cat` through fresh processes.
 //!
-//! The tests record a history of private and shared check-ins, with a binary file, an
-//! empty file, an executable file, a removed file and a file whose old versions are
-//! stored as deltas. They print each file of each version by every name of a version,
+//! The tests record a history of check-ins on trunk and on a private branch, with a
+//! binary file, an empty file, an executable file, a removed file and a file whose old
+//! versions are stored as deltas. They print each file of each version by every name of a version,
 //! and check the refusals with their exit statuses, and that a read changes no byte
 //! of the repository.
 //!
 //! The ignored test `stock_fossil_cats_every_version` reads the same repository with
-//! the pinned Fossil 2.29: `fossil cat -R` at every version of both lines, and
-//! `fossil cat` in a Fossil checkout of a copy at each version. At a shared version the
-//! Gossil checkout keeps the private files of the last private check-in, and `cat`
-//! reads them there, where Fossil has no such file. Run it with `just cat-oracle`.
+//! the pinned Fossil 2.29: `fossil cat -R` at every version of both branches, and
+//! `fossil cat` in a Fossil checkout of a copy at each version, which must print what
+//! `gos v cat` prints in the Gossil working copy at the same version. Run it with
+//! `just cat-oracle`.
 #[path = "support/closed_stdout.rs"]
 mod closed_stdout;
 
@@ -50,12 +50,12 @@ fn long_text(edit: &str) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// The files of each version of the fixture, with the scope of each commit.
+/// The files of each version of the fixture, with the branch flags of each commit.
 ///
-/// The first two versions are private. The third publishes `README.md` in a shared
-/// commit beside the private files. The last two edit the long file twice, so that
+/// The first three versions are on trunk, and the third adds `README.md`. The last two
+/// start and extend the private branch `notes`, and edit the long file twice, so that
 /// its first versions are deltas.
-fn versions() -> Vec<(&'static str, Vec<File>)> {
+fn versions() -> Vec<(&'static [&'static str], Vec<File>)> {
     let bin = vec![0, 1, 2, 255, b'\n', 0, b'x'];
     let v1 = vec![
         ("a", b"one\n".to_vec(), false),
@@ -81,11 +81,11 @@ fn versions() -> Vec<(&'static str, Vec<File>)> {
     v5[4].1 = long_text("third\n");
     v5[0].1 = b"five\n".to_vec();
     vec![
-        ("private", v1),
-        ("private", v2),
-        ("shared", v3),
-        ("private", v4),
-        ("private", v5),
+        (&[], v1),
+        (&[], v2),
+        (&[], v3),
+        (&["--branch", "notes"], v4),
+        (&[], v5),
     ]
 }
 
@@ -174,11 +174,11 @@ impl Checkout {
     }
 
     /// Record each version of [`versions`], and give the hash of each check-in that
-    /// the commits print, the shared check-in included.
+    /// the commits print.
     fn history(&self) -> Vec<String> {
         let mut previous: Vec<File> = Vec::new();
         let mut hashes = Vec::new();
-        for (index, (scope, files)) in versions().into_iter().enumerate() {
+        for (index, (branch, files)) in versions().into_iter().enumerate() {
             let old: BTreeSet<&str> = previous.iter().map(|f| f.0).collect();
             let new: BTreeSet<&str> = files.iter().map(|f| f.0).collect();
             let gone: Vec<&str> = old.difference(&new).copied().collect();
@@ -197,23 +197,18 @@ impl Checkout {
             let added: Vec<&str> = new.difference(&old).copied().collect();
             if !added.is_empty() {
                 paths("add", &added, &[]);
-                paths("scope", &added, &["--scope", scope]);
             }
             let date = format!("2026-11-20T00:00:{:02}.000", index + 1);
-            let out = ok(self.verb(
-                "commit",
-                &[
-                    "--scope",
-                    scope,
-                    "--all-tracked",
-                    "--user",
-                    "tester",
-                    "--comment",
-                    "change",
-                    "--date-override",
-                    &date,
-                ],
-            ));
+            let mut flags = branch.to_vec();
+            flags.extend_from_slice(&[
+                "--user",
+                "tester",
+                "--comment",
+                "change",
+                "--date-override",
+                &date,
+            ]);
+            let out = ok(self.verb("commit", &flags));
             for line in out.lines() {
                 let hash = line
                     .strip_prefix("Recorded private check-in: ")
@@ -225,7 +220,7 @@ impl Checkout {
         hashes
     }
 
-    /// Give each check-in of `log`, newest first, with the shared root last.
+    /// Give each check-in of `log`, newest first, with the root last.
     fn log(&self) -> Vec<(String, bool)> {
         ok(self.verb("log", &["--limit", "0"]))
             .lines()
@@ -294,11 +289,9 @@ fn cat_prints_each_version_through_every_alias() {
     ] {
         let c = Checkout::new(binary, group);
         let hashes = c.history();
-        assert_eq!(hashes.len(), 6, "{hashes:?}");
+        assert_eq!(hashes.len(), 5, "{hashes:?}");
         let all = versions();
-        // The commits print L1, L2, S, L3, L4 and L5, in that order.
-        let private = [&hashes[0], &hashes[1], &hashes[3], &hashes[4], &hashes[5]];
-        for (index, hash) in private.iter().enumerate() {
+        for (index, hash) in hashes.iter().enumerate() {
             for (path, _, _) in &all[all.len() - 1].1 {
                 let want = content(&all[index].1, path);
                 let out = c.cat(&["--path", path, "-r", hash]);
@@ -311,7 +304,7 @@ fn cat_prints_each_version_through_every_alias() {
                 }
             }
         }
-        // The shared check-in holds only the shared file, and a prefix names it.
+        // A prefix names a check-in, and trunk names the tip of trunk.
         assert_eq!(
             bytes(c.cat(&["--path", "README.md", "-r", &hashes[2][..10]])),
             b"# Shared\n"
@@ -320,9 +313,10 @@ fn cat_prints_each_version_through_every_alias() {
             bytes(c.cat(&["--path", "README.md", "--revision", "trunk"])),
             b"# Shared\n"
         );
+        assert_eq!(bytes(c.cat(&["--path", "a", "-r", "trunk"])), b"two\n");
         assert_eq!(
-            refused(c.cat(&["--path", "a", "-r", "trunk"]), 1),
-            "file a does not exist in check-in trunk\n"
+            refused(c.cat(&["--path", "d/deep", "-r", "trunk"]), 1),
+            "file d/deep does not exist in check-in trunk\n"
         );
         // With no -r, cat reads the version of the checkout, and current names it.
         let last = &all[4].1;
@@ -376,7 +370,7 @@ fn cat_prints_each_version_through_every_alias() {
 /// status: 69 for a Fossil flag that this build lacks, 1 for the others.
 fn refusals_name_the_cause() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
-    // At the shared root, before any commit, the checkout holds no file.
+    // At the root, before any commit, the working copy holds no working file.
     assert_eq!(refused(c.cat(&["--path", "a"]), 1), "no such file: a\n");
     let hashes = c.history();
     for flag in ["-o", "--out", "-R"] {
@@ -399,7 +393,7 @@ fn refusals_name_the_cause() {
         ),
         (
             &["--path", "a", "-r", "abcdef0123"],
-            "no version of the line of this checkout matches",
+            "no version of the history matches \"abcdef0123\"",
         ),
         (
             &["--path", "a", "-r", "tip", "-r", "tip"],
@@ -409,7 +403,7 @@ fn refusals_name_the_cause() {
         (&["--path", "d"], "no such file: d"),
         (
             &["--path", "a", "-r", "next"],
-            "the tip of its line, which has no next version",
+            "the working copy is at the leaf of its branch, which has no next version",
         ),
     ] {
         let out = c.cat(flags);
@@ -426,7 +420,7 @@ fn refusals_name_the_cause() {
         refused(c.cat(&["--path", "a", "-r", &root]), 1),
         format!("file a does not exist in check-in {root}\n")
     );
-    assert_eq!(hashes.len(), 6);
+    assert_eq!(hashes.len(), 5);
     // A checkout that was never opened has no locator.
     let elsewhere = c.run(&[
         "v",
@@ -519,20 +513,6 @@ fn cat_changes_nothing_and_reports_a_closed_output() {
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
 }
 
-/// Give the paths that `status` prints with the private scope.
-fn private_paths(status: Output) -> Vec<String> {
-    ok(status)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split('\t');
-            parts.next()?;
-            let scope = parts.next()?;
-            let path = parts.next()?.trim_matches('"');
-            (scope == "private").then(|| path.to_owned())
-        })
-        .collect()
-}
-
 /// Run the pinned Fossil reference through jlog in a folder.
 fn fossil(fossil: &Path, home: &Path, dir: &Path, args: &[&str]) -> Output {
     Command::new("jlog")
@@ -566,7 +546,7 @@ fn same(ours: Output, theirs: Output, what: &str) {
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just cat-oracle"]
 /// Stock Fossil prints the same bytes as `gos v cat` for each file of each version
-/// of both lines and of the root, by full hash and by prefix, and gives the same
+/// of both branches and of the root, by full hash and by prefix, and gives the same
 /// refusal for a file that a version does not hold. In a Fossil checkout of a copy
 /// at each version, `fossil cat` with no version and with `prev` prints what
 /// `gos v cat` prints at the same version.
@@ -577,7 +557,7 @@ fn stock_fossil_cats_every_version() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.history();
     let log = c.log();
-    assert_eq!(log.len(), 7, "{log:?}");
+    assert_eq!(log.len(), 6, "{log:?}");
     let repo = c.repo.to_str().unwrap().to_owned();
     let mut paths: Vec<&str> = versions()
         .iter()
@@ -616,29 +596,12 @@ fn stock_fossil_cats_every_version() {
         &["open", &copy_text, &log[0].0, "--force"],
     );
     assert!(opened.status.success(), "{opened:?}");
-    // At a shared check-in, the Gossil checkout keeps the private files of the last
-    // private check-in, and `cat` of a current file reads them there, where Fossil has
-    // no such file.
-    let mut last = log[0].0.clone();
-    for (hash, private) in &log {
-        if *private {
-            last = hash.clone();
-        }
+    for (hash, _) in &log {
         let moved = fossil(&binary, &c.home, &work, &["checkout", hash, "--force"]);
         assert!(moved.status.success(), "{moved:?}");
         ok(c.verb("checkout", &[hash]));
-        let kept = private_paths(c.verb("status", &[]));
         for path in &paths {
             let ours = c.cat(&["--path", path]);
-            if !private && kept.iter().any(|p| p == path) {
-                assert_eq!(
-                    ours.stdout,
-                    c.cat(&["--path", path, "-r", &last]).stdout,
-                    "{path} at the checkout {hash}"
-                );
-                assert!(ours.status.success(), "{path} at the checkout {hash}");
-                continue;
-            }
             let theirs = fossil(&binary, &c.home, &work, &["cat", path]);
             same(ours, theirs, &format!("{path} at the checkout {hash}"));
             if hash != &log.last().unwrap().0 {
@@ -659,24 +622,20 @@ fn stock_fossil_cats_every_version() {
         &["cat", "-R", &repo, "-r", &log[0].0, "a", "bin", "a"],
     );
     same(ours, theirs, "three files");
-    names_after_a_shared_commit(&binary, &c);
+    names_after_a_new_trunk_check_in(&binary, &c);
     ok(c.run(&["v", "verify", "--repository", &repo]));
 }
 
-/// After a shared commit S, which writes the private check-in L beside it with the
-/// same date, the names `tip`, `latest` and `next` are known differences. `gos` takes
-/// `tip` and `latest` as the private tip L, as `update` does, and Fossil takes `tip` as
-/// S and has no `latest`. Without a checkout, Fossil has no `next`, and `gos` refuses
-/// it at the tip. A file of both check-ins gives the same bytes in both.
-fn names_after_a_shared_commit(binary: &Path, c: &Checkout) {
-    ok(c.verb("checkout", &["tip"]));
+/// After a new check-in on trunk, the newest check-in, both name `tip` the same way
+/// and give the same bytes. `latest` is a known difference: `gos` takes it as `tip`,
+/// and Fossil has no `latest`. Without a checkout, Fossil has no `next`, and `gos`
+/// refuses it at the leaf of trunk.
+fn names_after_a_new_trunk_check_in(binary: &Path, c: &Checkout) {
+    ok(c.verb("checkout", &["trunk"]));
     std::fs::write(c.root.join("README.md"), b"# Shared again\n").unwrap();
     ok(c.verb(
         "commit",
         &[
-            "--scope",
-            "shared",
-            "--all-tracked",
             "--user",
             "tester",
             "--comment",
@@ -685,7 +644,7 @@ fn names_after_a_shared_commit(binary: &Path, c: &Checkout) {
             "2026-11-20T00:00:09.000",
         ],
     ));
-    let copy = c.home.join("after-shared.fossil");
+    let copy = c.home.join("after-trunk.fossil");
     std::fs::copy(&c.repo, &copy).unwrap();
     let copy = copy.to_str().unwrap().to_owned();
     let theirs = |name: &str, path: &str| {
@@ -696,29 +655,25 @@ fn names_after_a_shared_commit(binary: &Path, c: &Checkout) {
             &["cat", "-R", &copy, "-r", name, path],
         )
     };
-    same(
-        c.cat(&["--path", "README.md", "-r", "tip"]),
-        theirs("tip", "README.md"),
-        "a shared file at tip",
-    );
-    for name in ["tip", "latest"] {
-        assert_eq!(
-            bytes(c.cat(&["--path", "a", "-r", name])),
-            b"five\n",
-            "{name}"
+    for path in ["README.md", "a", "d/deep"] {
+        same(
+            c.cat(&["--path", path, "-r", "tip"]),
+            theirs("tip", path),
+            &format!("{path} at tip"),
         );
     }
     assert_eq!(
-        refused(theirs("tip", "a"), 1),
-        "file a does not exist in check-in tip\n"
+        bytes(c.cat(&["--path", "README.md", "-r", "latest"])),
+        b"# Shared again\n"
     );
     assert_eq!(
         refused(theirs("latest", "a"), 1),
         "cannot resolve name: latest\n"
     );
+    let next = refused(c.cat(&["--path", "a", "-r", "next"]), 1);
     assert_eq!(
-        refused(c.cat(&["--path", "a", "-r", "next"]), 1),
-        "the checkout is at the tip of its line, which has no next version\n"
+        next,
+        "the working copy is at the leaf of its branch, which has no next version\n"
     );
     assert_eq!(
         refused(theirs("next", "a"), 1),

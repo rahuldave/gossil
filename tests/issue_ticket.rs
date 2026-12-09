@@ -14,7 +14,7 @@ use gossil::gest_task_values::{TaskValueInputs, task_from_values};
 use gossil::native_date::NativeDate;
 use gossil::storage::{
     AdmissionLimits, InitializeOptions, IssueLimits, IssueRecord, IssueTicket, Limits,
-    LocalOwnerRepository, PathScope, PrivateIssueRequest,
+    LocalOwnerRepository, PrivateIssueRequest,
 };
 use libsql::Value;
 use serde_json::{Value as Json, json};
@@ -52,7 +52,7 @@ fn limits() -> IssueLimits {
     }
 }
 
-/// Create a new catalog 10 repository through the product initializer.
+/// Create a new catalog 11 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -165,13 +165,7 @@ async fn create(
     artifact: &[u8],
 ) -> Result<IssueTicket, gossil::storage::StorageError> {
     owner
-        .create_private_issue(
-            PrivateIssueRequest {
-                artifact,
-                scope: PathScope::Private,
-            },
-            limits(),
-        )
+        .create_private_issue(PrivateIssueRequest { artifact }, limits())
         .await
 }
 
@@ -298,7 +292,7 @@ async fn a_task_round_trips_through_its_artifact() {
         ]]
     );
     assert_eq!(
-        rows(&path, "SELECT (SELECT count(*) FROM private),(SELECT count(*) FROM unclustered WHERE rid>1),(SELECT count(*) FROM unsent),(SELECT count(*) FROM rcvfrom),(SELECT count(*) FROM transactions)+(SELECT count(*) FROM transaction_events)+(SELECT count(*) FROM g_command_audit)+(SELECT count(*) FROM g_selector)+(SELECT count(*) FROM backlink)").await,
+        rows(&path, "SELECT (SELECT count(*) FROM private),(SELECT count(*) FROM unclustered WHERE rid>1),(SELECT count(*) FROM unsent),(SELECT count(*) FROM rcvfrom),(SELECT count(*) FROM transactions)+(SELECT count(*) FROM transaction_events)+(SELECT count(*) FROM g_command_audit)+(SELECT count(*) FROM backlink)").await,
         vec![[2, 0, 0, 3, 0].map(Value::Integer).to_vec()]
     );
 }
@@ -632,20 +626,6 @@ async fn other_ticket_shapes_are_refused_without_effect() {
         assert_eq!(snapshot(&path).await, before, "{case}");
     }
     let error = owner
-        .create_private_issue(
-            PrivateIssueRequest {
-                artifact: &task_artifact(other_id, other_k),
-                scope: PathScope::Shared,
-            },
-            limits(),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "issue tickets are private only in this build"
-    );
-    let error = owner
         .read_private_issue(other_k, limits())
         .await
         .unwrap_err();
@@ -888,7 +868,7 @@ enum Step {
     Issue,
     /// Register the checkout with `gos v open --root`.
     Open,
-    /// Add, scope and commit the next file with the CLI.
+    /// Add and commit the next working file with the CLI, on the private branch `work`.
     Commit,
 }
 
@@ -953,23 +933,30 @@ async fn run_order(home: &Path, steps: &[Step]) -> (Vec<IssueTicket>, usize, Vec
                 let file = format!("file{commits}");
                 std::fs::write(root.join(&file), format!("content {commits}")).unwrap();
                 vcs(home, &["add", "--path", &file]);
-                vcs(home, &["scope", "--scope", "private", "--path", &file]);
                 let date = format!("2099-01-01T00:00:{commits:02}");
+                // The first commit starts the private branch `work`, and each later
+                // commit follows it.
+                let branch: &[&str] = if commits == 1 {
+                    &["--branch", "work"]
+                } else {
+                    &[]
+                };
                 vcs(
                     home,
                     &[
-                        "commit",
-                        "--scope",
-                        "private",
-                        "--all-tracked",
-                        "--user",
-                        "CLI Owner",
-                        "--comment",
-                        &format!("commit {commits}"),
-                        "--date-override",
-                        &date,
-                        "--allow-future",
-                    ],
+                        &["commit"][..],
+                        branch,
+                        &[
+                            "--user",
+                            "CLI Owner",
+                            "--comment",
+                            &format!("commit {commits}"),
+                            "--date-override",
+                            &date,
+                            "--allow-future",
+                        ],
+                    ]
+                    .concat(),
                 );
             }
         }
@@ -1011,12 +998,11 @@ async fn check_ins_and_issues_share_one_repository_in_any_order() {
         assert!(commits > 0, "{steps:?}");
         // Tag IDs above the 12 built-in tags follow the order of creation.
         let repo = temp.path().join("repo");
-        let server = rows(&repo, "SELECT value FROM config WHERE name='server-code'").await;
-        let branch = format!("sym-gossil-private/{}", server[0][0].as_text().unwrap());
+        let branch = "sym-work";
         let expected_tags: Vec<Vec<Value>> = names
             .iter()
             .zip(13..)
-            .map(|(name, id)| vec![Value::Integer(id), text(&name.replace("BRANCH", &branch))])
+            .map(|(name, id)| vec![Value::Integer(id), text(&name.replace("BRANCH", branch))])
             .collect();
         let tags = rows(
             &repo,
@@ -1081,7 +1067,8 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
         (
             "a leaf row for an issue",
             "INSERT INTO leaf(rid) SELECT max(rid) FROM blob",
-            "recording private line has a leaf with no branch",
+            // The refusal names the artifact, so the case matches its end.
+            "is a leaf with no branch",
         ),
         (
             "a tag row without a RID",
@@ -1123,7 +1110,14 @@ async fn admission_refuses_changed_issue_rows_beside_check_ins() {
             .await
             .unwrap();
         let (opened, error) = proof::verify_refusal(&repo, limits().admission).await;
-        assert_eq!(error, message, "{case}");
+        if message == "is a leaf with no branch" {
+            assert!(
+                error.starts_with("recording ") && error.ends_with(message),
+                "{case}: {error}"
+            );
+        } else {
+            assert_eq!(error, message, "{case}");
+        }
         // Open checks that the fingerprint names the receipt of the selected check-in.
         assert_eq!(opened, message != receipt, "{case}");
     }
@@ -1146,15 +1140,10 @@ async fn the_fingerprint_must_name_the_selected_receipt() {
         vcs(temp.path(), &["add", "--path", "file"]);
         vcs(
             temp.path(),
-            &["scope", "--scope", "private", "--path", "file"],
-        );
-        vcs(
-            temp.path(),
             &[
                 "commit",
-                "--scope",
-                "private",
-                "--all-tracked",
+                "--branch",
+                "work",
                 "--user",
                 "CLI Owner",
                 "--comment",

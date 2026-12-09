@@ -1,15 +1,15 @@
 //! Make private and shared branches, and close and reopen them, for `gos v branch new`,
 //! `commit --branch`, `branch close` and `branch reopen`.
 //!
-//! A check-in S of a shared branch other than `trunk` is public, and holds the shared
-//! files only, as `fossil branch new` and `fossil commit --branch` write it. Its first
-//! S has the same T cards as the first W below.
+//! A check-in S of a shared branch other than `trunk` is public, as `fossil branch new`
+//! and `fossil commit --branch` write it. Its first S has the same T cards as the first
+//! W below.
 //!
-//! A check-in W of a private branch holds the tracked files of both scopes as private
-//! content. Its P card names the check-in that it follows and then its base S, or the
-//! base S alone when it follows that S. The first W of a branch has the T cards that
-//! `fossil commit --branch` writes. They are `*branch`, `*sym-NAME` and the cancel of
-//! the branch that it leaves. A later W has no T card and inherits its branch.
+//! A check-in W of a private branch is private, as `fossil commit --private --branch`
+//! writes it, and its P card names the one check-in that it follows. The first W of a
+//! branch has the T cards that `fossil commit --branch` writes. They are `*branch`,
+//! `*sym-NAME` and the cancel of the branch that it leaves. A later W has no T card and
+//! inherits its branch.
 //!
 //! `branch close` and `branch reopen` write a control artifact with a card `+closed`
 //! or `-closed` for each leaf. Fossil stores that artifact public, and so a clone holds
@@ -38,8 +38,8 @@ const KEYWORDS: [&str; 7] = [
     "tip", "latest", "current", "prev", "previous", "next", "ckout",
 ];
 
-/// The prefixes of the names that Fossil gives to other kinds of artifact, and of the
-/// private line.
+/// The prefixes of the names that Fossil gives to other kinds of artifact, and the
+/// prefix `gossil-private/` that Gossil reserves.
 const PREFIXES: [&str; 4] = ["gossil-private/", "wiki-", "tkt-", "event-"];
 
 /// Check the name of a new branch against the rules of decision 9 of the branch and tag
@@ -295,22 +295,6 @@ fn control_row(row: &[Value]) -> Option<ControlRow<'_>> {
     None
 }
 
-/// Read one row of `g_checkin_scope`, its path and its scope.
-/// # Arguments
-/// * `row` - The two columns, as blobs.
-/// # Returns
-/// The path and the scope, or two empty strings for a row of another shape, which
-/// then differs from each row that a commit computes.
-pub(super) fn scope_row(row: &[Value]) -> (String, String) {
-    if let [Value::Blob(path), Value::Blob(scope)] = row {
-        return (
-            String::from_utf8_lossy(path).into_owned(),
-            String::from_utf8_lossy(scope).into_owned(),
-        );
-    }
-    (String::new(), String::new())
-}
-
 /// One request of `gos v branch new`.
 #[derive(Clone, Copy, Debug)]
 pub struct BranchNewRequest<'a> {
@@ -416,11 +400,10 @@ pub(super) fn refuse_unread_card(
 impl WriteTransaction<'_> {
     /// Give what the first W of a new private branch builds on.
     ///
-    /// The W follows the basis, which may be any check-in, such as an S, an L or a W. Its base S
-    /// is the basis when it is public, and otherwise the base S of the basis. Its T card
-    /// cancels the branch of the basis. A tag of the basis stays on the basis. The W
-    /// cancels only the branch, as `fossil commit --branch` does, while `fossil branch
-    /// new` also cancels each tag.
+    /// The W follows the basis, which may be any check-in: the root, an S or a W. Its
+    /// T card cancels the branch of the basis. A tag of the basis stays on the basis.
+    /// The W cancels only the branch, as `fossil commit --branch` does, while `fossil
+    /// branch new` also cancels each tag.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `walk` - The walk of the tips.
@@ -430,11 +413,10 @@ impl WriteTransaction<'_> {
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// The first parent, the base S and the cancel of the new W.
+    /// The parent and the cancel of the new W.
     /// # Errors
-    /// Refuses a name that [`new_branch_name`] refuses, the name of an open private
-    /// branch, the branch of the basis, a base S on the shared branch of the name,
-    /// through [`Self::refuse_base_branch`], and the refusals of the reads.
+    /// Refuses a name that [`new_branch_name`] refuses, the name of an open branch of
+    /// either scope, the branch of the basis, and the refusals of the reads.
     #[allow(
         clippy::too_many_arguments,
         reason = "one start of a branch takes its basis, its name and the ledgers"
@@ -453,14 +435,14 @@ impl WriteTransaction<'_> {
         if walk
             .branch_tips
             .iter()
-            .any(|tip| tip.name == name && !tip.closed && tip.private)
+            .any(|tip| tip.name == name && !tip.closed)
         {
             return Err(StorageError::state(format!(
                 "an open branch named \"{name}\" already exists"
             )));
         }
         let width = limits.parser.input_bytes;
-        let w_branch = if self.names_w(basis, &walk.branch, work).await? {
+        let w_branch = if self.names_w(basis, work).await? {
             let rid = bounded_scalar(
                 self,
                 "SELECT rid FROM blob WHERE uuid=?1",
@@ -483,72 +465,25 @@ impl WriteTransaction<'_> {
             self.recorded_version(principal, basis, limits, work, parse)
                 .await?
         };
-        let public =
-            first.hash == walk.shared.hash || !self.artifact_is_private(&first.hash, work).await?;
-        let old = match (&w_branch, public) {
-            (Some(branch), _) => branch.clone(),
-            (None, true) => self.basis_branch(walk, &first, width, work).await?,
-            (None, false) => walk.branch.clone(),
+        let old = match w_branch {
+            Some(branch) => branch,
+            None => self.basis_branch(walk, &first, width, work).await?,
         };
         if old == name {
             return Err(StorageError::state(format!(
                 "the check-in {basis} is on the branch {name:?} already; give the new branch another name"
             )));
         }
-        let base = if public {
-            first.clone()
-        } else {
-            self.included_shared(principal, &first, &walk.shared, limits, work, parse)
-                .await?
-                .ok_or(StorageError::state("recording private branch shape"))?
-        };
-        let start = BranchCommit {
+        Ok(BranchCommit {
             name: name.to_owned(),
             first,
-            base,
             cancel: Some(old),
-        };
-        self.refuse_base_branch(walk, &start, width, work).await?;
-        Ok(start)
-    }
-
-    /// Refuse the first W of a private branch NAME whose base S, a second parent, is on
-    /// the shared branch NAME.
-    ///
-    /// When Fossil decides whether a check-in is a leaf, it counts each child with the
-    /// same branch value, and a merge child too. So such a W would take the S out of
-    /// `leaf` in a stock rebuild, where Gossil keeps it.
-    /// # Arguments
-    /// * `walk` - The walk of the tips.
-    /// * `start` - The first W: its first parent, its base and its name.
-    /// * `width` - The parser input ceiling.
-    /// * `work` - The operation ledger.
-    /// # Returns
-    /// Success when the W names no base S, or a base S of another branch.
-    /// # Errors
-    /// Refuses a base S on the shared branch of the name, and the refusals of the reads.
-    pub(super) async fn refuse_base_branch(
-        &mut self,
-        walk: &Walk,
-        start: &BranchCommit,
-        width: usize,
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
-        if start.base.hash == start.first.hash {
-            return Ok(());
-        }
-        let base = self.basis_branch(walk, &start.base, width, work).await?;
-        if base == start.name {
-            return Err(StorageError::state(format!(
-                "the shared check-in {} is on the shared branch {:?}, and a private branch of that name that names it as a parent would end that branch for Fossil; give the new branch another name",
-                start.base.hash, start.name
-            )));
-        }
-        Ok(())
+        })
     }
 
     /// Add 1 to the generation and to the pending version of the checkout, for a new
-    /// branch that leaves the checkout where it is.
+    /// branch that leaves the checkout where it is. The pending version stays at least
+    /// one above the new generation, as after a first commit.
     /// # Arguments
     /// * `checkout` - The checkout.
     /// * `before` - Its view before the command.
@@ -575,7 +510,7 @@ impl WriteTransaction<'_> {
         let next_pending = pending
             .checked_add(1)
             .ok_or(StorageError::state("recording pending exhausted"))?
-            .max(next.saturating_add(2));
+            .max(next.saturating_add(1));
         let count = self.recording_execute(
             "UPDATE g_checkout SET generation=?1,pending_version=?2 WHERE checkout_id=?3 AND generation=?4 AND pending_version=?5 AND availability='ready'",
             vec![Value::Integer(next), Value::Integer(next_pending), Value::Text(checkout.into()), Value::Integer(generation), Value::Integer(pending)],
@@ -585,11 +520,11 @@ impl WriteTransaction<'_> {
         ensure(count == 1, "recording checkout changed")
     }
 
-    /// Give the branch of a public basis: `trunk` for the root, and otherwise the
-    /// branch of its `branch` tag.
+    /// Give the branch of a basis: `trunk` for the root, and otherwise the branch of
+    /// its `branch` tag.
     /// # Arguments
     /// * `walk` - The walk of the tips.
-    /// * `basis` - The public basis.
+    /// * `basis` - The basis.
     /// * `width` - The ceiling of one value.
     /// * `work` - The operation ledger.
     /// # Returns
@@ -628,8 +563,8 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// The parent and the cancel of the new S.
     /// # Errors
-    /// Refuses a name that [`new_branch_name`] refuses, the name of an open shared
-    /// branch, a private basis, the branch of the basis, and the refusals of the
+    /// Refuses a name that [`new_branch_name`] refuses, the name of an open branch of
+    /// either scope, a private basis, the branch of the basis, and the refusals of the
     /// reads.
     #[allow(
         clippy::too_many_arguments,
@@ -649,7 +584,7 @@ impl WriteTransaction<'_> {
         if walk
             .branch_tips
             .iter()
-            .any(|tip| tip.name == name && !tip.closed && !tip.private)
+            .any(|tip| tip.name == name && !tip.closed)
         {
             return Err(StorageError::state(format!(
                 "an open branch named \"{name}\" already exists"
@@ -885,9 +820,9 @@ impl WriteTransaction<'_> {
     /// and of a public one only S of shared branches other than `trunk`. A card of a
     /// tag names any check-in, the shared root too, and an amend any check-in but the
     /// shared root. The name of a tag of this build follows the rules of a new tag. A
-    /// tag of stock Fossil may take a name that those rules refuse, but never a name of
-    /// the private line. A public control artifact with no receipt is one of stock
-    /// Fossil. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
+    /// tag of stock Fossil may take a name that those rules refuse, but never one with
+    /// the reserved prefix `gossil-private/`. A public control artifact with no receipt
+    /// is one of stock Fossil. Before this method runs, [`WriteTransaction::refuse_exposed`] refuses a
     /// public control artifact that names a private check-in (rule 6 of the branch and
     /// tag amendment), a public stock cancel of a tag name that only private artifacts
     /// name, a propagating tag and any other card.
@@ -897,7 +832,6 @@ impl WriteTransaction<'_> {
     /// with the rows that those artifacts and the cards of the check-ins give.
     /// # Arguments
     /// * `principal` - The authenticated owner.
-    /// * `private_line` - The name of the private line.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
@@ -909,7 +843,6 @@ impl WriteTransaction<'_> {
     pub(super) async fn admit_controls(
         &mut self,
         principal: &Principal,
-        private_line: &str,
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
@@ -970,7 +903,7 @@ impl WriteTransaction<'_> {
                 // `refuse_exposed` refused a card that this build does not read before
                 // the proof reads the control artifacts.
                 // Gossil reads a tag name of stock Fossil that it would refuse to
-                // make, but never one of its private line.
+                // make, but never one of the reserved `gossil-private/` prefix.
                 if symbolic && !(stock && !bare.is_empty() && !bare.starts_with("gossil-private/"))
                 {
                     new_tag_name(&bare)?;
@@ -995,7 +928,7 @@ impl WriteTransaction<'_> {
                     .await?
                         == 1
                 } else if *private == 1 {
-                    self.names_w(&target, private_line, work).await?
+                    self.names_w(&target, work).await?
                 } else {
                     self.names_shared_branch(&target, work).await?
                 };
@@ -1156,10 +1089,10 @@ impl LocalOwnerRepository {
     /// # Returns
     /// The hash of the new W.
     /// # Errors
-    /// Refuses a name that the branch name rules refuse, an open private branch of that
-    /// name, and the name of the shared branch of the base S of the new W. Also refuses
-    /// a basis that names no version, a date that does not follow every check-in, and
-    /// the refusals of the proof of the checkout.
+    /// Refuses a name that the branch name rules refuse, an open branch of that name in
+    /// either scope, and the branch of the basis. Also refuses a basis that names no
+    /// version, a date that does not follow every check-in, and the refusals of the proof of the
+    /// checkout.
     pub async fn new_private_branch(
         &mut self,
         checkout: &str,
@@ -1173,26 +1106,58 @@ impl LocalOwnerRepository {
         };
         let mut tx = self.store.begin_write().await?;
         let result = async {
-            tx.check_admission_budgeted(&self.principal, &mut work).await?;
+            tx.check_admission_budgeted(&self.principal, &mut work)
+                .await?;
             tx.require_native_checkout().await?;
-            tx.check_recording_state(&self.principal, limits, &mut work).await?;
-            let before = tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work).await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
+            let before = tx
+                .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
+                .await?;
             ensure(&before == request.expected, "branch checkout changed")?;
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
-            let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
-            let index = line.select(&mut tx, Some(request.basis), limits.parser.input_bytes, &mut work).await?;
+            let line = Line::read(
+                &mut tx,
+                &self.principal,
+                checkout,
+                limits,
+                &mut work,
+                &mut parse,
+            )
+            .await?;
+            let index = line
+                .select(
+                    &mut tx,
+                    Some(request.basis),
+                    limits.parser.input_bytes,
+                    &mut work,
+                )
+                .await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
-            let start = tx.branch_start(&self.principal, walk, &basis, request.name, limits, &mut work, &mut parse).await?;
+            let start = tx
+                .branch_start(
+                    &self.principal,
+                    walk,
+                    &basis,
+                    request.name,
+                    limits,
+                    &mut work,
+                    &mut parse,
+                )
+                .await?;
             let comment = format!("Create new branch named \"{}\"", htmlize(request.name));
-            let two = start.base.hash != start.first.hash;
             let cancel = start.cancel.as_deref();
             let latest = latest_checkin(&mut tx, &mut work).await?;
-            let after = latest.max(start.first.julian).max(start.base.julian);
+            let after = latest.max(start.first.julian);
             // A branch dated by the clock takes its date after the newest check-in and
             // control artifact.
-            let newest = if request.clock.is_some() { tx.latest_event_date(&mut work).await? } else { latest };
+            let newest = if request.clock.is_some() {
+                tx.latest_event_date(&mut work).await?
+            } else {
+                latest
+            };
             let chosen = super::recording::clock_date(request.clock, newest)?;
             let date = chosen.as_deref().map_or(request.date, str::as_bytes);
             let began = super::recording::recording_clock(&mut tx, &mut work).await?;
@@ -1201,7 +1166,6 @@ impl LocalOwnerRepository {
                 spec: PrivateManifestSpec {
                     parents: PrivateParents::Branch {
                         first: manifest_parent(&start.first),
-                        base: two.then(|| manifest_parent(&start.base)),
                         start: Some(BranchStart { cancel }),
                         close: false,
                     },
@@ -1216,34 +1180,37 @@ impl LocalOwnerRepository {
                 parents: Parents {
                     root: &walk.shared,
                     primary: &start.first,
-                    included: two.then_some(&start.base),
+                    included: None,
                     private: true,
-                    line_cancel: "trunk", branch: Some(BranchParent {
+                    branch: Some(BranchParent {
                         name: request.name,
                         cancel,
                         start: true,
-                        rescoped: false,
                         origin: (0, 0.0),
                         close: false,
                         extra: &[],
                     }),
                 },
                 after,
-                receipt, ready: None,
+                receipt,
+                ready: None,
             };
             let (_, hash, _) = tx
-                .write_check_in(&self.principal, commit, None, DeltaPlan::default(), limits, &mut work, &mut parse, PHASES)
+                .write_check_in(
+                    &self.principal,
+                    commit,
+                    None,
+                    DeltaPlan::default(),
+                    limits,
+                    &mut work,
+                    &mut parse,
+                    PHASES,
+                )
                 .await?;
-            // A W of the basis keeps the scope rows of the basis, since both have the
-            // same base S.
-            tx.recording_execute(
-                "INSERT INTO g_checkin_scope(checkin,path,scope) SELECT ?1,path,scope FROM g_checkin_scope WHERE checkin=?2",
-                vec![Value::Text(hash.clone()), Value::Text(start.first.hash.clone())],
-                &mut work,
-            )
-            .await?;
-            tx.advance_branch_counters(checkout, &before, &mut work).await?;
-            tx.check_recording_state(&self.principal, limits, &mut work).await?;
+            tx.advance_branch_counters(checkout, &before, &mut work)
+                .await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
             Ok(BranchNewOutcome { hash })
         }
         .await;
@@ -1270,9 +1237,9 @@ impl LocalOwnerRepository {
     /// # Returns
     /// The hash of the new S.
     /// # Errors
-    /// Refuses a name that the branch name rules refuse, and an open shared branch of
-    /// that name. Refuses a private basis, a basis that names no version, and a date that
-    /// does not follow every check-in. Also gives the refusals of the proof of the checkout.
+    /// Refuses a name that the branch name rules refuse, and an open branch of that name
+    /// in either scope. Refuses a private basis, a basis that names no version, and a
+    /// date that does not follow every check-in. Also gives the refusals of the proof of the checkout.
     pub async fn new_shared_branch(
         &mut self,
         checkout: &str,
@@ -1329,11 +1296,10 @@ impl LocalOwnerRepository {
                     primary: &start.parent,
                     included: None,
                     private: false,
-                    line_cancel: "trunk", branch: Some(BranchParent {
+                    branch: Some(BranchParent {
                         name: request.name,
                         cancel,
                         start: true,
-                        rescoped: false,
                         origin: (0, 0.0),
                         close: false,
                         extra: &[],
@@ -1383,7 +1349,7 @@ impl LocalOwnerRepository {
     /// # Returns
     /// The marked leaves, the warnings, and each control artifact that was saved.
     /// # Errors
-    /// Refuses a name that resolves to no check-in, `trunk` and the private line, a date
+    /// Refuses a name that resolves to no check-in, `trunk`, a date
     /// that is not a native date or does not follow every check-in and control artifact,
     /// and the refusals of the proof of the checkout.
     pub async fn mark_branches(
@@ -1413,27 +1379,22 @@ impl LocalOwnerRepository {
             let mut targets: Vec<(String, bool, bool)> = Vec::new();
             for name in request.names {
                 let bare = name.strip_prefix("private:").or_else(|| name.strip_prefix("shared:")).unwrap_or(name);
-                if bare == "trunk" || *bare == *line.walk.branch {
+                if bare == "trunk" {
                     return Err(StorageError::state(format!(
-                        "Gossil refuses to close or reopen {bare:?}, because trunk and the private line each keep one tip that the names trunk and tip select"
+                        "Gossil refuses to close or reopen {bare:?}, because trunk keeps one tip that the name trunk selects"
                     )));
                 }
                 let index = line.select(&mut tx, Some(name), width, &mut work).await?;
                 let hash = line.versions[index].hash.clone();
                 let Some(tip) = line.walk.branch_tips.iter().find(|tip| tip.hash == hash) else {
-                    if tx.names_w(&hash, &line.walk.branch, &mut work).await?
+                    if tx.names_w(&hash, &mut work).await?
                         || tx.names_shared_branch(&hash, &mut work).await?
                     {
                         outcome.warnings.push(format!("Skipping non-leaf [{name}] {hash}"));
                         continue;
                     }
-                    let line = if hash == line.walk.shared.hash || !tx.artifact_is_private(&hash, &mut work).await? {
-                        "trunk, because the name trunk selects its tip"
-                    } else {
-                        "the private line, because the name tip selects its tip"
-                    };
                     return Err(StorageError::state(format!(
-                        "Gossil refuses to close or reopen {name:?}, the check-in {hash} of {line}"
+                        "Gossil refuses to close or reopen {name:?}, the check-in {hash} of trunk, because the name trunk selects its tip"
                     )));
                 };
                 if request.close && tip.closed {
@@ -1444,11 +1405,11 @@ impl LocalOwnerRepository {
                     outcome.warnings.push(format!("Skipping non-closed leaf [{name}] {hash}"));
                     continue;
                 }
-                // A branch has at most one open leaf, so a reopen refuses a leaf whose
-                // name another open leaf, or another leaf of this call, holds.
+                // A branch has at most one open leaf, and is wholly shared or wholly
+                // private, so a reopen refuses a leaf whose name another open leaf of
+                // either scope, or another leaf of this call, holds.
                 let reopened = |other: &&super::recorded_history::BranchTip| {
                     other.name == tip.name
-                        && other.private == tip.private
                         && other.hash != hash
                         && (!other.closed || targets.iter().any(|(target, _, _)| *target == other.hash))
                 };
@@ -1685,10 +1646,5 @@ mod tests {
         assert_eq!(first_date(&[vec![Value::Integer(3)]]), 3.0);
         assert_eq!(first_date(&[vec![Value::Null]]), 0.0);
         assert_eq!(first_date(&[]), 0.0);
-        assert_eq!(
-            scope_row(&[Value::Blob(b"a".to_vec()), Value::Blob(b"shared".to_vec())]),
-            ("a".to_owned(), "shared".to_owned())
-        );
-        assert_eq!(scope_row(&[Value::Null]), (String::new(), String::new()));
     }
 }

@@ -193,7 +193,7 @@ type Fixture = (&'static str, String, &'static str, u32);
 fn store_tasks(repo: &Path, tasks: &[Fixture]) {
     use gossil::gest_project_values::{ProjectValueInputs, project_from_values};
     use gossil::gest_task_values::{TaskValueInputs, task_from_values};
-    use gossil::storage::{LocalOwnerRepository, PathScope, PrivateIssueRequest};
+    use gossil::storage::{LocalOwnerRepository, PrivateIssueRequest};
     use serde_json::json;
     let limits = limits();
     let held = texts(repo, "SELECT id FROM g_gest_projects");
@@ -227,7 +227,6 @@ fn store_tasks(repo: &Path, tasks: &[Fixture]) {
                 .unwrap();
                 let request = PrivateIssueRequest {
                     artifact: &artifact,
-                    scope: PathScope::Private,
                 };
                 owner.create_private_issue(request, limits).await.unwrap();
             }
@@ -263,7 +262,6 @@ fn store_tasks(repo: &Path, tasks: &[Fixture]) {
                 .unwrap();
                 let request = PrivateIssueRequest {
                     artifact: &artifact,
-                    scope: PathScope::Private,
                 };
                 owner.create_private_issue(request, limits).await.unwrap();
             }

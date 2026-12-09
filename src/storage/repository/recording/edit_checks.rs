@@ -115,19 +115,8 @@ impl Work {
         .await
         .unwrap();
         let view = owner.register_checkout("work", &root, b).await.unwrap();
-        let view = owner
-            .add_files("work", &["a", "b", "c"], &view, b, tracking())
-            .await
-            .unwrap();
-        let selections: Vec<_> = ["a", "b", "c"]
-            .iter()
-            .map(|path| super::super::path_scope::PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
         owner
-            .select_path_scopes("work", &view, &selections, b, tracking())
+            .add_files("work", &["a", "b", "c"], &view, b, tracking())
             .await
             .unwrap();
         let mut work = Self {
@@ -182,7 +171,6 @@ impl Work {
                     clock: None,
                     expected: &view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"save",
                     date: date.as_bytes(),

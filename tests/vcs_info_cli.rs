@@ -133,7 +133,7 @@ fn state(path: &Path) -> Vec<String> {
 
 /// Adapt Fossil set-manifest.test:68-73: info's checkout equals independently authenticated identity.
 /// Copyright (c) 2016 D. Richard Hipp; inherited assertion under the Simplified BSD License.
-/// Native paths use JSON strings and private-head is none before the first recording.
+/// Native paths use JSON strings, and before the first recording the head is the root.
 #[test]
 fn initial_info_reports_exact_identity_and_preserves_state() {
     for binary in [env!("CARGO_BIN_EXE_gossil"), env!("CARGO_BIN_EXE_gos")] {
@@ -165,7 +165,6 @@ fn initial_info_reports_exact_identity_and_preserves_state() {
             let locator = root.join(".gossil/checkout.json");
             let locator_before = std::fs::read(&locator).unwrap();
             let identity = view(&repository);
-            assert!(identity.combined_head.is_none());
             assert_eq!(
                 identity.registered_root,
                 std::fs::canonicalize(&root).unwrap()
@@ -181,11 +180,10 @@ fn initial_info_reports_exact_identity_and_preserves_state() {
                     .unwrap(),
             );
             let expected = format!(
-                "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: none\nfossil-lock: unlocked\n",
+                "repository: {}\nlocal-root: {}\ncheckout: {}\nfossil-lock: unlocked\n",
                 serde_json::to_string(repository.to_str().unwrap()).unwrap(),
                 serde_json::to_string(identity.registered_root.to_str().unwrap()).unwrap(),
-                identity.shared_head,
-                identity.shared_head
+                identity.head
             );
             assert_eq!(output.stdout, expected.as_bytes());
             assert!(output.stderr.is_empty());
@@ -266,15 +264,10 @@ impl Fixture {
                 .unwrap(),
         );
         let expected = format!(
-            "repository: {}\nlocal-root: {}\ncheckout: {}\nshared-head: {}\nprivate-head: {}\nfossil-lock: unlocked\n",
+            "repository: {}\nlocal-root: {}\ncheckout: {}\nfossil-lock: unlocked\n",
             serde_json::to_string(selector.to_str().unwrap()).unwrap(),
             serde_json::to_string(identity.registered_root.to_str().unwrap()).unwrap(),
-            identity
-                .combined_head
-                .as_deref()
-                .unwrap_or(&identity.shared_head),
-            identity.shared_head,
-            identity.combined_head.as_deref().unwrap_or("none")
+            identity.head
         );
         assert_eq!(output.stdout, expected.as_bytes());
         assert!(output.stderr.is_empty());
@@ -340,26 +333,22 @@ fn recording_reopen_alias_paths_and_output_failure(part: usize) {
                 .output()
                 .unwrap(),
         );
-        success(
-            fixture
-                .operation(binary, group, "scope")
-                .args(["--scope", "private", "--path", "ordinary"])
-                .output()
-                .unwrap(),
-        );
-        let mut previous = initial.shared_head.clone();
-        for (date, bytes) in [
-            ("2099-01-01T00:00:01", b"first\0bytes".as_slice()),
-            ("2099-01-01T00:00:02", b"second bytes".as_slice()),
+        let mut previous = initial.head.clone();
+        // The first commit starts the private branch `notes`, and the second extends it.
+        for (date, bytes, branch) in [
+            (
+                "2099-01-01T00:00:01",
+                b"first\0bytes".as_slice(),
+                &["--branch", "notes"][..],
+            ),
+            ("2099-01-01T00:00:02", b"second bytes".as_slice(), &[][..]),
         ] {
             std::fs::write(fixture.root.join("ordinary"), bytes).unwrap();
             success(
                 fixture
                     .operation(binary, group, "commit")
+                    .args(branch)
                     .args([
-                        "--scope",
-                        "private",
-                        "--all-tracked",
                         "--user",
                         "Info Owner",
                         "--comment",
@@ -372,9 +361,8 @@ fn recording_reopen_alias_paths_and_output_failure(part: usize) {
                     .unwrap(),
             );
             let recorded = view(&fixture.repository);
-            assert_eq!(recorded.shared_head, initial.shared_head);
-            assert_ne!(recorded.combined_head.as_ref().unwrap(), &previous);
-            previous = recorded.combined_head.clone().unwrap();
+            assert_ne!(recorded.head, previous);
+            previous = recorded.head.clone();
             fixture.info(binary, group, &fixture.repository);
             std::fs::write(fixture.root.join("ordinary"), b"uncommitted edit").unwrap();
             fixture.info(binary, group, &fixture.repository);
@@ -578,7 +566,7 @@ fn grammar_locator_configuration_and_corruption_refusals() {
                     database
                         .connect()
                         .unwrap()
-                        .execute("UPDATE g_checkout SET shared_head='corrupt'", ())
+                        .execute("UPDATE g_checkout SET head='corrupt'", ())
                         .await
                         .unwrap();
                 });

@@ -8,10 +8,13 @@ little Git and nothing of Fossil or Gossil. The order of the tasks follows the
 If you come from Git, read the section [if you know Git or Fossil](#if-you-know-git-or-fossil) first. It
 says which idea of Fossil and Gossil takes the place of each idea of Git.
 
-Gossil keeps the history of your files and the tasks of your project in one repository file. Stock
-Fossil 2.29 can read that file. Gossil adds a private scope. A file of the private scope stays in your
-repository, and Gossil does not publish it. Use it for the notes of a coding agent, such as its plans and
-its questions. Publish the code with a shared commit when it is ready.
+Gossil keeps the history of your files and the tasks of your project in one SQLite file, the
+repository. Stock Fossil 2.29 can read that file.
+
+Each working copy is on one branch, and a commit goes to that branch. The branch `trunk` is shared, so
+a stock Fossil clone gets its check-ins. A new branch is private unless you share it, and its check-ins
+stay in your SQLite file. Keep the notes of a coding agent, such as its plans and its questions, on a
+private branch. Commit the code on `trunk` when it is ready.
 
 The detailed guides are [Keep versions of your files](vcs.md) and
 [Track issues beside your files](issues.md). The [command reference](cli.md) gives every flag of each
@@ -19,13 +22,17 @@ command.
 
 ## Words on this page
 
-- **Repository.** One file that holds every recorded version and every task.
-- **Checkout.** The folder where you edit the files. Each checkout has a name, such as `work`.
-- **Check-in.** One recorded version of the files. A hash of 64 hexadecimal digits names it.
-- **Scope.** The setting of each tracked file that tells whether public check-ins hold it. A **private**
-  file stays in your repository. A **shared** file goes into public check-ins.
-- **Trunk.** The line of public check-ins. A stock Fossil clone gets only these check-ins.
-- **Tip.** The newest check-in.
+- **Repository.** One SQLite file that holds every recorded version and every task.
+- **Working copy.** The folder where you edit the working files. Fossil and the `gos` commands call it a
+  checkout, and each one has a name, such as `work`.
+- **Check-in.** One recorded version of the working files. A hash of 64 hexadecimal digits names it.
+- **Branch.** A chain of commits with a name. Each working copy is on one branch, and a commit adds a
+  check-in to it.
+- **Trunk.** The shared branch that each repository starts with. A stock Fossil clone gets the check-ins
+  of `trunk` and of each other shared branch.
+- **Private branch.** A branch whose check-ins stay in your SQLite file, as `fossil commit --private`
+  makes them. A new branch is private unless you share it.
+- **Tip.** The newest check-in of the repository.
 
 ## Read the examples
 
@@ -54,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.36.2
+gossil 0.56.2
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -69,12 +76,12 @@ in its folder. `--root` names the folder, and only the first open needs it:
 ```text
 $ mkdir -p ~/demo/hello
 $ gos v init --date-override 2026-12-01T09:00:00 ~/demo/hello.gossil
-project-id: 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b
-server-id:  c735e2dc19bab4d37c0177aa190381455aa8c249
-admin-user: me (initial remote-access password is "CLmnhtiBz2")
+project-id: caeb2e5696fe8fdf5fda9f369102245231429e9f
+server-id:  9a2dd35b3089387bc0468b8715f1febf1a0fc77b
+admin-user: me (initial remote-access password is "2kCM7TYxpN")
 $ cd ~/demo/hello
 $ gos v open --repository ~/demo/hello.gossil --checkout work --root ~/demo/hello
-Opened checkout work at ~/demo/hello (repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)
+Opened checkout work at ~/demo/hello (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753)
 ```
 
 `gos v init` records an empty check-in, which every later check-in follows. `admin-user` is your user
@@ -88,11 +95,10 @@ must name what the file names.
 `--date-override` gives a fixed date, so that the output of this page stays the same in each run. In
 your own work, leave it out of `gos v init`.
 
-## Track files and choose their scope
+## Track files
 
-Your agent starts with a plan and a list of questions, in the folder `agent-notes`. Write the two files.
-Then add the folder, so that Gossil tracks each file in it. A new file has no scope yet, so status shows it as
-`unselected`:
+Your agent starts with a plan and a list of questions, in the folder `agent-notes`. Write the two working
+files. Then add the folder, so that Gossil tracks each working file in it:
 
 ```text
 $ mkdir agent-notes
@@ -100,26 +106,27 @@ $ printf '# Plan\n\n- Write a greeting script\n' > agent-notes/plan.md
 $ printf 'Ask which names to greet\n' > agent-notes/questions.md
 $ gos v add --path agent-notes
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	"agent-notes/plan.md"
-A	unselected	"agent-notes/questions.md"
-$ gos v scope --scope private --path agent-notes
-Selected scopes: 2
+A	"agent-notes/plan.md"
+A	"agent-notes/questions.md"
 ```
 
-The notes of an agent often hold half-finished ideas, wrong turns and names of people. Give them the
-private scope, so that they never leave your repository. You can publish one of them later, by its exact
-path, as the section [publish a private file](#publish-a-private-file) shows.
+The notes of an agent often hold half-finished ideas, wrong turns and names of people. So record them
+on a private branch, and they never leave your SQLite file. You can publish one of them later, as the
+section [publish a private file](#publish-a-private-file) shows.
 
-## Commit privately
+## Commit on a private branch
 
-`gos v commit` records the tracked files of one scope, and without `--scope` it records the private files.
-Like Fossil, Gossil has no staging area, so a commit records each tracked file of its scope.
+The new working copy is on `trunk`, the shared branch. `gos v commit --branch NAME` starts a private
+branch with the new check-in, as `fossil commit --private --branch NAME` does. The working copy is then on
+that branch, and each later `gos v commit` adds a check-in to it.
+
+Like Fossil, Gossil has no staging area, so a commit records each changed tracked working file.
 `--comment` says what the check-in changes. Without `--user`, the commit takes your user name from the
 environment variable `USER`, as Fossil does, and prints it on the last line:
 
 ```text
-$ gos v commit --comment "Plan the greeting script" --date-override 2026-12-01T09:01:00
-Recorded private check-in: e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297
+$ gos v commit --branch plans --comment "Plan the greeting script" --date-override 2026-12-01T09:01:00
+Recorded private check-in: c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6
 User: me (from USER)
 ```
 
@@ -143,16 +150,16 @@ because each later check-in would then need a later date too.
 
 ## Look at status and the timeline
 
-Add a line to the plan. `gos v status` lists each tracked file with its state and its scope. `E` marks
-the edited file, and `R` marks a file that equals its last check-in. An edited file needs no second
-`gos v add` before a commit:
+Add a line to the plan. `gos v status` lists each tracked working file with its state. `E` marks the
+edited working file, and `R` marks one that equals its last check-in. An edited working file needs no
+second `gos v add` before a commit:
 
 ```text
 $ printf -- '- Take the name from the command line\n' >> agent-notes/plan.md
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-E	private	"agent-notes/plan.md"
-R	private	"agent-notes/questions.md"
+E	"agent-notes/plan.md"
+R	"agent-notes/questions.md"
 ```
 
 In a folder below the root, each path is relative to that folder, as in `fossil status`:
@@ -161,8 +168,8 @@ In a folder below the root, each path is relative to that folder, as in `fossil 
 $ cd agent-notes
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-E	private	"plan.md"
-R	private	"questions.md"
+E	"plan.md"
+R	"questions.md"
 $ cd ..
 ```
 
@@ -182,36 +189,33 @@ Index: agent-notes/plan.md
 
 ```
 
-Commit the edit:
+Commit the edit. The working copy is on `plans`, so the commit adds a private check-in to `plans`:
 
 ```text
 $ gos v commit --comment "Plan the argument" --date-override 2026-12-01T09:02:00
-Recorded private check-in: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
+Recorded private check-in: 775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801
 User: me (from USER)
 ```
 
 `gos v timeline`, or `gos v log`, prints one line of JSON for each check-in, the newest first, for a
 program to read. `--format text` prints the same check-ins for a person, as `fossil timeline` does.
-The field `private` of the JSON tells whether the check-in stays in your repository, and the text marks
-such a check-in `*PRIVATE*`. `gos v info` prints the check-in of the checkout and the heads of both
-lines:
+The field `private` of the JSON tells whether the check-in stays in your SQLite file, and the text marks
+such a check-in `*PRIVATE*`. `gos v info` prints the check-in of the working copy:
 
 ```text
 $ gos v timeline
-{"hash":"dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
-{"hash":"e2cc9466121f0e6d7ce78fc00f4512b08ff356fd36ff6619e6771dd2a1e25297","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
+{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"]}
+{"hash":"c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"plans","tags":["plans"]}
 {"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
 $ gos v timeline --format text
 === 2026-12-01 ===
-09:02:00 [dc798bd792] *PRIVATE* Plan the argument (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
-09:01:00 [e2cc946612] *PRIVATE* Plan the greeting script (user: me tags: gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249)
+09:02:00 [775d7f9704] *PRIVATE* Plan the argument (user: me tags: plans)
+09:01:00 [c1ce36b884] *PRIVATE* Plan the greeting script (user: me tags: plans)
 09:00:00 [71da2f1854] initial empty check-in (user: me tags: trunk)
 $ gos v info
 repository: "~/demo/hello.gossil"
 local-root: "~/demo/hello"
-checkout: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
-shared-head: 71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753
-private-head: dc798bd792a575f058278c9081e1d275e48ae3ee58bb3405d46d7f602a551cd6
+checkout: 775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801
 fossil-lock: unlocked
 ```
 
@@ -225,8 +229,8 @@ returns to the tip. It lists each file of the tip:
 $ gos v update prev
 UPDATE agent-notes/plan.md
 -------------------------------------------------------------------------------
-updated-from: dc798bd792a575f058278c9081e1d275e48ae3ee 2026-12-01 09:02:00 UTC
-updated-to:   e2cc9466121f0e6d7ce78fc00f4512b08ff356fd 2026-12-01 09:01:00 UTC
+updated-from: 775d7f97045156cfb673c1aa2ca80e9053dc3cf7 2026-12-01 09:02:00 UTC
+updated-to:   c1ce36b8840a64d84b12488bb3348f67cda9bf3b 2026-12-01 09:01:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 $ cat agent-notes/plan.md
@@ -243,9 +247,10 @@ $ cat agent-notes/plan.md
 - Take the name from the command line
 ```
 
-`gos v update` with no version also goes to the tip. A commit at an older version would fork the line,
-so Gossil refuses it with `would fork`. To keep such work, start a private branch with `--branch NAME`,
-as the section [try an idea on a private branch](#try-an-idea-on-a-private-branch) shows.
+`gos v update` with no version goes to the newest check-in of the branch of the working copy. A commit
+at an older version would fork the branch, so Gossil refuses it with `would fork`. To keep such work,
+start a new private branch with `--branch NAME`, as the section
+[try an idea on a private branch](#try-an-idea-on-a-private-branch) shows.
 
 ## Print an old version of a file
 
@@ -305,78 +310,73 @@ the file out, and the file stays on disk:
 ```text
 $ gos v rm --path agent-notes/questions.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	private	"agent-notes/plan.md"
-D	private	"agent-notes/questions.md"
+R	"agent-notes/plan.md"
+D	"agent-notes/questions.md"
 $ gos v commit --comment "Answer the questions" --date-override 2026-12-01T09:03:00
-Recorded private check-in: 1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba
+Recorded private check-in: 51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270
 User: me (from USER)
 $ ls agent-notes
 plan.md
 questions.md
 ```
 
-## Make a shared commit and see what is public
+## Make a public commit on trunk
 
-The script is ready to publish. Write it and its readme, add both files and give them the shared scope.
-Name each file that you share. Here `gos v scope --scope shared --path .` fails as a whole, because `.`
-also selects the private plan. In a checkout with no private file, the same command would not fail. It
-would give the shared scope to each file that has no scope yet, such as a new agent note.
+The script is ready to publish. Its check-ins belong on `trunk`, and not on `plans`. `gos v update trunk`
+moves the working copy to the tip of `trunk`, as `fossil update trunk` does. It writes the tree of that
+check-in. So the tracked plan leaves the folder, and stays on `plans`. The questions stay, because Gossil
+no longer tracks them:
 
-Run a shared commit with `--dry-run` first, because nobody can take a public check-in back. The dry run
-lists each file and the comment that the check-in would make public, and it records nothing:
+```text
+$ gos v update trunk
+REMOVE agent-notes/plan.md
+-------------------------------------------------------------------------------
+updated-from: 51af2dbba18c8adbd163ea9f4c91ac62ee85284e 2026-12-01 09:03:00 UTC
+updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+changes:      1 file modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ ls agent-notes
+questions.md
+```
+
+Write the script and its readme, and add both working files. A commit on `trunk` writes the same bytes as
+`fossil commit`. Run it with `--dry-run` first, because nobody can take a public check-in back. The dry
+run lists each working file and the comment that the check-in would make public, and it records nothing:
 
 ```text
 $ printf 'import sys\n\nprint("Hello, " + sys.argv[1])\n' > hello.py
 $ printf '# Hello\n\nRun python3 hello.py NAME.\n' > README.md
 $ gos v add --path hello.py --path README.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	"README.md"
-R	private	"agent-notes/plan.md"
-A	unselected	"hello.py"
-$ gos v scope --scope shared --path hello.py --path README.md
-Selected scopes: 2
-$ gos v commit --scope shared --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000 --dry-run
+A	"README.md"
+A	"hello.py"
+$ gos v commit --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000 --dry-run
 PUBLISH README.md
 PUBLISH hello.py
 Public comment: "Add the greeting script"
-Dry run, nothing recorded: the commit would record the shared check-in c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45 and the private check-in 4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5
+Dry run, nothing recorded: the commit would record the shared check-in c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45
 User: me (from USER)
-$ gos v commit --scope shared --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000
+$ gos v commit --comment "Add the greeting script" --date-override 2026-12-01T09:04:00.000
 Recorded shared check-in: c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45
-Recorded private check-in: 4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5
 User: me (from USER)
 ```
 
-The shared commit records two check-ins. The shared check-in is on trunk and holds the shared files only.
-The private check-in follows your last private check-in, and holds the shared files and the private files.
-`--limit 3` keeps the three newest lines of the timeline:
+The timeline lists the check-ins of both branches, each one once. `--limit 3` keeps the three newest
+lines:
 
 ```text
 $ gos v log --limit 3
-{"hash":"4cea98a6733a0306a2b53d9788df57d8bcc2056e1fc200ac7a9a22faf7a29eb5","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
 {"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false,"branch":"trunk","tags":["trunk"]}
-{"hash":"1ab69d79e13281c07ff07716142154f9e1d0e3155ca2d19ac7461b573c0521ba","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249","tags":["gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249"]}
+{"hash":"51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"plans","tags":["plans"]}
+{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"]}
 ```
 
-Status shows the scope of each file, so you can see what is public. An update to `trunk` keeps your
-private files, and no command shows the shared files alone yet. A stock Fossil clone holds only the
-shared files, as the section on sharing shows:
-
-```text
-$ gos v status
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	shared	"README.md"
-R	private	"agent-notes/plan.md"
-R	shared	"hello.py"
-```
-
-The public line is the branch `trunk`, and the private line is a private branch of this repository.
-`gos v branch list` lists both, with `#` before a private branch and `*` before the branch of the
-checkout. `gos v branch current` prints the branch of the shared check-in of the checkout:
+`gos v branch list` lists the branches, with `#` before a private branch and `*` before the branch of
+the working copy. `gos v branch current` prints the branch of the working copy:
 
 ```text
 $ gos v branch list
-#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
+#  plans
  * trunk
 $ gos v branch current
 trunk
@@ -406,9 +406,9 @@ Rebuilding repository meta-data...
   100.0% complete...
 Extra delta compression... none found
 Vacuuming the database...
-project-id: 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b
-server-id:  c735e2dc19bab4d37c0177aa190381455aa8c249
-admin-user: me (password is "BEaCDeif4g")
+project-id: caeb2e5696fe8fdf5fda9f369102245231429e9f
+server-id:  9a2dd35b3089387bc0468b8715f1febf1a0fc77b
+admin-user: me (password is "x59dKXHuAt")
 $ fossil remote off -R ~/demo/team.fossil
 $ fossil timeline -R ~/demo/team.fossil
 === 2026-12-01 ===
@@ -427,7 +427,7 @@ Do not skip step 2. A clone keeps the file that it came from as its remote, and 
 default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil file.
 
 Gossil reads such a check-in as a public check-in of your team. `gos v status` then says that stock
-Fossil moved the branch, and `gos v update` moves the checkout there and keeps your private files. But
+Fossil moved the branch, and `gos v update` moves the working copy there. But
 Gossil refuses some stock artifacts, for example a stock close of a private branch. The section
 [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of the guide
 lists them, with the recovery of each. The recovery needs a backup, so run `gos v backup` before you
@@ -437,18 +437,17 @@ Do not run `fossil all` on a computer that opened the Gossil file with stock Fos
 a `fossil info` of the file adds it to the list of `fossil all list`, and a later `fossil all rebuild`
 drops the `g_` tables.
 
-After each later shared commit, push the new public check-ins into the clone. With `--once`, the Gossil
-file does not store the clone as its remote:
+After each later commit on `trunk`, push the new public check-ins into the clone. With `--once`, the
+Gossil file does not store the clone as its remote:
 
 ```text
 $ printf '\nIt greets NAME.\n' >> README.md
-$ gos v commit --scope shared --comment "Say what the script does" --date-override 2026-12-01T09:05:00.000
+$ gos v commit --comment "Say what the script does" --date-override 2026-12-01T09:05:00.000
 Recorded shared check-in: d84369414a86f616206bed26ee3ef3e05151fce763d707352ad4922e411ff41e
-Recorded private check-in: 945484c6db6f5b364a41f2ed351ed738669735370b3ebb962631cededc25a154
 User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 5  received: 0
-Push done, wire bytes sent: 831  received: 301  remote:
+Push done, wire bytes sent: 827  received: 301  remote:
 $ fossil timeline -R ~/demo/team.fossil
 === 2026-12-01 ===
 09:05:00 [d84369414a] Say what the script does (user: me tags: trunk)
@@ -462,46 +461,37 @@ way to stop the push back, and why it is weaker.
 
 ## Publish a private file
 
-The plan is now fit for your team to read. To publish a recorded file, give its exact path to
-`gos v scope`. A folder never changes a stored scope, so `--path agent-notes` fails and changes nothing.
-
-After the scope command with the exact path, status shows the scope of the version and the new scope.
-The next shared commit publishes the bytes of the file on disk. The older versions of the plan stay
-private. The push sends 2 artifacts, the shared check-in and the plan:
+The plan is now fit for your team to read, and it lives on `plans`. `gos v cat -r plans` prints the
+plan of the tip of `plans`, without a move of the working copy. Write those bytes into the working copy on
+`trunk`, add the working file, and commit. Only the newest bytes of the plan become public, and its older
+versions stay on `plans`. The push sends 2 artifacts, the new check-in and the plan:
 
 ```text
-$ gos v scope --scope shared --path agent-notes  # exit status 1
-scope selection is immutable: "agent-notes/plan.md" already has the private scope. A directory or . never changes a stored scope; to move this file to the shared scope, name it: gos v scope --scope shared --path agent-notes/plan.md
-$ gos v scope --scope shared --path agent-notes/plan.md
-Selected scopes: 1
-$ gos v status
+$ gos v cat -r plans --path agent-notes/plan.md > agent-notes/plan.md
+$ gos v add --path agent-notes/plan.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	shared	"README.md"
-R	private>shared	"agent-notes/plan.md"
-R	shared	"hello.py"
-$ gos v commit --scope shared --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000 --dry-run
+R	"README.md"
+A	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000 --dry-run
 PUBLISH agent-notes/plan.md
 Public comment: "Publish the plan"
-Dry run, nothing recorded: the commit would record the shared check-in 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0 and the private check-in beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
+Dry run, nothing recorded: the commit would record the shared check-in 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4
 User: me (from USER)
-$ gos v commit --scope shared --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000
-Recorded shared check-in: 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0
-Recorded private check-in: beab238ce26d583c552dfbe3223a4ee3b2b9a076dbdeb0d09d8b600174c547f5
+$ gos v commit --comment "Publish the plan" --date-override 2026-12-01T09:06:00.000
+Recorded shared check-in: 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4
 User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 2  received: 0
-Push done, wire bytes sent: 412  received: 301  remote:
+Push done, wire bytes sent: 799  received: 301  remote:
 $ fossil ls -R ~/demo/team.fossil -r trunk
 agent-notes/plan.md
 hello.py
 README.md
 ```
 
-A move the other way works the same. To make a shared file private, give it the private scope by its
-exact path. The next shared commit then leaves it out of `trunk`, and the private line keeps it. Each earlier shared check-in, and
-each clone of it, still holds the file. The section
-[change the scope of a recorded file](cli.md#change-the-scope-of-a-recorded-file) of the command reference
-gives the rules.
+Nobody can take a public check-in back. Each later check-in of `trunk` can remove the plan with
+`gos v rm`, but each earlier check-in, and each clone of it, still holds it.
 
 ## Track work with issues
 
@@ -511,7 +501,7 @@ so it needs no `--repository`:
 
 ```text
 $ gos i init
-  ✓  initialized project  qykszkwv
+  ✓  initialized project  lzwvnynt
 
   root  ~/demo/hello
 ```
@@ -526,18 +516,18 @@ that are `done` or `cancelled`:
 
 ```text
 $ gos i task create "Greet a list of names" --description "Read the names from a file, one on each line." --priority high
-  ✓  created task  tnmyvmzx
+  ✓  created task  nsuztslk
 
   title  Greet a list of names
 $ gos i task create "Plan the greeting script" --status done
-  ✓  created task  klyunnqw
+  ✓  created task  kzyxwyor
 
   title  Plan the greeting script
 $ gos i task list
-tnmyvmzx  open         P1    Greet a list of names
+nsuztslk  open         P1    Greet a list of names
 $ gos i task list --all
-klyunnqw  done         --    Plan the greeting script
-tnmyvmzx  open         P1    Greet a list of names
+kzyxwyor  done         --    Plan the greeting script
+nsuztslk  open         P1    Greet a list of names
 ```
 
 Without `--description`, `gos i task create` reads the description from standard input when the input
@@ -549,19 +539,19 @@ command waits until the agent closes the input. Give `--description`, or run the
 Fossil ticket that holds the task:
 
 ```text
-$ gos i task show tnmyvmzx
-id           tnmyvmzxoknqypwtkkpzytlumoxkqvqs
+$ gos i task show nsuztslk
+id           nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 title        Greet a list of names
 status       open
 priority     1
-project      qykszkwvxzssmswuttllxvpqlwmktzpt
+project      lzwvnyntnrnnxryxkouussvmrmspvovl
 assigned to  none
 metadata     {}
-created at   2026-12-05T20:08:46.324062908Z
-updated at   2026-12-05T20:08:46.324062908Z
+created at   2026-12-09T01:41:27.334103618Z
+updated at   2026-12-09T01:41:27.334103618Z
 resolved at  none
-ticket       b3fae3567d24e007ef2d97fd92e451f8e1200545
-artifact     66e6a15bd7f9862b70d03811068c4e37c5e9e14a7c22a1d8082e2b72dee907dc
+ticket       d6d955b73e1da09b9eadd4176531021485cf341e
+artifact     2b60b0aea793c4c17f27657b05a197e72ae62803f78c791f60180be1c2decc17
 description
     Read the names from a file, one on each line.
 ```
@@ -571,46 +561,46 @@ the JSON, the input from stdin and the limits of this build.
 
 ## Try an idea on a private branch
 
-A private branch keeps a line of work apart from the private line and from `trunk`. `gos v commit
---branch NAME` starts one. Its check-ins hold the files of both scopes as private content, so nothing of
-the branch reaches a clone. Change the script to greet each name, and commit it on a new branch:
+A private branch keeps a chain of commits apart from `trunk`. You started `plans` that way, and
+`gos v commit --branch NAME` starts another one from any check-in. Nothing of a private branch reaches a
+clone. Change the script to greet each name, and commit it on a new branch:
 
 ```text
 $ printf 'import sys\n\nfor name in sys.argv[1:]:\n    print("Hello, " + name)\n' > hello.py
 $ gos v commit --comment "Greet each name" --date-override 2026-12-01T09:07:00 --branch idea
-Recorded private check-in: 5cba225da36cd6d4afad5c817f53aeed26a16d4e06177bfed9102eecfe7cd215
+Recorded private check-in: d5f5b53b780b23632b994d9abfbae7032a72222ea843facdc9ce7d8275c37bca
 User: me (from USER)
 $ gos v branch list
-#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
 #* idea
+#  plans
    trunk
 ```
 
-`gos v update` with no version stays on the branch of the checkout. `tip` names the tip of the private
-line, and the name of the branch returns to it:
+`gos v update` with no version stays on the branch of the working copy. The name of a branch moves the
+working copy to its tip:
 
 ```text
-$ gos v update tip
+$ gos v update trunk
 UPDATE hello.py
 -------------------------------------------------------------------------------
-updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
-updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+updated-from: d5f5b53b780b23632b994d9abfbae7032a72222e 2026-12-01 09:07:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 $ gos v update idea
 UPDATE hello.py
 -------------------------------------------------------------------------------
-updated-from: beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
-updated-to:   5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+updated-from: 5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
+updated-to:   d5f5b53b780b23632b994d9abfbae7032a72222e 2026-12-01 09:07:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 $ gos v update
 -------------------------------------------------------------------------------
-checkout:     5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
+checkout:     d5f5b53b780b23632b994d9abfbae7032a72222e 2026-12-01 09:07:00 UTC
 changes:      None. Already up-to-date.
 ```
 
-`gos v branch new NAME BASIS` starts a branch at any check-in, and leaves the checkout where it is.
+`gos v branch new NAME BASIS` starts a branch at any check-in, and leaves the working copy where it is.
 `gos v branch close` marks the tip of a branch as closed, so that the plain list leaves it out.
 `gos v branch reopen` takes the mark back. Fossil writes a public record of the close, which names the
 private check-in. Gossil keeps the record private:
@@ -620,17 +610,17 @@ $ gos v branch new --date-override 2026-12-01T09:08:00 later trunk
 New branch: 1eaf494ebc6b29f073e3f33ab855a7d459457513cddc9aa938710f41b0588993
 User: me (from USER)
 $ gos v branch close --date-override 2026-12-01T09:09:00 idea
-Saved new control artifact ca824eb1b37575112ad99ee71dfbc4edea77973b58568e91bab67e067ba5873f (RID 23).
+Saved new control artifact 38ad253e7b61c23b1025ddc0900b54de5799b28084d9edf9299e6be7d9d3aea3 (RID 20).
 User: me (from USER)
 $ gos v branch list
-#  gossil-private/c735e2dc19bab4d37c0177aa190381455aa8c249
 #  later
+#  plans
    trunk
-$ gos v update tip
+$ gos v update trunk
 UPDATE hello.py
 -------------------------------------------------------------------------------
-updated-from: 5cba225da36cd6d4afad5c817f53aeed26a16d4e 2026-12-01 09:07:00 UTC
-updated-to:   beab238ce26d583c552dfbe3223a4ee3b2b9a076 2026-12-01 09:06:00 UTC
+updated-from: d5f5b53b780b23632b994d9abfbae7032a72222e 2026-12-01 09:07:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 ```
@@ -639,14 +629,10 @@ The [VCS guide](vcs.md#keep-work-on-a-private-branch) gives the rules of private
 
 ## Share a branch
 
-A shared branch is a public line of work beside `trunk`, for work that your team should see before it is
-done. `gos v branch new NAME BASIS --scope shared` starts one, and each clone and push carries it. Its
-check-ins hold the shared files only, as the check-ins of `trunk` do.
-
-An update to the branch keeps your private files, and the private line follows you there. A shared
-commit on the branch records the shared check-in and a private check-in beside it, as on `trunk`. A
-private commit there records a private check-in. The push sends 3 artifacts, which are the two shared
-check-ins and the new readme:
+A shared branch is a public chain of commits beside `trunk`, for work that your team should see before
+it is done. `gos v branch new NAME BASIS --scope shared` starts one, and each clone and push carries it.
+A commit on the branch is public, as on `trunk`. The push sends 3 artifacts, which are the two check-ins
+of the branch and the new readme:
 
 ```text
 $ gos v branch new --date-override 2026-12-01T09:10:00.000 --scope shared docs trunk
@@ -658,30 +644,29 @@ checkout:     63eb4421f20cb0ad4c81a4e2cfec77dbaf881274 2026-12-01 09:10:00 UTC
 changes:      None. Already up-to-date.
  "gos v undo" is available to undo changes to the working checkout.
 $ printf '# Hello\n\nRun python3 hello.py NAME ...\n' > README.md
-$ gos v commit --scope shared --comment "Explain the arguments" --date-override 2026-12-01T09:11:00.000
+$ gos v commit --comment "Explain the arguments" --date-override 2026-12-01T09:11:00.000
 Recorded shared check-in: 2c55cd4da22c42e1ccb6c5ab0282295bf208768df280d534dc0a4cf28350ee71
-Recorded private check-in: 34f856bf98986433654ced5d4695870d1eb1d6e423b64d6c7d4685794784e793
 User: me (from USER)
 $ fossil push ~/demo/team.fossil -R ~/demo/hello.gossil --once
 Round-trips: 1   Artifacts sent: 3  received: 0
-Push done, wire bytes sent: 1009  received: 301  remote:
+Push done, wire bytes sent: 1012  received: 301  remote:
 $ fossil branch list -R ~/demo/team.fossil
    docs
    trunk
 ```
 
 `gos v branch close` of a shared branch writes a public record of the close, as Fossil does, so the next
-push sends it too. `gos v update trunk` goes back to `trunk`, and keeps the private plan:
+push sends it too. `gos v update trunk` goes back to `trunk`:
 
 ```text
 $ gos v branch close --date-override 2026-12-01T09:12:00 docs
-Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 28).
+Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 24).
 User: me (from USER)
 $ gos v update trunk
 UPDATE README.md
 -------------------------------------------------------------------------------
-updated-from: 34f856bf98986433654ced5d4695870d1eb1d6e4 2026-12-01 09:11:00 UTC
-updated-to:   5d27006855a1c117694c10b767234d7328429a87 2026-12-01 09:06:00 UTC
+updated-from: 2c55cd4da22c42e1ccb6c5ab0282295bf208768d 2026-12-01 09:11:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      1 file modified.
  "gos v undo" is available to undo changes to the working checkout.
 ```
@@ -706,7 +691,7 @@ trunk
 try-next
 v0.1=first release
 $ gos v tag find v0.1
-{"hash":"5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"]}
+{"hash":"5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"]}
 ```
 
 `v0.1` now works as a version name in every command, such as `gos v update v0.1`. `gos v commit --tag
@@ -715,34 +700,33 @@ NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` ta
 
 ## Open a second checkout
 
-One repository can have several checkouts, as in Fossil. Each checkout has its own files, version,
-pending changes and undo. A second checkout suits a review of the shared files while your own work stays
-as it is. Make a new folder and open a checkout there with a new ID. Open then checks out the tip of
-`trunk`, as `fossil open` does, and prints the lines of `update`:
+One repository can have several working copies, as in Fossil. Each working copy has its own working
+files, version, branch, pending changes and undo. So an agent can work on a private branch in one working
+copy while you review `trunk` in another. Make a new folder and open a working copy there with a new ID.
+Open then checks out the tip of `trunk`, as `fossil open` does, and prints the lines of `update`:
 
 ```text
 $ mkdir ~/demo/review
 $ cd ~/demo/review
 $ gos v open --repository ~/demo/hello.gossil --checkout review --root ~/demo/review
-Opened checkout review at ~/demo/review (repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b, head 5d27006855a1c117694c10b767234d7328429a878978bcfa41588f31d8a247c0)
+Opened checkout review at ~/demo/review (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4)
 ADD README.md
 ADD agent-notes/plan.md
 ADD hello.py
 -------------------------------------------------------------------------------
 updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
-updated-to:   5d27006855a1c117694c10b767234d7328429a87 2026-12-01 09:06:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      3 files modified.
 $ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	shared	"README.md"
-R	shared	"agent-notes/plan.md"
-R	shared	"hello.py"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
 ```
 
-The private files stay in `~/demo/hello`, and the new checkout holds only the shared files of `trunk`.
-So a second checkout shows the shared files alone.
-A commit in one checkout changes nothing in the other. When both commit on the same branch, the second
-commit is refused as `would fork`. Run `gos v update` in that checkout first, to move it to the new tip.
+A commit in one working copy changes nothing in the other. When both commit on the same branch, the
+second commit is refused as `would fork`. Run `gos v update` in that working copy first, to move it to
+the new tip.
 
 `gos v close` removes a checkout and keeps its files. Run it in the folder of the checkout:
 
@@ -771,24 +755,18 @@ $ gos v roles show
 .agent/*
 ```
 
-When `gos v add` first tracks a file that a pattern matches, it gives the file the private scope. So the
-log of the session needs no `gos v scope`. A private commit records it:
+Until compartments come in a later release, the list guards `gos v add`. Add refuses a working file
+that a pattern matches, and the walk of a folder skips one. So the log of a session stays out of every
+branch and out of each public check-in:
 
 ```text
 $ mkdir .agents
 $ printf 'Asked for a greeting script\nWrote hello.py\n' > .agents/session.log
-$ gos v add --path .agents/session.log
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	private	".agents/session.log"
-R	shared	"README.md"
-R	shared	"agent-notes/plan.md"
-R	shared	"hello.py"
-$ gos v commit --comment "Keep the session log" --date-override 2026-12-01T09:15:00
-Recorded private check-in: 237948bfe2026b443860a63eaa9e5515f5a72c63ce0ef4ec4b7505512eb1b208
-User: me (from USER)
+$ gos v add --path .agents/session.log  # exit status 1
+add refuses ".agents/session.log": the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it
 ```
 
-A stock clone gets no agentic file, because no shared check-in holds one:
+A stock clone gets no agentic file, because no check-in holds one:
 
 ```text
 $ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
@@ -797,9 +775,9 @@ Rebuilding repository meta-data...
   100.0% complete...
 Extra delta compression... none found
 Vacuuming the database...
-project-id: 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b
-server-id:  c735e2dc19bab4d37c0177aa190381455aa8c249
-admin-user: me (password is "Hq3SKdXmLe")
+project-id: caeb2e5696fe8fdf5fda9f369102245231429e9f
+server-id:  9a2dd35b3089387bc0468b8715f1febf1a0fc77b
+admin-user: me (password is "EVansvXQqu")
 $ fossil ls -R ~/demo/check.fossil -r trunk
 agent-notes/plan.md
 hello.py
@@ -807,10 +785,38 @@ README.md
 $ rm -f ~/demo/check.fossil
 ```
 
-`gos v roles set PATTERN ...` replaces the list. A new list changes no stored scope, and gives the scope
-only to a path that an add tracks for the first time. To publish one agentic file, name it in
-`gos v scope --scope shared`. The list stays in your repository file, so each person keeps a list of
-their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+A working file that the working copy tracks stays tracked when a later list matches it, as with the
+setting `ignore-glob` of Fossil. `gos v roles set PATTERN ...` replaces the list. The list stays in your
+SQLite file, so each person keeps a list of their own. The
+[command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+
+On `trunk`, `gos v add --path .` also holds back a new top-level folder or working file, until
+compartments come. It adds new working files only below the folders that `trunk` already tracks. For each
+new name at the root, it prints the command that shares it and the pattern that keeps it out of every
+branch, and then it exits 3:
+
+```text
+$ mkdir scratch
+$ printf 'Try a French greeting\n' > scratch/idea.txt
+$ gos v add --path .  # exit status 3
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"README.md"
+R	"agent-notes/plan.md"
+A	"agent-notes/questions.md"
+R	"hello.py"
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path 'scratch'. To keep it out of every branch, add the pattern 'scratch/*' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints
+$ rm -r scratch
+$ gos v rm --path agent-notes/questions.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+```
+
+The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agent-notes`. It held back
+`scratch`. `gos v add --path scratch` would share that folder. Here the idea stays out of the history,
+so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
+[command reference](cli.md#temporary-rules-of-add-until-compartments) gives these temporary rules of add.
 
 ## Keep the code in Git
 
@@ -829,7 +835,7 @@ prints the lines that keep the files of Gossil out of Git:
 
 ```text
 $ gos v source add --backend git --path .
-qmvsznrwtyoxlpkukouxsvptyzqrlmkn
+wvokslxqkzqtkoxpmnlotklqmskxwxlk
 Add these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:
 .gossil/
 .agents/*
@@ -840,13 +846,16 @@ $ printf '.gossil/\n.agents/*\n.claude/*\n.jlog/*\n.agent/*\n' >> .git/info/excl
 $ git status --short
 ?? agent-notes/
 $ gos v source list
-qmvsznrwtyoxlpkukouxsvptyzqrlmkn	hello	git	sha1	~/demo/hello
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	~/demo/hello
 ```
 
 Git no longer sees the files of Gossil and of the agents. It still sees `agent-notes/`, a plain folder of
 the checkout, until you commit it to Git or ignore it. The entry is private, so a stock clone does not get it. This release only
 registers the repository. A later release binds a Git commit to the trace check-in and the task of the
 work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
+
+From now on, `gos v add` refuses every path in this working copy, because Git holds the code here. A later
+release tracks the agentic working files of a Git worktree.
 
 ## Verify the repository
 
@@ -856,15 +865,14 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 15 check-ins, 3 issues, 16 tables compared
-$ gos v verify --repository ~/demo/hello.gossil --issue tnmyvmzx
-verified issue tnmyvmzxoknqypwtkkpzytlumoxkqvqs: ticket b3fae3567d24e007ef2d97fd92e451f8e1200545
+verified: 10 check-ins, 3 issues, 16 tables compared
+$ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
+verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 15 check-ins are the eight check-ins of the private line, the two of the private branches, the three
-shared check-ins of `trunk` and the two of the shared branch. The count leaves out the empty check-in of
-`gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are
-the project and the two tasks.
+The 10 check-ins are the three of `plans`, one each of `idea` and `later`, the three of `trunk` and
+the two of the shared branch `docs`. The count leaves out the empty check-in of `gos v init`. It also leaves out the records of the closes
+and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
 ## Back up the repository
 
@@ -876,7 +884,7 @@ file. With a folder as the target, the backup gets the name of the repository fi
 ```text
 $ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
-Backed up repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b to ~/demo/backups/hello.gossil (790528 bytes)
+Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
 ```
 
@@ -894,8 +902,8 @@ file beside it:
 
 ```text
 $ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
-Restored repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
-The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
+Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
+The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/hello.gossil to prove the history
 $ rm ~/demo/hello.gossil.before-restore-*
 ```
@@ -939,7 +947,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 15 check-ins, 3 issues, 16 tables compared
+verified: 10 check-ins, 3 issues, 16 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -954,8 +962,8 @@ says what the lock does not stop. For example, `sqlite3` still reads every row o
 
 ## If you know Git or Fossil
 
-Most ideas of Gossil come from Fossil, and the scope of a file is new in Gossil. Each part below says
-what Git does, what Fossil does and what Gossil does. The facts of Fossil come from its
+Most ideas of Gossil come from Fossil. One idea is new in Gossil. A new branch is private unless you
+share it. Each part below says what Git does, what Fossil does and what Gossil does. The facts of Fossil come from its
 [Git to Fossil translation guide](https://fossil-scm.org/home/doc/trunk/www/gitusers.md) and from
 [Fossil versus Git](https://fossil-scm.org/home/doc/trunk/www/fossil-v-git.wiki). A table of the
 commands follows the parts.
@@ -986,51 +994,36 @@ environment variable `USER`. All three take the date from the clock.
   each changed tracked file.
 - **Fossil** has no index. `fossil add` marks a path as tracked, and `fossil commit` records each changed
   tracked file. A file name after `fossil commit` limits the commit to that file.
-- **Gossil** has no index either. `gos v add` marks a path, and reads no byte of the file. A commit
-  records each tracked file of one scope, as `fossil commit` with no file name does. It refuses a file
-  name with status 69. An edit of a file of the other scope stays for a later commit.
+- **Gossil** has no index either. `gos v add` marks a path, and reads no byte of the working file. A
+  commit records each changed tracked working file, as `fossil commit` with no file name does. It
+  refuses a file name with status 69.
 
 `git status` also lists the files that nobody tracks. `fossil status` and `gos v status` list only the
 tracked files. Fossil lists the others with `fossil extras`, and Gossil has no such command.
 
-### Shared and private files
+### Shared and private branches
 
-A scope is new in Gossil. It is a setting of each tracked file.
+- **Git** keeps each commit local until `git push` copies it to a remote. You choose the branches
+  that you push. The file `.gitignore` names the working files that Git does not offer to track.
+- **Fossil** turns on autosync by default. Then `fossil commit` pushes the new check-in to the remote
+  at once, and `fossil update` pulls first. A sync carries every branch, ticket and wiki page. It
+  carries no private branch unless the command has `--private`. `fossil commit --private` starts a
+  private branch.
+- **Gossil** records each check-in on the branch of the working copy. `trunk` is shared, and a stock
+  Fossil clone gets its check-ins. A new branch is private unless `--scope shared` shares it, and a
+  clone or push carries a private branch only with `--private`. A commit on `trunk` writes the same
+  bytes as `fossil commit`, and a commit on a private branch the same bytes as
+  `fossil commit --private`.
 
-- **Git** tracks a file, and each clone gets it, or Git does not track it. The file `.gitignore` names
-  the files that Git does not offer to track. A file that Git never tracked has no history.
-- **Fossil** has no setting for one file. `fossil commit --private` makes a whole check-in private. Its
-  branch then stays in your repository. A clone, sync, push or pull carries it only with `--private`.
-- **Gossil** gives each tracked file the `shared` or the `private` scope. A shared file goes into public
-  check-ins. A private file has a full history in your repository, and no later public check-in holds
-  it. So a private file is like a file that `.gitignore` names, but with a history. A file that was
-  shared before stays in each earlier public check-in, and in each clone of it.
-
-A new file has no scope until `gos v scope` gives it one, and a commit refuses a tracked file with no
-scope. An agentic file is the exception, because `gos v add` gives it the private scope.
+So keep each working file that must stay yours on a private branch, as the section
+[commit on a private branch](#commit-on-a-private-branch) shows. This build cannot keep a private
+working file beside the shared working files of one check-in. Nobody can take a public check-in back,
+so run a commit on `trunk` with `--dry-run` first.
 
 Gossil does not read `.gitignore`. When `gos v add` walks a folder, it skips the paths that the
 setting `ignore-glob` of the repository names. `gos v init` sets it to the Git folder `.git`. To change
 the setting, run `fossil settings ignore-glob LIST -R FILE`. A reader of `.gitignore` is planned, as
 an option that you turn on.
-
-### The shared line and the private line
-
-- **Git** keeps each commit local until `git push` copies it to a remote. You choose the branches
-  that you push.
-- **Fossil** turns on autosync by default. Then `fossil commit` pushes the new check-in to the remote
-  at once, and `fossil update` pulls first. A sync carries every branch, ticket and wiki page. It
-  carries no private branch unless the command has `--private`.
-- **Gossil** records two lines. The shared line, on `trunk`, holds the public check-ins, and they hold
-  only the shared files. A stock Fossil clone gets this line. The private line is a private branch,
-  named `gossil-private/` and the server ID. Its check-ins hold the files of both scopes, and a
-  clone or push carries them only with `--private`.
-
-A private commit adds a check-in to the private line only. A shared commit records a public check-in.
-When the private line has a check-in, the commit also records a private check-in that includes the
-public one, as the section [make a shared commit](#make-a-shared-commit-and-see-what-is-public) shows.
-`gos v info` prints the head of each line. Nobody can take a public check-in back, so run a shared
-commit with `--dry-run` first.
 
 ### Branches
 
@@ -1083,8 +1076,8 @@ A fork is a branch with two newest check-ins.
   commit there belongs to no branch, and after a switch away only `git reflog` may still name it.
 - **Fossil** has no detached state. Each check-in belongs to a branch, and the timeline lists it.
 - **Gossil** has no detached state either. `gos v update VERSION` can move to any check-in. A commit
-  at a check-in that is not the newest of its line would fork the line. Gossil refuses it, and asks for
-  `--branch NAME`.
+  at a check-in that is not the newest of its branch would fork the branch. Gossil refuses it, and asks
+  for `--branch NAME`.
 
 ### Update, checkout, switch and pull
 
@@ -1094,10 +1087,11 @@ A fork is a branch with two newest check-ins.
   branch of the checkout, and with autosync it pulls first. Given a version, it goes there. It merges
   your edits into the new files.
 - **Gossil** has `gos v update`. With no version, it goes to the newest check-in of the branch of
-  the checkout. It never goes back to an older private check-in. It does not pull, because Gossil cannot sync.
+  the working copy. Given a version, it writes the tree of that check-in, as `fossil update` does. It
+  does not pull, because Gossil cannot sync.
 
-`gos v update` and `gos v checkout` refuse to run while the checkout has an edit, and name each edit.
-An update to a shared check-in, such as `trunk`, keeps your private files.
+`gos v update` and `gos v checkout` refuse to run while the working copy has an edit, and name each
+edit.
 
 ### Revert, undo and redo
 
@@ -1119,12 +1113,11 @@ command removes a check-in, and `gos v timeline` lists each one.
 - **Fossil** names a check-in by a SHA3-256 hash of 64 hexadecimal digits, or by a unique prefix of at
   least 4 digits. Other names are `current`, `prev`, `next`, `tip`, `trunk` and a branch or tag name.
 - **Gossil** writes the same hashes, so stock Fossil gives a check-in the same name. It reads most names
-  of Fossil, and adds `latest`. `tip` and `latest` name the newest check-in of the private line, or
-  of the shared line when the private line has no check-in. In Fossil, `tip` names the newest
-  check-in of the repository.
+  of Fossil, and adds `latest`. `tip` and `latest` name the newest check-in of the repository, as
+  `tip` does in Fossil.
 
 `current` takes the place of `HEAD`, `prev` of `HEAD~1` and `trunk` of `main`. `trunk` names the
-newest check-in of the shared line. Gossil does not yet read a date as a version, or a prefix such
+newest check-in of `trunk`. Gossil does not yet read a date as a version, or a prefix such
 as `date:` or `root:`. The [version names](cli.md#update-or-check-out-a-version) of the command
 reference give every rule.
 
@@ -1159,15 +1152,15 @@ file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 | Make a repository | `git init` | `fossil init FILE` | `gos v init FILE` |
 | Open a checkout | Part of `git init` and `git clone` | `fossil open FILE` | `gos v open --repository FILE --checkout ID --root DIR` |
 | Track files | `git add` | `fossil add` | `gos v add --path PATH` |
-| Keep a file from the public history | No command; a file is shared or not tracked | `fossil commit --private`, for a whole branch | `gos v scope --scope private --path PATH` |
-| Publish a private file | No command | `fossil publish`, for whole check-ins or a branch | `gos v scope --scope shared --path FILE`, then `gos v commit --scope shared` |
+| Keep work from the public history | No command; a commit is pushed or not | `fossil commit --private --branch NAME` | `gos v commit --branch NAME` |
+| Publish one private working file | No command | `fossil publish`, for whole check-ins or a branch | `gos v cat -r BRANCH --path FILE > FILE` on `trunk`, then `gos v commit` |
 | Stop tracking a file | `git rm --cached` | `fossil rm` | `gos v rm --path PATH` |
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit` |
 | Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private, or with `--scope shared` |
 | Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
 | Tag a version | `git tag NAME REV` | `fossil tag add NAME REV` | `gos v tag add NAME REV`, private, or with `--scope shared` |
-| Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit --scope shared`, then `fossil push` from the Gossil file to a clone |
+| Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit` on `trunk`, then `fossil push` from the Gossil file to a clone |
 | Read the history | `git log` | `fossil timeline` | `gos v timeline` or `gos v log` |
 | Show the current version | `git log -1` | `fossil info` | `gos v info` |
 | List the branches | `git branch` | `fossil branch list` | `gos v branch list` |
@@ -1183,28 +1176,27 @@ file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 
 ## Gossil and Fossil
 
-Gossil writes a Fossil repository file, and adds the private scope to it. Stock Fossil means the
-`fossil` program of the Fossil project, at version 2.29.
+Gossil writes a Fossil repository file, and keeps a new branch private unless you share it. Stock
+Fossil means the `fossil` program of the Fossil project, at version 2.29.
 
 ### What stays compatible
 
 - **The file.** A Gossil repository is a Fossil repository file. Stock Fossil reads it, for example
   with `fossil timeline -R FILE`, `fossil cat -R FILE` and `fossil clone`. `fossil push` copies its
   public check-ins from the Gossil file to a stock clone.
-- **The public check-ins.** A shared commit writes the same bytes as `fossil commit` writes for the same
+- **The check-ins.** A commit on `trunk` writes the same bytes as `fossil commit` writes for the same
   files, comment, user and date. Gossil uses the hashes, manifests and deltas of Fossil, so a check-in
   has the same hash in both programs. A manifest is the record of one check-in, and a delta stores a
-  file version as its changes from another version.
+  file version as its changes from another version. A commit on a private branch writes the bytes of
+  `fossil commit --private`.
 - **The proof.** Recipes of the source tree, such as `just shared-oracle`, `just branch-oracle` and
   `just delta-oracle`, run the same work in Gossil and in stock Fossil 2.29, and compare the results.
 
 ### What Gossil adds
 
-- **A scope for each file.** Fossil makes only a whole check-in private, on a private branch. Gossil
-  gives each file the shared or the private scope.
-- **The private line.** A private line follows `trunk` and each shared branch. Its check-ins hold the
-  private files beside the shared ones.
-- **Its own tables.** Gossil keeps the state of the checkout, the scopes and the receipts of public
+- **Private branches by default.** `fossil commit --branch NAME` starts a public branch. `gos v commit
+  --branch NAME` starts a private one, and `--scope shared` starts a public one.
+- **Its own tables.** Gossil keeps the state of each working copy and the receipts of public
   check-ins in tables whose names start with `g_`. Stock Fossil does not read them.
 - **Private records of a close.** `fossil branch close` of a private branch writes a public record,
   which names the private check-in. `gos v branch close` of a private branch keeps the record private.
@@ -1265,6 +1257,9 @@ The features below are planned, and this build does not have them. Look for them
 - **Merge.** Gossil makes, closes and reopens private and shared branches, and adds and cancels tags.
   It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
+- **A private working file beside shared ones.** Each check-in is public or private as a whole, by its
+  branch. To keep the notes of an agent out of `trunk`, commit them on a private branch. A later step
+  adds compartments, which keep the private working files of a working copy beside the shared ones.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.

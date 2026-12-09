@@ -4,9 +4,8 @@
 //! and the recovery of an update that did not finish.
 //!
 //! The ignored test `stock_fossil_matches_updates` runs the same history in the
-//! pinned Fossil 2.29. It moves both checkouts forward and backward, and compares the
-//! lines and the trees, bytes and modes. An update to the root keeps each private file
-//! in Gossil, where Fossil removes it, so that move is checked in Gossil alone. It then opens a copy of the
+//! pinned Fossil 2.29. It moves both checkouts forward and backward, to the root
+//! too, and compares the lines and the trees, bytes and modes. It then opens a copy of the
 //! Gossil repository with stock Fossil at each version and compares that tree with
 //! `gos v checkout`. Run it with `just update-oracle`.
 use std::{
@@ -146,15 +145,11 @@ impl Checkout {
         let added: Vec<&str> = new.difference(&old).copied().collect();
         if !added.is_empty() {
             paths("add", &added, &[]);
-            paths("scope", &added, &["--scope", "private"]);
         }
         let date = format!("2026-11-20T00:00:{second:02}");
         ok(self.verb(
             "commit",
             &[
-                "--scope",
-                "private",
-                "--all-tracked",
                 "--user",
                 "tester",
                 "--comment",
@@ -163,13 +158,13 @@ impl Checkout {
                 &date,
             ],
         ))
-        .strip_prefix("Recorded private check-in: ")
+        .strip_prefix("Recorded shared check-in: ")
         .expect("a check-in")
         .trim_end()
         .to_owned()
     }
 
-    /// Commit the three versions, and give the hash of each.
+    /// Commit the three versions on trunk, and give the hash of each.
     fn history(&self) -> Vec<String> {
         vec![
             self.commit(&[], V1, 1),
@@ -317,7 +312,7 @@ fn update_and_checkout_through_every_alias() {
         c.verify();
         let info = ok(c.verb("info", &[]));
         assert!(
-            info.contains(&format!("private-head: {}\n", versions[0])),
+            info.contains(&format!("checkout: {}\n", versions[0])),
             "{info}"
         );
         // -v adds the unchanged lines; a dry run changes nothing and warns on stderr.
@@ -413,9 +408,6 @@ fn refusals_name_the_path_and_change_nothing() {
         c.verb(
             "commit",
             &[
-                "--scope",
-                "private",
-                "--all-tracked",
                 "--user",
                 "tester",
                 "--comment",
@@ -431,7 +423,7 @@ fn refusals_name_the_path_and_change_nothing() {
     // The way out that the refusal gives keeps the edit: copy it aside, drop it
     // with revert, update, and copy it back.
     assert!(
-        error.contains("copy the file aside, drop the edit with gos v revert --path PATH, update, copy the file back"),
+        error.contains("copy the working file aside, drop the edit with gos v revert --path PATH, update, copy the working file back and commit"),
         "{error}"
     );
     std::fs::copy(c.root.join("a"), c._temp.path().join("a.copy")).unwrap();
@@ -442,9 +434,6 @@ fn refusals_name_the_path_and_change_nothing() {
     ok(c.verb(
         "commit",
         &[
-            "--scope",
-            "private",
-            "--all-tracked",
             "--user",
             "tester",
             "--comment",
@@ -496,8 +485,8 @@ fn revert_undo_and_redo_through_every_alias() {
         assert_eq!(ok(c.verb("undo", &[])), "UNDO   a\nUNDO   m\n");
         assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"edit\n");
         let status = ok(c.verb("status", &[]));
-        assert!(status.contains("E\tprivate\t\"a\"\n"), "{status}");
-        assert!(status.contains("D\tprivate\t\"m\"\n"), "{status}");
+        assert!(status.contains("E\t\"a\"\n"), "{status}");
+        assert!(status.contains("D\t\"m\"\n"), "{status}");
         assert!(status.contains("A\t"), "{status}");
         assert_eq!(refused(c.verb("undo", &[]), 1), "nothing to undo\n");
         assert!(ok(c.verb("redo", &["--explain"])).starts_with("A redo is available"));
@@ -533,7 +522,7 @@ fn revert_undo_and_redo_through_every_alias() {
             format!("REVERT   a\n{UNDO_NOTE}")
         );
         assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"one\n");
-        assert!(ok(c.verb("status", &[])).contains("E\tprivate\t\"a\"\n"));
+        assert!(ok(c.verb("status", &[])).contains("E\t\"a\"\n"));
         for name in ["revert", "undo", "redo"] {
             let help = ok(c.run(&[group, name, "--help"]));
             assert!(help.starts_with("Usage: gossil vcs "), "{help}");
@@ -552,7 +541,7 @@ fn revert_and_undo_before_the_first_check_in() {
     assert_eq!(ok(c.verb("revert", &[])), "UNMANAGE f\n");
     assert!(!ok(c.verb("status", &[])).contains("\"f\""));
     assert_eq!(ok(c.verb("undo", &[])), "");
-    assert!(ok(c.verb("status", &[])).contains("A\tunselected\t\"f\""));
+    assert!(ok(c.verb("status", &[])).contains("A\t\"f\""));
     assert_eq!(std::fs::read(c.root.join("f")).unwrap(), b"f\n");
     c.verify();
 }
@@ -619,10 +608,7 @@ fn a_file_that_cannot_be_opened_stops_update_revert_and_commit() {
     mode("a", 0o000);
     std::fs::write(c.root.join("g"), b"gee, edited\n").unwrap();
     let edited = ok(commit("edit g", 8));
-    assert!(
-        edited.starts_with("Recorded private check-in: "),
-        "{edited}"
-    );
+    assert!(edited.starts_with("Recorded shared check-in: "), "{edited}");
     assert_eq!(ok(c.verb("cat", &["--path", "a"])), "three\n");
     assert_eq!(ok(c.verb("cat", &["--path", "g"])), "gee, edited\n");
     c.verify();
@@ -640,7 +626,6 @@ fn a_file_that_cannot_be_opened_stops_update_revert_and_commit() {
     // A pending addition that cannot be opened.
     std::fs::write(c.root.join("n"), b"new\n").unwrap();
     ok(c.verb("add", &["--path", "n"]));
-    ok(c.verb("scope", &["--scope", "private", "--path", "n"]));
     mode("n", 0o000);
     let before = every_byte("n");
     let commit = [
@@ -714,7 +699,7 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
         &c.repo,
         &format!(
             "UPDATE g_checkout SET availability='recovering';\
-         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,shared_head,'{v3}',shared_head,combined_head,'pending' FROM g_checkout;\
+         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{v3}',head,'pending' FROM g_checkout;\
          INSERT INTO g_journal_file VALUES('work','a','{old}','{new}',0,0,'pending','regular','regular');",
             v3 = versions[2]
         ),
@@ -747,23 +732,25 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
     );
     assert!(stderr.contains("did not finish"), "{stderr}");
     assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"three\n");
-    // A dry-run commit, of either scope, also finishes nothing: it notes the update
-    // and refuses, and the journal stays.
-    for scope in ["private", "shared"] {
+    // A dry-run commit also finishes nothing: it notes the update and refuses, and the
+    // journal stays. It is checked on trunk and when it starts a private branch.
+    for branch in [&[][..], &["--branch", "notes"][..]] {
+        let mut flags = vec!["-n"];
+        flags.extend_from_slice(branch);
         let dry = c.verb(
             "commit",
             &[
-                "-n",
-                "--scope",
-                scope,
-                "--all-tracked",
-                "--user",
-                "tester",
-                "-m",
-                "dry",
-                "--date-override",
-                "2026-11-20T00:01:00.000",
-            ],
+                flags.as_slice(),
+                &[
+                    "--user",
+                    "tester",
+                    "-m",
+                    "dry",
+                    "--date-override",
+                    "2026-11-20T00:01:00.000",
+                ],
+            ]
+            .concat(),
         );
         assert_eq!(dry.status.code(), Some(1), "{dry:?}");
         assert!(dry.stdout.is_empty(), "{dry:?}");
@@ -775,7 +762,11 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
         assert!(!stderr.contains("finished"), "{stderr}");
         assert!(stderr.contains("did not finish"), "{stderr}");
         assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"three\n");
-        assert_eq!(journal(&c.repo), ("recovering".to_owned(), 1, 1), "{scope}");
+        assert_eq!(
+            journal(&c.repo),
+            ("recovering".to_owned(), 1, 1),
+            "{branch:?}"
+        );
     }
     let finished = c.verb("update", &[&versions[0]]);
     assert!(finished.status.success(), "{finished:?}");
@@ -797,7 +788,7 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
         &c.repo,
         &format!(
             "UPDATE g_checkout SET availability='recovering';\
-         INSERT INTO g_journal SELECT checkout_id,'test2',generation-1,pending_version-1,pending_version,generation,shared_head,'{v3}',shared_head,combined_head,'pending' FROM g_checkout;\
+         INSERT INTO g_journal SELECT checkout_id,'test2',generation-1,pending_version-1,pending_version,generation,'{v3}',head,'pending' FROM g_checkout;\
          INSERT INTO g_journal_file VALUES('work','a','{old}','{new}',0,0,'pending','regular','regular');",
             v3 = versions[2]
         ),
@@ -939,7 +930,7 @@ fn revert_and_undo_match(
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just update-oracle"]
 /// The same history in `gos` and in the pinned Fossil gives the same lines and the
 /// same trees, bytes and modes, at each move. The moves go back to the first
-/// version, to the root, to the tip, and by checkout. Stock Fossil then opens a copy
+/// version, to the tip, to the root, and by checkout. Stock Fossil then opens a copy
 /// of the Gossil repository at each version, and its tree equals that of
 /// `gos v checkout`.
 fn stock_fossil_matches_updates() {
@@ -964,6 +955,18 @@ fn stock_fossil_matches_updates() {
         ],
     );
     fossil_ok(&fossil, &home, &work, &["open", &frepo_text, "--force"]);
+    // The hash of the check-in of each working copy, from its info.
+    let head = |text: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix("checkout:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let our_root = head(&ok(c.verb("info", &[])));
+    let their_root = head(&fossil_ok(&fossil, &home, &work, &["info"]));
     let ours = c.history();
     let mut theirs = Vec::new();
     let mut previous: &[File<'_>] = &[];
@@ -995,33 +998,18 @@ fn stock_fossil_matches_updates() {
                 &date,
             ],
         );
-        theirs.push(
-            fossil_ok(&fossil, &home, &work, &["info"])
-                .lines()
-                .find_map(|line| line.strip_prefix("checkout:"))
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .to_owned(),
-        );
+        theirs.push(head(&fossil_ok(&fossil, &home, &work, &["info"])));
         previous = files;
     }
     assert_eq!(tree(&c.root), tree(&work));
-    let shared = {
-        let info = ok(c.verb("info", &[]));
-        info.lines()
-            .find_map(|line| line.strip_prefix("shared-head: "))
-            .unwrap()
-            .to_owned()
-    };
-    // Each move, in both: the lines and the tree. Each file here is private, so an
-    // update to the shared root keeps every file, where Fossil removes them all. That
-    // move is checked alone, in Gossil only.
-    let moves: [(&str, String, String); 4] = [
+    // Each move, in both: the lines and the tree. An update to the root removes every
+    // working file in both.
+    let moves: [(&str, String, String); 6] = [
         ("update", ours[0].clone(), theirs[0].clone()),
         ("update", ours[2].clone(), theirs[2].clone()),
+        ("update", our_root.clone(), their_root.clone()),
         ("update", ours[1].clone(), theirs[1].clone()),
+        ("checkout", our_root, their_root),
         ("checkout", ours[0].clone(), theirs[0].clone()),
     ];
     for (verb, gos_version, fossil_version) in &moves {
@@ -1035,10 +1023,6 @@ fn stock_fossil_matches_updates() {
         assert_eq!(tree(&c.root), tree(&work), "{verb} {gos_version}");
         c.verify();
     }
-    let before = tree(&c.root);
-    let kept = ok(c.verb("update", &[&shared]));
-    assert!(kept.contains("Already up-to-date"), "{kept}");
-    assert_eq!(tree(&c.root), before);
     // A dry run prints the same lines and changes nothing in either.
     let mine = c.verb("update", &["-n", &ours[2]]);
     let other = fossil_run(&fossil, &home, &work, &["update", "-n", &theirs[2]]);
@@ -1193,9 +1177,6 @@ fn written_files_keep_their_inode_and_change_time() {
         c.verb(
             "commit",
             &[
-                "--scope",
-                "private",
-                "--all-tracked",
                 "--user",
                 "tester",
                 "--comment",
@@ -1225,5 +1206,114 @@ fn written_files_keep_their_inode_and_change_time() {
     assert_records(&c, &[]);
     ok(c.verb("checkout", &[&versions[2]]));
     assert_records(&c, &[]);
+    c.verify();
+}
+
+/// Run the executable of a fixture in another working copy, with the clean environment of
+/// [`Checkout::run`].
+fn run_in(c: &Checkout, dir: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(c.binary);
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(|key| key.starts_with("GEST_")) {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("HOME", &c.home)
+        .env("XDG_CONFIG_HOME", &c.home)
+        .env("XDG_DATA_HOME", &c.home)
+        .env("GOSSIL_USER", "tester")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Commit the working files of `work` with a comment and a date, and give the hash.
+fn commit_now(c: &Checkout, extra: &[&str], second: u32) -> String {
+    let date = format!("2026-11-20T00:01:{second:02}");
+    let mut flags = extra.to_vec();
+    flags.extend_from_slice(&["--comment", "change", "--date-override", &date]);
+    let text = ok(c.verb("commit", &flags));
+    let first = text.lines().next().unwrap_or_default();
+    first
+        .strip_prefix("Recorded shared check-in: ")
+        .or_else(|| first.strip_prefix("Recorded private check-in: "))
+        .expect("a check-in")
+        .to_owned()
+}
+
+#[test]
+/// Regression: an update after add, commit and revert failed on a CHECK constraint of
+/// `g_journal`. After an add, a commit, an edit, a revert and two more commits, `update
+/// prev` moves the working copy back one version.
+fn revert_then_commits_then_update_prev() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    std::fs::write(c.root.join("f"), b"one\n").unwrap();
+    ok(c.verb("add", &["--path", "f"]));
+    commit_now(&c, &[], 1);
+    std::fs::write(c.root.join("f"), b"edit\n").unwrap();
+    assert_eq!(
+        ok(c.verb("revert", &[])),
+        format!("REVERT   f\n{UNDO_NOTE}")
+    );
+    assert_eq!(std::fs::read(c.root.join("f")).unwrap(), b"one\n");
+    std::fs::write(c.root.join("f"), b"two\n").unwrap();
+    let second = commit_now(&c, &[], 2);
+    std::fs::write(c.root.join("f"), b"three\n").unwrap();
+    commit_now(&c, &[], 3);
+    ok(c.verb("update", &["prev"]));
+    assert_eq!(std::fs::read(c.root.join("f")).unwrap(), b"two\n");
+    assert!(
+        ok(c.verb("info", &[])).contains(&format!("checkout: {second}")),
+        "update prev moves to the second check-in"
+    );
+    c.verify();
+}
+
+#[test]
+/// Regression: an open of a SQLite file that has history failed on a CHECK constraint of
+/// `g_journal`. A second working copy opens at the tip of trunk and a third at a private
+/// branch, and `update` runs in each.
+fn a_new_working_copy_of_a_history_opens_and_updates() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let versions = c.history();
+    std::fs::write(c.root.join("a"), b"private\n").unwrap();
+    let private = commit_now(&c, &["--branch", "notes"], 1);
+    let repo = c.repo.to_str().unwrap().to_owned();
+    for (name, version, a) in [
+        ("trunk-copy", None, &b"three\n"[..]),
+        ("notes-copy", Some("notes"), &b"private\n"[..]),
+    ] {
+        let dir = c.home.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let mut args = vec![
+            "v",
+            "open",
+            "--repository",
+            &repo,
+            "--checkout",
+            name,
+            "--root",
+            dir.to_str().unwrap(),
+        ];
+        args.extend(version);
+        ok(run_in(&c, &dir, &args));
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), a, "{name}");
+        let head = if version.is_some() {
+            &private
+        } else {
+            &versions[2]
+        };
+        let info = ok(run_in(&c, &dir, &["v", "info"]));
+        assert!(
+            info.contains(&format!("checkout: {head}")),
+            "{name}: {info}"
+        );
+        ok(run_in(&c, &dir, &["v", "update"]));
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), a, "{name}");
+        ok(run_in(&c, &dir, &["v", "update", &versions[0]]));
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"one\n", "{name}");
+    }
     c.verify();
 }

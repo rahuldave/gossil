@@ -1,6 +1,6 @@
 //! Compare the native tables with the replay of the history, one check-in at a time.
 //!
-//! The full proof walks the private chain from the newest check-in to the oldest.
+//! The full proof walks each branch from the newest check-in to the oldest.
 //! After the walk has checked a check-in against its parent,
 //! [`WriteTransaction::replay_checkin`](crate::storage::WriteTransaction::replay_checkin) takes the check-in. It reads the rows of that
 //! check-in in `plink`, `mlink`, `event` and `tagxref` by their key, compares them
@@ -64,11 +64,9 @@ enum FirstUse {
 pub(super) struct Replay {
     /// The RID of the shared root.
     shared_rid: i64,
-    /// The stored date of the shared root, which each check-in of the shared line
-    /// inherits in its tag rows.
+    /// The stored date of the shared root, which each check-in of trunk inherits in
+    /// its tag rows.
     shared_date: Value,
-    /// The private branch, the value of each `branch` tag row.
-    branch: String,
     /// The ceiling of the bytes of one row.
     width: usize,
     /// The RID and receipt of each check-in, newest first.
@@ -88,16 +86,10 @@ pub(super) struct Replay {
     mlink: usize,
     /// The `tagxref` rows of the check-ins.
     tagxref: usize,
-    /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
-    branch_tag: Option<i64>,
-    /// The count of the rows of `g_checkin_scope` of the check-ins W.
-    pub(super) scope_rows: usize,
     /// The first check-in of each branch, private or shared, as its receipt, its order
     /// key (its RID for a check-in of stock Fossil, else 0) and the name of its tag
     /// `sym-NAME`.
     pub(super) branch_names: Vec<(i64, i64, String)>,
-    /// The receipt of the oldest check-in of the private line, which made its tag.
-    first_line: Option<i64>,
     /// Each card `T +closed *` of `commit --close` and `T +sym-NAME *` of
     /// `commit --tag` that a check-in holds.
     own_tags: Vec<OwnTag>,
@@ -119,10 +111,6 @@ pub(super) struct OwnTag {
     pub(super) julian: f64,
     /// The name of the tag, `closed` or `sym-NAME`.
     pub(super) tagname: String,
-    /// The place of a new `tag` row within the receipt. It is 1 for a tag of an S or
-    /// a W, which comes after the name of a new branch, and 3 for a tag of an L,
-    /// which comes after the name of the private line.
-    pub(super) rank: u8,
     /// The order key of the new `tag` row within the receipt. It is the RID for a
     /// check-in of stock Fossil, whose tags may take their IDs in any order within the
     /// receipt, and 0 for one of Gossil.
@@ -138,15 +126,13 @@ impl Replay {
     /// Start the replay of a history.
     /// # Arguments
     /// * `shared` - The shared root.
-    /// * `branch` - The private branch.
     /// * `width` - The ceiling of the bytes of one row.
     /// # Returns
     /// The empty replay.
-    pub(super) fn new(shared: &RecordedCommit, branch: &str, width: usize) -> Self {
+    pub(super) fn new(shared: &RecordedCommit, width: usize) -> Self {
         Self {
             shared_rid: shared.rid,
             shared_date: super::native_stored_date(shared.julian),
-            branch: branch.to_owned(),
             width,
             checkins: Vec::new(),
             private: Vec::new(),
@@ -156,10 +142,7 @@ impl Replay {
             plink: 0,
             mlink: 0,
             tagxref: 0,
-            branch_tag: None,
-            scope_rows: 0,
             branch_names: Vec::new(),
-            first_line: None,
             own_tags: Vec::new(),
             foreign: Vec::new(),
             cherrypick: 0,
@@ -290,14 +273,11 @@ impl Replay {
         let mut private: Vec<i64> = self.private.iter().map(|(rid, _)| *rid).collect();
         private.sort_unstable();
         Ok(ReplayFacts {
-            first_private: self.first_line,
             private,
             checkins: self.checkins,
             plink: self.plink,
             mlink: self.mlink,
             tagxref: self.tagxref,
-            branch_tag: self.branch_tag,
-            scope_rows: self.scope_rows,
             branch_names: self.branch_names,
             own_tags: self.own_tags,
             foreign: self.foreign,
@@ -313,18 +293,12 @@ pub(super) struct ReplayFacts {
     pub(super) checkins: Vec<(i64, i64)>,
     /// The RID of each private check-in, sorted.
     pub(super) private: Vec<i64>,
-    /// The receipt of the oldest private check-in, which made the tag of the branch.
-    pub(super) first_private: Option<i64>,
     /// The `plink` rows of the check-ins.
     pub(super) plink: usize,
     /// The `mlink` rows of the check-ins.
     pub(super) mlink: usize,
     /// The `tagxref` rows of the check-ins.
     pub(super) tagxref: usize,
-    /// The ID of the tag of the private branch, as the rows of the check-ins hold it.
-    pub(super) branch_tag: Option<i64>,
-    /// The count of the rows of `g_checkin_scope` of the check-ins W.
-    pub(super) scope_rows: usize,
     /// The receipt of each first check-in of a branch, its order key, and the name of
     /// its tag.
     pub(super) branch_names: Vec<(i64, i64, String)>,
@@ -347,8 +321,6 @@ pub(super) struct SharedTables {
     pub(super) shared_receipt: i64,
     /// The facts of the check-ins.
     pub(super) replay: ReplayFacts,
-    /// The ID that the tag of the private branch must have, or 0 without a check-in.
-    pub(super) branch_tag: i64,
     /// Every `tag` row above the built-in 12, in ID order.
     pub(super) tags: Vec<Vec<Value>>,
     /// For each row of `tags`, the receipt of a tag that stock Fossil may have made,
@@ -759,19 +731,10 @@ impl WriteTransaction<'_> {
         if parents.private {
             replay.private.push((commit.rid, commit.receipt));
         }
-        // The walk goes newest first, so the last L that it gives is the oldest.
-        if parents.private && parents.branch.is_none() {
-            replay.first_line = Some(commit.receipt);
-        }
         // The cards of `commit --close` and `commit --tag` give rows that a later
         // control artifact may replace, so the proof compares them after it admits the
         // control artifacts.
         let close = parents.branch.is_some_and(|branch| branch.close);
-        let rank = if parents.private && parents.branch.is_none() {
-            3
-        } else {
-            1
-        };
         for tagname in close
             .then(|| "closed".to_owned())
             .into_iter()
@@ -782,7 +745,6 @@ impl WriteTransaction<'_> {
                 receipt: commit.receipt,
                 julian: commit.julian,
                 tagname,
-                rank,
                 order: if walked.foreign { commit.rid } else { 0 },
             });
         }
@@ -845,7 +807,7 @@ impl WriteTransaction<'_> {
             date = Value::Real(*stored);
         }
         let rid = Value::Integer(commit.rid);
-        // Only a later private check-in names its included S as a second parent.
+        // Only a merge of stock Fossil names a second parent.
         let merge = parents.included;
         let mut plink = vec![vec![
             Value::Integer(parent.rid),
@@ -983,84 +945,34 @@ impl WriteTransaction<'_> {
                 )
                 .await;
         }
-        if !parents.private {
-            // A check-in of the shared line inherits the two tags of the root.
-            replay.tagxref += 2;
-            let inherited = |tag: i64, value: Value| {
-                vec![
-                    Value::Integer(tag),
-                    Value::Integer(2),
-                    Value::Integer(0),
-                    Value::Integer(replay.shared_rid),
-                    value,
-                    replay.shared_date.clone(),
-                    rid.clone(),
-                ]
-            };
-            let expected = [
-                inherited(8, Value::Text("trunk".into())),
-                inherited(12, Value::Null),
-            ];
-            let result = self
-                .keyed(
-                    "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND (tagtype=2 OR (tagtype=0 AND srcid=rid)) ORDER BY tagid",
-                    rid.clone(),
-                    2,
-                    width,
-                    work,
-                )
-                .await
-                .map(|held| held.is_some_and(|held| held == expected));
-            return self.defer(replay, result);
-        }
-        replay.tagxref += 3;
-        // A first L cancels the branch of its S, and a later L cancels `trunk`.
-        let cancel = if parents.included.is_none() {
-            self.tag_id(format!("sym-{}", parents.line_cancel), work)
-                .await?
-        } else {
-            Some(12)
+        // A check-in of `trunk` is public, and inherits the two tags of the root.
+        super::update::ensure(!parents.private, DIFFERS)?;
+        replay.tagxref += 2;
+        let inherited = |tag: i64, value: Value| {
+            vec![
+                Value::Integer(tag),
+                Value::Integer(2),
+                Value::Integer(0),
+                Value::Integer(replay.shared_rid),
+                value,
+                replay.shared_date.clone(),
+                rid.clone(),
+            ]
         };
+        let expected = [
+            inherited(8, Value::Text("trunk".into())),
+            inherited(12, Value::Null),
+        ];
         let result = self
             .keyed(
                 "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 AND (tagtype=2 OR (tagtype=0 AND srcid=rid)) ORDER BY tagid",
                 rid.clone(),
-                3,
+                2,
                 width,
                 work,
             )
             .await
-            .map(|held| {
-            let (Some(held), Some(cancel)) = (held, cancel) else { return false };
-            // The row of the tag of the private line is the one other than `branch` and
-            // the cancel, above the 12 built-in tags.
-            let tag = match held.iter().filter_map(|row| row.first()).find(|tag| !matches!(tag, Value::Integer(id) if *id == 8 || *id == cancel)) {
-                Some(Value::Integer(tag)) if *tag > 12 => *tag,
-                _ => return false,
-            };
-            if replay.branch_tag.is_some_and(|known| known != tag) {
-                return false;
-            }
-            replay.branch_tag = Some(tag);
-            let row = |tag: i64, kind: i64, value: Value| {
-                vec![
-                    Value::Integer(tag),
-                    Value::Integer(kind),
-                    rid.clone(),
-                    rid.clone(),
-                    value,
-                    date.clone(),
-                    rid.clone(),
-                ]
-            };
-            let mut expected = vec![
-                (8, row(8, 2, Value::Text(replay.branch.clone()))),
-                (cancel, row(cancel, 0, Value::Null)),
-                (tag, row(tag, 2, Value::Null)),
-            ];
-            expected.sort_by_key(|(id, _)| *id);
-            held.into_iter().eq(expected.into_iter().map(|(_, row)| row))
-        });
+            .map(|held| held.is_some_and(|held| held == expected));
         self.defer(replay, result)
     }
 
@@ -1487,7 +1399,6 @@ impl WriteTransaction<'_> {
                 .saturating_add(tables.clusters.rids.len())
                 .saturating_add(controls.targets)
                 .saturating_add(wiki.rids.len())
-            || tables.replay.branch_tag.unwrap_or(0) != tables.branch_tag
         {
             return Err(differs());
         }
@@ -1539,8 +1450,8 @@ impl WriteTransaction<'_> {
         // Each artifact that replay names exists, because the walk read each check-in
         // and the row of each file, and admission read each issue and the shared root.
         // So the table equals replay when each row is a member. The root is public, each
-        // issue is private, and each check-in and file is public on the shared line and
-        // private on the private line. Each public artifact is in `unclustered` and has
+        // issue is private, and each check-in and file is public on a shared branch and
+        // private on a private branch. Each public artifact is in `unclustered` and has
         // a receipt, and no private one is or has, except as the checks below allow for
         // clusters, stock artifacts and a private file that a stock check-in made public.
         let clusters = &tables.clusters;
@@ -1719,9 +1630,8 @@ impl WriteTransaction<'_> {
             after = last;
         }
         work.count_comparison();
-        // A private check-in shares the receipt of its included S when one shared commit
-        // wrote both, and the walk checked each such pair.
-        let paired: BTreeSet<i64> = tables
+        // The receipt of each check-in, which the walk checked.
+        let checkin_receipts: BTreeSet<i64> = tables
             .replay
             .checkins
             .iter()
@@ -1744,7 +1654,7 @@ impl WriteTransaction<'_> {
             _ => Err(differs()),
         })
         .collect::<Result<_, _>>()?;
-        let owners: Vec<i64> = paired
+        let owners: Vec<i64> = checkin_receipts
             .into_iter()
             .chain(unversioned.iter().copied())
             .chain(admitted.receipts())
@@ -2085,7 +1995,7 @@ mod controls {
             files: vec![],
             parents: vec![],
         };
-        Replay::new(&shared, "branch", 1024)
+        Replay::new(&shared, 1024)
     }
 
     /// A check-in of a test, with its RID, its receipt and the RID and receipt of each

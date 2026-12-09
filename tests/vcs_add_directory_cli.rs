@@ -1,5 +1,8 @@
 //! Check `gos v add` of a directory through fresh processes: the walk, its options,
-//! the warnings for skipped symlinks and the rows of a removed path.
+//! the warnings for skipped symlinks and the rows of a removed path. Two rules are
+//! TEMPORARY until step 6 of the build order, where compartments own path patterns:
+//! `add .` on a shared branch adds new working files only below the top-level folders
+//! that the working copy tracks, and add refuses every path over a Git worktree.
 //!
 //! The ignored test `stock_fossil_adds_the_same_tree` adds the same tree with
 //! `fossil add DIR` and `gos v add --path DIR`, and compares the tracked set, the
@@ -27,6 +30,8 @@ struct Checkout {
     binary: &'static str,
     /// The group name, `vcs` or `v`.
     group: &'static str,
+    /// Whether a commit has started the private branch `notes` of the working copy.
+    branched: std::cell::Cell<bool>,
 }
 
 impl Checkout {
@@ -65,6 +70,7 @@ impl Checkout {
             repo,
             binary,
             group,
+            branched: std::cell::Cell::new(false),
         };
         let repo = checkout.repo.to_str().unwrap().to_owned();
         ok(checkout.run(&[
@@ -141,39 +147,15 @@ impl Checkout {
             .map(|line| {
                 let mut parts = line.split('\t');
                 let state = parts.next().unwrap().to_owned();
-                let _scope = parts.next().unwrap();
                 let path = parts.next().unwrap().trim_matches('"').to_owned();
                 (state, path)
             })
             .collect()
     }
 
-    /// Choose the private scope of every tracked path that has none.
-    /// # Panics
-    /// Panics if status or scope fails.
-    fn scope_all(&self) {
-        let text = ok(self.verb("status", &[]));
-        let paths: Vec<String> = text
-            .lines()
-            .skip(1)
-            .filter(|line| line.split('\t').nth(1) == Some("unselected"))
-            .map(|line| {
-                line.split('\t')
-                    .nth(2)
-                    .unwrap()
-                    .trim_matches('"')
-                    .to_owned()
-            })
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
-        let mut flags = vec!["--scope", "private"];
-        flags.extend(paths.iter().flat_map(|path| ["--path", path.as_str()]));
-        ok(self.verb("scope", &flags));
-    }
-
-    /// Commit every tracked file at the given second of 2026-11-20, and give the hash.
+    /// Commit every tracked working file at the given second of 2026-11-20, and give
+    /// the hash. The first commit starts the private branch `notes`, and each later
+    /// commit extends it.
     /// # Arguments
     /// * `second` - The second of the date.
     /// # Returns
@@ -182,24 +164,45 @@ impl Checkout {
     /// Panics if the commit fails or changes nothing.
     fn checkin(&self, second: u32) -> String {
         let date = format!("2026-11-20T00:00:{second:02}");
-        ok(self.verb(
+        let mut flags = vec![
+            "--user",
+            "tester",
+            "--comment",
+            "change",
+            "--date-override",
+            &date,
+        ];
+        if !self.branched.get() {
+            flags.extend(["--branch", "notes"]);
+        }
+        let output = ok(self.verb("commit", &flags));
+        self.branched.set(true);
+        output
+            .strip_prefix("Recorded private check-in: ")
+            .expect("a check-in")
+            .trim_end()
+            .to_owned()
+    }
+    /// Commit every changed tracked working file on the branch of the head at the given
+    /// second of 2026-11-20, a shared check-in on `trunk`.
+    /// # Arguments
+    /// * `second` - The second of the date.
+    /// # Panics
+    /// Panics if the commit fails or writes no shared check-in.
+    fn share(&self, second: u32) {
+        let date = format!("2026-11-20T00:00:{second:02}");
+        let output = ok(self.verb(
             "commit",
             &[
-                "--scope",
-                "private",
-                "--all-tracked",
                 "--user",
                 "tester",
                 "--comment",
-                "change",
+                "share",
                 "--date-override",
                 &date,
             ],
-        ))
-        .strip_prefix("Recorded private check-in: ")
-        .expect("a check-in")
-        .trim_end()
-        .to_owned()
+        ));
+        assert!(output.starts_with("Recorded shared check-in: "), "{output}");
     }
 }
 
@@ -307,7 +310,6 @@ fn a_walk_keeps_a_removal_and_a_named_file_ends_it() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     write_tree(&c.root, &["d/a", "d/b"]);
     ok(c.verb("add", &["--path", "d"]));
-    c.scope_all();
     c.checkin(1);
     ok(c.verb("rm", &["--path", "d/a"]));
     write_tree(&c.root, &["d/c"]);
@@ -431,9 +433,329 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
             ("A", "x/_FOSSIL_/f"),
         ])
     );
-    c.scope_all();
     c.checkin(1);
     ok(c.run(&[c.group, "verify", "--repository", c.repo.to_str().unwrap()]));
+}
+
+/// The line of add for a held new top-level path, TEMPORARY until step 6.
+/// # Arguments
+/// * `name` - The name at the root.
+/// * `folder` - Whether it is a folder.
+/// # Returns
+/// The line, with its newline.
+fn held(name: &str, folder: bool) -> String {
+    let (kind, pattern) = if folder {
+        ("folder", format!("{name}/*"))
+    } else {
+        ("working file", name.to_owned())
+    };
+    format!(
+        "add held back the new top-level {kind} {name:?}: on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path '{name}'. To keep it out of every branch, add the pattern '{pattern}' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints\n"
+    )
+}
+
+/// The first import on `trunk` adds every new working file. Then `add .` adds new
+/// working files only below the top-level folders that the working copy tracks, lists
+/// each new top-level folder and working file once, and exits 3. The command that
+/// shares one adds it, and the pattern that keeps one out makes `add .` pass with 0.
+/// # Panics
+/// Panics if a tracked set, a line or an exit status differs.
+#[test]
+fn add_of_dot_on_a_shared_branch_holds_new_top_level_paths() {
+    for (binary, group) in [
+        (env!("CARGO_BIN_EXE_gossil"), "vcs"),
+        (env!("CARGO_BIN_EXE_gos"), "v"),
+    ] {
+        let c = Checkout::new(binary, group);
+        write_tree(&c.root, &["src/a", "README"]);
+        ok(c.verb("add", &["--path", "."]));
+        assert_eq!(c.states(), pairs(&[("A", "README"), ("A", "src/a")]));
+        c.share(1);
+        write_tree(
+            &c.root,
+            &[
+                "src/b",
+                "src/new/c",
+                "scratch/s",
+                "scratch/deep/t",
+                "notes.txt",
+            ],
+        );
+        let output = c.verb("add", &["--path", "."]);
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            held("notes.txt", false) + &held("scratch", true)
+        );
+        assert_eq!(
+            c.states(),
+            pairs(&[
+                ("R", "README"),
+                ("R", "src/a"),
+                ("A", "src/b"),
+                ("A", "src/new/c")
+            ])
+        );
+        // A named folder other than `.` adds every new working file below it.
+        ok(c.verb("add", &["--path", "scratch"]));
+        // A pattern keeps the working file out, and the walk says so.
+        let repo = c.repo.to_str().unwrap().to_owned();
+        ok(c.run(&[
+            group,
+            "roles",
+            "set",
+            "--repository",
+            &repo,
+            ".agents/*",
+            "notes.txt",
+        ]));
+        let output = c.verb("add", &["--path", "."]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(String::from_utf8(output.stderr).unwrap().starts_with(
+            "add skipped \"notes.txt\": the config row gossil-agentic-glob matches it"
+        ));
+        assert_eq!(
+            c.states(),
+            pairs(&[
+                ("R", "README"),
+                ("A", "scratch/deep/t"),
+                ("A", "scratch/s"),
+                ("R", "src/a"),
+                ("A", "src/b"),
+                ("A", "src/new/c"),
+            ])
+        );
+    }
+}
+
+/// `add .` with a named path holds back only what no named path takes, and a working
+/// copy whose tracked paths are all at the root holds back every new folder.
+/// # Panics
+/// Panics if a tracked set, a line or an exit status differs.
+#[test]
+fn add_of_dot_holds_only_what_no_named_path_takes() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["README"]);
+    ok(c.verb("add", &["--path", "."]));
+    c.share(1);
+    write_tree(&c.root, &["docs/a", "docs/b", "lib/l", "top"]);
+    let output = c.verb("add", &["--path", ".", "--path", "docs/a", "--path", "top"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        held("docs", true) + &held("lib", true)
+    );
+    assert_eq!(
+        c.states(),
+        pairs(&[("R", "README"), ("A", "docs/a"), ("A", "top")])
+    );
+    // Now `docs` is a tracked folder, and only `lib` stays held.
+    let output = c.verb("add", &["--path", ".", "--path", "lib"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        c.states(),
+        pairs(&[
+            ("R", "README"),
+            ("A", "docs/a"),
+            ("A", "docs/b"),
+            ("A", "lib/l"),
+            ("A", "top")
+        ])
+    );
+}
+
+/// A removal is no first import: after `rm` of every tracked working file on trunk,
+/// `add .` still holds back each new top-level name, and a removed folder still counts
+/// as tracked. After the removal is committed the head holds no file, and `add .` is a
+/// first import again.
+/// # Panics
+/// Panics if add takes a held path or an exit status differs.
+#[test]
+fn a_removal_of_every_tracked_file_is_no_first_import() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["src/a", "README"]);
+    ok(c.verb("add", &["--path", "."]));
+    c.share(1);
+    passed(&c.verb("rm", &["--path", "src/a", "--path", "README"]));
+    write_tree(&c.root, &["scratch/secret", "notes.txt", "src/new"]);
+    let output = c.verb("add", &["--path", "."]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        held("notes.txt", false) + &held("scratch", true)
+    );
+    assert_eq!(
+        c.states(),
+        pairs(&[("D", "README"), ("D", "src/a"), ("A", "src/new")])
+    );
+    passed(&c.verb("rm", &["--path", "src/new"]));
+    c.share(2);
+    assert!(c.states().is_empty());
+    let output = c.verb("add", &["--path", "."]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        c.states(),
+        pairs(&[
+            ("A", "README"),
+            ("A", "notes.txt"),
+            ("A", "scratch/secret"),
+            ("A", "src/a"),
+            ("A", "src/new")
+        ])
+    );
+}
+
+/// The pattern that the held line gives for a folder whose name holds glob characters
+/// matches that folder, so with it `add .` passes and keeps the folder out.
+/// # Panics
+/// Panics if the pattern does not keep the folder out.
+#[test]
+fn the_suggested_pattern_keeps_out_a_folder_with_glob_characters() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["README"]);
+    ok(c.verb("add", &["--path", "."]));
+    c.share(1);
+    write_tree(&c.root, &["x[1]/f", "x1/g"]);
+    let output = c.verb("add", &["--path", "."]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("add the pattern 'x[[]1]/*' to"), "{stderr}");
+    let repo = c.repo.to_str().unwrap().to_owned();
+    ok(c.run(&[
+        "v",
+        "roles",
+        "set",
+        "--repository",
+        &repo,
+        "x[[]1]/*",
+        "x1/*",
+    ]));
+    let output = c.verb("add", &["--path", "."]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("add skipped \"x1\""), "{stderr}");
+    assert!(stderr.contains("add skipped \"x[1]\""), "{stderr}");
+    assert_eq!(c.states(), pairs(&[("R", "README")]));
+}
+
+/// From a subfolder, the held line names the share command from the current folder,
+/// as `--path` reads it, and the command that it prints adds the held folder.
+/// # Panics
+/// Panics if the printed command differs or does not add the folder.
+#[test]
+fn the_share_command_of_a_held_folder_works_from_a_subfolder() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["src/a"]);
+    ok(c.verb("add", &["--path", "."]));
+    c.share(1);
+    write_tree(&c.root, &["newtop/n"]);
+    let in_src = |args: &[&str]| {
+        Command::new(c.binary)
+            .env("HOME", &c.home)
+            .env("XDG_CONFIG_HOME", &c.home)
+            .env("XDG_DATA_HOME", &c.home)
+            .env("GOSSIL_USER", "tester")
+            .current_dir(c.root.join("src"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = in_src(&["v", "add", "--path", ".."]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("the walk of the root folder adds")
+            && stderr.contains("To share it, run gos v add --path '../newtop'. To keep")
+            && stderr.contains("add the pattern 'newtop/*' to"),
+        "{stderr}"
+    );
+    let output = in_src(&["v", "add", "--path", "../newtop"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(c.states(), pairs(&[("A", "newtop/n"), ("R", "src/a")]));
+}
+
+/// A pending add does not end the first import: on a fresh `trunk` whose head holds
+/// no working file, `add .` after an add of one named file adds every new working file.
+/// # Panics
+/// Panics if add holds a path back or an exit status differs.
+#[test]
+fn a_pending_add_keeps_the_first_import() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["README", "src/a", "scratch/s", "notes.txt"]);
+    ok(c.verb("add", &["--path", "README"]));
+    let output = c.verb("add", &["--path", "."]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        c.states(),
+        pairs(&[
+            ("A", "README"),
+            ("A", "notes.txt"),
+            ("A", "scratch/s"),
+            ("A", "src/a")
+        ])
+    );
+}
+
+/// On a private branch `add .` adds every new working file, as `fossil add .` does.
+/// # Panics
+/// Panics if a tracked set or an exit status differs.
+#[test]
+fn add_of_dot_on_a_private_branch_adds_every_new_path() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    write_tree(&c.root, &["src/a"]);
+    ok(c.verb("add", &["--path", "."]));
+    c.checkin(1);
+    write_tree(&c.root, &["scratch/s", "notes.txt", "src/b"]);
+    ok(c.verb("add", &["--path", "."]));
+    assert_eq!(
+        c.states(),
+        pairs(&[
+            ("A", "notes.txt"),
+            ("A", "scratch/s"),
+            ("R", "src/a"),
+            ("A", "src/b")
+        ])
+    );
+}
+
+/// Over a Git worktree, `.git` at the root as a folder or as a file, add refuses every
+/// path before any write and names Git. A `.git` below the root changes nothing.
+/// # Panics
+/// Panics if add tracks a path or a message differs.
+#[test]
+fn add_over_a_git_worktree_refuses_every_path() {
+    for git in ["folder", "file"] {
+        let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+        write_tree(&c.root, &["src/a", "sub/.git/config", "sub/x"]);
+        ok(c.verb("add", &["--path", "sub"]));
+        assert_eq!(c.states(), pairs(&[("A", "sub/x")]));
+        if git == "folder" {
+            write_tree(&c.root, &[".git/HEAD"]);
+        } else {
+            std::fs::write(c.root.join(".git"), b"gitdir: /elsewhere\n").unwrap();
+        }
+        for (paths, shown) in [
+            (vec!["src/a"], "\"src/a\""),
+            (vec!["."], "\".\""),
+            (vec!["src/a", "src"], "\"src/a\" and 1 other path"),
+            (vec!["src/a", "src", "sub/x"], "\"src/a\" and 2 other paths"),
+        ] {
+            let mut flags = Vec::new();
+            for path in paths {
+                flags.extend(["--path", path]);
+            }
+            let output = c.verb("add", &flags);
+            assert_eq!(output.status.code(), Some(1), "{git}: {output:?}");
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!(
+                    "add refuses {shown}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks the agent working files of a Git worktree in a later release\n"
+                ),
+                "{git}"
+            );
+            assert_eq!(c.states(), pairs(&[("A", "sub/x")]), "{git}");
+        }
+    }
 }
 
 /// Run Fossil with the reference executable.
@@ -525,9 +847,17 @@ fn stock_fossil_adds_the_same_tree() {
         ],
     );
     fossil_ok(&fossil, &home, &work, &["open", &frepo_text, "--force"]);
-    // Both use the ignore-glob that `gos v init` writes, and one pattern more.
+    // Both use the ignore-glob that `gos v init` writes, and one pattern more. Stock
+    // Fossil also ignores `.claude/*`, which the row gossil-agentic-glob of `gos` holds
+    // and which keeps `.claude` out of the walk of `gos` until step 6.
     let ignore = ".git,*/.git,.git/*,*/.git/*,*.o";
-    fossil_ok(&fossil, &home, &work, &["settings", "ignore-glob", ignore]);
+    let agentic = format!("{ignore},.claude/*");
+    fossil_ok(
+        &fossil,
+        &home,
+        &work,
+        &["settings", "ignore-glob", &agentic],
+    );
     fossil_ok(
         &fossil,
         &home,
@@ -550,6 +880,7 @@ fn stock_fossil_adds_the_same_tree() {
         "docs/guide.md",
         "docs/a b.md",
         "top.txt",
+        ".claude/settings.json",
     ];
     for base in [&c.root, &work] {
         write_tree(base, &tree);
@@ -608,7 +939,6 @@ fn stock_fossil_adds_the_same_tree() {
         ]
     );
     fossil_ok(&fossil, &home, &work, &["rm", "src/link.c"]);
-    c.scope_all();
     let commit = |second: u32| {
         let date = format!("2026-11-20T00:00:{second:02}");
         fossil_ok(
@@ -637,19 +967,26 @@ fn stock_fossil_adds_the_same_tree() {
     // Two: a removal under a directory stays, and the whole root with dot files.
     passed(&c.verb("rm", &["--path", "src/main.c"]));
     fossil_ok(&fossil, &home, &work, &["rm", "src/main.c"]);
-    passed(&c.verb("add", &["--dotfiles", "--path", "."]));
+    // The first check-in started the private branch `notes`, so `add .` adds every new
+    // working file, as `fossil add .` does.
+    let stderr = passed(&c.verb("add", &["--dotfiles", "--path", "."]));
+    assert!(
+        stderr.contains("add skipped \".claude\": the config row gossil-agentic-glob"),
+        "{stderr}"
+    );
     fossil_ok(&fossil, &home, &work, &["add", "--dotfiles", "."]);
     let mut theirs = fossil_vfile();
     theirs.retain(|path| path != "src/link.c");
     assert_eq!(gos_rows(), theirs);
     assert!(theirs.contains(&"src/.cache/x".to_owned()), "{theirs:?}");
     assert!(
-        !theirs.iter().any(|path| path.contains(".git/")),
+        !theirs
+            .iter()
+            .any(|path| path.contains(".git/") || path.starts_with(".claude/")),
         "{theirs:?}"
     );
     // The walk of Fossil found the symlink again; keep it out of both check-ins.
     fossil_ok(&fossil, &home, &work, &["rm", "src/link.c"]);
-    c.scope_all();
     checkins.push((c.checkin(2), commit(2)));
     let ls = |dir: &Path, repo: Option<&str>, hash: &str| {
         let mut args = vec!["ls"];

@@ -1,7 +1,7 @@
 //! Close a checkout with `close`, as `fossil close` does.
 //!
 //! In the folder of the checkout, close refuses an edit, a pending addition or
-//! removal, a missing file and a change of scope, unless `-f` or `--force` is given.
+//! removal and a missing working file, unless `-f` or `--force` is given.
 //! It then deletes every row of the checkout, and removes the locator and the
 //! `.gossil` folder when that folder is empty. The working files stay.
 //!
@@ -112,17 +112,9 @@ async fn close_here(options: Options) -> Result<PathBuf, Error> {
                 crate::vcs_open::tracking_limits(),
             )
             .await?;
-        let moves = owner
-            .scope_moves(
-                &view.checkout_id,
-                crate::vcs_open::limits(),
-                crate::vcs_open::tracking_limits(),
-            )
-            .await?;
         if changes
             .iter()
             .any(|change| change.state != TrackedState::Unchanged)
-            || !moves.is_empty()
         {
             return Err(UNSAVED.into());
         }

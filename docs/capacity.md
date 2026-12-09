@@ -5,8 +5,8 @@ time and the peak memory of each step, and the size of each repository. The work
 tree, a large file, a long history and many tasks. On the large tree it also measures an update and a
 revert, and on the large file an update.
 
-Three cases measure shared commits. They are a shared commit beside private files, the publication of
-a large private file, and a long history of both lines. Each case checks the pass conditions of package
+Three cases measure commits on trunk, which are public check-ins. They are a commit of a large tree,
+the publication of a large working file from a private branch, and a long history. Each case checks the pass conditions of package
 9 of the limits plan. A condition that today's Gossil cannot meet stays in the record as an expected failure,
 with the name of the feature that it lacks.
 
@@ -57,12 +57,12 @@ Each case is one test in `tests/capacity.rs`:
 | Case | Work | Pass condition |
 |---|---|---|
 | own-source | The tree of Gossil at `0d6e897`, then 5 commits of one changed line each | The median of those commits takes at most 2 times the median of Fossil. `status` lists each file as recorded, and `verify` counts 6 check-ins |
-| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, an update to `trunk`, a diff from the version before, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil, and the diff at most 5 times. The update writes only the changed file, the update back restores the tip, the update to `trunk` keeps each private file and writes none, the diff shows only the changed file, and the revert restores each edited file |
-| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes in the shared scope, a `gos v cat` of the random file, a `gos v diff` of each file after a line is added to its end, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. `gos v cat` prints the bytes of the file. `gos v diff` prints the binary text for the random file and the added line for the text file. The update back restores each file |
-| long-history | 5,000 check-ins of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
-| long-history-shared | 50 shared and 50 private files of 2,000 bytes: a shared commit, a private commit, then 1,999 shared commits of one changed shared file each. That makes 2,000 shared and 2,000 private check-ins. Fossil and Git make the same edits, one commit each, so their histories hold 2,000 check-ins | Each condition of long-history. Also each shared commit after the private commit prints both check-ins, and a stock `fossil clone` of the `gos` repository passes `fossil test-integrity`, with the 2,000 shared check-ins and the root and no `private` row |
-| shared-commit | 20,000 shared files of 1 KB beside 1,000 private ones: a shared commit, a private commit, then 5 shared commits of one changed line each. Fossil and Git track the same 21,000 files and commit the same change | The median shared commit takes at most 3 times the median Fossil commit. Each shared commit after the private commit prints both check-ins, `status` lists each file in its scope, and `verify` counts 12 check-ins |
-| publication | A random file of 100,000,000 bytes committed privately, then with one more line, so the first version is stored as a delta. Then the first version is written back, moved to the shared scope and published by a shared commit | The peak memory of the shared commit is under 4 times the file. The published version is public and stored in full, and `verify` and `fossil test-integrity --parse` pass |
+| many-files | 20,000 files of 1 KB, then 5 commits of one changed line each. Then a commit with no change after a touch of each file, an update to the version before and back, a diff from the version before, and a revert of 1,000 edited files | As in own-source. Each of the commit with no change, the update and the revert takes at most 2 times as long as in Fossil, and the diff at most 5 times. The update writes only the changed file, the update back restores the tip, the diff shows only the changed file, and the revert restores each edited file |
+| large-file | A random file of 100,000,000 bytes and a text file of 10,000,000 bytes on trunk, a `gos v cat` of the random file, a `gos v diff` of each file after a line is added to its end, then an update to the shared root and back | The peak memory of each `gos` step is under 4 times the largest file, and so is the peak of each update. `gos v cat` prints the bytes of the file. `gos v diff` prints the binary text for the random file and the added line for the text file. The update back restores each file |
+| long-history | 5,000 check-ins on a private branch of a tree of 100 files | The median of the last 10 commits takes at most 2 times the median of the first 10, the repository is at most 1.5 times the size of Fossil's, the page of the shared root takes at most 64 MB more memory than the first page, and so does `verify`. In the full tier, `verify` takes at most 64 MB more than the larger peak of `fossil test-integrity` and `git fsck` |
+| long-history-shared | 4,000 check-ins on trunk of a tree of 100 files of 2,000 bytes, each a public check-in. Fossil and Git make the same edits, one commit each | Each condition of long-history. Also each commit prints one shared check-in, and a stock `fossil clone` of the `gos` repository passes `fossil test-integrity`, with the 4,000 check-ins and the root and no `private` row |
+| shared-commit | 20,000 files of 1 KB: a commit on trunk of every file, then 5 commits on trunk of one changed line each. Fossil and Git track the same 20,000 files and commit the same change | The median `gos` commit takes at most 3 times the median Fossil commit. Each commit prints one shared check-in, `status` lists each file as recorded, and `verify` counts 6 check-ins |
+| publication | A random working file of 100,000,000 bytes committed on a private branch, then with one more line, so the first version is stored as a delta. Then the working copy moves to `trunk`, and the first version is written back, added and published by a commit on `trunk` | The peak memory of the commit on `trunk` is under 4 times the file. The published version is public and stored in full, and `verify` and `fossil test-integrity --parse` pass |
 | deltas | A file of 200,000 bytes, then one added line | `gos` stores the old version as a delta under 100 bytes, and Fossil reads every version |
 | many-issues | 10,000 tasks of 2 KB | `task list` and `verify` count every task, and Fossil checks the repository |
 | large-issue | One task of 1 MiB | `task create` without `-d` reads the description from stdin, as Gest does, and `task show` gives it back whole |
@@ -170,12 +170,14 @@ Today the list holds seven lines. Three are for the case many-files:
 
 The fourth is for the case long-history-shared:
 
-- **The repository after 2,000 shared and 2,000 private check-ins.** It is 2.2 times the size of the
-  Fossil repository with the same 2,000 edits, over the limit of 1.5. In 0.55.0 it was 4.3 times.
-  A shared commit beside a private line writes two check-ins, S and L, where Fossil writes one. It also
-  writes two rows of `g_public_receipt`. A smaller receipt would bring it to about 2 times. The rest needs a
-  shared commit that writes no L, and the owner must decide on that change. See the results of 0.56.1
-  below.
+- **The repository after 4,000 check-ins on trunk.** Before a working copy held one branch, the case
+  made 2,000 shared and 2,000 private check-ins. Its repository was 2.2 times the size of the Fossil
+  repository with the same 2,000 edits, over the limit of 1.5. In 0.55.0 it was 4.3 times.
+  A commit on trunk now writes one check-in, as Fossil does, and a row of `g_public_receipt`. A run
+  of this case alone on 2026-12-09 used a release build of the change on top of `10f1ccb`. After the
+  same 4,000 commits, the SQLite file of `gos` was 7.75 MB and that of Fossil 5.42 MB, 1.43 times.
+  So the condition `repository-within-1.5x-fossil` is no longer an expected failure. Its record is in
+  `evidence/capacity/2026-12-09T020539Z-linux-10f1ccb/`.
 
 Two are for the case many-branches, with 1,000 branches and 1,000 tags:
 
@@ -204,11 +206,11 @@ The small tier runs the same code at a smaller size, as eleven ordinary tests wh
 | Case | Small work |
 |---|---|
 | many-files | 2,000 files of 1 KB, and a revert of 100 edited files |
-| large-file | A random file of 10,000,000 bytes in the shared scope, a `gos v cat` of it, a `gos v diff` of it after an edit, and an update to the shared root and back |
-| long-history | 200 check-ins |
-| long-history-shared | 100 shared and 100 private check-ins, and the stock clone |
-| shared-commit | 2,000 shared files beside 100 private ones |
-| publication | A random file of 10,000,000 bytes |
+| large-file | A random file of 10,000,000 bytes on trunk, a `gos v cat` of it, a `gos v diff` of it after an edit, and an update to the shared root and back |
+| long-history | 200 check-ins on a private branch |
+| long-history-shared | 200 check-ins on trunk, and the stock clone |
+| shared-commit | 2,000 files on trunk |
+| publication | A random working file of 10,000,000 bytes |
 | deltas | A file of 200,000 bytes, then one added line |
 | many-issues | 1,000 tasks |
 | busy-writer | A lock held for 3 s during `commit`, and until `task list` ends |
@@ -248,14 +250,15 @@ In the debug build, the peak memory of the update is about 4.3 times the file. I
 the full tier, it is 3.1 times the file. So the small tier records the memory condition of the update as `not-in-tier`,
 and only the full tier judges it.
 
-In the debug build, the shared commit of publication takes about 5.4 times its file of 10,000,000
+In the debug build, the commit on `trunk` of publication took about 5.4 times its file of 10,000,000
 bytes more memory than `open`. In the release build of the full tier, it took 3.1 times the file of
-100,000,000 bytes. So the small tier records that memory condition as `not-in-tier` too.
+100,000,000 bytes. Both results are of the shared commit that the case made before a working copy held one branch. So
+the small tier records that memory condition as `not-in-tier` too.
 
 `tests/publication_memory.rs` checks the same commit in `just check` another way. It counts the bytes
-that Rust allocates during the shared commit, and requires a peak under 4.8 times the file. The peak was
-4.5 times the file, and 5.1 times without the step that frees the file before the publication. The count
-leaves out the memory of SQLite.
+that Rust allocates during the commit on `trunk`, and requires a peak under 4.8 times the file. The peak
+was 4.5 times the file, and 5.1 times without the step that frees the file before the publication. The
+count leaves out the memory of SQLite.
 
 A memory condition of long-history compares the peak of a step with the peak of another step, the
 baseline, and lets the peak exceed the baseline by a limit. The peak of the baseline may belong to the

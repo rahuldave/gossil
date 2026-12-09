@@ -67,7 +67,7 @@ fn ok(home: &Path, args: &[&str]) -> String {
 /// # Arguments
 /// * `home` - An empty fixture home.
 /// * `tasks` - The number of tasks to create.
-/// * `commit` - True to record one private commit.
+/// * `commit` - True to record one commit, the first of the private branch `notes`.
 fn fixture(home: &Path, tasks: usize, commit: bool) {
     let root = home.join("root");
     std::fs::create_dir(&root).unwrap();
@@ -92,12 +92,11 @@ fn fixture(home: &Path, tasks: usize, commit: bool) {
     }
     std::fs::write(root.join("file"), "content").unwrap();
     with("add", &["--path", "file"]);
-    with("scope", &["--scope", "private", "--path", "file"]);
     with(
         "commit",
         &[
-            "--scope",
-            "private",
+            "--branch",
+            "notes",
             "--all-tracked",
             "--user",
             "tester",
@@ -491,7 +490,7 @@ fn verify_counts_no_check_in_and_refuses_an_older_catalog() {
         assert_eq!(out.status.code(), Some(78), "{args:?}: {stderr}");
         assert_eq!(stderr.lines().count(), 3, "{stderr}");
         assert!(
-            stderr.contains("is at catalog 4, and this build needs catalog 10."),
+            stderr.contains("is at catalog 4, and this build needs catalog 11."),
             "{stderr}"
         );
         assert!(out.stdout.is_empty());
@@ -525,7 +524,7 @@ fn open_refuses_each_fact_that_it_reads() {
     // Each case, with the exit status of `verify` and of `status`, and their message.
     let cases = [
         (
-            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11"
+            "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12"
                 .to_owned(),
             74,
             1,

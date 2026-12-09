@@ -1,6 +1,6 @@
 //! Check `gos v diff` through fresh processes.
 //!
-//! The tests record a history of private and shared check-ins, with a binary file, an
+//! The tests record a history of check-ins on trunk and on a private branch, with a binary file, an
 //! empty file, an executable file, a removed file, files with a UTF-8 and a UTF-16
 //! byte order mark and a file with no final newline. They then edit, add, remove and
 //! delete working files, and check the text of the diff of the working files and of
@@ -75,11 +75,11 @@ fn utf16(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// The files of each version of the fixture, with the scope of each commit.
+/// The files of each version of the fixture, with the branch flags of each commit.
 ///
-/// The first two versions are private. The third publishes `README.md` in a shared
-/// commit beside the private files. The last two change the long file and others.
-fn versions() -> Vec<(&'static str, Vec<File>)> {
+/// The first three versions are on trunk, and the third adds `README.md`. The last two
+/// start and extend the private branch `notes`, and change the long file and others.
+fn versions() -> Vec<(&'static [&'static str], Vec<File>)> {
     let v1 = vec![
         ("a", numbers(&[]), false),
         ("bin", vec![0, 1, 2], false),
@@ -106,11 +106,11 @@ fn versions() -> Vec<(&'static str, Vec<File>)> {
     set(&mut v5, "a", numbers(&[(7, "seven"), (25, "twenty-five")]));
     set(&mut v5, "c", b"sea, with no newline\n".to_vec());
     vec![
-        ("private", v1),
-        ("private", v2),
-        ("shared", v3),
-        ("private", v4),
-        ("private", v5),
+        (&[], v1),
+        (&[], v2),
+        (&[], v3),
+        (&["--branch", "notes"], v4),
+        (&[], v5),
     ]
 }
 
@@ -204,11 +204,11 @@ impl Checkout {
     }
 
     /// Record each version of [`versions`], and give the hash of each check-in that
-    /// the commits print, the shared check-in included.
+    /// the commits print.
     fn history(&self) -> Vec<String> {
         let mut previous: Vec<File> = Vec::new();
         let mut hashes = Vec::new();
-        for (index, (scope, files)) in versions().into_iter().enumerate() {
+        for (index, (branch, files)) in versions().into_iter().enumerate() {
             let old: BTreeSet<&str> = previous.iter().map(|f| f.0).collect();
             let new: BTreeSet<&str> = files.iter().map(|f| f.0).collect();
             let gone: Vec<&str> = old.difference(&new).copied().collect();
@@ -227,23 +227,18 @@ impl Checkout {
             let added: Vec<&str> = new.difference(&old).copied().collect();
             if !added.is_empty() {
                 paths("add", &added, &[]);
-                paths("scope", &added, &["--scope", scope]);
             }
             let date = format!("2026-11-20T00:00:{:02}.000", index + 1);
-            let out = ok(self.verb(
-                "commit",
-                &[
-                    "--scope",
-                    scope,
-                    "--all-tracked",
-                    "--user",
-                    "tester",
-                    "--comment",
-                    "change",
-                    "--date-override",
-                    &date,
-                ],
-            ));
+            let mut flags = branch.to_vec();
+            flags.extend_from_slice(&[
+                "--user",
+                "tester",
+                "--comment",
+                "change",
+                "--date-override",
+                &date,
+            ]);
+            let out = ok(self.verb("commit", &flags));
             for line in out.lines() {
                 let hash = line
                     .strip_prefix("Recorded private check-in: ")
@@ -255,7 +250,7 @@ impl Checkout {
         hashes
     }
 
-    /// Give each check-in of `log`, newest first, with the shared root last.
+    /// Give each check-in of `log`, newest first, with the root last.
     fn log(&self) -> Vec<String> {
         ok(self.verb("log", &["--limit", "0"]))
             .lines()
@@ -345,7 +340,8 @@ fn diff_shows_changes_through_every_alias() {
         // With no check-in and no tracked file, there is nothing to show.
         assert_eq!(text(c.diff(&[])), "");
         let hashes = c.history();
-        assert_eq!(hashes.len(), 6, "{hashes:?}");
+        assert_eq!(hashes.len(), 5, "{hashes:?}");
+        let root = c.log().pop().unwrap();
         // A clean checkout shows nothing, and so does a version against itself.
         assert_eq!(text(c.diff(&[])), "");
         assert_eq!(text(c.diff(&["-r", "tip", "--to", "current"])), "");
@@ -363,7 +359,7 @@ fn diff_shows_changes_through_every_alias() {
                 index("long")
             )
         );
-        // The first private check-in against the second: a removed file, an added one,
+        // The first check-in against the second: a removed file, an added one,
         // and a changed UTF-16 file, compared as UTF-8.
         let first = text(c.diff(&["-r", &hashes[0], "--to", &hashes[1], "-c", "0"]));
         assert!(first.contains("ADDED   c\n"), "{first}");
@@ -374,10 +370,11 @@ fn diff_shows_changes_through_every_alias() {
         );
         let brief = text(c.diff(&["-r", &hashes[0], "--to", &hashes[1], "--brief"]));
         assert_eq!(brief, "CHANGED a\nADDED   c\nDELETED d/deep\nCHANGED u16\n");
-        // A file after the last path of the new version is deleted too.
-        let back = text(c.diff(&["-r", &hashes[0], "--to", "trunk", "--brief"]));
+        // A file after the last path of the new version is deleted too. The root holds
+        // no file.
+        let back = text(c.diff(&["-r", &hashes[0], "--to", &root, "--brief"]));
         assert!(back.ends_with("DELETED u16\nDELETED x\n"), "{back}");
-        let back = text(c.diff(&["-r", &hashes[0], "--to", "trunk", "-v", "--path", "x"]));
+        let back = text(c.diff(&["-r", &hashes[0], "--to", &root, "-v", "--path", "x"]));
         assert_eq!(
             back,
             format!(
@@ -385,13 +382,12 @@ fn diff_shows_changes_through_every_alias() {
                 index("x")
             )
         );
-        // The shared check-in holds only README.md.
-        let shared = text(c.diff(&["-r", "trunk", "--to", &hashes[1], "--brief"]));
+        // The tip of trunk adds README.md to the second check-in.
+        let trunk = text(c.diff(&["-r", "trunk", "--to", &hashes[1], "--brief"]));
+        assert_eq!(trunk, "DELETED README.md\n");
         // Paths sort by their bytes, so README.md comes before a.
-        assert!(
-            shared.starts_with("DELETED README.md\nADDED   a\n"),
-            "{shared}"
-        );
+        let gone = text(c.diff(&["-r", "trunk", "--to", &root, "--brief"]));
+        assert!(gone.starts_with("DELETED README.md\nDELETED a\n"), "{gone}");
         // With -v, an added file shows whole, from /dev/null.
         let verbose = text(c.diff(&[
             "-r", &hashes[0], "--to", &hashes[1], "-v", "--path", "c", "--path", "d",
@@ -443,12 +439,12 @@ fn diff_shows_changes_through_every_alias() {
                 index("x")
             )
         );
-        // From the shared check-in, which holds only README.md, each other file of the
-        // checkout is added, even the pending removal, as in Fossil.
-        let from = text(c.diff(&["-r", &hashes[2], "--brief"]));
+        // From the root, which holds no file, each file of the working copy is added,
+        // even the pending removal, as in Fossil.
+        let from = text(c.diff(&["-r", &root, "--brief"]));
         assert_eq!(
             from,
-            "ADDED    a\nADDED    bin\nADDED    bom\nMISSING  c\nADDED    empty\nADDED    long\nADDED    n\nADDED    u16\nADDED    x\n"
+            "ADDED    README.md\nADDED    a\nADDED    bin\nADDED    bom\nMISSING  c\nADDED    empty\nADDED    long\nADDED    n\nADDED    u16\nADDED    x\n"
         );
         // From the first version, the file of that version only is deleted, and `empty`,
         // whose bytes on disk are those of that version, shows nothing.
@@ -472,16 +468,11 @@ fn diff_shows_changes_through_every_alias() {
 }
 
 #[test]
-/// A pending scope move shows nothing. A file that became a symlink, a final newline
-/// alone and the byte order marks follow Fossil, and a large context shows every line.
+/// A file that became a symlink, a final newline alone and the byte order marks follow
+/// Fossil, and a large context shows every line.
 fn diff_reads_every_kind_of_file() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.history();
-    // A pending move to the other scope changes no byte, so it shows nothing.
-    ok(c.verb("scope", &["--scope", "shared", "--path", "a"]));
-    assert!(ok(c.verb("status", &[])).contains("private>shared"));
-    assert_eq!(text(c.diff(&[])), "");
-    ok(c.verb("scope", &["--scope", "private", "--path", "a"]));
     std::fs::remove_file(c.root.join("bom")).unwrap();
     std::os::unix::fs::symlink("a", c.root.join("bom")).unwrap();
     std::fs::write(c.root.join("x"), b"ex").unwrap();
@@ -606,7 +597,7 @@ fn diff_names_files_over_the_limits() {
         mode(0o100);
         assert_eq!(text(c.diff(&["--path", "x"])), "");
         assert_eq!(text(c.diff(&["--brief"])), "");
-        assert!(text(c.verb("status", &[])).contains("R\tprivate\t\"x\"\n"));
+        assert!(text(c.verb("status", &[])).contains("R\t\"x\"\n"));
         mode(0o755);
         std::fs::write(&x, b"a longer edit\n").unwrap();
         mode(0o100);
@@ -713,14 +704,14 @@ fn refusals_name_the_cause() {
         ),
         (
             &["-r", "abcdef0123"],
-            "no version of the line of this checkout matches",
+            "no version of the history matches \"abcdef0123\"",
         ),
         (&["--path", "../a"], "invalid tracking path"),
         (&["--path", "nope"], "not found: 'nope'"),
         (&["-r", "tip", "-r", "tip"], "duplicate diff option -r"),
         (
             &["-r", "next"],
-            "the tip of its line, which has no next version",
+            "the leaf of its branch, which has no next version",
         ),
     ] {
         let out = c.diff(flags);
@@ -871,7 +862,7 @@ fn diff_changes_nothing_and_reports_a_closed_output() {
     };
     let listed = files();
     text(c.diff(&["-v"]));
-    text(c.diff(&["-r", &hashes[0], "--to", &hashes[5], "-v"]));
+    text(c.diff(&["-r", &hashes[0], "--to", &hashes[4], "-v"]));
     let output = closed_stdout::configure(c.command(&c.args("diff", &["-c", "-1"])))
         .stderr(Stdio::piped())
         .spawn()
@@ -926,7 +917,7 @@ fn same(ours: Output, theirs: Output, what: &str) {
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just diff-oracle"]
 /// Stock Fossil prints the same text as `gos v diff` between each pair of versions
-/// of both lines and the root, with each output option. In a Fossil checkout of a
+/// of both branches and the root, with each output option. In a Fossil checkout of a
 /// copy, with the same working edits, pending addition, removal and missing file,
 /// `fossil diff` prints what `gos v diff` prints, against the checkout and against
 /// each version, and refuses a path that matched nothing in the same words.
@@ -937,7 +928,7 @@ fn stock_fossil_diffs_every_pair_and_the_working_files() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     c.history();
     let log = c.log();
-    assert_eq!(log.len(), 7, "{log:?}");
+    assert_eq!(log.len(), 6, "{log:?}");
     let copy = c.home.join("copy.fossil");
     std::fs::copy(&c.repo, &copy).unwrap();
     let copy = copy.to_str().unwrap().to_owned();

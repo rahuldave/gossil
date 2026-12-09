@@ -26,10 +26,10 @@ this page differs from what the programs do.
   artifacts.
 - **An artifact** is one record of the history, such as a file version, a check-in or a tag. Fossil
   names each artifact by its hash.
-- **Private data** is a private file, the comment or the hash of a private check-in, the name of a
-  private branch or tag, or a task.
+- **Private data** is a working file of a private branch, the comment or the hash of a private
+  check-in, the name of a private branch or tag, or a task.
 - **A Gossil table** is a table of the file whose name starts with `g_`. Gossil keeps the state of each
-  checkout, the scope of each file and the receipts of public check-ins there. Stock Fossil does not read
+  working copy and the receipts of public check-ins there. Stock Fossil does not read
   these tables.
 
 ## Lock the Gossil file on a server or an agent host
@@ -109,7 +109,7 @@ Keep the Gossil file to yourself, and give your team a stock clone:
 2. Make a stock clone with `fossil clone`, and run `fossil remote off` on it. The section
    [share files with a team](vcs.md#share-files-with-a-team) gives the commands.
 3. Serve the clone, or push it to the server of your team. Teammates clone, pull and push there.
-4. After each shared commit, run `fossil push CLONE -R FILE --once` to send the new public check-ins
+4. After each commit on `trunk` or on a shared branch, run `fossil push CLONE -R FILE --once` to send the new public check-ins
    to the clone.
 5. Bring the work of your team back with `fossil pull CLONE -R FILE --once`. The table below lists
    the kinds of history that were tested and that Gossil reads after a pull. They are commits, a new
@@ -139,24 +139,27 @@ Gossil table.
 
 ## What is the same in both programs
 
-A shared commit writes the same bytes as `fossil commit` writes for the same files, comment, user and
-date. So the check-in has the same hash in both programs. The same holds for a shared branch from
+A commit on `trunk` or on a shared branch writes the same bytes as `fossil commit` writes for the same
+files, comment, user and date. So the check-in has the same hash in both programs. The same holds for a shared branch from
 `gos v branch new --scope shared` and a shared tag from `gos v tag add --scope shared`. Gossil also
 stores the old version of each changed file as a delta, as Fossil does.
 
 Recipes of the source tree compare each of these with the pinned Fossil:
 
-- `just shared-oracle` compares shared commits, a rebuild, an open, both forms of clone and a push.
+- `just shared-oracle` compares commits on `trunk`, a rebuild, an open, both forms of clone and a push.
 - `just branch-oracle` compares private and shared branches, and tags.
 - `just delta-oracle` compares the deltas of one history.
 
 ## Every stock Fossil command
 
-The test builds a fresh Gossil file for each case. The file has a private file, a shared check-in, a
-private branch, a shared branch, a private and a shared tag, and a task. The test runs the stock command
+The test builds a fresh Gossil SQLite file for each case. The SQLite file has a check-in on `trunk`, a private branch
+of two check-ins that adds a working file of its own, and a shared branch. It also has a private and a
+shared tag, and a task. Its working copy is at the tip of the private branch.
+
+The test runs the stock command
 on the file with `-R FILE`, in a stock checkout that `fossil open FILE trunk` made, or in a checkout of a
-stock clone, as the row says. Then it runs `gos v verify`, the reads of Gossil, a private commit and
-`gos i task create`. The verdict is the first of these that holds:
+stock clone, as the row says. Then it runs `gos v verify`, the reads of Gossil, a commit on the private
+branch and `gos i task create`. The verdict is the first of these that holds:
 
 - **destroys Gossil tables.** `gos v verify` exits with status 78 and says that the file lost its Gossil
   tables. Each `gos` command then refuses the file, and the backup is the only way back. Stock Fossil can
@@ -200,7 +203,7 @@ tables. Their rows give known examples, and are not complete.
 | `fossil branch new feature docs`, `fossil branch close docs`, `fossil branch reopen docs`, `fossil tag add release PUBLIC`, `fossil tag cancel v0.1 PUBLIC` and `fossil tag add stocktag PRIVATE`, each with `-R FILE`, where `feature`, `release` and `stocktag` are new names of letters only, `docs` is a shared branch and `v0.1` is a shared tag | safe | Gossil reads each of them as public history. Stock Fossil keeps a tag of a private check-in private, and Gossil shows it. Known unsafe variants: a tag with the name of a branch, a name that starts with `gossil-private/`, a close of `trunk`, a cancel of a private tag, and a `fossil branch new` from a check-in with a private tag, in the rows below. |
 | `fossil tag cancel` of a private tag, and `fossil branch new NAME PUBLIC -R FILE` where `PUBLIC` has a private tag | refused | The cancel, or the new check-in that cancels each tag of its basis, is a public artifact that names the private tag, so a push would send the name to a clone. Each `gos` command that writes refuses the file, and the message says `Do not push this file`. Cancel a private tag with `gos v tag cancel`, and start a branch from such a check-in with `gos v branch new`. |
 | `fossil commit --private`, `fossil branch new --private`, `fossil commit --branch gossil-private/NAME`, and `fossil amend`, `fossil branch new`, `fossil branch close`, `fossil branch reopen` or `fossil publish` of a private check-in or branch | refused | A public artifact that names a private check-in would send its hash to a clone. Gossil also refuses a private check-in that stock Fossil wrote, and a private artifact that `fossil publish` made public. Use `gos v branch close` and `gos v branch reopen` for a private branch. |
-| `fossil tag add --propagate`, `fossil branch hide`, `fossil branch unhide`, `fossil amend --date`, `fossil amend --branch`, `fossil amend --bgcolor`, `fossil amend --branchcolor`, `fossil amend --hide`, `fossil reparent`, and a close of `trunk` by `fossil amend --close`, `fossil branch close` or `fossil commit --close`, `fossil tag add` or `fossil tag cancel` of a branch name such as `trunk`, and `fossil tag add` or `fossil branch new` of a name that starts with `gossil-private/` | refused | They write tags that this build of Gossil does not read, such as `hidden`, `date`, `branch`, `parent`, `bgcolor` and `closed` on `trunk`, or a propagating tag. A tag with the name of a branch moves that branch. Gossil keeps `gossil-private/` names for its private lines. |
+| `fossil tag add --propagate`, `fossil branch hide`, `fossil branch unhide`, `fossil amend --date`, `fossil amend --branch`, `fossil amend --bgcolor`, `fossil amend --branchcolor`, `fossil amend --hide`, `fossil reparent`, and a close of `trunk` by `fossil amend --close`, `fossil branch close` or `fossil commit --close`, `fossil tag add` or `fossil tag cancel` of a branch name such as `trunk`, and `fossil tag add` or `fossil branch new` of a name that starts with `gossil-private/` | refused | They write tags that this build of Gossil does not read, such as `hidden`, `date`, `branch`, `parent`, `bgcolor` and `closed` on `trunk`, or a propagating tag. A tag with the name of a branch moves that branch. Gossil keeps each name that starts with `gossil-private/` to itself. |
 | `fossil wiki create --technote`, `fossil attachment add`, `fossil forum new`, `fossil alerts`, `fossil fts-config index on`, `fossil detach`, `fossil configuration reset`, `fossil test-content-put`, `fossil test-content-erase`, `fossil purge artifacts`, `fossil purge files` and `fossil purge checkins` in a stock checkout | refused | They write artifacts, tables or rows that this build does not read. Each `gos` command refuses the file, even a read. Some messages name no cause and no recovery, such as `unsupported optional native schema family: subscriberUname` after any `fossil alerts` command, even `fossil alerts settings`. |
 | A forum post, a technote, an attachment, a propagating tag, a hidden branch, an amend of a date or a close, a merge that renames a file, a merge with `--integrate`, a tag with the name of a branch, or a branch or tag whose name starts with `gossil-private/`, made in a stock clone and pulled, pushed or bundled into the Gossil file | refused | A pull brings each artifact of the clone, and this build reads none of these artifacts. Each `gos` command that writes refuses the file. The clone sends the artifact again on each later pull. |
 | `fossil configuration import TEXT`, `fossil configuration pull all CLONE` and `fossil configuration sync all CLONE` of newer ticket settings, and `fossil test-ticket-rebuild all`, each with `-R FILE` | tolerated | They write the ticket settings and the ticket rows that Gossil derives from the task artifacts again, and add no artifact. `gos v verify` accepts the new rows. Gossil stores the time of a task with more digits than stock Fossil derives, so in some runs the rows do not change. |
@@ -231,7 +234,8 @@ the set of stock commands that it supports, and that set will replace this table
 
 ## What stock Fossil sees of each Gossil action
 
-The test runs each Gossil action on a fresh Gossil file, at the tip of `trunk`. Then it makes a stock
+The test runs each Gossil action on a fresh Gossil file, in a working copy at the tip of `trunk`. An
+action on the private branch first runs `gos v update privbranch`. Then it makes a stock
 clone, pushes to an older clone and pulls into a third clone. It checks each clone for each private
 string and hash of the action. It also asks a stock server for the timeline and for each new private
 artifact. Last, it rebuilds a copy of the file with `fossil rebuild`, and clones the copy.
@@ -241,18 +245,16 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 
 | Gossil action | A stock clone, pull or push gets | A stock server on the Gossil file shows | After `fossil rebuild` | Notes |
 | --- | --- | --- | --- | --- |
-| A private commit | nothing | the private part | destroys Gossil tables | The private check-in and its files stay in the Gossil file. |
+| A commit on a private branch | nothing | the private part | destroys Gossil tables | The private check-in and its files stay in the Gossil file. |
 | A private branch, from `gos v branch new` or `gos v commit --branch` | nothing | the private part | destroys Gossil tables | The name of the branch stays private too. |
-| A shared commit | the public part | the private part | destroys Gossil tables | The clone gets the shared check-in. The private check-in that Gossil writes beside it stays out of the clone, but a stock server shows it. |
-| `gos v scope --scope shared` of a private file, then a shared commit | the public part | the private part | destroys Gossil tables | The clone gets the file, with the bytes of the shared commit. Its older private versions stay out of the clone. A stock server shows the private check-in of the commit. |
-| `gos v scope --scope private` of a shared file, then a shared commit, and later private edits of it | the public part | the private part | destroys Gossil tables | The clone gets a check-in without the file. Older public check-ins still hold the old versions. The later edits stay private. |
+| A commit on `trunk` | the public part | nothing private | destroys Gossil tables | The clone gets the check-in. Gossil writes no private check-in beside it. |
 | A task from `gos i init` or `gos i task create` | nothing | the private part | destroys Gossil tables | A task is a private Fossil ticket. |
 | A private tag | nothing | the private part | destroys Gossil tables | A stock checkout of the tagged check-in prints the name, as the first table says. |
 | A shared tag | the public part | nothing private | destroys Gossil tables | The clone gets the tag. |
 | `gos v branch close` and `gos v branch reopen` of a private branch | nothing | the private part | destroys Gossil tables | Gossil writes these as private artifacts, where stock Fossil would write public ones. |
 | `gos v branch close` and `gos v branch reopen` of a shared branch | the public part | nothing private | destroys Gossil tables | The clone gets the close and the reopen. |
 | A shared branch, from `gos v branch new --scope shared` | the public part | nothing private | destroys Gossil tables | The clone gets the branch. |
-| An add of an agentic file, such as `.agents/trace.md`, then a private commit | nothing | the private part | destroys Gossil tables | The add gives the file the private scope, so the commit records it in the private check-in only. |
+| An add of an agentic file, such as `.agents/trace.md` | nothing | nothing private | destroys Gossil tables | Until compartments come in a later release, add refuses a new path that the row `gossil-agentic-glob` matches, and the SQLite file stays as it was. A working file that the working copy tracked before stays tracked, and a commit on `trunk` makes it public. |
 | `gos v roles set` | nothing | nothing private | destroys Gossil tables | The list is the row `gossil-agentic-glob` of the table `config`. A clone over HTTP does not get it. `fossil clone FILE` keeps the table `config`, so its clone keeps the row. A rebuild keeps it too. |
 | `gos v source add` of a Git repository | nothing | the private part | destroys Gossil tables | The entry is a private Gest artifact that holds the label, with a private attachment that carries the anchor commits. The root stays in the Gossil tables. Gossil writes nothing into Git. |
 | A second checkout from `gos v open`, and `gos v close` of it | nothing | nothing private | destroys Gossil tables | A checkout lives in the Gossil tables. |
@@ -269,7 +271,7 @@ Recover in this order:
    clone. For a check-in, run `fossil purge checkins HASH` in a checkout of the clone. For another
    artifact, run `fossil purge artifacts HASH -R CLONE`.
 3. Make the change again with a `gos` command. Use `gos v branch close` or `gos v branch reopen` for a
-   private branch, `gos v scope` and a shared commit to publish a file, and `gos i` for a task.
+   private branch, a commit on `trunk` to publish a working file, and `gos i` for a task.
 
 The section [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds) of
 the guide gives each refusal and its message.

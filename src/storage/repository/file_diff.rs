@@ -373,7 +373,7 @@ fn work_rows<'a>(
 /// # Arguments
 /// * `tx` - The read transaction.
 /// * `principal` - The owner.
-/// * `line` - Both lines of the checkout.
+/// * `line` - The branches of the history and the version of the checkout.
 /// * `name` - The version name, or `None` for the version of the checkout.
 /// * `limits` - The ceilings of one artifact and one row.
 /// * `work` - The operation ledger.
@@ -429,7 +429,7 @@ impl LocalOwnerRepository {
     /// working files, and give the text to `out` as it comes.
     ///
     /// In one read transaction, the method makes the checks that every command makes, reads
-    /// both lines of the checkout and selects each version, as `update` does. With `--to`, it compares
+    /// the branches of the history and selects each version, as `update` does. With `--to`, it compares
     /// the two versions file by file in path order, as `fossil diff --from A --to B`
     /// does. Without it, it compares the version of `--from`, or the version that the
     /// checkout is at, with the working files, as `fossil diff` does. It finds the

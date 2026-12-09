@@ -1,10 +1,10 @@
-//! Install six accepted DDL inputs for catalog1 or empty catalog 10 inside the borrowed writer.
+//! Install six accepted DDL inputs for catalog1 or empty catalog 11 inside the borrowed writer.
 //!
 //! ## Recommendations
 //! Install only as part of complete repository initialization; validate before admission.
 use super::{StorageError, WriteTransaction, content::Budget, metered_query::SqlWork};
 
-/// Exact catalog1 schema inputs; catalog 10 substitutes its adapter and its checkout
+/// Exact catalog1 schema inputs; catalog 11 substitutes its adapter and its checkout
 /// tables at installation.
 const DDL: [&str; 6] = [
     include_str!("schema/native-repository.sql"),
@@ -57,19 +57,26 @@ fn encode_catalog_value(value: libsql::Value, bytes: &mut Vec<u8>) -> Result<(),
 /// The catalog that this build creates and that new routes admit (CAT-04).
 ///
 /// Older routes still admit catalog 1. A metered route admits only this catalog.
-pub(super) const NEWEST_CATALOG: i64 = 10;
+pub(super) const NEWEST_CATALOG: i64 = 11;
 
-/// The registered raw schema fingerprint of catalog 10 (CAT-04), which CAT-T02 compares.
+/// The registered raw schema fingerprint of catalog 11 (CAT-04), which CAT-T02 compares.
 ///
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
-const CATALOG10_FINGERPRINT: &str =
-    "4ec63cd5576a9ef3c446146206ddeb2d756178916da7429e605d1a891a167e8f";
+const CATALOG11_FINGERPRINT: &str =
+    "710eeb74e944c875f56ddb9ee610ad07bf4bb09a07b9fb4af5e16b996bfc85a7";
 
-/// The registered fingerprint of catalog 10 with the lock against stock Fossil, which
-/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG10_FINGERPRINT`].
-const CATALOG10_LOCKED_FINGERPRINT: &str =
-    "6c37888fd046f2c6f4c8e65dd2ae8c497fa54f174759dedcdb3688876e465dd9";
+/// The registered fingerprint of catalog 11 with the lock against stock Fossil, which
+/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG11_FINGERPRINT`].
+const CATALOG11_LOCKED_FINGERPRINT: &str =
+    "5d128c096951d85ce4cd12bde41317a2e34c8b7258871c6bffae970f6f648af6";
+
+/// The fingerprints of catalog 10, of Gossil 0.56.0 to 0.56.3, without and with the lock
+/// against stock Fossil. Each command refuses them as an older catalog, with exit 78.
+const CATALOG10_FINGERPRINTS: [&str; 2] = [
+    "4ec63cd5576a9ef3c446146206ddeb2d756178916da7429e605d1a891a167e8f",
+    "6c37888fd046f2c6f4c8e65dd2ae8c497fa54f174759dedcdb3688876e465dd9",
+];
 
 /// The fingerprints of catalog 9, of Gossil 0.46.0 to 0.55.0, without and with the lock
 /// against stock Fossil. Each command refuses them as an older catalog, with exit 78.
@@ -109,6 +116,17 @@ const CATALOG8_FINGERPRINT: &str =
 const CATALOG7_FINGERPRINTS: [&str; 2] = [
     "c07543b520ad96a180cc350df7381017a5accb9db2ae025b3c3ae1d611bcc889",
     "857de5f1d64408aef9d3e3e8ae9cb00ec8f0aff289a0fd821fe63690643a5d66",
+];
+
+/// The tables of catalog 10 that catalog 11 drops, which held the scope of each path and
+/// the selectors. A working copy has one head, so no command writes them.
+const CATALOG10_ONLY_NAMES: [&str; 6] = [
+    "g_checkin_scope",
+    "g_path_scope",
+    "g_pending_path",
+    "g_selector",
+    "g_selector_member",
+    "g_selector_revision",
 ];
 
 /// The names that catalog 10 adds to catalog 9, which are the tables and indexes of the
@@ -188,12 +206,16 @@ fn encoded_catalog_len(rows: &[Vec<libsql::Value>]) -> Result<usize, StorageErro
 fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     use std::collections::BTreeSet;
     let required: BTreeSet<&str> = include_str!("schema/required-names.txt").lines().collect();
-    let required10: BTreeSet<&str> = include_str!("schema/required-names-catalog10.txt")
+    let required11: BTreeSet<&str> = include_str!("schema/required-names-catalog11.txt")
         .lines()
         .collect();
+    // Catalog 10 has each name of catalog 11 and the tables of the scope of each path and
+    // of the selectors, so that its fingerprints name it.
+    let mut catalog10 = required11.clone();
+    catalog10.extend(CATALOG10_ONLY_NAMES);
     // Catalog 9 has each name of catalog 10 but the names of the compartment addressing
-    // amendment, so that its fingerprints name it.
-    let mut catalog9 = required10.clone();
+    // amendment.
+    let mut catalog9 = catalog10.clone();
     for name in CATALOG10_NAMES {
         catalog9.remove(name);
     }
@@ -207,7 +229,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         let Some(libsql::Value::Text(name)) = row.get(1) else {
             return Err(StorageError::state("corrupt schema object name"));
         };
-        if !required.contains(name.as_str()) && !required10.contains(name.as_str()) {
+        if !required.contains(name.as_str()) && !catalog10.contains(name.as_str()) {
             let trigger = row.first() == Some(&libsql::Value::Text("trigger".into()));
             let optional = ["fx_", "ticket", "fts", "subscriber", "alert"]
                 .iter()
@@ -227,7 +249,12 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         }
     }
     let seen: BTreeSet<&str> = seen.iter().map(String::as_str).collect();
-    if seen != required && seen != required10 && seen != catalog9 && seen != older {
+    if seen != required
+        && seen != required11
+        && seen != catalog10
+        && seen != catalog9
+        && seen != older
+    {
         return Err(StorageError::state(
             "missing required repository catalog object",
         ));
@@ -236,7 +263,8 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG10_FINGERPRINT | CATALOG10_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG11_FINGERPRINT | CATALOG11_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        hash if CATALOG10_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(10)),
         hash if CATALOG9_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(9)),
         CATALOG8_FINGERPRINT => Err(StorageError::older_catalog(8)),
         hash if CATALOG7_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(7)),
@@ -343,7 +371,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn install_schema(&mut self) -> Result<(), StorageError> {
         self.install_schema_catalog(false).await
     }
-    /// Install the exact catalog 10 adapter and checkout tables with the four unchanged
+    /// Install the exact catalog 11 adapter and checkout tables with the four unchanged
     /// base DDL inputs.
     /// # Returns
     /// Success after all schema inputs execute inside the owned writer.
@@ -366,8 +394,8 @@ impl WriteTransaction<'_> {
         let result = async {
             for (index, sql) in DDL.into_iter().enumerate() {
                 let sql = match (newest, index) {
-                    (true, 1) => include_str!("schema/adapter-catalog10.sql"),
-                    (true, 2) => include_str!("schema/checkout-catalog10.sql"),
+                    (true, 1) => include_str!("schema/adapter-catalog11.sql"),
+                    (true, 2) => include_str!("schema/checkout-catalog11.sql"),
                     _ => sql,
                 };
                 self.connection().execute_batch(sql).await?;

@@ -27,13 +27,12 @@ pub struct CheckoutView {
     pub checkout_id: String,
     /// Canonical directory verified against its retained device and inode.
     pub registered_root: PathBuf,
-    /// Actual authenticated public initial check-in name.
-    pub shared_head: String,
-    /// Current private combined check-in, absent before the first recording.
-    pub combined_head: Option<String>,
+    /// The one head of the working copy: the check-in that it is at, public or private.
+    /// It is the shared root before the first commit or update.
+    pub head: String,
     /// Number of committed private recordings in this checkout.
     pub generation: u64,
-    /// Persisted pending version; advances once per changed tracking, scope or recording operation.
+    /// Persisted pending version; advances once per changed tracking or recording operation.
     pub pending_version: u64,
 }
 
@@ -181,7 +180,7 @@ impl LocalOwnerRepository {
                 let head = tx.public_root().await?;
                 registration_boundary(8)?;
                 tx.execute_bound(
-                    "INSERT INTO g_checkout VALUES(?1,?2,?3,NULL,0,0,'ready')",
+                    "INSERT INTO g_checkout(checkout_id,root,head,generation,pending_version,availability) VALUES(?1,?2,?3,0,0,'ready')",
                     vec![
                         Value::Text(checkout_id.into()),
                         Value::Text(root.to_str().unwrap().into()),
@@ -397,7 +396,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for the exact newest catalog, catalog 10.
+    /// Success only for the exact newest catalog, catalog 11.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {
@@ -476,7 +475,7 @@ impl WriteTransaction<'_> {
                 .checked_add(256)
                 .ok_or_else(|| StorageError::state("checkout view work overflow"))?,
         )?;
-        let sizes = self.query_bound("SELECT count(*),coalesce(sum(length(CAST(root AS BLOB))+length(CAST(shared_head AS BLOB))+coalesce(length(CAST(combined_head AS BLOB)),0)),0) FROM g_checkout WHERE checkout_id=?1", vec![Value::Text(id.into())]).await?;
+        let sizes = self.query_bound("SELECT count(*),coalesce(sum(length(CAST(root AS BLOB))+length(CAST(head AS BLOB))),0) FROM g_checkout WHERE checkout_id=?1", vec![Value::Text(id.into())]).await?;
         charge_checkout_view(&sizes, principal, id, budget)?;
         // Admission reads no folder, so that a moved folder of one checkout blocks no
         // other. A command reads the view of its own checkout, whose folder must still
@@ -501,7 +500,7 @@ impl WriteTransaction<'_> {
     ) -> Result<CheckoutView, StorageError> {
         let rows = self
             .query_bound(
-                "SELECT root,shared_head,combined_head,generation,pending_version FROM g_checkout WHERE checkout_id=?1",
+                "SELECT root,head,generation,pending_version FROM g_checkout WHERE checkout_id=?1",
                 vec![Value::Text(id.into())],
             )
             .await?;
@@ -638,10 +637,10 @@ fn checkout_view_from_rows(
     let [row] = rows else {
         return Err(StorageError::state("checkout unavailable"));
     };
+    // A working copy has one head, the check-in that it is at.
     let [
         Value::Text(root),
         Value::Text(head),
-        combined,
         Value::Integer(generation),
         Value::Integer(pending),
     ] = row.as_slice()
@@ -652,20 +651,11 @@ fn checkout_view_from_rows(
         u64::try_from(*pending).map_err(|_| StorageError::state("invalid checkout view"))?;
     let generation =
         u64::try_from(*generation).map_err(|_| StorageError::state("invalid checkout view"))?;
-    // A checkout with no combined head has no private line: it is at the shared
-    // root before the first check-in, or at a shared check-in. A combined head
-    // needs a check-in.
-    let combined_head = match combined {
-        Value::Null => None,
-        Value::Text(value) if generation > 0 => Some(value.clone()),
-        _ => return Err(StorageError::state("invalid checkout view")),
-    };
     Ok(CheckoutView {
         repository_id: principal.repository.clone(),
         checkout_id: id.into(),
         registered_root: PathBuf::from(root),
-        shared_head: head.clone(),
-        combined_head,
+        head: head.clone(),
         generation,
         pending_version,
     })
@@ -995,7 +985,6 @@ mod defensive_controls {
         let valid = vec![
             Value::Text("/root".into()),
             Value::Text("shared".into()),
-            Value::Null,
             Value::Integer(0),
             Value::Integer(7),
         ];
@@ -1007,17 +996,16 @@ mod defensive_controls {
                 repository_id: "repository".into(),
                 checkout_id: "work".into(),
                 registered_root: PathBuf::from("/root"),
-                shared_head: "shared".into(),
-                combined_head: None,
+                head: "shared".into(),
                 generation: 0,
                 pending_version: 7,
             }
         );
         let mut recorded = valid.clone();
-        recorded[2] = Value::Text("private".into());
-        recorded[3] = Value::Integer(2);
+        recorded[1] = Value::Text("private".into());
+        recorded[2] = Value::Integer(2);
         let changed = checkout_view_from_rows(&principal, "work", &[recorded.clone()]).unwrap();
-        assert_eq!(changed.combined_head.as_deref(), Some("private"));
+        assert_eq!(changed.head, "private");
         assert_eq!(changed.generation, 2);
         assert_eq!(changed.pending_version, 7);
         for rows in [vec![], vec![valid.clone(), valid.clone()]] {
@@ -1028,13 +1016,13 @@ mod defensive_controls {
                 "checkout unavailable"
             );
         }
-        let mut corrupt = vec![vec![], vec![Value::Null; 5]];
-        for index in [0, 1, 3, 4] {
+        let mut corrupt = vec![vec![], vec![Value::Null; 4]];
+        for index in [0, 1, 2, 3] {
             let mut row = valid.clone();
             row[index] = Value::Null;
             corrupt.push(row);
         }
-        for index in [3, 4] {
+        for index in [2, 3] {
             for value in [
                 Value::Integer(-1),
                 Value::Text("1".into()),
@@ -1045,21 +1033,12 @@ mod defensive_controls {
                 corrupt.push(row);
             }
         }
-        // A recorded checkout with no combined head and no private line is at a
-        // shared check-in or the root, so it decodes.
-        let mut root = recorded.clone();
-        root[2] = Value::Null;
-        assert_eq!(
-            checkout_view_from_rows(&principal, "work", &[root])
-                .unwrap()
-                .combined_head,
-            None
-        );
-        let mut premature = valid.clone();
-        premature[2] = Value::Text("private".into());
-        corrupt.push(premature);
+        // A row of the old shape, with a second head, never decodes.
+        let mut pair = valid.clone();
+        pair.insert(2, Value::Text("private".into()));
+        corrupt.push(pair);
         let mut blob = recorded;
-        blob[2] = Value::Blob(b"private".to_vec());
+        blob[1] = Value::Blob(b"private".to_vec());
         corrupt.push(blob);
         for row in corrupt {
             assert_eq!(

@@ -4,9 +4,8 @@
 //! Run these controls with the accepted tracking base and complete private admission checks.
 use gossil::artifact::ParseLimits;
 use gossil::storage::{
-    AdmissionLimits, CheckoutView, InitializeOptions, Limits, LocalOwnerRepository, PathScope,
-    PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, StorageError,
-    TrackingLimits,
+    AdmissionLimits, CheckoutView, CommitOptions, InitializeOptions, Limits, LocalOwnerRepository,
+    PrivateRecordingOutcome, PrivateRecordingRequest, StorageError, TrackingLimits,
 };
 use libsql::Value;
 use std::{
@@ -59,6 +58,20 @@ fn tracking() -> TrackingLimits {
     }
 }
 
+/// Give the options of a commit at `view`: a commit at the shared root starts the
+/// private branch `work`, and a commit at a later head follows its branch.
+/// # Arguments
+/// * `view` - The view of the working copy.
+/// * `shared_root` - The hash of the shared root.
+/// # Returns
+/// The options of the commit.
+fn branch_at(view: &CheckoutView, shared_root: &str) -> CommitOptions<'static> {
+    CommitOptions {
+        branch: (view.head == shared_root).then_some("work"),
+        ..CommitOptions::default()
+    }
+}
+
 /// Retain a canonical working root and owned initialized repository fixture.
 struct Fixture {
     /// Owns the disposable directory through every reopen assertion.
@@ -71,6 +84,8 @@ struct Fixture {
     owner: LocalOwnerRepository,
     /// Complete expected public checkout snapshot.
     view: CheckoutView,
+    /// The hash of the shared root, the head before the first commit.
+    shared_root: String,
 }
 impl Fixture {
     /// Initialize and enroll two regular/binary paths without hidden scope selection.
@@ -114,31 +129,12 @@ impl Fixture {
             repo,
             root,
             owner,
+            shared_root: view.head.clone(),
             view,
         }
     }
-    /// Select explicit immutable private scope for each currently tracked fixture path.
-    /// # Arguments
-    /// * `paths` - Exact paths to select.
-    /// # Returns
-    /// Updates the retained expected checkout view.
-    /// # Panics
-    /// Panics on fixture setup failure.
-    async fn private(&mut self, paths: &[&str]) {
-        let selections: Vec<_> = paths
-            .iter()
-            .map(|path| PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        self.view = self
-            .owner
-            .select_path_scopes("work", &self.view, &selections, limits(), tracking())
-            .await
-            .unwrap();
-    }
-    /// Invoke the stable recording request with explicit all-tracked private intent.
+    /// Invoke the stable recording request with the complete tracked set. A commit at
+    /// the shared root starts the private branch `work`, and each later commit follows it.
     /// # Arguments
     /// * `paths` - Exact duplicate-free complete tracked set.
     /// * `date` - Explicit native date token.
@@ -153,19 +149,20 @@ impl Fixture {
         date: &[u8],
         comment: &[u8],
     ) -> Result<PrivateRecordingOutcome, StorageError> {
+        let options = branch_at(&self.view, &self.shared_root);
         self.owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &self.view,
                     paths,
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment,
                     date,
                 },
+                options,
                 limits(),
                 tracking(),
             )
@@ -275,7 +272,8 @@ async fn mutate(path: &Path, sql: &str) {
 }
 
 #[tokio::test]
-/// Three real recordings reproduce the native five/eight/three/four/eleven fixture.
+/// Three real recordings on a private branch reproduce the native three/five/three/four/nine
+/// fixture.
 /// # Arguments
 /// No arguments.
 /// # Returns
@@ -284,8 +282,7 @@ async fn mutate(path: &Path, sql: &str) {
 /// Panics on any contract regression.
 async fn three_commits_exact_native_projection_and_reopen() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
-    let shared = f.view.shared_head.clone();
+    let shared = f.view.head.clone();
     let clock_before = fixture_date(&f.repo, "now").await;
     let one = f.changed(&["b", "a"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"a2").unwrap();
@@ -297,27 +294,31 @@ async fn three_commits_exact_native_projection_and_reopen() {
         .add_files("work", &["c"], &f.view, limits(), tracking())
         .await
         .unwrap();
-    f.private(&["c"]).await;
     let three = f.changed(&["c", "b", "a"], b"2026-11-20T00:00:03").await;
-    assert_eq!(rows(&f.repo,"SELECT (SELECT count(*) FROM plink),(SELECT count(*) FROM mlink),(SELECT count(*) FROM filename),(SELECT count(*) FROM event),(SELECT count(*) FROM tagxref)").await,vec![vec![Value::Integer(5),Value::Integer(8),Value::Integer(3),Value::Integer(4),Value::Integer(11)]]);
+    assert_eq!(rows(&f.repo,"SELECT (SELECT count(*) FROM plink),(SELECT count(*) FROM mlink),(SELECT count(*) FROM filename),(SELECT count(*) FROM event),(SELECT count(*) FROM tagxref)").await,vec![vec![Value::Integer(3),Value::Integer(5),Value::Integer(3),Value::Integer(4),Value::Integer(9)]]);
     assert_eq!(
         rows(&f.repo, "SELECT count(*) FROM mlink WHERE pid=-1").await,
         vec![vec![Value::Integer(0)]]
     );
-    assert_eq!(rows(&f.repo,"SELECT count(*) FROM mlink WHERE mid=(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1) AND isaux=1 AND pid=0").await,vec![vec![Value::Integer(2)]]);
-    for (name, parent) in [
-        (&one, format!("P {shared}\n")),
-        (&two, format!("P {one} {shared}\n")),
-        (&three, format!("P {two} {shared}\n")),
+    assert_eq!(
+        rows(&f.repo, "SELECT count(*) FROM mlink WHERE isaux=1").await,
+        vec![vec![Value::Integer(0)]]
+    );
+    // Each check-in has one parent, and only the first has T cards: those of a new
+    // private branch.
+    for (name, parent, cards) in [
+        (&one, format!("P {shared}\n"), 3),
+        (&two, format!("P {one}\n"), 0),
+        (&three, format!("P {two}\n"), 0),
     ] {
         let bytes = f.owner.read_content(name, limits().content).await.unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains(&parent));
-        assert_eq!(text.lines().filter(|s| s.starts_with("T ")).count(), 3);
+        assert_eq!(text.lines().filter(|s| s.starts_with("T ")).count(), cards);
     }
     let clock_after = fixture_date(&f.repo, "now").await;
     assert_complete_three_tree_oracle(&f, [&one, &two, &three], clock_before, clock_after).await;
-    assert_eq!(f.view.shared_head, shared);
+    assert_eq!(f.view.head, three);
     assert_eq!(f.view.generation, 3);
     let expected = f.view.clone();
     let Fixture {
@@ -347,8 +348,7 @@ async fn three_commits_exact_native_projection_and_reopen() {
 /// Panics on a recording, native projection, reopen or no-op regression.
 async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
-    let shared = f.view.shared_head.clone();
+    let mut first_date = None;
     for (index, (date, expected)) in [
         (b"2026-11-20T12:00:00".as_slice(), Value::Integer(2461365)),
         (b"2026-11-21T12:00:00".as_slice(), Value::Integer(2461366)),
@@ -363,8 +363,8 @@ async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() 
     {
         let bytes = format!("date case {index}").into_bytes();
         std::fs::write(f.root.join("a"), &bytes).unwrap();
-        f.changed(&["a", "b"], date).await;
-        assert_eq!(f.view.shared_head, shared);
+        let head = f.changed(&["a", "b"], date).await;
+        assert_eq!(f.view.head, head);
         assert_eq!(f.view.generation, index as u64 + 1);
         let selected = "(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1)";
         assert_eq!(
@@ -381,15 +381,25 @@ async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() 
                 &format!("SELECT mtime FROM plink WHERE cid={selected} ORDER BY isprim DESC")
             )
             .await,
-            vec![vec![expected.clone()]; if index == 0 { 1 } else { 2 }]
+            vec![vec![expected.clone()]]
         );
+        // The first check-in has the three T cards of a new branch. Each later one
+        // takes the two propagated tags of the first, with the date of the first.
+        if index == 0 {
+            first_date = Some(expected.clone());
+        }
+        let tags = if index == 0 {
+            vec![vec![expected]; 3]
+        } else {
+            vec![vec![first_date.clone().unwrap()]; 2]
+        };
         assert_eq!(
             rows(
                 &f.repo,
                 &format!("SELECT mtime FROM tagxref WHERE rid={selected} ORDER BY tagid")
             )
             .await,
-            vec![vec![expected]; 3]
+            tags
         );
         let mut reopened = LocalOwnerRepository::open(&f.repo, limits()).await.unwrap();
         assert_eq!(
@@ -420,23 +430,22 @@ async fn private_numeric_dates_preserve_affinity_through_recording_and_reopen() 
 /// Panics if the commit records a check-in or changes another row.
 async fn nochange_with_no_new_time_changes_only_the_stamp() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let before = snapshot(&f.repo).await;
     let outcome = f
         .owner
-        .commit_private_tracked_files(
+        .commit_with_options(
             "work",
             PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: true,
                 expected: &f.view,
                 paths: &["a", "b"],
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"no change",
                 date: b"2026-11-20T00:00:02",
             },
+            branch_at(&f.view, &f.shared_root),
             limits(),
             tracking(),
         )
@@ -461,14 +470,12 @@ async fn nochange_with_no_new_time_changes_only_the_stamp() {
 }
 
 #[tokio::test]
-/// A commit of each scope refuses an empty, NUL or non-UTF-8 actor, and a NUL or
-/// non-UTF-8 comment, with a message that names its scope, and changes no table.
+/// A commit from a public head and from a private head refuses an empty, NUL or
+/// non-UTF-8 actor, and a NUL or non-UTF-8 comment, and changes no table.
 /// # Panics
-/// Panics if a request passes, names another scope or changes a table.
-async fn bad_actor_or_comment_refusal_names_the_scope() {
+/// Panics if a request passes or changes a table.
+async fn bad_actor_or_comment_refusal_changes_nothing() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
-    let before = snapshot(&f.repo).await;
     let good: (&[u8], &[u8]) = (b"Owner", b"valid");
     let requests: [(&[u8], &[u8]); 5] = [
         (b"", good.1),
@@ -477,25 +484,29 @@ async fn bad_actor_or_comment_refusal_names_the_scope() {
         (good.0, b"com\0ment"),
         (good.0, b"\xfe\xff"),
     ];
-    for (scope, name) in [
-        (PathScope::Private, "private"),
-        (PathScope::Shared, "shared"),
-    ] {
+    // The head is the shared root first, and then the first check-in of the private
+    // branch `work`.
+    for private in [false, true] {
+        if private {
+            f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
+            std::fs::write(f.root.join("a"), b"a2").unwrap();
+        }
+        let before = snapshot(&f.repo).await;
         for (actor, comment) in requests {
             let error = f
                 .owner
-                .commit_private_tracked_files(
+                .commit_with_options(
                     "work",
                     PrivateRecordingRequest {
                         clock: None,
                         hash_every_file: false,
                         expected: &f.view,
                         paths: &["a", "b"],
-                        scope,
                         actor,
                         comment,
-                        date: b"2026-11-20T00:00:01",
+                        date: b"2026-11-20T00:00:02",
                     },
+                    branch_at(&f.view, &f.shared_root),
                     limits(),
                     tracking(),
                 )
@@ -504,12 +515,12 @@ async fn bad_actor_or_comment_refusal_names_the_scope() {
                 .unwrap();
             assert_eq!(
                 error.to_string(),
-                format!("unsupported {name} recording request"),
-                "{actor:?} {comment:?}"
+                "unsupported recording request",
+                "{private} {actor:?} {comment:?}"
             );
         }
+        assert_eq!(snapshot(&f.repo).await, before);
     }
-    assert_eq!(snapshot(&f.repo).await, before);
 }
 
 #[tokio::test]
@@ -522,7 +533,6 @@ async fn bad_actor_or_comment_refusal_names_the_scope() {
 /// Panics if any native value/counter/classification changes or malformed metadata passes.
 async fn nochange_and_metadata_refusals_preserve_every_table() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let old = without_stamp(snapshot(&f.repo).await);
     let view = f.view.clone();
@@ -568,18 +578,18 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
     for actor in [b"".as_slice(), b"\0".as_slice(), b"\xff".as_slice()] {
         assert!(
             f.owner
-                .commit_private_tracked_files(
+                .commit_with_options(
                     "work",
                     PrivateRecordingRequest {
                         clock: None,
                         hash_every_file: false,
                         expected: &f.view,
                         paths: &["a", "b"],
-                        scope: PathScope::Private,
                         actor,
                         comment: b"valid",
                         date: b"2026-11-20T00:00:02"
                     },
+                    branch_at(&f.view, &f.shared_root),
                     limits(),
                     tracking()
                 )
@@ -591,22 +601,22 @@ async fn nochange_and_metadata_refusals_preserve_every_table() {
 }
 
 #[tokio::test]
-/// Mode-only change creates a manifest and primary/auxiliary links without replacing content.
+/// Mode-only change creates a manifest and its one primary link, as a check-in with one
+/// parent has no auxiliary link, without replacing content.
 /// # Arguments
 /// No arguments.
 /// # Returns
 /// Unit for exact mode-only behavior.
 /// # Panics
 /// Panics on native identity or projection regression.
-async fn mode_only_retains_payload_receipt_and_uses_zero_auxiliary_parent_content() {
+async fn mode_only_retains_payload_receipt_and_writes_one_primary_link() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let payload=rows(&f.repo,"SELECT b.rid,b.uuid,b.rcvid,b.content FROM blob b WHERE b.rid IN(SELECT rid FROM g_vfile) ORDER BY b.rid").await;
     std::fs::set_permissions(f.root.join("a"), std::fs::Permissions::from_mode(0o755)).unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
     assert_eq!(rows(&f.repo,"SELECT b.rid,b.uuid,b.rcvid,b.content FROM blob b WHERE b.rid IN(SELECT rid FROM g_vfile) ORDER BY b.rid").await,payload);
-    assert_eq!(rows(&f.repo,"SELECT pid=fid,isaux,mperm FROM mlink WHERE mid=(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1) ORDER BY isaux").await,vec![vec![Value::Integer(1),Value::Integer(0),Value::Integer(1)],vec![Value::Integer(0),Value::Integer(1),Value::Integer(1)]]);
+    assert_eq!(rows(&f.repo,"SELECT pid=fid,isaux,mperm FROM mlink WHERE mid=(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1) ORDER BY isaux").await,vec![vec![Value::Integer(1),Value::Integer(0),Value::Integer(1)]]);
 }
 
 #[tokio::test]
@@ -630,7 +640,6 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
         .unwrap();
     let mut paths = vec!["a", "b"];
     paths.extend(added.iter().copied());
-    f.private(&paths).await;
     let before = snapshot(&f.repo).await;
     let gone = f.root.join(&names[0]);
     std::fs::remove_file(&gone).unwrap();
@@ -638,18 +647,18 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
     small.parser.input_bytes = 2048;
     let error = f
         .owner
-        .commit_private_tracked_files(
+        .commit_with_options(
             "work",
             PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &paths,
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"too large",
                 date: b"2026-11-20T00:00:01",
             },
+            branch_at(&f.view, &f.shared_root),
             small,
             tracking(),
         )
@@ -675,7 +684,6 @@ async fn a_manifest_over_the_input_ceiling_is_refused_and_changes_no_table() {
 /// Panics if the commit over a corrupt unchanged row fails, or the proof admits it.
 async fn commit_trusts_carried_content_and_verify_refuses_it() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     mutate(
         &f.repo,
@@ -695,10 +703,9 @@ async fn commit_trusts_carried_content_and_verify_refuses_it() {
 /// # Returns
 /// Unit for recorded-plus-pending admission and dedup behavior.
 /// # Panics
-/// Panics on implicit future scope, premature writes or changed existing provenance.
-async fn recorded_plus_new_unselected_then_dedup_recording() {
+/// Panics on a partial set that passes, premature writes or changed existing provenance.
+async fn recorded_plus_new_partial_then_dedup_recording() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let original=rows(&f.repo,"SELECT b.rid,b.uuid,b.rcvid,b.content FROM blob b JOIN g_vfile v ON v.rid=b.rid WHERE v.pathname='a'").await;
     std::fs::write(f.root.join("c"), b"a1").unwrap();
@@ -714,25 +721,11 @@ async fn recorded_plus_new_unselected_then_dedup_recording() {
     );
     let before = snapshot(&f.repo).await;
     assert!(
-        f.record(&["a", "b", "c"], b"2026-11-20T00:00:02", b"unselected")
-            .await
-            .is_err()
-    );
-    assert!(
         f.record(&["a", "b"], b"2026-11-20T00:00:02", b"partial")
             .await
             .is_err()
     );
     assert_eq!(snapshot(&f.repo).await, before);
-    assert_eq!(
-        rows(&f.repo, "SELECT count(*) FROM g_path_scope WHERE path='c'").await,
-        vec![vec![Value::Integer(0)]]
-    );
-    assert_eq!(
-        rows(&f.repo, "SELECT count(*) FROM g_pending_path").await,
-        vec![vec![Value::Integer(0)]]
-    );
-    f.private(&["c"]).await;
     f.changed(&["c", "a", "b"], b"2026-11-20T00:00:02").await;
     assert_eq!(rows(&f.repo,"SELECT b.rid,b.uuid,b.rcvid,b.content FROM blob b JOIN g_vfile v ON v.rid=b.rid WHERE v.pathname='a'").await,original);
     assert_eq!(
@@ -755,7 +748,7 @@ async fn recorded_plus_new_unselected_then_dedup_recording() {
 /// Panics on private promotion or changed public blob provenance.
 async fn public_payload_reuse_does_not_reclassify_native_identity() {
     let mut f = Fixture::new().await;
-    let shared = f.view.shared_head.clone();
+    let shared = f.view.head.clone();
     let bytes = f
         .owner
         .read_content(&shared, limits().content)
@@ -767,7 +760,6 @@ async fn public_payload_reuse_does_not_reclassify_native_identity() {
         "SELECT rid,uuid,rcvid,content FROM blob ORDER BY rid",
     )
     .await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     assert_eq!(rows(&f.repo,"SELECT rid,uuid,rcvid,content FROM blob WHERE rid=(SELECT rid FROM g_vfile WHERE pathname='a')").await,original);
     assert_eq!(
@@ -789,43 +781,41 @@ async fn public_payload_reuse_does_not_reclassify_native_identity() {
 }
 
 #[tokio::test]
-/// Every one of the seven public expectation fields participates in no-op admission.
+/// Every one of the six public expectation fields participates in no-op admission.
 /// # Arguments
 /// No arguments.
 /// # Returns
 /// Unit after stale expectation refusals preserve all native tables.
 /// # Panics
 /// Panics if a stale or foreign field is ignored.
-async fn stale_each_of_all_seven_expectation_fields_refuses_even_nochange() {
+async fn stale_each_of_all_six_expectation_fields_refuses_even_nochange() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let before = snapshot(&f.repo).await;
-    for field in 0..7 {
+    for field in 0..6 {
         let mut wanted = f.view.clone();
         match field {
             0 => wanted.repository_id.push('x'),
             1 => wanted.checkout_id.push('x'),
             2 => wanted.registered_root.push("foreign"),
-            3 => wanted.shared_head = "0".repeat(64),
-            4 => wanted.combined_head = None,
-            5 => wanted.generation += 1,
+            3 => wanted.head = "0".repeat(64),
+            4 => wanted.generation += 1,
             _ => wanted.pending_version += 1,
         };
         assert!(
             f.owner
-                .commit_private_tracked_files(
+                .commit_with_options(
                     "work",
                     PrivateRecordingRequest {
                         clock: None,
                         hash_every_file: false,
                         expected: &wanted,
                         paths: &["a", "b"],
-                        scope: PathScope::Private,
                         actor: b"Owner",
                         comment: b"no-op",
                         date: b"2026-11-20T00:00:02"
                     },
+                    branch_at(&f.view, &f.shared_root),
                     limits(),
                     tracking()
                 )
@@ -837,31 +827,13 @@ async fn stale_each_of_all_seven_expectation_fields_refuses_even_nochange() {
 }
 
 #[tokio::test]
-/// Partial, duplicate and unselected requests, and a private or shared request over
-/// a mixed set of scopes, never produce canonical rows.
-/// # Arguments
-/// No arguments.
-/// # Returns
-/// Unit after complete pre-mutation refusal controls.
+/// Partial, duplicate and unknown sets of paths never produce canonical rows.
 /// # Panics
-/// Panics on unsupported-scope acceptance or database mutation.
-async fn selection_and_explicit_scope_refusals_are_atomic() {
+/// Panics if a bad set passes or changes the database.
+async fn partial_and_duplicate_sets_are_refused_atomically() {
     let mut f = Fixture::new().await;
     let before = snapshot(&f.repo).await;
-    assert!(
-        f.record(&["a", "b"], b"2026-11-20T00:00:01", b"unselected")
-            .await
-            .is_err()
-    );
-    assert_eq!(snapshot(&f.repo).await, before);
-    f.private(&["a"]).await;
-    let before = snapshot(&f.repo).await;
-    for paths in [
-        &["a"][..],
-        &["a", "a"][..],
-        &["a", "b"][..],
-        &["a", "b", "unknown"][..],
-    ] {
+    for paths in [&["a"][..], &["a", "a"][..], &["a", "b", "unknown"][..]] {
         assert!(
             f.record(paths, b"2026-11-20T00:00:01", b"bad set")
                 .await
@@ -869,69 +841,7 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
         );
     }
     assert_eq!(snapshot(&f.repo).await, before);
-    f.view = f
-        .owner
-        .select_path_scopes(
-            "work",
-            &f.view,
-            &[PathScopeSelection {
-                path: "b".into(),
-                scope: PathScope::Shared,
-            }],
-            limits(),
-            tracking(),
-        )
-        .await
-        .unwrap();
-    // A request over a mixed set records the files of its scope. The private commit
-    // records `a`, and the shared commit after it records `b` and the private check-in
-    // that includes it.
-    let PrivateRecordingOutcome::Recorded {
-        view,
-        changed,
-        paired,
-        ..
-    } = f
-        .record(&["a", "b"], b"2026-11-20T00:00:01", b"mixed")
-        .await
-        .unwrap()
-    else {
-        panic!("the private commit recorded nothing");
-    };
-    assert_eq!((changed.as_slice(), paired), (&["a".to_owned()][..], None));
-    f.view = view;
-    let PrivateRecordingOutcome::Recorded {
-        view,
-        changed,
-        paired,
-        native_name,
-        withdrawn,
-    } = f
-        .owner
-        .commit_private_tracked_files(
-            "work",
-            PrivateRecordingRequest {
-                clock: None,
-                hash_every_file: false,
-                expected: &f.view,
-                paths: &["a", "b"],
-                scope: PathScope::Shared,
-                actor: b"Owner",
-                comment: b"shared",
-                date: b"2026-11-20T00:00:02",
-            },
-            limits(),
-            tracking(),
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("the shared commit recorded nothing");
-    };
-    assert_eq!(changed, ["b"]);
-    assert!(withdrawn.is_empty());
-    assert_eq!(view.shared_head, native_name);
-    assert_eq!(view.combined_head, paired);
+    f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     f.owner.verify(limits()).await.unwrap();
 }
 
@@ -945,25 +855,24 @@ async fn selection_and_explicit_scope_refusals_are_atomic() {
 /// Panics if any refused request leaves content, counters or metadata behind.
 async fn capture_and_per_file_ceiling_failures_are_atomic() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     let before = snapshot(&f.repo).await;
     // File `a` has 2 bytes and file `b` 3, so only `b` is over each ceiling.
     let mut small = tracking();
     small.retained_bytes = 2;
     assert!(
         f.owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"over batch",
                     date: b"2026-11-20T00:00:01"
                 },
+                branch_at(&f.view, &f.shared_root),
                 limits(),
                 small
             )
@@ -974,18 +883,18 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
     small.content.max_output_bytes = 2;
     assert!(
         f.owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"work",
                     date: b"2026-11-20T00:00:01"
                 },
+                branch_at(&f.view, &f.shared_root),
                 small,
                 tracking()
             )
@@ -1005,18 +914,18 @@ async fn capture_and_per_file_ceiling_failures_are_atomic() {
     each.retained_bytes = 3;
     let outcome = f
         .owner
-        .commit_private_tracked_files(
+        .commit_with_options(
             "work",
             PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths: &["a", "b"],
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"each file fits",
                 date: b"2026-11-20T00:00:01",
             },
+            branch_at(&f.view, &f.shared_root),
             limits(),
             each,
         )
@@ -1058,16 +967,14 @@ async fn every_native_projection_and_bookkeeping_surface_rejects_corruption(part
             "INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))",
             "UPDATE g_vfile SET mrid=0",
             "UPDATE g_vfile SET vid=1",
-            "DELETE FROM g_path_scope WHERE path='a'",
             "UPDATE g_vvar SET value='1/00000000000000000000000000000000' WHERE name='fingerprint'",
             "UPDATE g_checkout SET generation=generation+1",
-            "DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)",
+            "DELETE FROM blob WHERE uuid=(SELECT head FROM g_checkout)",
         ],
         part,
         PROJECTION_PARTS,
     ) {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp, owner, repo, ..
@@ -1095,7 +1002,6 @@ async fn the_full_proof_admits_unsent_rows_that_a_push_removed() {
         "DELETE FROM unsent WHERE rid=(SELECT min(rid) FROM unsent)",
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp,
@@ -1122,7 +1028,6 @@ async fn the_full_proof_admits_unsent_rows_that_a_push_removed() {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"after push",
                     date: b"2026-11-20T00:00:02",
@@ -1152,10 +1057,8 @@ async fn commit_refuses_changed_tracked_rows_and_pending_paths() {
         "UPDATE g_vfile SET vid=vid+100",
         "UPDATE g_vfile SET mrid=0",
         "UPDATE g_vfile SET mtime='x'",
-        "INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','a','remove','private')",
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp,
@@ -1178,7 +1081,6 @@ async fn commit_refuses_changed_tracked_rows_and_pending_paths() {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"after",
                     date: b"2026-11-20T00:00:02",
@@ -1346,19 +1248,14 @@ async fn store_in_full(repo: &Path) {
 /// * `repo` - Closed independently mutated fixture.
 /// * `old` - Exact original selected manifest name.
 /// * `body` - Complete pre-Z native cards authored by the negative control.
-/// * `sha1` - Whether the control tests the unsupported private SHA1 policy.
 /// # Returns
 /// Unit after parser-valid bytes, checksum, envelope and selection are installed.
 /// # Panics
 /// Panics if the fixture is syntactically invalid or its target identity is not unique.
-async fn replace_fixture_manifest(repo: &Path, old: &str, body: &str, sha1: bool) {
+async fn replace_fixture_manifest(repo: &Path, old: &str, body: &str) {
     let checksum = gossil::content_hash::hex(&gossil::artifact_checksum::md5(body.as_bytes()));
     let bytes = format!("{body}Z {checksum}\n").into_bytes();
-    let name = if sha1 {
-        gossil::content_hash::hex(&gossil::content_hash::sha1(&bytes))
-    } else {
-        gossil::content_hash::hex(&gossil::content_hash::sha3(&bytes, 256).unwrap())
-    };
+    let name = gossil::content_hash::hex(&gossil::content_hash::sha3(&bytes, 256).unwrap());
     let db = libsql::Builder::new_local(repo).build().await.unwrap();
     let conn = db.connect().unwrap();
     gossil::artifact::parse_artifact(&bytes, limits().parser, &FixtureDates(conn.clone()))
@@ -1381,7 +1278,7 @@ async fn replace_fixture_manifest(repo: &Path, old: &str, body: &str, sha1: bool
     );
     assert_eq!(
         conn.execute(
-            "UPDATE g_checkout SET combined_head=?1 WHERE combined_head=?2",
+            "UPDATE g_checkout SET head=?1 WHERE head=?2",
             vec![Value::Text(name.clone()), Value::Text(old.into())]
         )
         .await
@@ -1416,7 +1313,7 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
     for (case, expected) in shares::share(
         vec![
             ("sha1", "recording manifest hash policy"),
-            ("parents", "recording exact paired parents"),
+            ("parents", "recording exact parents"),
             (
                 "mode",
                 "the version holds the symlink \"a\", and Gossil does not support symlinks",
@@ -1438,7 +1335,6 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
         PARSER_PARTS,
     ) {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         let previous = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         std::fs::write(f.root.join("a"), b"a2").unwrap();
         let current = f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -1447,7 +1343,8 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
             owner,
             repo,
             root,
-            view,
+            shared_root,
+            ..
         } = f;
         drop(owner);
         // The neighboring unmodified two-commit fixture must remain admissible.
@@ -1469,7 +1366,7 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
                     .iter_mut()
                     .find(|line| line.starts_with("P "))
                     .unwrap();
-                *line = format!("P {} {previous}", view.shared_head);
+                *line = format!("P {shared_root} {previous}");
             }
             "mode" | "rename" => {
                 let line = cards
@@ -1498,14 +1395,21 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
             "extra-card" => {
                 let at = cards
                     .iter()
-                    .position(|line| line.starts_with("T "))
+                    .position(|line| line.starts_with("T ") || line.starts_with("U "))
                     .unwrap();
                 cards.insert(at, "R 00000000000000000000000000000000".into());
             }
             _ => unreachable!("enumerated fixture case"),
         }
-        let body = format!("{}\n", cards.join("\n"));
-        replace_fixture_manifest(&repo, &current, &body, case == "sha1").await;
+        if case == "sha1" {
+            // The parent of the head takes a SHA1 name, and the head names it, so open
+            // admits the SHA3-256 head and the walk reaches the hash policy at the
+            // parent.
+            rewrite_chain(&repo, &[previous.clone(), current.clone()], 0, true, |_| {}).await;
+        } else {
+            let body = format!("{}\n", cards.join("\n"));
+            replace_fixture_manifest(&repo, &current, &body).await;
+        }
         let before = snapshot(&repo).await;
         let files = [
             std::fs::read(root.join("a")).unwrap(),
@@ -1536,7 +1440,6 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a", "b"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"after",
                     date: b"2026-11-20T00:00:03",
@@ -1550,10 +1453,12 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
         // The commit checks its parent in full against the grandparent, so it refuses
         // every case and never builds on a parent that the full proof refuses. For the
         // forged deletion, it first finds the tracked row of b that the parent lacks.
-        let expected = if case == "deletion" {
-            "recording tracked/manifest mismatch"
-        } else {
-            expected
+        // A second parent of a check-in of a private branch breaks the shape of the
+        // branch that the walk of the commit reads.
+        let expected = match case {
+            "deletion" => "recording tracked/manifest mismatch",
+            "parents" => "recording private branch shape",
+            _ => expected,
         };
         assert_eq!(
             commit.err().map(|error| error.to_string()).as_deref(),
@@ -1594,10 +1499,18 @@ async fn parser_valid_unsupported_histories_refuse_without_repair(part: usize) {
 /// * `repo` - Closed fixture whose artifacts are stored in full.
 /// * `chain` - The names of the private check-ins, oldest first.
 /// * `at` - The index in `chain` of the manifest to change.
+/// * `sha1` - Give the changed manifest a SHA1 name, as `fossil hash-policy sha1`
+///   does, when it is not the newest. Each newer one keeps a SHA3-256 name.
 /// * `edit` - The change to the cards of that manifest, without its Z card.
 /// # Panics
 /// Panics if a rewritten manifest does not parse or a name is not unique.
-async fn rewrite_chain(repo: &Path, chain: &[String], at: usize, edit: impl Fn(&mut Vec<String>)) {
+async fn rewrite_chain(
+    repo: &Path,
+    chain: &[String],
+    at: usize,
+    sha1: bool,
+    edit: impl Fn(&mut Vec<String>),
+) {
     let mut renamed: Option<(String, String)> = None;
     for (index, old) in chain.iter().enumerate().skip(at) {
         let mut cards: Vec<String> = fixture_manifest(repo, old)
@@ -1619,12 +1532,16 @@ async fn rewrite_chain(repo: &Path, chain: &[String], at: usize, edit: impl Fn(&
         let newest = index + 1 == chain.len();
         let body = format!("{}\n", cards.join("\n"));
         if newest {
-            replace_fixture_manifest(repo, old, &body, false).await;
+            replace_fixture_manifest(repo, old, &body).await;
             break;
         }
         let checksum = gossil::content_hash::hex(&gossil::artifact_checksum::md5(body.as_bytes()));
         let bytes = format!("{body}Z {checksum}\n").into_bytes();
-        let name = gossil::content_hash::hex(&gossil::content_hash::sha3(&bytes, 256).unwrap());
+        let name = if sha1 && index == at {
+            gossil::content_hash::hex(&gossil::content_hash::sha1(&bytes))
+        } else {
+            gossil::content_hash::hex(&gossil::content_hash::sha3(&bytes, 256).unwrap())
+        };
         let db = libsql::Builder::new_local(repo).build().await.unwrap();
         let conn = db.connect().unwrap();
         let changed = conn
@@ -1657,7 +1574,6 @@ async fn rewrite_chain(repo: &Path, chain: &[String], at: usize, edit: impl Fn(&
 async fn the_proof_checks_each_older_check_in_against_its_parent() {
     for at in [0, 1] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         let mut chain = vec![f.changed(&["a", "b"], b"2026-11-20T00:00:01").await];
         for (n, content) in [(2, b"a2"), (3, b"a3")] {
             std::fs::write(f.root.join("a"), content).unwrap();
@@ -1669,10 +1585,10 @@ async fn the_proof_checks_each_older_check_in_against_its_parent() {
         } = f;
         drop(owner);
         store_in_full(&repo).await;
-        rewrite_chain(&repo, &chain, at, |cards| {
+        rewrite_chain(&repo, &chain, at, false, |cards| {
             let at = cards
                 .iter()
-                .position(|line| line.starts_with("T "))
+                .position(|line| line.starts_with("T ") || line.starts_with("U "))
                 .unwrap();
             cards.insert(at, "R 00000000000000000000000000000000".into());
         })
@@ -1703,7 +1619,6 @@ async fn the_proof_checks_each_older_check_in_against_its_parent() {
 /// Panics if the commit builds on the forged check-in or changes a row.
 async fn a_commit_checks_a_sole_check_in_against_the_shared_root() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     let only = f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let Fixture {
         _temp,
@@ -1721,10 +1636,10 @@ async fn a_commit_checks_a_sole_check_in_against_the_shared_root() {
         .collect();
     let at = cards
         .iter()
-        .position(|line| line.starts_with("T "))
+        .position(|line| line.starts_with("T ") || line.starts_with("U "))
         .unwrap();
     cards.insert(at, "R 00000000000000000000000000000000".into());
-    replace_fixture_manifest(&repo, &only, &format!("{}\n", cards.join("\n")), false).await;
+    replace_fixture_manifest(&repo, &only, &format!("{}\n", cards.join("\n"))).await;
     let before = snapshot(&repo).await;
     std::fs::write(root.join("a"), b"a2").unwrap();
     let mut owner = LocalOwnerRepository::open(&repo, limits()).await.unwrap();
@@ -1737,7 +1652,6 @@ async fn a_commit_checks_a_sole_check_in_against_the_shared_root() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "b"],
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"after",
                 date: b"2026-11-20T00:00:02",
@@ -1821,7 +1735,6 @@ async fn provenance_and_tracking_relationships_are_exact() {
         ),
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp,
@@ -1831,9 +1744,6 @@ async fn provenance_and_tracking_relationships_are_exact() {
             ..
         } = f;
         drop(owner);
-        if sql.starts_with("DELETE") {
-            mutate(&repo, "DELETE FROM g_path_scope WHERE path='b'").await;
-        }
         mutate(&repo, sql).await;
         if sql.contains("value=x'") {
             assert_eq!(
@@ -1874,7 +1784,6 @@ async fn provenance_and_tracking_relationships_are_exact() {
 async fn valid_old_fingerprint_is_rejected_for_current_private_head() {
     let mut f = Fixture::new().await;
     let old = rows(&f.repo, "SELECT value FROM g_vvar WHERE name='fingerprint'").await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let Value::Text(value) = &old[0][0] else {
         panic!("fingerprint type");
@@ -1904,7 +1813,6 @@ async fn valid_old_fingerprint_is_rejected_for_current_private_head() {
 /// Panics if pathname ordering is mistaken for persistent native filename order.
 async fn lexically_earlier_new_path_and_changed_old_path_keep_native_link_order() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("0"), b"new earlier pathname").unwrap();
     std::fs::write(f.root.join("a"), b"a2").unwrap();
@@ -1913,7 +1821,6 @@ async fn lexically_earlier_new_path_and_changed_old_path_keep_native_link_order(
         .add_files("work", &["0"], &f.view, limits(), tracking())
         .await
         .unwrap();
-    f.private(&["0"]).await;
     f.changed(&["0", "a", "b"], b"2026-11-20T00:00:02").await;
     assert_eq!(
         rows(&f.repo, "SELECT fnid,name FROM filename ORDER BY fnid").await,
@@ -1923,7 +1830,7 @@ async fn lexically_earlier_new_path_and_changed_old_path_keep_native_link_order(
             vec![Value::Integer(3), Value::Text("0".into())]
         ]
     );
-    assert_eq!(rows(&f.repo,"SELECT fnid,isaux FROM mlink WHERE mid=(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1) ORDER BY fnid,isaux").await,vec![vec![Value::Integer(1),Value::Integer(0)],vec![Value::Integer(1),Value::Integer(1)],vec![Value::Integer(3),Value::Integer(0)],vec![Value::Integer(3),Value::Integer(1)]]);
+    assert_eq!(rows(&f.repo,"SELECT fnid,isaux FROM mlink WHERE mid=(SELECT rid FROM blob ORDER BY rid DESC LIMIT 1) ORDER BY fnid,isaux").await,vec![vec![Value::Integer(1),Value::Integer(0)],vec![Value::Integer(3),Value::Integer(0)]]);
     let expected = f.view.clone();
     let Fixture {
         _temp,
@@ -2014,7 +1921,7 @@ async fn assert_complete_three_tree_oracle(
 ) {
     let hash =
         |bytes: &[u8]| gossil::content_hash::hex(&gossil::content_hash::sha3(bytes, 256).unwrap());
-    let s = fixture_rid(&f.repo, &f.view.shared_head).await;
+    let s = fixture_rid(&f.repo, &f.shared_root).await;
     let a1 = fixture_rid(&f.repo, &hash(b"a1")).await;
     let b = fixture_rid(&f.repo, &hash(b"\0\xff\n")).await;
     let a2 = fixture_rid(&f.repo, &hash(b"a2")).await;
@@ -2039,9 +1946,7 @@ async fn assert_complete_three_tree_oracle(
         vec![
             vec![i(s), i(l1), i(1), real(d1), null.clone()],
             vec![i(l1), i(l2), i(1), real(d2), null.clone()],
-            vec![i(s), i(l2), i(0), real(d2), null.clone()],
-            vec![i(l2), i(l3), i(1), real(d3), null.clone()],
-            vec![i(s), i(l3), i(0), real(d3), null.clone()]
+            vec![i(l2), i(l3), i(1), real(d3), null.clone()]
         ]
     );
     assert_eq!(
@@ -2054,11 +1959,8 @@ async fn assert_complete_three_tree_oracle(
             vec![i(l1), i(a1), i(s), i(0), i(1), i(0), i(0), i(0)],
             vec![i(l1), i(b), i(s), i(0), i(2), i(0), i(0), i(0)],
             vec![i(l2), i(a2), i(l1), i(a1), i(1), i(0), i(0), i(0)],
-            vec![i(l2), i(a2), i(s), i(0), i(1), i(0), i(0), i(1)],
             vec![i(l3), i(b), i(l2), i(b), i(2), i(0), i(1), i(0)],
-            vec![i(l3), i(b), i(s), i(0), i(2), i(0), i(1), i(1)],
-            vec![i(l3), i(empty), i(l2), i(0), i(3), i(0), i(0), i(0)],
-            vec![i(l3), i(empty), i(s), i(0), i(3), i(0), i(0), i(1)]
+            vec![i(l3), i(empty), i(l2), i(0), i(3), i(0), i(0), i(0)]
         ]
     );
     assert_eq!(
@@ -2094,31 +1996,36 @@ async fn assert_complete_three_tree_oracle(
     })
     .collect();
     assert_eq!(rows(&f.repo,"SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event ORDER BY objid").await,events);
-    let code = rows(&f.repo, "SELECT value FROM config WHERE name='server-code'").await;
-    let Value::Text(code) = &code[0][0] else {
-        panic!("replica type");
-    };
-    let branch = format!("gossil-private/{code}");
+    // The first check-in has the cards of a new branch, as `fossil commit --private
+    // --branch work` writes them: `branch` (8) is `work`, `sym-trunk` (12) is cancelled
+    // and `sym-work` (13) is new. The later check-ins carry no T card, and take the
+    // propagated `branch` and `sym-work` of the first, with its date.
     let mut tags = vec![
         vec![i(8), i(2), i(s), i(s), text("trunk"), real(d0), i(s)],
         vec![i(12), i(2), i(s), i(s), null.clone(), real(d0), i(s)],
+        vec![i(8), i(2), i(l1), i(l1), text("work"), real(d1), i(l1)],
+        vec![i(12), i(0), i(l1), i(l1), null.clone(), real(d1), i(l1)],
+        vec![i(13), i(2), i(l1), i(l1), null.clone(), real(d1), i(l1)],
     ];
-    for (rid, date) in [(l1, d1), (l2, d2), (l3, d3)] {
-        for (tag, kind, value) in [
-            (8, 2, text(&branch)),
-            (12, 0, null.clone()),
-            (13, 2, null.clone()),
-        ] {
-            tags.push(vec![
-                i(tag),
-                i(kind),
-                i(rid),
-                i(rid),
-                value,
-                real(date),
-                i(rid),
-            ]);
-        }
+    for rid in [l2, l3] {
+        tags.push(vec![
+            i(8),
+            i(2),
+            i(0),
+            i(l1),
+            text("work"),
+            real(d1),
+            i(rid),
+        ]);
+        tags.push(vec![
+            i(13),
+            i(2),
+            i(0),
+            i(l1),
+            null.clone(),
+            real(d1),
+            i(rid),
+        ]);
     }
     assert_eq!(
         rows(
@@ -2222,7 +2129,6 @@ async fn least_ceiling(f: &Fixture, date: &[u8]) -> u64 {
                                 hash_every_file: false,
                                 expected: &view,
                                 paths: &["a", "b"],
-                                scope: PathScope::Private,
                                 actor: b"Owner",
                                 comment: b"fixture",
                                 date,
@@ -2258,7 +2164,6 @@ async fn least_ceiling(f: &Fixture, date: &[u8]) -> u64 {
 /// Panics if a commit fails, or if the least ceiling changes with the count.
 async fn open_view_and_commit_do_not_grow_with_checkins() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     let mut least = Vec::new();
     for n in 1..=12_u8 {
         std::fs::write(f.root.join("a"), [b'a', b'a' + n]).unwrap();
@@ -2283,7 +2188,6 @@ async fn open_view_and_commit_do_not_grow_with_checkins() {
 /// proof refuses it with the same message, when its walk checks the parent.
 async fn commit_refuses_a_parent_receipt_out_of_order() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"a2").unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -2313,7 +2217,6 @@ async fn commit_refuses_a_parent_receipt_out_of_order() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "b"],
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"after",
                 date: b"2026-11-20T00:00:03",
@@ -2372,18 +2275,18 @@ async fn commit_all(
 ) -> Result<PrivateRecordingOutcome, StorageError> {
     let date = format!("2026-11-20T00:00:{second:02}");
     f.owner
-        .commit_private_tracked_files(
+        .commit_with_options(
             "work",
             PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: false,
                 expected: &f.view,
                 paths,
-                scope: PathScope::Private,
                 actor: b"Owner",
                 comment: b"ceiling",
                 date: date.as_bytes(),
             },
+            branch_at(&f.view, &f.shared_root),
             limits,
             tracking,
         )
@@ -2415,7 +2318,6 @@ async fn add_and_commit_agree_on_the_file_ceiling() {
         .add_files("work", &["big"], &f.view, bounds, wide)
         .await
         .unwrap();
-    f.private(&["a", "b", "big"]).await;
     let paths = ["a", "b", "big"];
     let outcome = commit_all(&mut f, &paths, bounds, wide, 1).await.unwrap();
     let PrivateRecordingOutcome::Recorded { view, .. } = outcome else {
@@ -2501,7 +2403,6 @@ async fn add_and_commit_agree_on_the_file_ceiling() {
 /// Panics if the proof admits the repository or refuses it with another message.
 async fn the_proof_refuses_a_name_with_two_rows_behind_a_stale_index() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -2658,32 +2559,20 @@ async fn the_proof_refuses_a_bad_row_past_the_first_page() {
             .unwrap();
         let mut paths = vec!["a", "b"];
         paths.extend(added.iter().copied());
-        let selections: Vec<_> = paths
-            .iter()
-            .map(|path| PathScopeSelection {
-                path: (*path).into(),
-                scope: PathScope::Private,
-            })
-            .collect();
-        f.view = f
-            .owner
-            .select_path_scopes("work", &f.view, &selections, limits(), wide)
-            .await
-            .unwrap();
         let outcome = f
             .owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &f.view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"many files",
                     date: b"2026-11-20T00:00:01",
                 },
+                branch_at(&f.view, &f.shared_root),
                 limits(),
                 wide,
             )
@@ -2722,7 +2611,6 @@ async fn the_proof_refuses_a_bad_row_past_the_first_page() {
 /// Panics if the proof admits the repository or refuses it with another message.
 async fn the_proof_refuses_check_ins_on_two_branch_tags() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -2759,7 +2647,6 @@ async fn the_proof_refuses_check_ins_on_two_branch_tags() {
 /// Panics if the proof admits the repository or refuses it with another message.
 async fn the_proof_refuses_a_branch_row_that_names_no_tag() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     std::fs::write(f.root.join("a"), b"a longer second version").unwrap();
     f.changed(&["a", "b"], b"2026-11-20T00:00:02").await;
@@ -2816,7 +2703,6 @@ async fn the_proof_refuses_an_index_that_differs_from_its_table() {
         ),
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp, owner, repo, ..
@@ -2845,7 +2731,6 @@ async fn the_proof_refuses_an_index_that_differs_from_its_table() {
 /// Panics if the proof admits the repository or refuses it with another message.
 async fn only_the_integrity_check_refuses_a_foreign_file_behind_a_stale_index() {
     let mut f = Fixture::new().await;
-    f.private(&["a", "b"]).await;
     f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
     let Fixture {
         _temp, owner, repo, ..
@@ -2995,7 +2880,6 @@ async fn the_proof_by_key_refuses_rows_that_no_key_reaches() {
         ),
     ] {
         let mut f = Fixture::new().await;
-        f.private(&["a", "b"]).await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
         let Fixture {
             _temp, owner, repo, ..
