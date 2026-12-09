@@ -932,7 +932,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 12 that this build does not write yet.
+            // The tables of catalog 13 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",

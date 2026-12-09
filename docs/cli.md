@@ -2942,16 +2942,16 @@ the command name also returns status 2, with two lines on stderr.
 top-level path. That status is temporary, as the section [Temporary rules of add until
 compartments](#temporary-rules-of-add-until-compartments) says.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9,
-10 or 11, returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 12, and say to create a new repository
-with `gos v init`. A repository at catalog 7 of any release, including one of
+The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11 and 12. When the catalog
+marker of a repository names one of them, the command returns status 78 before any
+effect. The three lines on stderr name the repository, the catalog found and catalog
+13, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message.
 
-A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, or at catalog 11, of Gossil
-0.57.0, gives the same message, with or without the lock of `gos v lock`. The check uses
-the fingerprint of its schema.
+Gossil 0.56.0 to 0.56.3 wrote catalog 10, Gossil 0.57.0 wrote catalog 11 and Gossil
+0.58.0 wrote catalog 12. A repository at one of these catalogs gives the same message,
+with or without the lock of `gos v lock`. The check uses the fingerprint of its schema.
 
 The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.

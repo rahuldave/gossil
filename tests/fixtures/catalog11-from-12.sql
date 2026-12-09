@@ -1,4 +1,4 @@
--- Turn the schema of a new catalog 12 repository into the schema of catalog 11, of
+-- Turn the schema of a catalog 12 repository into the schema of catalog 11, of
 -- Gossil 0.57.0, so that a test can check that every command refuses it. The table
 -- below is the catalog 11 DDL of the receipts of publication, which catalog 12 drops,
 -- kept for that test only. Catalog 12 adds the private ledger and the tag-check table,
