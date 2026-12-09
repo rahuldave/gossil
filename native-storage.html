@@ -1776,8 +1776,9 @@ It also accepts a public stock add of a private name, because the add publishes
 that name.</li>
 <li>a public artifact with no receipt under a receive record that Gossil wrote</li>
 </ul>
-<p>No command of Gossil writes a row of <code>attachment</code>, so each write and <code>verify</code> refuse
-a file that holds one, before the rule runs. The web pages of stock Fossil write a
+<p>Gossil writes a row of <code>attachment</code> only in <code>gos v source add</code>, and that row is a private attachment
+that carries a record on a <a href="gest-ticket.html">Gest artifact</a>. Each write and <code>verify</code> refuse a file that
+holds any other row of <code>attachment</code>, before the rule runs. The web pages of stock Fossil write a
 public attachment on a private task or project, and its A card holds the ticket ID.
 For such an attachment, the refusal from <code>attachment_refusal</code> in
 <code>stock_artifacts.rs</code> names the attachment, and it starts the recovery with <code>Do not push this file</code>, as the rule does for a ticket change.</p>
@@ -1999,6 +2000,10 @@ the compartment <code>main</code>, and the ticket column <code>gossil_declaratio
 this build, and each write and <code>verify</code> refuse a row there. Each command refuses a
 repository at catalog 9 with exit 78, and there is no migration. A later change can
 add another catalog.</p>
+<p><code>gos v source list</code> proves the ticket of each entry as <code>gos v verify --issue</code> does. It then
+compares the <code>g_compartment</code> row of the entry with the row that the declaration and the title
+of the ticket give. Before it prints a line, it also checks the rows of <code>g_source_location</code> and
+<code>g_git_checkout</code> as <code>verify</code> does.</p>
 <p>Initialization also stores the SQL of the installed ticket tables in the native <code>ticket-table</code> setting. A stock
 <code>fossil rebuild</code> recreates the ticket tables from that setting, so they keep
 their Gest columns.</p>

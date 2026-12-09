@@ -3940,7 +3940,12 @@ Add these lines to .gitignore or .git/info/exclude, so that Git does not see the
 .claude/*
 .jlog/*
 .agent/*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>source list</code> prints one line for each entry. The fields are the registry ID, the label, the
+<p><code>source list</code> first checks each entry. It proves the ticket of the entry, as <code>gos v verify --issue</code>
+does. It checks the <code>g_compartment</code> row of the entry against the ticket and the declaration of the
+compartment. It checks the rows of <code>g_source_location</code> and <code>g_git_checkout</code> as <code>gos v verify</code>
+does. It refuses a row that differs, with status 74. It does not check the attachment or the
+<code>g_change_record</code> row of an entry, which only <code>gos v verify</code> checks.</p>
+<p><code>source list</code> then prints one line for each entry. The fields are the registry ID, the label, the
 backend, the object format and the root of each location, with a tab between each two:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v source list
 pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -3956,7 +3961,7 @@ pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello</code></pre>
 <tbody>
 <tr>
 <td>64</td>
-<td>A usage error, such as a missing <code>--path</code>. A root folder whose name is not UTF-8, with no <code>--label</code>. The label <code>main</code> or <code>issues</code>, which are the fixed names of the compartments of the repository and of its tasks, whether <code>--label</code> gives it or the root folder has that name.</td>
+<td>A usage error, such as a missing <code>--path</code>. A root folder whose name is not UTF-8, with no <code>--label</code>. A label or a root that holds a control character, such as a tab or a newline, which would break the lines of <code>source list</code>. The label <code>main</code> or <code>issues</code>, which are the fixed names of the compartments of the repository and of its tasks, whether <code>--label</code> gives it or the root folder has that name.</td>
 </tr>
 <tr>
 <td>69</td>
@@ -3968,7 +3973,7 @@ pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello</code></pre>
 </tr>
 <tr>
 <td>78</td>
-<td>A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run <code>gos i init</code>. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone of that repository. A label that an entry already has, because a label names one compartment. The message names the entry.</td>
+<td>A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run <code>gos i init</code>. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone or a worktree of the same Git repository, and this build registers one location for each entry. A label that an entry already has, because a label names one compartment. The message names the entry.</td>
 </tr>
 </tbody>
 </table>
