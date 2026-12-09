@@ -32,16 +32,29 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.57.0:</p>
+<p>Done in 0.58.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
 roles in the row <code>gossil-agentic-glob</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again. A new
-repository is at catalog 11, which keeps one head for each working copy and no
-scope for a path. Each command refuses a repository at catalog 10 or older with
+repository is at catalog 12, which keeps one head for each working copy, no
+scope for a path and a ledger of its private artifacts. Each command refuses a
+repository at catalog 11 or older with
 exit 78, and there is no migration.</li>
+<li><strong>Private ledger and faster checks.</strong> Catalog 12 drops the receipts of
+<code>g_public_receipt</code>. In their place it keeps the
+<a href="native-storage.html#the-private-ledger">private ledger</a> <code>g_private_ledger</code>, the
+list of the private artifacts that Gossil wrote. <code>verify</code> and each write refuse
+a row of the ledger whose artifact left Fossil’s table <code>private</code>. So they still
+catch a stock <code>fossil publish</code> of private work. The
+<a href="native-storage.html#the-tag-check-table">tag-check table</a> <code>g_control_card</code> keeps
+the parsed cards of each control artifact, so a check reads them and does not
+parse the artifact again. In a repository with 1,000 tags, a check fell from
+about 20 ms to about 5 ms. Catalog 12 also drops the temporary triggers that
+counted writes, so a bulk commit is about 30% faster. The
+<a href="capacity.html">capacity page</a> gives the measurements.</li>
 <li><strong>Tracking.</strong> <code>add</code> of files and directories reads <code>ignore-glob</code>,
 <code>clean-glob</code> and <code>dotfiles</code>, as <code>fossil add DIR</code> does. <code>rm</code>, or <code>forget</code>, marks
 a path for removal. <code>status</code> prints each tracked path and its state. It finds

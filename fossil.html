@@ -24,8 +24,8 @@ names each artifact by its hash.</li>
 <li><strong>Private data</strong> is a working file of a private branch, the comment or the hash of a private
 check-in, the name of a private branch or tag, or a task.</li>
 <li><strong>A Gossil table</strong> is a table of the file whose name starts with <code>g_</code>. Gossil keeps the state of each
-working copy and the receipts of public check-ins there. Stock Fossil does not read
-these tables.</li>
+working copy and the private ledger there, a list of the private artifacts that Gossil wrote. It also keeps
+the tag-check table there, the parse of each control artifact. Stock Fossil does not read these tables.</li>
 </ul>
 </section>
 <section id="lock-the-gossil-file-on-a-server-or-an-agent-host" class="level2">

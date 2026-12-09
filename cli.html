@@ -2619,8 +2619,7 @@ must be the leaf of its branch. Otherwise the commit would fork, and its message
 names that leaf. A commit with <code>--branch NAME</code> there starts a private branch from
 the shared check-in.</p>
 <p><code>branch close</code> and <code>branch reopen</code> of a shared branch write a public control
-artifact, with the bytes of <code>fossil branch close</code>, and give it one row of
-<code>g_public_receipt</code>. A stock clone holds it.</p>
+artifact, with the bytes of <code>fossil branch close</code>. A stock clone holds it.</p>
 <p>A branch is wholly shared or wholly private, so a new branch of either scope takes
 no name of an open branch. Such a name exits 1.</p>
 <div class="sd-table">
@@ -2732,8 +2731,8 @@ line <code>PUBLISH tag NAME</code> first.</p>
 <li>A tag of a private check-in is private. <code>--scope shared</code> there exits 1.</li>
 <li><code>cancel</code> takes the scope of the tag that it cancels. A check-in holds a tag in
 one scope only. A prefix, such as <code>private:v1</code>, checks that scope.</li>
-<li>A tag of a shared check-in that <code>--scope shared</code> adds is public, and its
-control artifact gets one row of <code>g_public_receipt</code>.</li>
+<li>A tag of a shared check-in that <code>--scope shared</code> adds is public, and so is its
+control artifact.</li>
 </ul>
 <p>A name follows the rules of a branch name, as the section
 <a href="#refusals-of-private-branches">refusals of private branches</a> gives them. A value
@@ -2831,8 +2830,8 @@ first, as <code>gos v timeline</code> does. Fossil prints its own timeline forma
 <p><code>gos v verify</code> proves each tag. A control artifact must parse, name a check-in,
 follow the name rules, and have the event row of Fossil. <code>gos v tag add</code> refuses
 the empty root, but <code>verify</code> admits a tag of the root that stock Fossil wrote.</p>
-<p>A public control artifact names only public check-ins. It has a receipt, unless stock Fossil
-wrote it. Each row of <code>tagxref</code>
+<p>A public control artifact names only public check-ins. <code>verify</code> checks it by the rules of
+Fossil, whoever wrote it. Each row of <code>tagxref</code>
 of a tag must be the row of the newest card for that check-in and name. <code>verify</code>
 refuses a propagating tag, such as one from <code>fossil tag add --propagate</code>.</p>
 <p><code>just branch-oracle</code> runs one history of tags in Gossil and in the pinned Fossil.
@@ -3217,8 +3216,10 @@ stock check-in moves the tip of the branch of the working copy, <code>gos v stat
 there. Each checkout of the repository prints the note
 until its own update. Until then, <code>gos v commit</code> in that checkout refuses a commit
 with <code>would fork</code>, and the message names the stock check-in.</p>
-<p>A stock leaf beside the tip that Gossil wrote is a fork, and <code>gos v status</code> prints a
-<code>WARNING:</code> line. Merge the fork in a stock clone.</p>
+<p>As in Fossil, the tip of a branch is its newest open leaf by date. Each other open leaf
+is a fork, whoever wrote it, and <code>gos v status</code> prints a <code>WARNING:</code> line for it. Gossil
+accepts a commit at the leaf of a fork, and plain <code>gos v update</code> on a fork moves to the
+leaf of that fork. Merge the fork in a stock clone.</p>
 <p>Gossil refuses these stock artifacts:</p>
 <ul>
 <li>a stock check-in on a name that starts with <code>gossil-private/</code></li>
@@ -3263,8 +3264,8 @@ D, F, P, U and Z, and no T card. It inherits the branch of its parent, such as
 cards of a new shared branch.</p>
 <p>The commit writes the native rows that <code>fossil commit</code> writes. Each new artifact
 goes into <code>unclustered</code> and <code>unsent</code>, and none into <code>private</code>. The new check-in
-replaces its parent in <code>leaf</code>. Each artifact that the check-in makes public gets
-one row in <code>g_public_receipt</code> that names the check-in.</p>
+replaces its parent in <code>leaf</code>. A private file version that the check-in makes public
+leaves <code>private</code> and the private ledger.</p>
 <p>After the commit, the head of the working copy is the new check-in.</p>
 <p>Fossil writes the date of the D card with milliseconds. Gossil writes the date as
 given. So give the date as <code>2026-11-21T12:00:00.000</code> to get the bytes, and the
@@ -3526,14 +3527,15 @@ the command name also returns status 2, with two lines on stderr.</p>
 <p><code>gos v add</code> returns status 3 when the walk of <code>.</code> on a shared branch held back a new
 top-level path. That status is temporary, as the section <a href="#temporary-rules-of-add-until-compartments">Temporary rules of add until
 compartments</a> says.</p>
-<p>A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9
-or 10, returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 11, and say to create a new repository
+<p>A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9,
+10 or 11, returns status 78 before any effect. The three lines on stderr name the
+repository, the catalog found and catalog 12, and say to create a new repository
 with <code>gos v init</code>. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column <code>scope</code> of <code>g_undo_vfile</code>, gives
 the same message.</p>
-<p>A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, gives the same message, with or
-without the lock of <code>gos v lock</code>. The check uses the fingerprint of its schema.</p>
+<p>A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, or at catalog 11, of Gossil
+0.57.0, gives the same message, with or without the lock of <code>gos v lock</code>. The check uses
+the fingerprint of its schema.</p>
 <p>The CAT-07 message of the specification also names <code>gos i init</code>.
 In this build <code>gos i init</code> makes no repository, so the message leaves it out.
 The catalog marker is the <code>storage_version</code> value of the <code>g_storage</code> table, and
@@ -3991,7 +3993,7 @@ facts of each check-in and issue, such as its hash.
 <a href="native-storage.html#the-memory-of-the-proof">The memory of the proof</a> gives the
 details, and the order in which the proof reports a defect.</p>
 <p>On success the command prints one line and exits 0:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 16 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">verified: 1 check-ins, 4 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The first count gives the check-ins of every branch. It
 leaves out the empty check-in of <code>vcs init</code> and each control artifact of
 <code>branch close</code> or <code>branch reopen</code>. The second count gives the task and project

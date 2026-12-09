@@ -230,7 +230,7 @@ says that <code>gos v undo</code> cannot take it back.</p>
 <h2 class="anchored" data-anchor-id="check-the-repository">Check the repository</h2>
 <p><code>gos v verify</code> reads every check-in of the repository and checks it. It changes nothing:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/demo.gossil
-verified: 2 check-ins, 0 issues, 16 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+verified: 2 check-ins, 0 issues, 15 tables compared</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="back-up-the-repository" class="level2">
 <h2 class="anchored" data-anchor-id="back-up-the-repository">Back up the repository</h2>
@@ -389,7 +389,7 @@ changes:      1 file modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;Pack for the trip\n&#x27; &gt;&gt; notes.txt
 $ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10  # exit status 1
-would fork: the working copy is at 8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313, and the tip of its private branch &quot;notes&quot; is aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b. Each chain of commits needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the working file aside, drop the edit with gos v revert --path PATH, update, copy the working file back and commit.
+would fork: the working copy is at 8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313, and the tip of its private branch &quot;notes&quot; is aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b. Each chain of commits needs a name: commit with --branch NAME to start a new branch here. Or run gos v update to move to the tip, then commit. To keep an edit made here, copy the working file aside, drop the edit with gos v revert --path PATH, update, and make the edit again in the new version of the working file, instead of copying your copy back, which would undo each change of the new tip. Then commit.
 $ gos v commit --comment &quot;Plan a trip&quot; --date-override 2026-12-01T09:04:10 --branch trip
 Recorded private check-in: 6b2b03f97618a9788719093603fbefa65b01468e2176329af0322ff382ecd3f8
 User: me (from USER)
@@ -640,7 +640,8 @@ the repository. Gossil refuses such an amend of the first check-in, and <code>go
 <li>a link such as <code>[1234abcd]</code> in the comment of a stock check-in or in a wiki page</li>
 </ul>
 <p>The read commands show a stock check-in on its branch, the same as a public check-in of Gossil.
-<code>gos v verify</code> proves the stock artifacts with the rest of the history.</p>
+Gossil keeps no record of which public check-ins it wrote. So <code>gos v verify</code> checks each public
+check-in and each public control artifact by the rules of Fossil, whoever wrote it.</p>
 <p>The first <code>gos</code> command that writes after stock artifacts arrive runs the same proof as <code>gos v verify</code>
 on every artifact that arrived. So a write accepts exactly what <code>gos v verify</code> accepts of them. When the proof refuses the file, the write
 refuses to run, and no <code>gos</code> commit is made beside the stock artifacts. Until a write accepts them, each
@@ -675,16 +676,21 @@ write does not run it each time.</p>
 accepts with <code>gos v backup --restore</code>. The restore loses each <code>gos</code> change that you made after that
 backup, so make each of them again.</p>
 <p>Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.</p>
-<p>When a stock check-in moves the tip of the branch of your checkout, <code>gos v status</code> says so:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil moved trunk to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the checkout there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>When another check-in moves the tip of the branch of your checkout, <code>gos v status</code> says so. The
+check-in may come from stock Fossil or from another working copy of Gossil:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: trunk moved to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the working copy there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Run <code>gos v update</code> to move the working copy to the new tip. When the repository has several
 checkouts, <code>gos v status</code> gives this note in each of them, so run <code>gos v update</code> in each. Before the
 update, <code>gos v commit</code> refuses a commit with <code>would fork</code>, because the commit would start a second tip
-of the branch beside the stock tip. The message names the stock check-in, its user and its date.</p>
+of the branch beside the new tip. The message names the tip.</p>
 <p>If you have an edit in a file that the stock check-in changed, the update refuses it. Copy the file
 aside. Then run <code>gos v revert</code>, run <code>gos v update</code>, and make the edit again in the new version of the file.</p>
 <p>Gossil has no merge yet. When a stock clone pushes a check-in whose parent is not the tip, the branch
-gets a second open leaf, and <code>gos v status</code> prints a warning. Stock commits can both move the tip on
+gets a second open leaf, and <code>gos v status</code> prints a warning. As in Fossil, the tip is then the newest
+open leaf by date, and each other open leaf is a fork. A commit at the leaf of a fork is accepted,
+because it starts no new fork. On a fork, <code>gos v update</code> moves the working copy to the leaf of that
+fork, as <code>fossil update</code> does.</p>
+<p>Stock commits can both move the tip on
 and fork it. Then status prints a note for the first leaf that follows your version, and a warning for
 each other leaf. Merge the two leaves in a stock clone with <code>fossil merge</code> and <code>fossil commit</code>, and push the merge back. Gossil then reads the merge, and
 <code>gos v update</code> moves to it.</p>
@@ -704,8 +710,10 @@ another public control artifact adds, because that name is not private. It also 
 <li>a public attachment on a private task or project, which the web pages of stock Fossil write, and
 whose A card holds the ticket ID</li>
 <li>a public check-in on a branch whose name starts with <code>gossil-private/</code></li>
-<li>a stock check-in that makes public the bytes of a private working file that Gossil did not publish,
-or a private artifact, such as a private tag, task or file, that <code>fossil publish</code> made public</li>
+<li>a private artifact that Gossil wrote and stock Fossil made public. <code>fossil publish</code> of a private tag,
+task or file does this, and so does a stock check-in that holds the bytes of a private working file.
+Gossil keeps a row in the private ledger for each private artifact that it writes, and
+refuses each row whose artifact is no longer private.</li>
 </ul>
 <p>A stock check-in can hold a file whose bytes equal those of a private file, such as an empty
 <code>__init__.py</code>. Gossil accepts an empty file in any stock check-in, because empty bytes show no private

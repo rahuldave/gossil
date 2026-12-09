@@ -8,7 +8,7 @@ only artifact of a ticket in this build.</p>
 method, <code>init_private_project</code>, writes a project and binds it to the registered checkout. The command
 <a href="cli.html#create-the-gest-project-of-a-checkout"><code>gos i init</code></a> calls that method, and
 <a href="cli.html#create-a-task"><code>gos i task create</code></a> calls <code>create_private_issue</code> for a task in the bound
-project. The repository must be at catalog 11, the newest catalog of Gossil storage.</p>
+project. The repository must be at catalog 12, the newest catalog of Gossil storage.</p>
 <section id="write-and-read-a-ticket" class="level2">
 <h2 class="anchored" data-anchor-id="write-and-read-a-ticket">Write and read a ticket</h2>
 <p>Emit the creation artifact first, with <a href="api/task_ticket.html#task_creation_bytes"><code>task_creation_bytes</code></a> or <a href="api/gest_ticket.html#project_creation_bytes"><code>project_creation_bytes</code></a>. Then give the
@@ -127,8 +127,8 @@ command uses, so it reads the artifact whether Fossil stores it full or as a del
 private blob with a local receive record. The proof does not look for another blob with the same
 receipt, because no index reaches such a blob. The full proof refuses a shared receipt.</p>
 <p>No row of the <code>unclustered</code>, <code>leaf</code>, <code>phantom</code>, <code>orphan</code> or <code>backlink</code> table may name that blob. The
-same holds for an <code>attachment</code> row whose target is K, and for a <code>g_public_receipt</code> row with the hash of
-the blob. No <code>mlink</code> row may have the blob as its <code>mid</code>, and no <code>plink</code> row may have it as its <code>pid</code> or
+same holds for an <code>attachment</code> row whose target is K. The blob must also have its row of the private
+ledger, <code>g_private_ledger</code>. No <code>mlink</code> row may have the blob as its <code>mid</code>, and no <code>plink</code> row may have it as its <code>pid</code> or
 <code>cid</code>. No index reaches <code>mlink.pmid</code> or <code>plink.baseid</code>, so the proof does not check them.</p>
 <p>A private file may hold the bytes of the issue artifact. A private commit then uses the artifact as the
 version of the file, as <code>fossil commit</code> does. The <code>mlink</code> rows of the private check-in name the artifact
@@ -167,7 +167,8 @@ ticket row without an artifact. It does not see a typed row in another scope eit
 <p>The writer adds these rows in one exclusive transaction:</p>
 <ul>
 <li><strong>rcvfrom</strong> gets one local receipt, with <code>uid</code> 0, a NULL nonce and a NULL IP address.</li>
-<li><strong>blob</strong> gets the artifact, with <code>rcvid</code> set to that receipt, and <strong>private</strong> marks it.</li>
+<li><strong>blob</strong> gets the artifact, with <code>rcvid</code> set to that receipt, and <strong>private</strong> and
+<strong>g_private_ledger</strong>, the private ledger, mark it.</li>
 <li><strong>tag</strong> gets <code>tkt-K</code> with the next free <code>tagid</code>, and <strong>tagxref</strong> gets
 <code>(tagid, 1, rid, rid, NULL, mtime, rid)</code>.</li>
 <li><strong>ticket</strong> and <strong>ticketchng</strong> get the decoded J fields as text, as Fossil <code>ticket_insert</code> writes them.</li>
@@ -362,7 +363,7 @@ task, by its artifact or by its Gest ID. A <code>phantom</code>, <code>orphan</c
 that names the artifact makes the proof of the task refuse with <code>stored issue rows differ from the ticket artifact</code>, and the full proof with <code>recording native projection differs</code>.
 An <code>mlink</code> row with the artifact as its <code>mid</code>, or as its <code>fid</code> or <code>pid</code> under the root check-in, makes the
 proof of the task refuse with <code>stored issue rows differ from the ticket artifact</code>. So does a <code>plink</code> row with the artifact as its <code>pid</code> or <code>cid</code>. So do a
-<code>g_public_receipt</code> row with the hash of the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
+missing row of the private ledger for the artifact and a <code>combined</code> project row with the Gest ID of the task.</p>
 <p>One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.</p>
 <p>Other tamper tests of check-ins, tracking and the timeline take the exact refusal of the full
@@ -384,7 +385,7 @@ also refuses an ID that no ticket holds.</p>
 <code>src/storage/repository.rs</code> checks that a per-artifact parser ledger keeps its whole allowance after each
 parse, and still refuses one artifact over its ceiling.</p>
 <p><code>tests/vcs_verify_cli.rs</code> checks <code>gos v verify</code> in all four forms. It checks the exact summary
-<code>verified: 1 check-ins, 4 issues, 16 tables compared</code>. It proves one task by its full ID and by a prefix,
+<code>verified: 1 check-ins, 4 issues, 15 tables compared</code>. It proves one task by its full ID and by a prefix,
 and the project by a prefix. It checks the usage line and the status of a usage error. It also checks the statuses of an invalid,
 missing or ambiguous prefix, and the exact count of an ambiguous prefix.</p>
 <p>A changed typed row makes both forms exit with status 74 and the fixed message. Open admits the row,
@@ -396,7 +397,7 @@ at open, before their own work, and print the same message, and neither changes 
 78 to both. Lost tables also make <code>gos i task list</code> and <code>gos i task show</code> exit with 78 and the same
 message.</p>
 <p><code>verify_counts_no_check_in_and_refuses_an_older_catalog</code> checks a repository without a commit. It prints
-<code>verified: 0 check-ins, 3 issues, 16 tables compared</code>. With stdout closed, the command exits with 1 and
+<code>verified: 0 check-ins, 3 issues, 15 tables compared</code>. With stdout closed, the command exits with 1 and
 prints <code>gossil: unable to write the summary: </code>. A repository at catalog 4 makes both forms exit with 78
 and print three lines. No case changes a byte of the repository.</p>
 <p>Further unit controls cover <code>init_private_project</code>. A failure injected after each write step, the
