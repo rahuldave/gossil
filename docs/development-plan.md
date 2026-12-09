@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.59.0:
+Done in 0.60.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -113,6 +113,19 @@ Done in 0.59.0:
   `branch close` and `reopen` of a shared branch write a public control
   artifact, as Fossil does. `just branch-oracle` checks that Gossil writes the
   same bytes as the pinned Fossil.
+- **Rows of shared branches.** `branch new --scope shared` and
+  `commit --branch NAME --scope shared` write the row `gossil-branch:NAME` of
+  Fossil's table `config`, with the value `shared`. They write it in the same
+  transaction as the first check-in of the branch. `verify` and each write refuse
+  a row with another value, or a row whose name is not a valid branch name. They
+  also refuse a row whose branch holds a private check-in. So Gossil refuses a
+  shared branch with the name of a closed private branch. It also refuses a
+  private branch with the name of a closed shared branch that keeps its row. A
+  public branch with no row counts as shared, and Gossil never refuses it. So a
+  pull, a stock `fossil branch new` and a SQLite file of 0.59.0 block no write.
+  A rebuild and `fossil clone FILE` keep the rows, and a clone over HTTP gets
+  none. The section [the privacy of a
+  branch](cli.md#the-privacy-of-a-branch) gives the rules.
 - **Tags.** `tag add`, `tag cancel`, `tag list` and `tag find` add, cancel and
   read tags, and `commit --tag` tags the new check-in. A tag is private unless
   `--scope shared` makes it public, and no clone gets a private tag. `just
