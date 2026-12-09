@@ -322,7 +322,7 @@ impl WriteTransaction<'_> {
         }
         let rows = bounded_rows(
             self,
-            "SELECT r.mtime FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head JOIN rcvfrom r ON r.rcvid=b.rcvid WHERE c.checkout_id=?1 AND EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid)",
+            "SELECT r.mtime FROM g_checkout c JOIN blob b ON b.uuid=c.head JOIN rcvfrom r ON r.rcvid=b.rcvid WHERE c.checkout_id=?1 AND EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid)",
             vec![Value::Text(checkout.into())],
             1,
             64,

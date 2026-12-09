@@ -790,7 +790,7 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Inventory)?;
             // The new check-in is the one head of the working copy.
             let args = vec![Value::Text(name.clone()),Value::Integer(generation),Value::Integer(pending),Value::Text(checkout.into()),Value::Integer(i64::try_from(before.generation).map_err(|_|StorageError::state("recording generation"))?),Value::Integer(i64::try_from(before.pending_version).map_err(|_|StorageError::state("recording pending"))?)];
-            let heads = "UPDATE g_checkout SET shared_head=?1,combined_head=NULL,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'";
+            let heads = "UPDATE g_checkout SET head=?1,generation=?2,pending_version=?3 WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'";
             let count=tx.recording_execute(heads,args,&mut work).await?;
             if count!=1 { return Err(StorageError::state("recording checkout changed")); }
             recording_boundary(RecordingPhase::Heads)?;

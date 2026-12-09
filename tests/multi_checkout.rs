@@ -175,8 +175,6 @@ impl Repo {
                     "g_file_undo",
                     "g_journal",
                     "g_journal_file",
-                    "g_path_scope",
-                    "g_pending_path",
                     "g_checkout_project",
                     "g_project_binding",
                 ] {
@@ -439,7 +437,7 @@ fn interrupted() -> Repo {
     std::fs::write(r.root("a").join("f"), b"two\n").unwrap();
     let statements = format!(
         "UPDATE g_checkout SET availability='recovering' WHERE checkout_id='a';\
-         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{tip}',NULL,shared_head,NULL,'pending' FROM g_checkout WHERE checkout_id='a';\
+         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{tip}',head,'pending' FROM g_checkout WHERE checkout_id='a';\
          INSERT INTO g_journal_file VALUES('a','f','{old}','{new}',0,0,'pending','regular','regular');",
         tip = versions[0],
         old = hash(b"two\n"),

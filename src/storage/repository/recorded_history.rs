@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 10 boundary.
+//! Admit this family only together with the immutable catalog 11 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -1525,10 +1525,6 @@ impl WriteTransaction<'_> {
                 "coalesce(length(CAST(pathname AS BLOB)),0)+coalesce(length(CAST(checkout_id AS BLOB)),0)+coalesce(length(CAST(origname AS BLOB)),0)+coalesce(length(CAST(mhash AS BLOB)),0)",
             ),
             (
-                "g_path_scope",
-                "coalesce(length(CAST(path AS BLOB)),0)+coalesce(length(CAST(scope AS BLOB)),0)+coalesce(length(CAST(checkout_id AS BLOB)),0)",
-            ),
-            (
                 "rcvfrom",
                 "coalesce(length(CAST(uid AS BLOB)),0)+coalesce(length(CAST(mtime AS BLOB)),0)+coalesce(length(CAST(nonce AS BLOB)),0)+coalesce(length(CAST(ipaddr AS BLOB)),0)",
             ),
@@ -2211,7 +2207,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -2270,7 +2266,7 @@ impl WriteTransaction<'_> {
         let count = self.checkout_inventory().await?;
         let checkouts = bounded_rows(
             self,
-            "SELECT checkout_id,CASE WHEN shared_head IS NOT ?1 THEN shared_head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
+            "SELECT checkout_id,CASE WHEN head IS NOT ?1 THEN head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
             vec![Value::Text(shared_hash.into())],
             count,
             width,
@@ -3654,7 +3650,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 10 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 11 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3870,7 +3866,7 @@ impl WriteTransaction<'_> {
         let count = self.checkout_inventory().await?;
         let checkouts = bounded_rows(
             self,
-            "SELECT checkout_id,CASE WHEN shared_head IS NOT ?1 THEN shared_head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
+            "SELECT checkout_id,CASE WHEN head IS NOT ?1 THEN head END,generation,pending_version FROM g_checkout ORDER BY checkout_id",
             vec![Value::Text(history.shared.hash.clone())],
             count,
             width,
@@ -3999,8 +3995,7 @@ impl WriteTransaction<'_> {
 
     /// Verify recorded and newly added tracking rows against the selected full tree.
     ///
-    /// The one head of the working copy is the selected version, in `shared_head`,
-    /// and `combined_head` is NULL.
+    /// The one head of the working copy, in `head`, is the selected version.
     /// # Arguments
     /// * `checkout` - Sole independently authenticated checkout identity.
     /// * `selected` - The exact manifest of the head, or the root.
@@ -4013,7 +4008,7 @@ impl WriteTransaction<'_> {
     /// zero-RID new additions.
     /// # Errors
     /// Rejects a head that differs, unsupported scalar/null fields, missing tree
-    /// entries, aliases, foreign rows, duplicate IDs, pending paths and exhausted bounds.
+    /// entries, aliases, foreign rows, duplicate IDs and exhausted bounds.
     pub(super) async fn validate_recorded_tracking(
         &mut self,
         checkout: &str,
@@ -4025,7 +4020,7 @@ impl WriteTransaction<'_> {
     ) -> Result<(), StorageError> {
         let headed = bounded_scalar(
             self,
-            "SELECT count(*) FROM g_checkout WHERE checkout_id=?1 AND shared_head IS ?2 AND combined_head IS NULL",
+            "SELECT count(*) FROM g_checkout WHERE checkout_id=?1 AND head IS ?2",
             vec![
                 Value::Text(checkout.into()),
                 Value::Text(selected.hash.clone()),
@@ -4119,19 +4114,6 @@ impl WriteTransaction<'_> {
         // it, a commit that removed the last file leaves no row and a higher version.
         if pending < minimum || (generation == 0 && rows.is_empty() && pending != 0) {
             return Err(StorageError::state("recording pending counter unreachable"));
-        }
-        if bounded_scalar(
-            self,
-            "SELECT count(*) FROM g_pending_path WHERE checkout_id=?1",
-            vec![Value::Text(checkout.into())],
-            work,
-        )
-        .await?
-            != 0
-        {
-            return Err(StorageError::state(
-                "recording pending-path authority unsupported",
-            ));
         }
         Ok(())
     }
@@ -5325,114 +5307,6 @@ mod controls {
         );
     }
 
-    #[tokio::test]
-    /// Unsupported pending authority is refused at the private selected-history boundary.
-    /// # Arguments
-    /// No arguments.
-    /// # Returns
-    /// Unit after real selected history, native remove-row types and complete rollback.
-    /// # Panics
-    /// Panics on an admitted pending row, wrong guard, mutation or failed restored reopen.
-    async fn selected_tracking_refuses_pending_authority_without_repair() {
-        use crate::storage::{PrivateRecordingRequest, TrackingLimits};
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repo");
-        let root = temp.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let root = std::fs::canonicalize(root).unwrap();
-        std::fs::write(root.join("a"), b"payload").unwrap();
-        let mode = std::fs::metadata(root.join("a"))
-            .unwrap()
-            .permissions()
-            .mode();
-        let mut owner = initialized(&repo).await;
-        let b = bounds();
-        let tracking = TrackingLimits {
-            paths: 8,
-            path_bytes: 4096,
-            components: 32,
-            retained_bytes: 1 << 20,
-            io_buffer_bytes: 1024,
-        };
-        let view = owner.register_checkout("work", &root, b).await.unwrap();
-        let view = owner
-            .add_files("work", &["a"], &view, b, tracking)
-            .await
-            .unwrap();
-        owner
-            .commit_private_tracked_files(
-                "work",
-                PrivateRecordingRequest {
-                    clock: None,
-                    hash_every_file: false,
-                    expected: &view,
-                    paths: &["a"],
-                    actor: b"Owner",
-                    comment: b"selected",
-                    date: b"2026-11-20T00:00:01",
-                },
-                b,
-                tracking,
-            )
-            .await
-            .unwrap();
-        let view = owner.checkout_view("work", b).await.unwrap();
-        let mut tx = owner.store.begin_write().await.unwrap();
-        let original = snapshot_tables(&mut tx).await;
-        let mut work = Budget::new(b.content).unwrap();
-        let mut parse = ParseWork::new(b.parser).unwrap();
-        let shared = root_hash(&mut tx).await;
-        let history = tx
-            .validate_recorded_history(&owner.principal, &shared, b, &mut work, &mut parse)
-            .await
-            .unwrap();
-        let selected = history
-            .commits
-            .last()
-            .expect("real selected private commit");
-        assert_eq!(selected.files.len(), 1);
-        let generation = i64::try_from(view.generation).unwrap();
-        let pending = i64::try_from(view.pending_version).unwrap();
-        tx.validate_recorded_tracking("work", selected, generation, pending, b, &mut work)
-            .await
-            .unwrap();
-        assert_eq!(
-            tx.query("SELECT count(*) FROM g_pending_path")
-                .await
-                .unwrap(),
-            vec![vec![Value::Integer(0)]]
-        );
-        // This schema-valid row is deliberately outside the admitted producer family.
-        tx.execute("INSERT INTO g_pending_path(checkout_id,path,action,selected_hash,selected_mode,selected_scope,old_path) VALUES('work','a','remove',NULL,NULL,'private',NULL)").await.unwrap();
-        assert_eq!(tx.query("SELECT checkout_id,path,action,typeof(selected_hash),typeof(selected_mode),selected_scope,typeof(old_path) FROM g_pending_path").await.unwrap(), vec![vec![
-            Value::Text("work".into()), Value::Text("a".into()), Value::Text("remove".into()),
-            Value::Text("null".into()), Value::Text("null".into()), Value::Text("private".into()), Value::Text("null".into()),
-        ]]);
-        let unsupported = snapshot_tables(&mut tx).await;
-        refuses(
-            tx.validate_recorded_tracking("work", selected, generation, pending, b, &mut work)
-                .await,
-            "recording pending-path authority unsupported",
-        );
-        assert_eq!(snapshot_tables(&mut tx).await, unsupported);
-        tx.rollback().await.unwrap();
-        let mut tx = owner.store.begin_write().await.unwrap();
-        assert_eq!(snapshot_tables(&mut tx).await, original);
-        tx.rollback().await.unwrap();
-        drop(owner);
-        let mut reopened = LocalOwnerRepository::open(&repo, b).await.unwrap();
-        assert_eq!(reopened.checkout_view("work", b).await.unwrap(), view);
-        assert_eq!(std::fs::read(root.join("a")).unwrap(), b"payload");
-        assert_eq!(
-            std::fs::metadata(root.join("a"))
-                .unwrap()
-                .permissions()
-                .mode(),
-            mode
-        );
-    }
-
     /// Replace a selected fixture manifest while keeping its native projections consistent.
     /// # Arguments
     /// * `tx` - Private fixture mutation transaction, never a public producer operation.
@@ -5468,7 +5342,7 @@ mod controls {
                 1,
             ),
             (
-                "UPDATE g_checkout SET shared_head=?1 WHERE checkout_id='work' AND shared_head=?2",
+                "UPDATE g_checkout SET head=?1 WHERE checkout_id='work' AND head=?2",
                 vec![Value::Text(name.into()), Value::Text(prior.into())],
                 1,
             ),

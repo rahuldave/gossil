@@ -180,7 +180,7 @@ impl LocalOwnerRepository {
                 let head = tx.public_root().await?;
                 registration_boundary(8)?;
                 tx.execute_bound(
-                    "INSERT INTO g_checkout VALUES(?1,?2,?3,NULL,0,0,'ready')",
+                    "INSERT INTO g_checkout(checkout_id,root,head,generation,pending_version,availability) VALUES(?1,?2,?3,0,0,'ready')",
                     vec![
                         Value::Text(checkout_id.into()),
                         Value::Text(root.to_str().unwrap().into()),
@@ -396,7 +396,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for the exact newest catalog, catalog 10.
+    /// Success only for the exact newest catalog, catalog 11.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {
@@ -475,7 +475,7 @@ impl WriteTransaction<'_> {
                 .checked_add(256)
                 .ok_or_else(|| StorageError::state("checkout view work overflow"))?,
         )?;
-        let sizes = self.query_bound("SELECT count(*),coalesce(sum(length(CAST(root AS BLOB))+length(CAST(shared_head AS BLOB))+coalesce(length(CAST(combined_head AS BLOB)),0)),0) FROM g_checkout WHERE checkout_id=?1", vec![Value::Text(id.into())]).await?;
+        let sizes = self.query_bound("SELECT count(*),coalesce(sum(length(CAST(root AS BLOB))+length(CAST(head AS BLOB))),0) FROM g_checkout WHERE checkout_id=?1", vec![Value::Text(id.into())]).await?;
         charge_checkout_view(&sizes, principal, id, budget)?;
         // Admission reads no folder, so that a moved folder of one checkout blocks no
         // other. A command reads the view of its own checkout, whose folder must still
@@ -500,7 +500,7 @@ impl WriteTransaction<'_> {
     ) -> Result<CheckoutView, StorageError> {
         let rows = self
             .query_bound(
-                "SELECT root,shared_head,combined_head,generation,pending_version FROM g_checkout WHERE checkout_id=?1",
+                "SELECT root,head,generation,pending_version FROM g_checkout WHERE checkout_id=?1",
                 vec![Value::Text(id.into())],
             )
             .await?;
@@ -637,11 +637,10 @@ fn checkout_view_from_rows(
     let [row] = rows else {
         return Err(StorageError::state("checkout unavailable"));
     };
-    // A working copy has one head, in `shared_head`; `combined_head` stays NULL.
+    // A working copy has one head, the check-in that it is at.
     let [
         Value::Text(root),
         Value::Text(head),
-        Value::Null,
         Value::Integer(generation),
         Value::Integer(pending),
     ] = row.as_slice()
@@ -986,7 +985,6 @@ mod defensive_controls {
         let valid = vec![
             Value::Text("/root".into()),
             Value::Text("shared".into()),
-            Value::Null,
             Value::Integer(0),
             Value::Integer(7),
         ];
@@ -1005,7 +1003,7 @@ mod defensive_controls {
         );
         let mut recorded = valid.clone();
         recorded[1] = Value::Text("private".into());
-        recorded[3] = Value::Integer(2);
+        recorded[2] = Value::Integer(2);
         let changed = checkout_view_from_rows(&principal, "work", &[recorded.clone()]).unwrap();
         assert_eq!(changed.head, "private");
         assert_eq!(changed.generation, 2);
@@ -1018,13 +1016,13 @@ mod defensive_controls {
                 "checkout unavailable"
             );
         }
-        let mut corrupt = vec![vec![], vec![Value::Null; 5]];
-        for index in [0, 1, 3, 4] {
+        let mut corrupt = vec![vec![], vec![Value::Null; 4]];
+        for index in [0, 1, 2, 3] {
             let mut row = valid.clone();
             row[index] = Value::Null;
             corrupt.push(row);
         }
-        for index in [3, 4] {
+        for index in [2, 3] {
             for value in [
                 Value::Integer(-1),
                 Value::Text("1".into()),
@@ -1035,16 +1033,12 @@ mod defensive_controls {
                 corrupt.push(row);
             }
         }
-        // A working copy has one head, so a value in the column `combined_head`, before
-        // or after a check-in, never decodes.
-        for generation in [0, 2] {
-            let mut combined = valid.clone();
-            combined[2] = Value::Text("private".into());
-            combined[3] = Value::Integer(generation);
-            corrupt.push(combined);
-        }
+        // A row of the old shape, with a second head, never decodes.
+        let mut pair = valid.clone();
+        pair.insert(2, Value::Text("private".into()));
+        corrupt.push(pair);
         let mut blob = recorded;
-        blob[2] = Value::Blob(b"private".to_vec());
+        blob[1] = Value::Blob(b"private".to_vec());
         corrupt.push(blob);
         for row in corrupt {
             assert_eq!(

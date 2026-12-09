@@ -566,7 +566,7 @@ fn grammar_locator_configuration_and_corruption_refusals() {
                     database
                         .connect()
                         .unwrap()
-                        .execute("UPDATE g_checkout SET shared_head='corrupt'", ())
+                        .execute("UPDATE g_checkout SET head='corrupt'", ())
                         .await
                         .unwrap();
                 });

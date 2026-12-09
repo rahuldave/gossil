@@ -13,9 +13,9 @@
 //! creation and admission parse the empty root on this same connection. General
 //! artifact crosslinks, runtime clocks and broader date compatibility remain unqualified.
 //!
-//! Catalog 10 supports native initialization, any number of checkout registrations and exact private recorded history.
+//! Catalog 11 supports native initialization, any number of checkout registrations and exact private recorded history.
 //! Bound catalog1 retains private writes.
-//! A marker of an older Gossil catalog (2, 4, 5, 6, 7, 8 or 9) is refused before any effect, without migration.
+//! A marker of an older Gossil catalog (2, or 4 to 10) is refused before any effect, without migration.
 //!
 //! ## Recommendations
 //! Use one owner for a complete mutation and explicitly commit or roll back.

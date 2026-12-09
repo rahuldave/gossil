@@ -149,10 +149,7 @@ fn recorded_head(path: &Path) -> String {
             let database = libsql::Builder::new_local(path).build().await.unwrap();
             let connection = database.connect().unwrap();
             let mut rows = connection
-                .query(
-                    "SELECT shared_head FROM g_checkout WHERE checkout_id='work'",
-                    (),
-                )
+                .query("SELECT head FROM g_checkout WHERE checkout_id='work'", ())
                 .await
                 .unwrap();
             let head = rows
@@ -184,7 +181,7 @@ fn assert_recorded_metadata(path: &Path, actor: &str, comment: &str, date: &str)
             let mut rows = connection
                 .query(
                     "SELECT event.user, event.comment, event.mtime=julianday(?1) \
-                     FROM g_checkout JOIN blob ON blob.uuid=g_checkout.shared_head \
+                     FROM g_checkout JOIN blob ON blob.uuid=g_checkout.head \
                      JOIN event ON event.objid=blob.rid \
                      WHERE g_checkout.checkout_id='work' AND event.type='ci'",
                     libsql::params![date],

@@ -337,7 +337,7 @@ fn initialized(id: &str, root: &Path) -> String {
 /// CAT-T06 and CLI-01: after `v init` and `v open`, each of the four forms of
 /// `init` creates one private project and binds the checkout to it. The root keeps
 /// its one locator, unchanged, and both groups resolve the same repository and
-/// checkout IDs. The repository stays at catalog 10 (CAT-T01).
+/// checkout IDs. The repository stays at catalog 11 (CAT-T01).
 fn each_form_binds_the_open_checkout() {
     for (binary, group) in forms() {
         let temp = tempfile::tempdir().unwrap();
@@ -390,7 +390,7 @@ fn each_form_binds_the_open_checkout() {
         );
         assert_eq!(
             rows(&repo, "SELECT storage_version FROM g_storage"),
-            [vec![Value::Integer(10)]]
+            [vec![Value::Integer(11)]]
         );
         // CMP-T01: after `gos i init` the file holds the compartments `main` and `issues`.
         assert_eq!(
@@ -557,7 +557,7 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
         (
             "older",
             78,
-            "is at catalog 4, and this build needs catalog 10.",
+            "is at catalog 4, and this build needs catalog 11.",
         ),
         (
             "login",

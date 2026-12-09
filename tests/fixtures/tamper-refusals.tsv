@@ -1,4 +1,4 @@
-DELETE FROM blob WHERE uuid=(SELECT shared_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup
+DELETE FROM blob WHERE uuid=(SELECT head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup
 DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable
@@ -11,13 +11,9 @@ DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
 INSERT INTO filename(name) VALUES('real-file')	unsupported nonempty table: filename
 INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported nonempty table: g_admission
-INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')	unsupported populated catalog7 checkout scope
+INSERT INTO g_checkout VALUES('checkout','/tmp','root',0,0,'ready')	unsupported populated catalog7 checkout scope
 INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty table: g_diagnostic
 INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty table: g_gest_tags
-INSERT INTO g_path_scope VALUES('work','a','private',NULL)	unsupported nonempty table: g_path_scope
-INSERT INTO g_path_scope VALUES('work','first','private',NULL)	unsupported nonempty table: g_path_scope
-INSERT INTO g_path_scope VALUES('work','first','shared',NULL)	unsupported nonempty table: g_path_scope
-INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty table: g_pending_path
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')	unsupported nonempty table: g_vmerge
@@ -30,13 +26,14 @@ INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs
 INSERT INTO unclustered VALUES(2)	recording native projection differs
 INSERT INTO unsent VALUES(1)	recording native projection differs
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 10.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	gossil: repository REPO is at catalog 10, and this build needs catalog 11.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12	unsupported storage version
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
 UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
 UPDATE blob SET uuid=printf('%064d',0)	unsupported required public graph closure
@@ -48,7 +45,6 @@ UPDATE event SET mtime=mtime+1	root event differs from canonical bytes
 UPDATE event SET uid=0 WHERE objid<>1	recording native projection differs
 UPDATE filename SET name='wrong' WHERE name='a'	recording native projection differs
 UPDATE g_checkout SET checkout_id='other'	checkout rows name no registered checkout
-UPDATE g_checkout SET combined_head='unsupported'	unsupported recording checkout state
 UPDATE g_checkout SET generation=1	unsupported recording checkout state
 UPDATE g_checkout SET generation=generation+1	unsupported recording checkout state
 UPDATE g_checkout SET pending_version='invalid'	unsupported recording checkout state

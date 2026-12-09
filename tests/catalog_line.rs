@@ -1,7 +1,7 @@
 //! Check the catalog line through fresh processes.
 //!
-//! The tests check the creation at catalog 10, its fingerprint, the refusal of older
-//! and unknown markers, and the native `ticket-table` setting.
+//! The tests check the creation at catalog 11, its fingerprint, the refusal of older
+//! catalogs and of unknown markers, and the native `ticket-table` setting.
 //!
 //! ## Recommendations
 //! Make every admitted fixture through the product. A refusal fixture may write an
@@ -11,24 +11,53 @@ use std::{
     process::{Command, Output},
 };
 
-/// The registered raw schema fingerprint of catalog 10, as `src/storage/schema.rs` holds it.
+/// The registered raw schema fingerprint of catalog 11, as `src/storage/schema.rs` holds it.
+const CATALOG11_FINGERPRINT: &str =
+    "710eeb74e944c875f56ddb9ee610ad07bf4bb09a07b9fb4af5e16b996bfc85a7";
+
+/// The fingerprint of catalog 11 with the lock against stock Fossil, as
+/// `src/storage/schema.rs` holds it.
+const CATALOG11_LOCKED_FINGERPRINT: &str =
+    "5d128c096951d85ce4cd12bde41317a2e34c8b7258871c6bffae970f6f648af6";
+
+/// The fingerprint of catalog 10, of Gossil 0.56.0 to 0.56.3, which every command now
+/// refuses.
 const CATALOG10_FINGERPRINT: &str =
     "4ec63cd5576a9ef3c446146206ddeb2d756178916da7429e605d1a891a167e8f";
 
-/// The fingerprint of catalog 10 with the lock against stock Fossil, as
-/// `src/storage/schema.rs` holds it.
+/// The fingerprint of catalog 10 with the lock against stock Fossil.
 const CATALOG10_LOCKED_FINGERPRINT: &str =
     "6c37888fd046f2c6f4c8e65dd2ae8c497fa54f174759dedcdb3688876e465dd9";
+
+/// SQL that turns the schema of a new catalog 11 repository into the schema of catalog 10.
+/// It holds the catalog 10 DDL of the tables that catalog 11 drops, and keeps the marker.
+const CATALOG10_FROM_11: &str = include_str!("fixtures/catalog10-from-11.sql");
+
+/// SQL that writes the marker of catalog 10, as a repository of 0.56.x holds it.
+const CATALOG10_MARKER: &str =
+    "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10";
+
+/// Rows that a catalog 10 repository of 0.56.x could hold: a scope of a path of the
+/// working copy `work`, and a scope of a path of a check-in.
+const CATALOG10_SCOPE_ROWS: &str = "INSERT INTO g_path_scope VALUES('work','file','private',NULL); INSERT INTO g_checkin_scope VALUES((SELECT uuid FROM blob WHERE rid=1),'file','private')";
 
 /// The registered fingerprint of catalog 9, of Gossil 0.46.0 to 0.54.0, which every
 /// command now refuses.
 const CATALOG9_FINGERPRINT: &str =
     "ada10c478bfcd17c53d8cb4c53bf33c65b6221cbec4ebd3575fa6b04a4345a88";
 
-/// SQL that turns the schema of a new catalog 10 repository back into the schema of
-/// catalog 9. It drops the objects of the compartment addressing amendment, the column
-/// `compartment` of `g_path_scope` and the Gest column `gossil_declaration`.
+/// SQL that turns the schema of a catalog 10 repository back into the schema of catalog 9.
+/// It drops the objects of the compartment addressing amendment, the column
+/// `compartment` of `g_path_scope` and the Gest column `gossil_declaration`. Apply it
+/// after [`CATALOG10_FROM_11`], as [`catalog9`] does.
 const CATALOG9_FROM_10: &str = "PRAGMA writable_schema=ON; DELETE FROM sqlite_schema WHERE name IN('g_source_location','g_current_change','g_checkout_compartment','g_checkout_agentic','g_purged','g_compartment','g_change','g_change_record','g_change_record_change','g_change_supersedes','g_change_supersedes_reverse','g_change_edge','g_change_resolution','g_change_lineage','g_change_issue','g_change_issue_issue','g_change_commit','g_change_commit_record','g_change_point','g_change_point_member','g_change_done','g_change_landing') OR name GLOB 'sqlite_autoindex_g_source_location_*' OR name GLOB 'sqlite_autoindex_g_purged_*'; UPDATE sqlite_schema SET sql=replace(sql,', \"gossil_declaration\" TEXT','') WHERE name IN('ticket','ticketchng'); UPDATE sqlite_schema SET sql=replace(sql,' -- The compartment of the path: NULL for main, else the ID of an added native compartment.'||char(10)||' compartment TEXT CHECK(compartment IS NULL OR (length(compartment)=32 AND compartment NOT GLOB ''*[^k-z]*'')),'||char(10),'') WHERE name='g_path_scope'; UPDATE sqlite_schema SET sql=replace(sql,'storage_version=10','storage_version=9') WHERE name='g_storage'";
+
+/// SQL that turns the schema of a new catalog 11 repository into the schema of catalog 9.
+/// # Returns
+/// [`CATALOG10_FROM_11`] and then [`CATALOG9_FROM_10`].
+fn catalog9() -> String {
+    format!("{CATALOG10_FROM_11}; {CATALOG9_FROM_10}")
+}
 
 /// Keep command invocations independent of inherited Gest selection and preferences.
 /// # Arguments
@@ -164,7 +193,7 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-/// `gos v lock` gives the registered fingerprint of a locked catalog 10, and `gos v unlock`
+/// `gos v lock` gives the registered fingerprint of a locked catalog 11, and `gos v unlock`
 /// gives back the fingerprint of a new repository.
 fn lock_and_unlock_give_the_two_registered_fingerprints() {
     let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
@@ -176,9 +205,9 @@ fn lock_and_unlock_give_the_two_registered_fingerprints() {
         });
     };
     set("lock");
-    assert_eq!(fingerprint(&repo), CATALOG10_LOCKED_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG11_LOCKED_FINGERPRINT);
     set("unlock");
-    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG11_FINGERPRINT);
 }
 
 #[test]
@@ -187,7 +216,7 @@ fn lock_and_unlock_give_the_two_registered_fingerprints() {
 /// refusal keeps every byte.
 fn lock_and_unlock_refuse_older_catalogs_and_lost_tables_with_exit_78() {
     let lost = "this repository has lost its Gossil tables (was `fossil rebuild` run on it?); restore a backup with gos v backup --repository REPO --restore BACKUP";
-    let mut cases: Vec<(String, String)> = (4..=8)
+    let mut cases: Vec<(String, String)> = (4..=10)
         .map(|catalog| {
             (
                 format!(
@@ -282,7 +311,7 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
         ),
         vec![vec![libsql::Value::Integer(1)]]
     );
-    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG11_FINGERPRINT);
     let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
     assert!(
         output.status.success(),
@@ -296,13 +325,13 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
             value
         });
     }
-    assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG11_FINGERPRINT);
 }
 
 #[test]
-/// CAT-T01 and CAT-T02: every creating command makes catalog 10 with the registered
+/// CAT-T01 and CAT-T02: every creating command makes catalog 11 with the registered
 /// fingerprint, the three empty audit tables and the `ticket-table` setting.
-fn init_and_new_create_catalog10_with_the_registered_fingerprint() {
+fn init_and_new_create_catalog11_with_the_registered_fingerprint() {
     for binary in [env!("CARGO_BIN_EXE_gos"), env!("CARGO_BIN_EXE_gossil")] {
         for verb in ["init", "new"] {
             let (_temp, repo) = create(binary, verb);
@@ -311,9 +340,9 @@ fn init_and_new_create_catalog10_with_the_registered_fingerprint() {
                     &repo,
                     "SELECT storage_version,checkout_count FROM g_storage"
                 ),
-                vec![vec![libsql::Value::Integer(10), libsql::Value::Integer(0)]]
+                vec![vec![libsql::Value::Integer(11), libsql::Value::Integer(0)]]
             );
-            assert_eq!(fingerprint(&repo), CATALOG10_FINGERPRINT);
+            assert_eq!(fingerprint(&repo), CATALOG11_FINGERPRINT);
             for table in ["transactions", "transaction_events", "g_command_audit"] {
                 assert_eq!(
                     rows(&repo, &format!("SELECT count(*) FROM {table}")),
@@ -329,7 +358,7 @@ fn init_and_new_create_catalog10_with_the_registered_fingerprint() {
                 storage[0][0]
                     .as_text()
                     .unwrap()
-                    .contains("CHECK(storage_version=10)")
+                    .contains("CHECK(storage_version=11)")
             );
             // CMP-T01: a new repository holds the compartment `main` only.
             assert_eq!(
@@ -509,12 +538,38 @@ fn bytes(repo: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 /// * `exact` - Whether standard error must equal `message` exactly.
 fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exact: bool) {
     let (temp, root, second, repo) = registered_with(binary, marker);
-    let canonical = std::fs::canonicalize(&repo).unwrap();
+    refuse_families(
+        binary,
+        (temp.path(), &root, &second, &repo),
+        code,
+        message,
+        exact,
+    );
+}
+
+/// Run each command family on a prepared repository and require a refusal that keeps
+/// every byte.
+/// # Arguments
+/// * `binary` - Product executable.
+/// * `paths` - The home, the registered root, a second unregistered root and the
+///   repository, as [`registered_with`] gives them.
+/// * `code` - The exit status that each refusal must have.
+/// * `message` - Text that standard error must equal, or contain when `exact` is false.
+/// * `exact` - Whether standard error must equal `message` exactly.
+fn refuse_families(
+    binary: &str,
+    paths: (&Path, &Path, &Path, &Path),
+    code: i32,
+    message: &str,
+    exact: bool,
+) {
+    let (home, root, second, repo) = paths;
+    let canonical = std::fs::canonicalize(repo).unwrap();
     let expected = message.replace(
         "repository REPO is",
         &format!("repository {} is", canonical.to_str().unwrap()),
     );
-    let before = bytes(&repo);
+    let before = bytes(repo);
     let locator = std::fs::read(root.join(".gossil/checkout.json")).unwrap();
     for family in FAMILIES {
         let args: Vec<&str> = family
@@ -527,7 +582,7 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
                 }
             })
             .collect();
-        let output = invoke(binary, temp.path(), &root, &repo, &args);
+        let output = invoke(binary, home, root, repo, &args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(code), "{family:?}: {stderr}");
         if exact {
@@ -536,7 +591,7 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
             assert!(stderr.contains(&expected), "{family:?}: {stderr}");
         }
         assert!(output.stdout.is_empty(), "{family:?}");
-        assert_eq!(bytes(&repo), before, "{family:?}");
+        assert_eq!(bytes(repo), before, "{family:?}");
         assert_eq!(
             std::fs::read(root.join(".gossil/checkout.json")).unwrap(),
             locator
@@ -546,15 +601,15 @@ fn refuse_every_family(binary: &str, marker: &str, code: i32, message: &str, exa
 }
 
 /// The three lines of CAT-07, with REPO in place of the repository path.
-const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 10.\n\
+const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 11.\n\
 Gossil has no upgrade path before its first real release.\n\
 Create a new repository with gos v init.\n";
 
 #[test]
-/// CAT-T03: catalogs 4, 5, 6, 7 and 8 are refused by every command family before any
-/// effect, with exit 78 and the message of CAT-07.
+/// CAT-T03: the markers of catalogs 4 to 10 are refused by every command family before
+/// any effect, with exit 78 and the message of CAT-07.
 fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
-    for catalog in [4, 5, 6, 7, 8] {
+    for catalog in [4, 5, 6, 7, 8, 9, 10] {
         refuse_every_family(
             env!("CARGO_BIN_EXE_gos"),
             &format!(
@@ -582,7 +637,8 @@ fn older_catalogs_are_refused_with_exit_78_and_every_byte_kept() {
 /// by exactly one.
 fn the_catalog_7_of_an_earlier_release_is_refused_with_exit_78() {
     let catalog7 = format!(
-        "{CATALOG9_FROM_10}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(replace(sql,'storage_version=9','storage_version=7'),','||char(10)||' closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)=''integer'' AND closed_generation>=0)','') WHERE name='g_storage'; UPDATE sqlite_schema SET sql=replace(sql,'max(expected_pending_version+1,expected_generation+3)','expected_pending_version+1') WHERE name='g_journal'"
+        "{}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(replace(sql,'storage_version=9','storage_version=7'),','||char(10)||' closed_generation INTEGER NOT NULL CHECK(typeof(closed_generation)=''integer'' AND closed_generation>=0)','') WHERE name='g_storage'; UPDATE sqlite_schema SET sql=replace(sql,'max(expected_pending_version+1,expected_generation+3)','expected_pending_version+1') WHERE name='g_journal'",
+        catalog9()
     );
     for marker in [
         catalog7.clone(),
@@ -608,7 +664,8 @@ fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
     refuse_every_family(
         env!("CARGO_BIN_EXE_gos"),
         &format!(
-            "{CATALOG9_FROM_10}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(sql,'storage_version=9','storage_version=8') WHERE name='g_storage'"
+            "{}; DELETE FROM sqlite_schema WHERE name IN('g_receive','g_admitted'); UPDATE sqlite_schema SET sql=replace(sql,'storage_version=9','storage_version=8') WHERE name='g_storage'",
+            catalog9()
         ),
         78,
         &OLDER.replace("CATALOG", "8"),
@@ -617,13 +674,13 @@ fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Check CAT-T03 at catalog 10 with the schema of catalog 9, of Gossil 0.46.0 to 0.54.0.
+/// Check CAT-T03 at catalog 11 with the schema of catalog 9, of Gossil 0.46.0 to 0.54.0.
 /// That schema has none of the tables of the compartment addressing amendment. Every
 /// command family refuses it before any effect, with exit 78 and the message of CAT-07.
 fn the_catalog_9_of_an_earlier_release_is_refused_with_exit_78() {
     refuse_every_family(
         env!("CARGO_BIN_EXE_gos"),
-        CATALOG9_FROM_10,
+        &catalog9(),
         78,
         &OLDER.replace("CATALOG", "9"),
         true,
@@ -634,8 +691,92 @@ fn the_catalog_9_of_an_earlier_release_is_refused_with_exit_78() {
 /// The SQL of the catalog 9 refusal gives exactly the registered fingerprint of catalog 9.
 fn the_catalog_9_fixture_has_the_fingerprint_of_catalog_9() {
     let (_temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
-    write(&repo, CATALOG9_FROM_10);
+    write(&repo, &catalog9());
     assert_eq!(fingerprint(&repo), CATALOG9_FINGERPRINT);
+}
+
+#[test]
+/// The SQL of the catalog 10 refusal gives exactly the registered fingerprints of catalog
+/// 10, without and with the lock of `gos v lock`.
+fn the_catalog_10_fixture_has_the_fingerprints_of_catalog_10() {
+    for (lock, expected) in [
+        (false, CATALOG10_FINGERPRINT),
+        (true, CATALOG10_LOCKED_FINGERPRINT),
+    ] {
+        let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+        if lock {
+            succeed({
+                let mut value = command(env!("CARGO_BIN_EXE_gos"), temp.path());
+                value.args(["v", "lock", "--repository"]).arg(&repo);
+                value
+            });
+        }
+        write(&repo, CATALOG10_FROM_11);
+        assert_eq!(fingerprint(&repo), expected, "lock {lock}");
+    }
+}
+
+#[test]
+/// A repository of catalog 10, which Gossil 0.56.0 to 0.56.3 wrote, is refused by every
+/// command family, reads and writes, before any effect, with exit 78 and the message of
+/// CAT-07. It is refused with and without rows of the scope of a path, with and without
+/// the lock of `gos v lock`, and by its schema fingerprint alone when its marker names
+/// catalog 11.
+fn the_catalog_10_of_0_56_is_refused_with_exit_78() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    for (lock, rows, marker) in [
+        (false, false, true),
+        (false, true, true),
+        (true, true, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let (temp, root, second, repo) = registered_with(binary, "SELECT 1");
+        if lock {
+            succeed({
+                let mut value = command(binary, temp.path());
+                value.args(["v", "lock", "--repository"]).arg(&repo);
+                value
+            });
+        }
+        write(&repo, CATALOG10_FROM_11);
+        if rows {
+            write(&repo, CATALOG10_SCOPE_ROWS);
+        }
+        if marker {
+            write(&repo, CATALOG10_MARKER);
+        }
+        let expected = if lock {
+            CATALOG10_LOCKED_FINGERPRINT
+        } else {
+            CATALOG10_FINGERPRINT
+        };
+        assert_eq!(fingerprint(&repo), expected, "{lock} {rows} {marker}");
+        refuse_families(
+            binary,
+            (temp.path(), &root, &second, &repo),
+            78,
+            &OLDER.replace("CATALOG", "10"),
+            true,
+        );
+        // `verify` takes the repository alone, and refuses it in the same words.
+        let before = bytes(&repo);
+        let output = command(binary, temp.path())
+            .args(["v", "verify", "--repository"])
+            .arg(&repo)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(78), "{lock} {rows} {marker}");
+        let canonical = std::fs::canonicalize(&repo).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            OLDER.replace("CATALOG", "10").replace(
+                "repository REPO is",
+                &format!("repository {} is", canonical.display())
+            )
+        );
+        assert_eq!(bytes(&repo), before);
+    }
 }
 
 #[test]
@@ -644,7 +785,7 @@ fn the_catalog_9_fixture_has_the_fingerprint_of_catalog_9() {
 fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     for marker in [
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=3",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=x'36'",
         "DELETE FROM g_storage",
     ] {
@@ -896,7 +1037,7 @@ fn audit_table_rows_are_refused_with_and_without_a_registration() {
     }
 }
 
-/// The tables of catalog 10 that this build does not write yet.
+/// The tables of catalog 11 that this build does not write yet.
 const UNWRITTEN_TABLES: [&str; 13] = [
     "g_change",
     "g_change_commit",
@@ -950,9 +1091,9 @@ fn insert_unwritten_row(repo: &Path, table: &str) {
 }
 
 #[test]
-/// `gos v verify` and a write refuse a row in each table of catalog 10 that this build
+/// `gos v verify` and a write refuse a row in each table of catalog 11 that this build
 /// does not write yet, and each refusal keeps every byte.
-fn rows_of_unwritten_catalog10_tables_are_refused() {
+fn rows_of_unwritten_catalog11_tables_are_refused() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for table in UNWRITTEN_TABLES {
         let (temp, root, _second, repo) = registered_with(binary, "");
@@ -976,10 +1117,10 @@ fn rows_of_unwritten_catalog10_tables_are_refused() {
 
 #[test]
 /// On a repository with no checkout, `gos v verify` refuses a row in each table of catalog
-/// 10 that this build does not write yet, and keeps every byte. A row of
+/// 11 that this build does not write yet, and keeps every byte. A row of
 /// `g_checkout_compartment` needs a checkout in its `NOT NULL` column `checkout_id`, so with
 /// no checkout the test cannot write that row and leaves the table out.
-fn rows_of_unwritten_catalog10_tables_are_refused_with_no_checkout() {
+fn rows_of_unwritten_catalog11_tables_are_refused_with_no_checkout() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for table in UNWRITTEN_TABLES {
         if table == "g_checkout_compartment" {

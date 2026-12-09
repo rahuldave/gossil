@@ -3,7 +3,7 @@
 [API: `LocalOwnerRepository`](api/storage.qmd#LocalOwnerRepository) gives the exact contract.
 
 The storage API creates an empty native repository without a checkout. After
-registration, its catalog 10 library can track paths and record the complete
+registration, its catalog 11 library can track paths and record the complete
 tracked tree on the branch of the working copy, through one owned libSQL transaction.
 A working copy is on one branch. A commit there records a public check-in on `trunk`
 or on a shared branch, as the section [shared recording](#shared-recording) says, or a
@@ -11,9 +11,9 @@ private check-in on a private branch. General artifact
 crosslinks, Gest projections and filesystem recovery remain planned.
 
 Catalog names identify storage formats. Catalog1 binds a checkout at creation
-and supports bounded private content bytes. Catalog 10 starts without a checkout
+and supports bounded private content bytes. Catalog 11 starts without a checkout
 and supports any number of later registrations. Generic catalog1 content writes remain
-separate from catalog 10 recording.
+separate from catalog 11 recording.
 
 ## Initialize without a checkout
 
@@ -24,7 +24,7 @@ finite content/parser limits. The API requires an explicit administrator.
 It does not read environment variables or a preference database. The
 [`vcs init` CLI adapter](cli.md#initialize-a-repository) supplies generated
 identities and a password, and chooses the administrator from options or the
-environment. It uses this strict catalog 10 contract; it does not bind a checkout.
+environment. It uses this strict catalog 11 contract; it does not bind a checkout.
 
 Initialization normalizes the date for the root D card. It installs the native
 default report, system users and administrator password digest. SHA1 selection
@@ -39,11 +39,11 @@ init stored the setting only with SHA1, so the first Fossil command on the
 repository wrote it. No check of Gossil reads the setting, so a
 repository without it still works.
 
-This constructor installs catalog 10 with `checkout_count=0`. Its only nonempty
+This constructor installs catalog 11 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner`, `g_public_receipt`, `g_receive`,
 `g_admitted` and `g_compartment`, which holds the row `main`.
 [Check a repository](#check-a-repository) says what open, each command and
-`gos v verify` check in a catalog 10 repository.
+`gos v verify` check in a catalog 11 repository.
 
 The full proof of `gos v verify` authenticates the single canonical empty root,
 its native hash, date, event, branch tags and receive/index facts. The
@@ -60,14 +60,14 @@ the repository.
 
 No upgrade occurs on open. Open refuses a repository before any effect when its
 catalog marker, the `storage_version` value of `g_storage`, names catalog2,
-catalog4, catalog5, catalog6, catalog7, catalog8 or catalog9. The message names the catalog found and catalog 10, and the CLI exits 78.
+catalog4, catalog5, catalog6, catalog7, catalog8, catalog9 or catalog10. The message names the catalog found and catalog 11, and the CLI exits 78.
 Gossil has no upgrade path before its first real release, so the fix is a new
 repository. Open reads the marker before it switches the file to WAL, the write-ahead log
 mode of SQLite. So a refused file keeps every byte.
 
-Open refuses an unknown marker, such as 3 or 11, and a missing marker
+Open refuses an unknown marker, such as 3 or 12, and a missing marker
 with exit 1.
-Generic private content writes through this handle refuse catalog 10.
+Generic private content writes through this handle refuse catalog 11.
 
 The destination and its recovery neighbors must remain stable through engine
 cleanup. Existing destinations and recovery entries are preserved.
@@ -80,7 +80,7 @@ Templates, global preferences and project display fields are outside this API.
 
 After checkout-free initialization, call
 `LocalOwnerRepository::register_checkout(checkout_id, root, limits)` to register
-one existing directory against the shared root. A repository at catalog 10 holds
+one existing directory against the shared root. A repository at catalog 11 holds
 any number of checkouts. The API refuses catalog1, an ID that is already
 registered, and a root that is, holds or lies inside the root of another
 checkout, including an alias of the same root.
@@ -113,9 +113,8 @@ working copy. At registration, the head is the public initial root, and both
 counters are zero.
 
 A recording moves the head to the new check-in. An [update](#update-journal) moves
-it to the version that the update writes. Until catalog 11, the head lives in the
-column `shared_head` of `g_checkout`, and the column `combined_head` stays NULL.
-Admission refuses a value there.
+it to the version that the update writes. The head lives in the column `head` of
+`g_checkout`.
 
 `checkout_view(checkout_id, limits)` authenticates
 that exact persisted registration. `checkout_view_for_root(root, limits)`
@@ -134,7 +133,7 @@ with locator publication and recovery. Its explicit flags still use the same
 admission and publisher rules. Root lookup itself only gives authenticated
 facts and does not recover a locator.
 
-Reopen accepts any number of catalog 10 registrations. It checks the
+Reopen accepts any number of catalog 11 registrations. It checks the
 checkout and owner rows against `checkout_count`, and the three native keys of
 each checkout against its head. It reads no folder. The view of one checkout
 then checks the canonical root, device and inode of that checkout only, so a
@@ -149,7 +148,7 @@ with a check-in other than its shared root. A task or a tag does not count.
 the new root, device and inode, and refuses when the old folder still
 authenticates. The [CLI guide](cli.md#close-a-checkout) gives the commands. The full proof of `gos v verify` checks the
 supported recording history. Generic private content writes still refuse
-catalog 10.
+catalog 11.
 
 ## Track native pending additions
 
@@ -233,15 +232,14 @@ paths, marked or not.
 `PendingAdd::executable` records the mode at first enrollment. Later mode changes
 do not alter that flag until recording captures the current file.
 
-Only this producer's exact catalog 10 state is admitted. New `g_vfile` rows use
+Only this producer's exact catalog 11 state is admitted. New `g_vfile` rows use
 the head of the working copy as their `vid`. They use
 `rid=mrid=0`, regular-file link flags, executable mode
 and observed modification time. A RID is a native artifact row identifier.
 New batches retain earlier rows and advance
 `pending_version` once. Existing-only batches recheck files but change no state.
 
-`g_pending_path` remains empty, and add writes no `g_path_scope` row.
-Catalog1 rules remain unchanged.
+Add writes no scope for a path. Catalog1 rules remain unchanged.
 
 No file bytes, canonical artifacts, receipts or file-containing check-ins are
 stored by add. Working bytes remain unchanged.
@@ -492,7 +490,7 @@ card, which Fossil accepts.
 head, generation and pending version. Stale expectations
 or failed owner validation cause the transaction to reject the request.
 
-Catalog1 stores loose private content bytes without a file tree. Catalog 10
+Catalog1 stores loose private content bytes without a file tree. Catalog 11
 recording stores a complete file tree and its admitted history.
 
 The request supplies actor, comment and native date bytes. The actor is nonempty
@@ -713,7 +711,7 @@ A projection is a derived database row. The full proof of `gos v verify`
 validates the whole history and the exact native and local projections,
 including private content, parent, event, leaf, file-link and checkout facts.
 It rejects a file link whose content hash differs from the hash in its manifest.
-Catalog 10 recording stores each new version in full. Then it stores the old
+Catalog 11 recording stores each new version in full. Then it stores the old
 version of each changed file, and the parent manifest, as deltas. The section
 [delta storage](#delta-storage) gives the rules.
 
@@ -781,8 +779,8 @@ measures a shared commit that publishes a private file of 100,000,000 bytes,
 stored as a delta. The commit took 3.1 times the file, under the limit of 4.
 [The capacity page](capacity.md) gives the case.
 
-After the commit, the head of the working copy, the column `shared_head` of
-`g_checkout`, is the new check-in, and `combined_head` stays NULL.
+After the commit, the head of the working copy, the column `head` of
+`g_checkout`, is the new check-in.
 
 ### One branch per working copy
 
@@ -819,8 +817,7 @@ stock check-in has no receipt, and a working copy can be at one after
   has the T cards of a new branch, as the section [private branches](#private-branches)
   says. The parent of a first W is the root or a check-in that some branch reads.
 - A check-in has a later receipt and a later date than its parent.
-- The head of each working copy is a check-in of the history, and `combined_head`
-  is NULL. `g_path_scope` and `g_checkin_scope` hold no row.
+- The head of each working copy is a check-in of the history.
 - The `private` table holds exactly each private check-in, each private file
   version and each private ticket.
 - Each public artifact that Gossil wrote has a receipt. Each receipt names a public
@@ -878,7 +875,7 @@ do not extend the supported public graph or implement their corresponding
 product operations.
 
 `AdmissionLimits` bound content reconstruction and parser work. Catalog1 admission
-validates its root. Catalog 10 open checks only the facts
+validates its root. Catalog 11 open checks only the facts
 whose cost does not grow with the history, and charges retained metadata to the
 same operation budget.
 Fixed scalar conflict queries bound the data they return. Neither mechanism
@@ -896,7 +893,7 @@ an unsupported general graph cannot grant shared access.
 
 ## Check a repository
 
-Gossil checks a catalog 10 repository in three places, which are open, each
+Gossil checks a catalog 11 repository in three places, which are open, each
 command and `gos v verify`.
 
 1. **Open** checks only the facts whose cost does not grow with the history.
@@ -1171,7 +1168,7 @@ page, besides the page cache.
 
 Fossil stores an old version of a file or a manifest as a delta against a newer
 version. A row of the `delta` table names the target RID and its source RID, and
-the `blob` row of the target holds the compressed delta. Each catalog 10 command
+the `blob` row of the target holds the compressed delta. Each catalog 11 command
 reads these deltas, and `gos v commit` writes them as `fossil commit` does.
 
 Stock `fossil repack` and
@@ -1416,7 +1413,7 @@ Open makes none of these checks, so its cost does not grow with the history.
 ## Read recorded checkout ancestry
 
 `LocalOwnerRepository::recorded_timeline_page(checkout, offset, limit, limits)`
-returns one page of the ancestry of an explicit existing catalog 10 checkout, as a
+returns one page of the ancestry of an explicit existing catalog 11 checkout, as a
 `Vec<RecordedCheckin>`. The page skips the newest `offset` entries and then holds
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
@@ -1546,9 +1543,8 @@ The source [diff command](cli.md#show-the-changes-of-files) exposes this method.
 ## Update journal
 
 `LocalOwnerRepository::update_checkout` moves a working copy to another version of
-any branch, and writes the tree of that version. The `shared_head` of `g_checkout`
-then names that version, public or private, which need not be the tip. The
-`combined_head` stays NULL.
+any branch, and writes the tree of that version. The `head` of `g_checkout`
+then names that version, public or private, which need not be the tip.
 
 Each move
 adds 1 to `generation` and to `pending_version`. The first move of a checkout
@@ -1616,8 +1612,7 @@ the tip, because the check-in would fork the line.
 - `g_file_undo` holds one row for each saved path, with `existsflag`, `isExe`
   and the bytes in `content`. `redoflag` is 1 after an undo.
 - `g_undo_vfile` holds the rows of `g_vfile` before the command. Each racy
-  row is saved with the time 0, so a later stamp does not trust it. The column
-  `scope` stays NULL until catalog 11 drops it.
+  row is saved with the time 0, so a later stamp does not trust it.
 - The `g_vvar` key `undo_available` is 1 when undo is available and 2 when
   redo is. `undo_checkout` names the version to go back to, and
   `undo_cmdline` holds the command line.
@@ -2076,24 +2071,21 @@ costs about one `verify`. The next commit took 0.037 s again.
 
 ## Schema and remaining work
 
-Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 10
-substitutes `adapter-catalog10.sql` for the catalog1 adapter. That file adds the
+Each catalog installs six SQL inputs under `src/storage/schema/`. Catalog 11
+substitutes `adapter-catalog11.sql` for the catalog1 adapter. That file adds the
 local audit tables `transactions`, `transaction_events` and `g_command_audit`,
-which stay empty in this build. It also adds `g_checkin_scope`, which no command
-writes, because a working copy holds one branch. `verify` and each write command
-refuse a row there, and catalog 11 drops the table. The same holds for
-`g_path_scope`.
+which stay empty in this build.
 
-Catalog 10 also substitutes `checkout-catalog10.sql` for `checkout.sql`. It adds the
+Catalog 11 also substitutes `checkout-catalog11.sql` for `checkout.sql`. It adds the
 columns `inode` and `ctime` to `g_vfile` and `g_undo_vfile`. They hold the inode
-of each file and its change time in nanoseconds, as the status of the file gives
-them, and a row holds both or neither. A repository at catalog 6 has neither column, and
-each command refuses it with exit 78.
+of each working file and its change time in nanoseconds, as the status of the working
+file gives them, and a row holds both or neither. A repository at catalog 6 has neither
+column, and each command refuses it with exit 78.
 
-Since 0.43.0 the file also adds the column
-`scope` to `g_undo_vfile`, in place, with no new catalog number. A catalog 7
-repository of 0.42.0 or earlier lacks it, so its schema has another fingerprint,
-and each command refuses it with exit 78 too.
+From 0.43.0 to 0.56.3 the SQLite file also held the column `scope` of `g_undo_vfile`, added in
+place with no new catalog number. A catalog 7 repository of 0.42.0 or earlier lacks
+it, so its schema has another fingerprint, and each command refuses it with exit 78
+too.
 
 Catalog 8, of 0.45.0, was catalog 7 with several checkouts. `g_storage` gained
 `closed_generation`, the sum of the generations of the closed checkouts, so the
@@ -2102,28 +2094,34 @@ walk is the sum of the generations of all checkouts and `closed_generation`.
 The `g_journal` check lets the first update of a checkout lift its pending
 version, as the section [update journal](#update-journal) says.
 
-Catalog 9, of 0.46.0, is catalog 8 with the tables `g_receive` and `g_admitted`.
+Catalog 9, of 0.46.0, was catalog 8 with the tables `g_receive` and `g_admitted`.
 Its files were `adapter-catalog9.sql` and `checkout-catalog9.sql`, which catalog 10 replaced. `g_receive`
 holds the ID and the time of each receive record that Gossil wrote, in the
 transaction that writes the `rcvfrom` row. `g_admitted` holds the mark of what the
-file admitted. The sections [stock artifacts](#stock-artifacts) and
+SQLite file admitted. The sections [stock artifacts](#stock-artifacts) and
 [admission at arrival](#admission-at-arrival) give their use.
-Each command refuses a repository at catalog 7 or 8 with exit 78, and there is no
-migration.
 
-Catalog 10, of 0.56.0, is catalog 9 with the tables of the compartment addressing
-amendment of the specification, for all five of its slices. Its files are
-`adapter-catalog10.sql` and `checkout-catalog10.sql`. It adds the local tables
-`g_source_location`, `g_current_change`, `g_checkout_compartment` and `g_purged`, and
-the derived tables `g_compartment`, `g_change`, `g_change_record` and the other
-`g_change_` tables. It also adds the column `compartment` to `g_path_scope`, NULL for
-the compartment `main`, and the ticket column `gossil_declaration`.
+Catalog 10, of 0.56.0 to 0.56.3, was catalog 9 with the tables of the compartment
+addressing amendment of the specification, for all five of its slices. It added the
+local tables `g_source_location`, `g_current_change`, `g_checkout_compartment` and
+`g_purged`, and the derived tables `g_compartment`, `g_change`, `g_change_record` and
+the other `g_change_` tables. It also added the column `compartment` to
+`g_path_scope`, and the ticket column `gossil_declaration`.
+
+Catalog 11 is catalog 10 with one head for each working copy. It drops the tables
+`g_path_scope`, `g_checkin_scope` and `g_pending_path`, which held a scope for a path,
+and the selector tables `g_selector`, `g_selector_revision` and `g_selector_member`.
+It drops the column `combined_head` of `g_checkout` and renames `shared_head` to
+`head`. `g_journal` keeps one old and one new head, `old_head` and `new_head`, in place
+of the four columns `old_shared`, `old_combined`, `new_shared` and `new_combined`. It drops the column `scope` of `g_undo_vfile` and
+the column `undo_head` of `g_checkout_compartment`. It keeps every other table of
+catalog 10.
 
 Initialization writes the `g_compartment` row `main`, and `issue init` the row `issues`.
 `gos v source add` writes the rows of a Git entry. Each other new table stays empty in
 this build, and each write and `verify` refuse a row there. Each command refuses a
-repository at catalog 9 with exit 78, and there is no migration. A later change can
-add another catalog.
+repository at catalog 7, 8, 9 or 10 with exit 78, by its marker or by the fingerprint
+of its schema, and there is no migration. A later change can add another catalog.
 
 `gos v source list` proves the ticket of each entry as `gos v verify --issue` does. It then
 compares the `g_compartment` row of the entry with the row that the declaration and the title
@@ -2143,7 +2141,7 @@ it with exit 78 and change no byte of it.
 When the reference is absent, it exits 5, the status for not-run.
 
 The [issue ticket writer](issue-ticket.md) stores one private task or project
-ticket in a catalog 10 repository. `open` admits a repository that holds such
+ticket in a catalog 11 repository. `open` admits a repository that holds such
 tickets beside private check-ins, and the project binding that `issue init` writes.
 
 `LocalOwnerRepository::verify` runs the full proof on demand, and
@@ -2184,7 +2182,7 @@ native and typed rebuild and retained-dependency administration remain
 unimplemented. The
 public APIs do not offer those operations.
 The internal modules for [strict local records](local-records.md) are the base
-for the record readers of catalog 10. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
+for the record readers of catalog 11. The reader of [the source registry](cli.md#register-a-git-repository) is the first of them.
 
 ## Recommendations
 

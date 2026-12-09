@@ -707,8 +707,8 @@ async fn a_crash_at_each_step_of_an_undo_or_a_redo_is_finished() {
     }
 }
 
-/// Open refuses a saved state that does not match its keys, a saved row with a
-/// scope, and the key `undo_shared` of a former carried pair.
+/// Open refuses a saved state that does not match its keys, and the key `undo_shared` of
+/// a former carried pair.
 #[tokio::test]
 async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
     let refused = "the saved undo state does not match the checkout";
@@ -738,18 +738,6 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
             "a saved row of another version",
             "UPDATE g_undo_vfile SET vid=vid+1;",
         ),
-        (
-            "a saved scope on a recorded row",
-            "UPDATE g_undo_vfile SET scope='shared';",
-        ),
-        (
-            "a saved scope of another name",
-            "UPDATE g_undo_vfile SET rid=0,mrid=0,scope='public';",
-        ),
-        (
-            "a saved scope that is no text",
-            "UPDATE g_undo_vfile SET rid=0,mrid=0,scope=X'736861726564';",
-        ),
     ];
     for (case, sql) in cases {
         let mut f = Fixture::new().await;
@@ -768,7 +756,7 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
     f.revert(&["a"]).await.unwrap();
     tamper(
         &f.repository,
-        "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',shared_head FROM g_checkout;",
+        "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',head FROM g_checkout;",
     )
     .await;
     let error = LocalOwnerRepository::open(&f.repository, bounds())

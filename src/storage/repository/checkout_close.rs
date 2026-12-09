@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// The tables that hold rows of one checkout, children first, so that each delete
 /// leaves no row that names a deleted checkout.
-const CHECKOUT_DELETES: [&str; 19] = [
+const CHECKOUT_DELETES: [&str; 17] = [
     "DELETE FROM g_vvar WHERE checkout_id=?1",
     "DELETE FROM g_vfile WHERE checkout_id=?1",
     "DELETE FROM g_vmerge WHERE checkout_id=?1",
@@ -31,8 +31,6 @@ const CHECKOUT_DELETES: [&str; 19] = [
     "DELETE FROM g_mergestat WHERE checkout_id=?1",
     "DELETE FROM g_journal_file WHERE checkout_id=?1",
     "DELETE FROM g_journal WHERE checkout_id=?1",
-    "DELETE FROM g_path_scope WHERE checkout_id=?1",
-    "DELETE FROM g_pending_path WHERE checkout_id=?1",
     "DELETE FROM g_checkout_project WHERE checkout_id=?1",
     "DELETE FROM g_project_binding WHERE checkout_id=?1",
     "DELETE FROM g_checkout_owner WHERE checkout_id=?1",

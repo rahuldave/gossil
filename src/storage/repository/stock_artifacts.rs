@@ -338,9 +338,9 @@ impl super::LocalOwnerRepository {
     /// Name each open leaf of the shared branch of the checkout that stock Fossil
     /// added, for `status`.
     ///
-    /// The shared head of the checkout is on a branch, `trunk` or a shared branch. A
+    /// The head of the checkout is on a branch, `trunk` or a shared branch. A
     /// public open leaf of that branch with no receipt of publication is one that a
-    /// push, a pull or a `fossil commit` in the file added. When the shared head is a
+    /// push, a pull or a `fossil commit` in the file added. When the head is a
     /// leaf too, the two leaves are a fork. Otherwise the first leaf that follows the
     /// head is where the branch moved, and each other leaf is a fork. The queries read
     /// the leaves, the head and the check-ins after the head only, so their cost does

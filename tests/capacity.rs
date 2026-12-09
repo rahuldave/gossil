@@ -4738,7 +4738,7 @@ fn many_branches(tier: Tier) {
         let tip = count_of(
             &g.repo,
             &format!(
-                "SELECT count(*) FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.value='{branch}' JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch'"
+                "SELECT count(*) FROM g_checkout c JOIN blob b ON b.uuid=c.head JOIN leaf l ON l.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.value='{branch}' JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch'"
             ),
         );
         case.check(

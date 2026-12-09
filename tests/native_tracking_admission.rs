@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=10")
+            Some("CHECK constraint failed: storage_version=11")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {
@@ -257,7 +257,6 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
         "pending_version=0.5",
         "pending_version=0",
         "generation=1",
-        "combined_head='unsupported'",
     ] {
         mutations.push(format!("UPDATE g_checkout SET {assignment}"));
     }
@@ -269,9 +268,6 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
     mutations.push("DELETE FROM g_checkout_owner".into());
     mutations.push("DELETE FROM g_vvar".into());
     mutations.push("UPDATE g_storage SET storage_version=1".into());
-    mutations.push("INSERT INTO g_path_scope VALUES('work','first','shared',NULL)".into());
-    mutations.push("INSERT INTO g_path_scope VALUES('work','first','private',NULL)".into());
-    mutations.push("INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')".into());
     mutations.push(
         "INSERT INTO g_vmerge(checkout_id,id,merge,mhash) VALUES('work',1,1,'opaque')".into(),
     );
@@ -632,7 +628,7 @@ fn registration_text_boundary_runs_complete_raw_byte_matrix() {
     for (table, field) in [
         ("g_checkout", "checkout_id"),
         ("g_checkout", "root"),
-        ("g_checkout", "shared_head"),
+        ("g_checkout", "head"),
         ("g_checkout", "availability"),
         ("g_checkout_owner", "owner_id"),
         ("g_checkout_owner", "root_device"),

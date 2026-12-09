@@ -129,7 +129,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         )
         .await,
         vec![vec![
-            Value::Integer(10),
+            Value::Integer(11),
             Value::Integer(1),
             Value::Integer(0)
         ]]
@@ -139,7 +139,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*' ORDER BY name",
     )
     .await;
-    assert_eq!(names.len(), 77);
+    assert_eq!(names.len(), 71);
     for row in names {
         let Value::Text(table) = &row[0] else {
             panic!("table name");
@@ -458,7 +458,7 @@ async fn populated_local_namespaces_with_zero_counters_are_refused() {
     for sql in [
         "INSERT INTO g_admission VALUES('hash','owner_unclassified','test')",
         "INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')",
-        "INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')",
+        "INSERT INTO g_checkout VALUES('checkout','/tmp','root',0,0,'ready')",
         "INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')",
     ] {
         refuses(sql).await;
@@ -479,7 +479,8 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12",
         "UPDATE g_storage SET checkout_count=1",
     ] {
         // Open checks the schema, the owner, the marker and the counter itself.

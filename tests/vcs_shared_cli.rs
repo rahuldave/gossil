@@ -396,7 +396,7 @@ fn snapshot(repo: &Path) -> Vec<String> {
         "SELECT rid FROM unsent ORDER BY rid",
         "SELECT rid FROM leaf ORDER BY rid",
         "SELECT * FROM g_public_receipt ORDER BY 1,2,3",
-        "SELECT checkout_id,shared_head,combined_head,generation,pending_version FROM g_checkout",
+        "SELECT checkout_id,head,generation,pending_version FROM g_checkout",
         "SELECT pathname,rid,deleted FROM g_vfile ORDER BY pathname",
     ]
     .iter()
@@ -1100,8 +1100,6 @@ fn verify_refuses_each_broken_rule_of_shared_history() {
 /// - a shared file of a private check-in in `private`
 /// - a private file out of `private`
 /// - a changed branch tag
-/// - a head in `combined_head`, which stays empty
-/// - a row of `g_path_scope` or `g_checkin_scope`, which stay empty
 /// - a head that the tracked rows do not hold
 /// - a changed date of a shared check-in
 fn verify_refuses_each_broken_rule_of_a_private_branch() {
@@ -1167,27 +1165,9 @@ fn verify_refuses_each_broken_rule_of_a_private_branch() {
             format!("UPDATE tagxref SET value='other' WHERE tagid=8 AND rid={w2}"),
         ),
         (
-            "a head in combined_head",
-            "unsupported recording checkout state",
-            format!("UPDATE g_checkout SET combined_head='{}'", log[3].0),
-        ),
-        (
-            "a row of g_path_scope",
-            "unsupported nonempty table: g_path_scope",
-            "INSERT INTO g_path_scope(checkout_id,path,scope) VALUES('work','secret/plan','private')".to_owned(),
-        ),
-        (
-            "a row of g_checkin_scope",
-            "unsupported nonempty table: g_checkin_scope",
-            format!(
-                "INSERT INTO g_checkin_scope(checkin,path,scope) VALUES('{}','secret/plan','private')",
-                log[1].0
-            ),
-        ),
-        (
             "an older head that the tracked rows do not hold",
             "recording native checkout selection",
-            format!("UPDATE g_checkout SET shared_head='{}'", log[2].0),
+            format!("UPDATE g_checkout SET head='{}'", log[2].0),
         ),
         (
             "a shared check-in with another date",

@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 10 repository and reads it again; its guide is
+  creation in a catalog 11 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -46,7 +46,7 @@ Read and follow @.agents/instructions/prose.md
   `gos v source add` and `gos v source list`, in `src/vcs_source.rs`, register a Git
   worktree and list the entries. `init` writes the `g_compartment` row `main`, and
   `issue init` the row `issues`. This build writes only the kind `compartment`, and
-  each other table of catalog 10 stays required-empty. `just record-oracle` checks an
+  each other table of catalog 11 stays required-empty. `just record-oracle` checks an
   entry with stock Fossil.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
@@ -170,30 +170,27 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 10, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6, 7, 8 or 9 with exit 78 and a message to create a new
-repository; there is no migration. Initialization writes the `ticket-table`
+New repositories start at catalog 11, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7, 8, 9 or 10 with exit 78 and a message to create a
+new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
 rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 10. The metered private put admits
-only catalog 10, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 11. The metered private put admits
+only catalog 11, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
 One branch per working copy. A working copy has one head, the check-in that it is
-at, public or private, and its branch is the branch of that head. Until catalog 11
-the head lives in `g_checkout.shared_head`, and admission refuses a value in
-`combined_head`.
+at, public or private, and its branch is the branch of that head. The head lives in
+`g_checkout.head`.
 
-No working file has a scope. `g_path_scope` and
-`g_checkin_scope` stay in the catalog 10 DDL, no command writes them, and admission
-refuses a row in either. The design is the section "Owner decisions of 2026-12-08
-(one branch per working copy)" of `compartment-addressing-amendment.md` of the
-specification. Compartments, which keep a private working file beside shared ones,
+No working file has a scope, and catalog 11 has no table that holds one. The design
+is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
+`compartment-addressing-amendment.md` of the specification. Compartments, which keep a private working file beside shared ones,
 come in a later step.
 
 The recording library requires the complete tracked set and all six fields of the
@@ -314,7 +311,9 @@ when the check of a checkout registration refuses, through
 `registration_or_exposed`, so that a `fossil publish` of the private tip names
 the artifact. A read whose working copy is at a private check-in that a stock
 `fossil publish` made public goes on, and prints the note of `published_head` in
-`src/vcs_open.rs`, from `published_private_head` in `update.rs`. A second check in one write transaction skips the rule and
+`src/vcs_open.rs`, from `published_private_head` in `update.rs`.
+
+A second check in one write transaction skips the rule and
 `admit_arrivals` when the transaction wrote no watched table since they passed.
 `watched_writes` counts those writes with temporary triggers on every table
 except the seven of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
@@ -359,7 +358,9 @@ A stock command that rewrites rows in place adds no artifact and no receive reco
 so a write does not see it and `verify` does. Fossil's `ticket_rebuild` runs in
 `fossil configuration pull ticket`, the ticket setup page and `fossil
 test-ticket-rebuild`. With the ticket settings that Gossil wrote, the proof admits its
-rows and those of `fossil test-crosslink`. It admits any `tkt_id`, through `issue_tables` of
+rows and those of `fossil test-crosslink`.
+
+The proof admits any `tkt_id`, through `issue_tables` of
 `issue_ticket.rs`, and an `event` date within 1e-8 of a day of the D card, through
 `event_matches` of `issue_ticket.rs` and `history_proof.rs`. The `mtime` of a check-in
 event, the root included, may also be lower than the D card by up to 30 steps of Fossil's
@@ -427,8 +428,7 @@ does. The version becomes the head, so the working copy is then on its branch.
 Plain `update` goes to the open leaf of the branch of the head, through
 `plain_target`. `trunk` names the tip of `trunk`, and `tip` the newest check-in.
 `prev` and `next` stay on the chain of commits of the version. The journal keeps one
-old and one new head; the pair columns of `g_journal` stay NULL or equal until
-catalog 11 drops them.
+old and one new head, in `old_head` and `new_head` of `g_journal`.
 
 The engine is `src/storage/repository/update.rs`, and its descriptor-relative writer is `tracking/capture/write.rs`. The plan
 transaction writes `g_journal` and `g_journal_file`, and the next write command
@@ -553,11 +553,21 @@ the receive records that Gossil wrote, with the time of each, and `g_admitted`,
 the mark of what the file admitted. Catalog 10 adds the tables of all five slices
 of the compartment addressing amendment of the specification, the column
 `compartment` of `g_path_scope`, and the ticket column `gossil_declaration`.
-Catalog 11 will drop `g_path_scope`, `g_checkin_scope`, `combined_head` and the
-pair columns of `g_journal`, and rename `shared_head` to `head`. A later
-change can still add a catalog. Each command
-refuses every catalog 7, 8 or 9 repository, by its schema fingerprint, with exit 78
-and a message to create a new repository.
+
+Catalog 11 drops `g_path_scope`, `g_checkin_scope`, `g_pending_path`, the
+`g_selector` tables, `combined_head`, the pair columns of `g_journal`, the column
+`scope` of `g_undo_vfile` and `undo_head` of `g_checkout_compartment`. It renames
+`shared_head` to `head`, and the journal keeps `old_head` and `new_head`. Catalog 11
+keeps the lift of `next_pending` and the `CHECK` of `g_journal` that requires it. The
+lift served the scope step of an add, which is gone, so a later catalog can lower it.
+A later change can still add a catalog.
+
+Each command refuses every catalog 7, 8, 9 or 10 repository,
+by its marker or its schema fingerprint, with exit 78 and a message to create a new
+repository. `the_catalog_10_of_0_56_is_refused_with_exit_78` in
+`tests/catalog_line.rs` builds catalog 10 from `tests/fixtures/catalog10-from-11.sql`,
+and `the_catalog_10_fixture_has_the_fingerprints_of_catalog_10` checks that the fixture
+gives both catalog 10 fingerprints.
 
 `just capacity` measures many branches and tags, and a branch of a large tree,
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
@@ -619,7 +629,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 10 with and without that exact trigger, by two
+catalog admits catalog 11 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification

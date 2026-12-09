@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 10 repository.
+//! Store and replay private Gest task and project tickets in a catalog 11 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -1830,7 +1830,7 @@ impl LocalOwnerRepository {
             tx.check_admission_budgeted(&self.principal, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
             // An issue write refuses a row in the tables that must stay empty, such as
-            // `g_checkin_scope` and `g_path_scope`, as each write of the VCS does.
+            // `g_change` and `g_purged`, as each write of the VCS does.
             tx.require_recording_empty_tables().await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
             fits_rows(&creation, row_ceiling())?;

@@ -52,7 +52,7 @@ fn limits() -> IssueLimits {
     }
 }
 
-/// Create a new catalog 10 repository through the product initializer.
+/// Create a new catalog 11 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns
@@ -292,7 +292,7 @@ async fn a_task_round_trips_through_its_artifact() {
         ]]
     );
     assert_eq!(
-        rows(&path, "SELECT (SELECT count(*) FROM private),(SELECT count(*) FROM unclustered WHERE rid>1),(SELECT count(*) FROM unsent),(SELECT count(*) FROM rcvfrom),(SELECT count(*) FROM transactions)+(SELECT count(*) FROM transaction_events)+(SELECT count(*) FROM g_command_audit)+(SELECT count(*) FROM g_selector)+(SELECT count(*) FROM backlink)").await,
+        rows(&path, "SELECT (SELECT count(*) FROM private),(SELECT count(*) FROM unclustered WHERE rid>1),(SELECT count(*) FROM unsent),(SELECT count(*) FROM rcvfrom),(SELECT count(*) FROM transactions)+(SELECT count(*) FROM transaction_events)+(SELECT count(*) FROM g_command_audit)+(SELECT count(*) FROM backlink)").await,
         vec![[2, 0, 0, 3, 0].map(Value::Integer).to_vec()]
     );
 }

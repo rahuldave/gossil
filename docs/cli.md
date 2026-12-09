@@ -706,8 +706,8 @@ the database facts of every checkout, and reads the folder of the selected
 checkout only. So a moved or deleted folder of one checkout never blocks a
 command of another checkout, `verify` or a command that names only the
 repository. `gos v verify` checks the whole history. The command refuses a
-repository at an older Gossil catalog, 2, 4, 5, 6, 7, 8 or 9, before any effect, with
-exit 78. The [storage guide](native-storage.md) defines those catalog formats.
+repository at an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9 or 10, before any effect,
+with exit 78. The [storage guide](native-storage.md) defines those catalog formats.
 
 Native admission of the selected checkout checks the repository and owner
 binding, canonical root, device/inode, registration and checkout keys. The
@@ -2941,12 +2941,17 @@ the command name also returns status 2, with two lines on stderr.
 top-level path. That status is temporary, as the section [Temporary rules of add until
 compartments](#temporary-rules-of-add-until-compartments) says.
 
-A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8 or 9,
-returns status 78 before any effect. The three lines on stderr name the
-repository, the catalog found and catalog 10, and say to create a new repository
+A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8, 9
+or 10, returns status 78 before any effect. The three lines on stderr name the
+repository, the catalog found and catalog 11, and say to create a new repository
 with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
-the same message. The CAT-07 message of the specification also names `gos i init`.
+the same message.
+
+A repository at catalog 10, of Gossil 0.56.0 to 0.56.3, gives the same message, with or
+without the lock of `gos v lock`. The check uses the fingerprint of its schema.
+
+The CAT-07 message of the specification also names `gos i init`.
 In this build `gos i init` makes no repository, so the message leaves it out.
 The catalog marker is the `storage_version` value of the `g_storage` table, and
 not the `.gossil` checkout marker.
@@ -3509,8 +3514,8 @@ scan of the ticket table to find the ticket of the ID.
 
 The proof also checks that each table that the full proof keeps empty in every repository has no row, with one fixed
 query per table. A repository with no checkout must also keep `unsent`, `filename`, `mlink`, `plink`,
-`g_path_scope`, `g_project_binding` and `g_checkout_project` empty. Only the full proof
-checks those seven whole tables. The proof of one issue does not
+`g_project_binding` and `g_checkout_project` empty. Only the full proof
+checks those six whole tables. The proof of one issue does not
 see a row that no index of the issue reaches, or a typed row in another scope. The full proof
 refuses those rows.
 

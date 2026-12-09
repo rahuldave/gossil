@@ -1851,9 +1851,14 @@ async fn write_plan(
 ///
 /// An update adds 1 to both counters. A checkout that never had a check-in starts at
 /// version 0, and its first update lifts the pending version to two above the new
-/// generation, which the `CHECK` of `g_journal` in catalog 10 requires. A working copy
-/// whose first steps were one add and one commit has a pending version only one above
-/// its generation, so an update, revert, undo or redo lifts it.
+/// generation, which the `CHECK` of `g_journal` requires. A working copy whose first
+/// steps were one add and one commit has a pending version only one above its
+/// generation, so an update, revert, undo or redo lifts it.
+///
+/// The lift came from the add of 0.45.0, which advanced the pending version once
+/// for the add and once for the scope of each path. Catalog 11 drops that scope step
+/// but keeps the lift and the `CHECK` of `g_journal` that requires it, so a later
+/// catalog can lower both together.
 /// # Arguments
 /// * `generation` - The generation before the update.
 /// * `pending` - The pending version before the update.
@@ -1897,11 +1902,11 @@ pub(super) async fn write_journal(
 ) -> Result<(), StorageError> {
     let (generation, pending) = counters;
     let id = || Value::Text(checkout.into());
-    // The one head after the move, with no combined head.
-    let shared = Value::Text(head.into());
+    // The one head of the working copy after the move.
+    let after = Value::Text(head.into());
     tx.recording_execute(
-        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_shared,old_combined,new_shared,new_combined,state) VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,?8,NULL,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.head.clone()), shared.clone()],
+        "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_head,new_head,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending')",
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.head.clone()), after.clone()],
         work,
     )
     .await?;
@@ -1917,8 +1922,8 @@ pub(super) async fn write_journal(
     }
     let count = tx
         .recording_execute(
-            "UPDATE g_checkout SET shared_head=?7,combined_head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
-            vec![Value::Null, Value::Integer(generation + 1), Value::Integer(next_pending(generation, pending)), id(), Value::Integer(generation), Value::Integer(pending), shared],
+            "UPDATE g_checkout SET head=?1,generation=?2,pending_version=?3,availability='recovering' WHERE checkout_id=?4 AND generation=?5 AND pending_version=?6 AND availability='ready'",
+            vec![after, Value::Integer(generation + 1), Value::Integer(next_pending(generation, pending)), id(), Value::Integer(generation), Value::Integer(pending)],
             work,
         )
         .await?;

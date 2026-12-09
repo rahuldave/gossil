@@ -330,7 +330,7 @@ async fn a_long_history_prints_pages() {
     // The whole chain, newest first, ends with the shared root.
     let all = lines(home, &["--limit", "0"]);
     assert_eq!(all.len(), CHECKINS + 1);
-    let head = sql(home, "SELECT shared_head FROM g_checkout", vec![]).await;
+    let head = sql(home, "SELECT head FROM g_checkout", vec![]).await;
     assert_eq!(head, vec![vec![Value::Text(hash(&all[0]))]]);
     for (n, line) in all[..CHECKINS].iter().enumerate() {
         let comment = format!(

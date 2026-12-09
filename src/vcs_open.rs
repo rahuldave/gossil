@@ -1044,7 +1044,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         .build()?
         .block_on(open(options))?;
     use std::io::Write;
-    // After the update of a first open, the head is the shared head that it moved to.
+    // After the update of a first open, the head is the check-in that it moved to.
     let view = opened
         .update
         .as_ref()

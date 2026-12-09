@@ -490,7 +490,7 @@ impl Fixture {
             ])));
         let hash = sql(identity(
             &self.repo,
-            "SELECT shared_head FROM g_checkout WHERE checkout_id='work'",
+            "SELECT head FROM g_checkout WHERE checkout_id='work'",
         ));
         let native = sql(manifest(&self.repo, &hash));
         assert_eq!(card(&native, b'D'), date.as_bytes());

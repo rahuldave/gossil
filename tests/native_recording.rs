@@ -726,10 +726,6 @@ async fn recorded_plus_new_partial_then_dedup_recording() {
             .is_err()
     );
     assert_eq!(snapshot(&f.repo).await, before);
-    assert_eq!(
-        rows(&f.repo, "SELECT count(*) FROM g_pending_path").await,
-        vec![vec![Value::Integer(0)]]
-    );
     f.changed(&["c", "a", "b"], b"2026-11-20T00:00:02").await;
     assert_eq!(rows(&f.repo,"SELECT b.rid,b.uuid,b.rcvid,b.content FROM blob b JOIN g_vfile v ON v.rid=b.rid WHERE v.pathname='a'").await,original);
     assert_eq!(
@@ -971,10 +967,9 @@ async fn every_native_projection_and_bookkeeping_surface_rejects_corruption(part
             "INSERT INTO rcvfrom(uid,mtime) VALUES(0,julianday('now'))",
             "UPDATE g_vfile SET mrid=0",
             "UPDATE g_vfile SET vid=1",
-            "INSERT INTO g_path_scope VALUES('work','a','private',NULL)",
             "UPDATE g_vvar SET value='1/00000000000000000000000000000000' WHERE name='fingerprint'",
             "UPDATE g_checkout SET generation=generation+1",
-            "DELETE FROM blob WHERE uuid=(SELECT shared_head FROM g_checkout)",
+            "DELETE FROM blob WHERE uuid=(SELECT head FROM g_checkout)",
         ],
         part,
         PROJECTION_PARTS,
@@ -1062,7 +1057,6 @@ async fn commit_refuses_changed_tracked_rows_and_pending_paths() {
         "UPDATE g_vfile SET vid=vid+100",
         "UPDATE g_vfile SET mrid=0",
         "UPDATE g_vfile SET mtime='x'",
-        "INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','a','remove','private')",
     ] {
         let mut f = Fixture::new().await;
         f.changed(&["a", "b"], b"2026-11-20T00:00:01").await;
@@ -1284,7 +1278,7 @@ async fn replace_fixture_manifest(repo: &Path, old: &str, body: &str) {
     );
     assert_eq!(
         conn.execute(
-            "UPDATE g_checkout SET shared_head=?1 WHERE shared_head=?2",
+            "UPDATE g_checkout SET head=?1 WHERE head=?2",
             vec![Value::Text(name.clone()), Value::Text(old.into())]
         )
         .await

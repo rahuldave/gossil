@@ -146,7 +146,7 @@ impl Checkout {
 
     /// The hash of the head of the working copy, the check-in that it is at.
     fn head(&self) -> String {
-        self.value("SELECT shared_head FROM g_checkout")
+        self.value("SELECT head FROM g_checkout")
     }
 
     /// Give a check-in the tag `sym-NAME`, as `fossil tag add NAME` does, with SQL.
@@ -679,86 +679,6 @@ fn a_check_in_with_no_branch_has_a_null_branch() {
     );
 }
 
-#[test]
-/// A row of `g_checkin_scope`, which no command writes, is refused by `verify` and by
-/// every command that writes, and a read command does not read the table.
-fn a_row_of_the_checkin_scope_table_is_refused() {
-    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
-    let shared = c.shared_tip();
-    sql(
-        &c.repo,
-        &format!("INSERT INTO g_checkin_scope VALUES('{shared}','s','private')"),
-    );
-    let verify = c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]);
-    let message = "unsupported nonempty table: g_checkin_scope";
-    let error = refused(verify, 74);
-    assert!(error.contains(message), "{error}");
-    std::fs::write(c.root.join("a"), b"edit\n").unwrap();
-    std::fs::write(c.root.join("n"), b"new\n").unwrap();
-    let writes: [(&str, Vec<&str>); 10] = [
-        ("commit", commit_flags(9)),
-        ("update", vec!["trunk"]),
-        ("checkout", vec!["trunk"]),
-        ("revert", vec!["--path", "a"]),
-        ("add", vec!["--path", "n"]),
-        ("rm", vec!["--path", "a"]),
-        (
-            "branch",
-            vec![
-                "new",
-                "x",
-                "trunk",
-                "--user",
-                "tester",
-                "--date-override",
-                "2026-11-20T00:00:09",
-            ],
-        ),
-        (
-            "branch",
-            vec![
-                "close",
-                "x",
-                "--user",
-                "tester",
-                "--date-override",
-                "2026-11-20T00:00:09",
-            ],
-        ),
-        (
-            "commit",
-            vec!["--branch", "x"]
-                .into_iter()
-                .chain(commit_flags(9))
-                .collect(),
-        ),
-        (
-            "commit",
-            vec!["-n"].into_iter().chain(commit_flags(9)).collect(),
-        ),
-    ];
-    for (verb, flags) in writes {
-        let before = snapshot(&c);
-        let output = c.verb(verb, &flags);
-        assert!(!output.status.success(), "{verb} {flags:?}");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains(message), "{verb} {flags:?}: {error}");
-        assert_eq!(snapshot(&c), before, "{verb} {flags:?}");
-    }
-    // The issue commands that write refuse it too.
-    let error = refused(c.run(&["i", "init"]), 74);
-    assert!(error.contains(message), "{error}");
-    // A read command reads no row of the table.
-    for (verb, flags) in [
-        ("status", vec![]),
-        ("timeline", vec![]),
-        ("info", vec![]),
-        ("branch", vec!["list"]),
-    ] {
-        ok(c.verb(verb, &flags));
-    }
-}
-
 /// The flags of a commit at the second `second`.
 fn commit_flags(second: u32) -> Vec<&'static str> {
     let date: &'static str =
@@ -1224,10 +1144,7 @@ fn a_private_branch_has_one_parent() {
         )),
         "0"
     );
-    assert_eq!(
-        c.value("SELECT shared_head||' '||coalesce(combined_head,'NULL') FROM g_checkout"),
-        format!("{w1} NULL")
-    );
+    assert_eq!(c.value("SELECT head FROM g_checkout"), w1);
     assert_eq!(ok(c.branch(&["current"])), "feat\n");
     assert_eq!(
         ok(c.branch(&["list"])),
@@ -1240,7 +1157,6 @@ fn a_private_branch_has_one_parent() {
     let text = artifact(&c, &w2);
     assert_eq!(cards(&text, 'P'), vec![w1.clone()]);
     assert!(cards(&text, 'T').is_empty(), "{text}");
-    assert_eq!(rows(&c.repo, "SELECT count(*) FROM g_checkin_scope"), ["0"]);
     verified(&c);
     // An update to trunk writes the tree of trunk, and an update back to the branch
     // writes the tree of its leaf.
@@ -1619,10 +1535,6 @@ fn verify_refuses_a_changed_private_branch() {
     };
     for (change, words) in [
         (
-            format!("INSERT INTO g_checkin_scope VALUES('{w1}','a','private')"),
-            "unsupported nonempty table: g_checkin_scope",
-        ),
-        (
             format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{w1}')"),
             "as a parent",
         ),
@@ -1640,7 +1552,7 @@ fn verify_refuses_a_changed_private_branch() {
         ),
         // The head of the working copy is the version that it selects.
         (
-            "UPDATE g_checkout SET shared_head=(SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci'))".to_owned(),
+            "UPDATE g_checkout SET head=(SELECT uuid FROM blob WHERE rid=(SELECT min(objid) FROM event WHERE type='ci'))".to_owned(),
             "recording native checkout selection",
         ),
     ] {
@@ -2169,10 +2081,6 @@ fn verify_refuses_more_changes_of_a_private_branch() {
             "",
         ),
         (
-            format!("INSERT INTO g_checkin_scope VALUES('{w1}','a','shared')"),
-            "unsupported nonempty table: g_checkin_scope",
-        ),
-        (
             format!("UPDATE event SET type='g' WHERE objid={}", rid(&w1)),
             "",
         ),
@@ -2259,7 +2167,6 @@ fn a_branch_from_a_shared_check_in_and_its_refusals() {
         "Recorded private check-in:",
     );
     assert_eq!(cards(&artifact(&c, &w), 'P'), vec![s1]);
-    assert_eq!(rows(&c.repo, "SELECT count(*) FROM g_checkin_scope"), ["0"]);
     verified(&c);
     // A commit with no change reads each file with --hash, and records nothing.
     let out = refused(commit_with(&c, &["--hash"], 5), 1);
@@ -2409,32 +2316,14 @@ fn a_branch_from_a_shared_check_in_and_its_refusals() {
 }
 
 #[test]
-/// A command refuses a row of `g_checkin_scope`, which no command writes, and a commit
-/// on a branch whose tag rows are gone changes nothing.
+/// A commit on a branch whose tag rows are gone changes nothing.
 fn the_commands_at_a_branch_refuse_changed_rows() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     std::fs::write(c.root.join("n"), b"new\n").unwrap();
     ok(c.verb("add", &["--path", "n"]));
     ok(commit_with(&c, &["--branch", "feat"], 3));
     let w = c.head();
-    assert_eq!(rows(&c.repo, "SELECT count(*) FROM g_checkin_scope"), ["0"]);
     verified(&c);
-    let copy = c.home.join("copy.gossil");
-    std::fs::copy(&c.repo, &copy).unwrap();
-    sql(
-        &c.repo,
-        &format!("INSERT INTO g_checkin_scope VALUES('{w}','n','shared')"),
-    );
-    let before = snapshot(&c);
-    let out = c.verb("update", &["trunk"]);
-    assert!(!out.status.success(), "{out:?}");
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        error.contains("unsupported nonempty table: g_checkin_scope"),
-        "{error}"
-    );
-    assert_eq!(snapshot(&c), before);
-    std::fs::copy(&copy, &c.repo).unwrap();
     sql(
         &c.repo,
         &format!(
@@ -2549,8 +2438,7 @@ fn a_new_branch_with_no_change_records_nothing() {
             "SELECT group_concat(tagid||rid||tagtype) FROM (SELECT * FROM tagxref ORDER BY tagid, rid)",
             "SELECT group_concat(tagname) FROM (SELECT tagname FROM tag ORDER BY tagname)",
             "SELECT group_concat(cid||pid) FROM (SELECT * FROM plink ORDER BY cid, pid)",
-            "SELECT count(*) FROM g_checkin_scope",
-            "SELECT shared_head||' '||coalesce(combined_head,'NULL') FROM g_checkout",
+            "SELECT head FROM g_checkout",
             "SELECT value FROM g_vvar WHERE name='checkout'",
         ]
         .map(|query| c.value(query))
@@ -3328,12 +3216,6 @@ fn verify_refuses_changed_shared_branch_rows() {
         &format!(
             "UPDATE tagxref SET tagtype=0 WHERE tagid=9 AND rid=(SELECT rid FROM blob WHERE uuid='{fork}')"
         ),
-    );
-    // A scope row of an S.
-    let (c, fork) = fresh();
-    refuses(
-        &c,
-        &format!("INSERT INTO g_checkin_scope VALUES('{fork}','s','private')"),
     );
     // A public control artifact, with each row that `branch reopen` writes for it, is
     // admitted when it names a leaf of a shared branch, and refused when it names a

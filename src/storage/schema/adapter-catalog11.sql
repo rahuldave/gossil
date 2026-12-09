@@ -1,16 +1,20 @@
--- Catalog10: catalog 9, with the tables of the compartment addressing amendment: the
--- change records, the compartments, the source registry locations, the current change of
--- each location, the lines of each checkout, the purged artifacts, the compartment of each
--- path and the Gest field gossil_declaration. New repositories start here, and no
--- migration reaches it. Catalog 9 added g_receive, the receive records that Gossil wrote,
--- and g_admitted, the mark of what the repository admitted. Catalog 8 added the
--- generations of closed checkouts in g_storage, so that several checkouts can share the
--- repository. Existing native artifacts and entity/file wire versions are unchanged.
+-- Catalog11: catalog 10 with one head for each working copy. It drops the scope of each
+-- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
+-- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
+-- and names the one head of a working copy `head`. New repositories start here, and no
+-- migration reaches it. Catalog 10 added the tables of the compartment addressing
+-- amendment: the change records, the compartments, the source registry locations, the
+-- current change of each location, the compartments of each working copy, the purged
+-- artifacts and the Gest field gossil_declaration. Catalog 9 added g_receive, the receive
+-- records that Gossil wrote, and g_admitted, the mark of what the repository admitted.
+-- Catalog 8 added the generations of closed checkouts in g_storage, so that several
+-- checkouts can share the repository. Existing native artifacts and entity/file wire
+-- versions are unchanged.
 PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=10),
+ storage_version INTEGER NOT NULL CHECK(storage_version=11),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -23,70 +27,10 @@ CREATE TABLE g_local_owner(
 CREATE TABLE g_checkout(
  checkout_id TEXT PRIMARY KEY NOT NULL,
  root TEXT NOT NULL UNIQUE,
- shared_head TEXT NOT NULL,
- combined_head TEXT,
+ head TEXT NOT NULL,
  generation INTEGER NOT NULL CHECK(generation>=0),
  pending_version INTEGER NOT NULL CHECK(pending_version>=0),
  availability TEXT NOT NULL CHECK(availability IN('ready','recovering','blocked'))
-) WITHOUT ROWID;
-CREATE TABLE g_path_scope(
- checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
- path TEXT NOT NULL,
- scope TEXT NOT NULL CHECK(scope IN('shared','private')),
- -- The compartment of the path: NULL for main, else the ID of an added native compartment.
- compartment TEXT CHECK(compartment IS NULL OR (length(compartment)=32 AND compartment NOT GLOB '*[^k-z]*')),
- PRIMARY KEY(checkout_id,path)
-) WITHOUT ROWID;
--- The scope of a path of a private branch check-in, where it differs from the rule
--- that a path is shared when the base S holds it. Local durable; a rebuild drops it.
-CREATE TABLE g_checkin_scope(
- checkin TEXT NOT NULL,
- path TEXT NOT NULL,
- scope TEXT NOT NULL CHECK(scope IN('shared','private')),
- PRIMARY KEY(checkin,path)
-) WITHOUT ROWID;
-CREATE TABLE g_selector_revision(
- owner_id TEXT NOT NULL REFERENCES g_local_owner(owner_id), kind TEXT NOT NULL,
- ticket_k TEXT NOT NULL CHECK(length(ticket_k)=40 AND ticket_k NOT GLOB '*[^0-9a-f]*'),
- version INTEGER NOT NULL CHECK(version>=0),
- mode TEXT NOT NULL CHECK(mode IN('follow_shared','private_selection')),
- base_version INTEGER,
- CHECK((mode='follow_shared' AND base_version IS NULL) OR
-       (mode='private_selection' AND base_version IS NOT NULL AND base_version<=version)),
- PRIMARY KEY(owner_id,kind,ticket_k,version),
- UNIQUE(owner_id,kind,ticket_k,version,mode),
- FOREIGN KEY(owner_id,kind,ticket_k,base_version)
-  REFERENCES g_selector_revision(owner_id,kind,ticket_k,version)
-) WITHOUT ROWID;
-CREATE TABLE g_selector(
- owner_id TEXT NOT NULL, kind TEXT NOT NULL,
- ticket_k TEXT NOT NULL,
- mode TEXT NOT NULL CHECK(mode IN('follow_shared','private_selection')),
- version INTEGER NOT NULL CHECK(version>=0),
- PRIMARY KEY(owner_id,kind,ticket_k),
- FOREIGN KEY(owner_id,kind,ticket_k,version,mode)
-  REFERENCES g_selector_revision(owner_id,kind,ticket_k,version,mode)
-) WITHOUT ROWID;
-CREATE TABLE g_selector_member(
- owner_id TEXT NOT NULL, kind TEXT NOT NULL, ticket_k TEXT NOT NULL,
- version INTEGER NOT NULL,
- native_hash TEXT NOT NULL,
- member_role TEXT NOT NULL CHECK(member_role IN('frozen_shared_base','selected_private')),
- PRIMARY KEY(owner_id,kind,ticket_k,version,native_hash),
- FOREIGN KEY(owner_id,kind,ticket_k,version)
-  REFERENCES g_selector_revision(owner_id,kind,ticket_k,version)
-) WITHOUT ROWID;
-CREATE TABLE g_pending_path(
- checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
- path TEXT NOT NULL,
- action TEXT NOT NULL CHECK(action IN('upsert','remove')),
- selected_hash TEXT,
- selected_mode INTEGER CHECK(selected_mode IN(0,1,2)),
- selected_scope TEXT NOT NULL CHECK(selected_scope IN('shared','private')),
- old_path TEXT,
- CHECK((action='upsert' AND selected_hash IS NOT NULL AND selected_mode IS NOT NULL) OR
-       (action='remove' AND selected_hash IS NULL AND selected_mode IS NULL)),
- PRIMARY KEY(checkout_id,path)
 ) WITHOUT ROWID;
 CREATE TABLE g_public_receipt(
  native_hash TEXT NOT NULL,
@@ -117,8 +61,8 @@ CREATE TABLE g_journal(
  expected_pending_version INTEGER NOT NULL CHECK(expected_pending_version>=0),
  resulting_pending_version INTEGER NOT NULL CHECK(resulting_pending_version=max(expected_pending_version+1,expected_generation+3)),
  resulting_generation INTEGER NOT NULL CHECK(resulting_generation=expected_generation+1),
- old_shared TEXT NOT NULL, old_combined TEXT,
- new_shared TEXT NOT NULL, new_combined TEXT,
+ old_head TEXT NOT NULL,
+ new_head TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN('pending','blocked'))
 ) WITHOUT ROWID;
 CREATE TABLE g_journal_file(
@@ -214,14 +158,13 @@ CREATE TABLE g_current_change(
  change_ticket TEXT NOT NULL,
  PRIMARY KEY(owner_id,location_id)
 ) WITHOUT ROWID;
--- The line and head of each native compartment in each checkout, its saved undo head,
--- and the agentic compartment of the checkout (agentic=1 on at most one row). Local durable.
+-- The line and head of each native compartment in each checkout, and the agentic
+-- compartment of the checkout (agentic=1 on at most one row). Local durable.
 CREATE TABLE g_checkout_compartment(
  checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
  compartment_id TEXT NOT NULL,
  line_id TEXT CHECK(line_id IS NULL OR (length(line_id)=32 AND line_id NOT GLOB '*[^k-z]*')),
  head TEXT,
- undo_head TEXT,
  agentic INTEGER NOT NULL DEFAULT 0 CHECK(agentic IN(0,1)),
  PRIMARY KEY(checkout_id,compartment_id)
 ) WITHOUT ROWID;

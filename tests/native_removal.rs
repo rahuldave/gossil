@@ -324,11 +324,6 @@ async fn remove_one_recorded_file() {
         vfile(&f.repo).await,
         [(1, "a".into(), 0, true), (2, "d/c".into(), 0, true)]
     );
-    assert!(
-        rows(&f.repo, "SELECT path FROM g_path_scope")
-            .await
-            .is_empty()
-    );
     // fid=0, the parent's rid of b as pid, and mperm=0.
     let removal = rows(
         &f.repo,
@@ -382,11 +377,6 @@ async fn remove_an_added_path_that_was_never_committed() {
     assert_eq!(
         vfile(&f.repo).await,
         [(1, "b".into(), 0, false), (2, "d/c".into(), 0, false)]
-    );
-    assert!(
-        rows(&f.repo, "SELECT path FROM g_path_scope")
-            .await
-            .is_empty()
     );
     assert!(f.view.pending_version > 0);
     f.reopen_and_verify().await;

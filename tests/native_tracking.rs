@@ -283,7 +283,7 @@ async fn stale_snapshot_and_repository_inode_alias_are_refused() {
 async fn publication_counts(path: &Path) -> Vec<libsql::Value> {
     let db = libsql::Builder::new_local(path).build().await.unwrap();
     let c = db.connect().unwrap();
-    let mut rows=c.query("SELECT (SELECT count(*) FROM blob),(SELECT count(*) FROM event),(SELECT count(*) FROM plink),(SELECT count(*) FROM private),(SELECT count(*) FROM g_pending_path),(SELECT count(*) FROM g_path_scope)",()).await.unwrap();
+    let mut rows=c.query("SELECT (SELECT count(*) FROM blob),(SELECT count(*) FROM event),(SELECT count(*) FROM plink),(SELECT count(*) FROM private)",()).await.unwrap();
     let row = rows.next().await.unwrap().unwrap();
     (0..row.column_count())
         .map(|i| row.get_value(i).unwrap())

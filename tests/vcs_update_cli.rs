@@ -699,7 +699,7 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
         &c.repo,
         &format!(
             "UPDATE g_checkout SET availability='recovering';\
-         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{v3}',NULL,shared_head,NULL,'pending' FROM g_checkout;\
+         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{v3}',head,'pending' FROM g_checkout;\
          INSERT INTO g_journal_file VALUES('work','a','{old}','{new}',0,0,'pending','regular','regular');",
             v3 = versions[2]
         ),
@@ -788,7 +788,7 @@ fn an_interrupted_update_is_noted_by_reads_and_finished_by_writes() {
         &c.repo,
         &format!(
             "UPDATE g_checkout SET availability='recovering';\
-         INSERT INTO g_journal SELECT checkout_id,'test2',generation-1,pending_version-1,pending_version,generation,'{v3}',NULL,shared_head,NULL,'pending' FROM g_checkout;\
+         INSERT INTO g_journal SELECT checkout_id,'test2',generation-1,pending_version-1,pending_version,generation,'{v3}',head,'pending' FROM g_checkout;\
          INSERT INTO g_journal_file VALUES('work','a','{old}','{new}',0,0,'pending','regular','regular');",
             v3 = versions[2]
         ),

@@ -11,7 +11,7 @@ The writer is a library method of `LocalOwnerRepository` in `src/storage/issue_t
 method, `init_private_project`, writes a project and binds it to the registered checkout. The command
 [`gos i init`](cli.md#create-the-gest-project-of-a-checkout) calls that method, and
 [`gos i task create`](cli.md#create-a-task) calls `create_private_issue` for a task in the bound
-project. The repository must be at catalog 10, the newest catalog of Gossil storage.
+project. The repository must be at catalog 11, the newest catalog of Gossil storage.
 
 ## Write and read a ticket
 
@@ -145,8 +145,8 @@ It then checks that each table that the full proof keeps empty in every reposito
 `g_gest_notes` and `g_gest_relationships`. The check takes one fixed query per table. A row
 in one of these tables makes the proof refuse with `unsupported nonempty table:` and the name
 of the table. A repository with no checkout must also keep `unsent`, `filename`, `mlink`, `plink`,
-`g_path_scope`, `g_project_binding` and `g_checkout_project` empty. The proof does not check those
-seven whole tables. It refuses only an `unsent`, `mlink` or `plink` row that names the issue, as the next
+`g_project_binding` and `g_checkout_project` empty. The proof does not check those
+six whole tables. It refuses only an `unsent`, `mlink` or `plink` row that names the issue, as the next
 paragraphs say, and only the full proof refuses every other row there.
 
 The `delta` table may hold rows. The proof reads the artifact through the chain reader that every
@@ -375,7 +375,7 @@ proof of the task refuse with `stored issue rows differ from the ticket artifact
 One more case deletes the ticket row of the task, which gives the same refusal. The test also checks the
 exact refusal of the full proof for each case.
 
-Other tamper tests of check-ins, tracking, scopes and the timeline take the exact refusal of the full
+Other tamper tests of check-ins, tracking and the timeline take the exact refusal of the full
 proof from `tests/fixtures/tamper-refusals.tsv`. Each line of that table holds a tamper statement, a tab
 and the first line of the refusal. `assert_refusal` in `tests/support/proof.rs` fails on a statement
 that the table does not hold, or on a different message.

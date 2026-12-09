@@ -889,7 +889,7 @@ async fn tamper(repository: &Path, sql: &str) {
 #[tokio::test]
 async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
     const RECOVERING: &str = "UPDATE g_checkout SET availability='recovering';";
-    const JOURNAL: &str = "INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,shared_head,NULL,shared_head,NULL,'pending' FROM g_checkout;";
+    const JOURNAL: &str = "INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,head,head,'pending' FROM g_checkout;";
     let refused = "the journal of an unfinished update does not match the checkout";
     let cases = [
         ("a journal on a ready checkout", JOURNAL.to_owned()),
@@ -904,25 +904,19 @@ async fn open_refuses_a_journal_that_does_not_match_the_checkout() {
         (
             "a journal of another generation",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-2,pending_version-1,pending_version,generation-1,shared_head,NULL,shared_head,NULL,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-2,pending_version-1,pending_version,generation-1,head,head,'pending' FROM g_checkout;"
             ),
         ),
         (
             "a journal of another pending version",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version,pending_version+1,generation,shared_head,NULL,shared_head,NULL,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version,pending_version+1,generation,head,head,'pending' FROM g_checkout;"
             ),
         ),
         (
             "a journal of another head",
             format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,shared_head,NULL,'0',NULL,'pending' FROM g_checkout;"
-            ),
-        ),
-        (
-            "a journal with a second head",
-            format!(
-                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,shared_head,NULL,shared_head,shared_head,'pending' FROM g_checkout;"
+                "{RECOVERING}INSERT INTO g_journal SELECT checkout_id,'t',generation-1,pending_version-1,pending_version,generation,head,'0','pending' FROM g_checkout;"
             ),
         ),
         (
@@ -1768,7 +1762,7 @@ async fn a_head_that_is_no_checkin_is_refused() {
     tamper(
         &f.repository,
         "CREATE TEMP TABLE off AS SELECT rid,uuid FROM blob WHERE rid=(SELECT rid FROM g_vfile WHERE pathname='a');\
-         UPDATE g_checkout SET shared_head=(SELECT uuid FROM off);\
+         UPDATE g_checkout SET head=(SELECT uuid FROM off);\
          UPDATE g_vvar SET value=(SELECT CAST(rid AS TEXT) FROM off) WHERE name='checkout';\
          UPDATE g_vvar SET value=(SELECT uuid FROM off) WHERE name='checkout-hash';",
     )
