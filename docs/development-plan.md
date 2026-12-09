@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.57.0:
+Done in 0.58.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -54,6 +54,18 @@ Done in 0.57.0:
   scope for a path and a ledger of its private artifacts. Each command refuses a
   repository at catalog 11 or older with
   exit 78, and there is no migration.
+- **Private ledger and faster checks.** Catalog 12 drops the receipts of
+  `g_public_receipt`. In their place it keeps the
+  [private ledger](native-storage.md#the-private-ledger) `g_private_ledger`, the
+  list of the private artifacts that Gossil wrote. `verify` and each write refuse
+  a row of the ledger whose artifact left Fossil's table `private`. So they still
+  catch a stock `fossil publish` of private work. The
+  [tag-check table](native-storage.md#the-tag-check-table) `g_control_card` keeps
+  the parsed cards of each control artifact, so a check reads them and does not
+  parse the artifact again. In a repository with 1,000 tags, a check fell from
+  about 20 ms to about 5 ms. Catalog 12 also drops the temporary triggers that
+  counted writes, so a bulk commit is about 30% faster. The
+  [capacity page](capacity.md) gives the measurements.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
   a path for removal. `status` prints each tracked path and its state. It finds

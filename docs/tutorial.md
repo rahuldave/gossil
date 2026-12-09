@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.56.2
+gossil 0.58.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
