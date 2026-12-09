@@ -2216,14 +2216,18 @@ row for it. `branch list` then lists the name once for each scope.
 A gos command that would make such a state rolls back and writes nothing. But a commit
 of Gossil 0.59.0 on a closed shared branch with a row leaves a
 private check-in beside the row. In that state nothing private is public, and the message
-of the refusal names the repair, which deletes the row:
+of the refusal names the repair, which deletes the row with `sqlite3`:
 
 ```sh
-fossil sql -R REPO "DELETE FROM config WHERE name='gossil-branch:NAME'"
+sqlite3 REPO 'DELETE FROM config WHERE name='\''gossil-branch:NAME'\'''
 ```
 
-The shared branch then has no row, and stays shared. The refusal of a row with a bad
-value or name names the recovery `gos v backup --repository REPO --restore BACKUP`. The
+The repair runs `sqlite3`, because stock Fossil refuses a SQLite file that `gos v lock`
+locked. The SQL doubles each `'` of NAME. The shell takes the statement as one
+single-quoted word, so it expands no `$` or backtick of NAME. The shared branch then has
+no row, and stays shared.
+
+The refusal of a row with a bad value or name names the recovery `gos v backup --repository REPO --restore BACKUP`. The
 check of the private ledger refuses a stock `fossil publish` of a private check-in, as
 [public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds)
 says.

@@ -5164,17 +5164,18 @@ fn a_branch_must_agree_with_its_config_row() {
     let words = format!(
         "the config row gossil-branch:{SIDE} says that the branch \"{SIDE}\" is shared, and the private check-in"
     );
-    let repair = format!("DELETE FROM config WHERE name='gossil-branch:{SIDE}'");
     let error = verify();
     assert!(
         error.contains(&words)
             && error.contains("Nothing private is public")
-            && error.contains(&format!("fossil sql -R REPO \"{repair}\"")),
+            && error.contains(&format!(
+                r"sqlite3 REPO 'DELETE FROM config WHERE name='\''gossil-branch:{SIDE}'\'''"
+            )),
         "{error}"
     );
     assert!(!error.contains("Do not push"), "{error}");
     write_refuses(&words);
-    sql(&c.repo, &repair);
+    run_printed_repair(&c.repo, &error);
     verified(&c);
     std::fs::write(c.root.join("s"), b"after the repair\n").unwrap();
     ok(commit_with(&c, &[], 9));
@@ -5222,6 +5223,61 @@ fn a_branch_must_agree_with_its_config_row() {
         ok(c.branch(&["list", "-a"])),
         "#  late\n * rel\n#  rel\n#  side\n   trunk\n"
     );
+    verified(&c);
+}
+
+/// Run the repair that a refusal of a branch row prints, on the SQLite file `repo`.
+///
+/// The shell runs the printed command with `printf %s` in place of `sqlite3 REPO`, and
+/// the SQL that it prints runs through libSQL, as `sqlite3` would run it.
+fn run_printed_repair(repo: &Path, error: &str) {
+    let lead = "delete the row with ";
+    let start = error.find(lead).unwrap() + lead.len();
+    let end = start + error[start..].find("; a public branch").unwrap();
+    let command = &error[start..end];
+    assert!(command.starts_with("sqlite3 REPO '"), "{command}");
+    let script = command.replacen("sqlite3 REPO", "printf %s", 1);
+    let output = Command::new("sh").args(["-c", &script]).output().unwrap();
+    assert!(output.status.success(), "{script}");
+    sql(repo, &String::from_utf8(output.stdout).unwrap());
+}
+
+#[test]
+/// The refusal of a row whose branch holds a private check-in prints a repair that runs
+/// on a SQLite file that `gos v lock` locked. Stock Fossil refuses such a SQLite file.
+/// The repair quotes a name that holds `'`, `$` and a backtick, and deletes only that row.
+fn the_printed_row_repair_runs_on_a_locked_sqlite_file() {
+    const NAME: &str = "it's$HOME`id`";
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let repo = c.repo.to_str().unwrap().to_owned();
+    ok(c.verb("update", &["trunk"]));
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "rel", "trunk"],
+        3,
+    ));
+    std::fs::write(c.root.join("s"), b"private quote\n").unwrap();
+    ok(c.run(&["v", "lock", "--repository", &repo]));
+    ok(commit_with(&c, &["--branch", NAME], 4));
+    // The row of the name, as a commit of Gossil 0.59.0 leaves it beside the check-in.
+    sql(
+        &c.repo,
+        "INSERT INTO config VALUES('gossil-branch:it''s$HOME`id`','shared',0)",
+    );
+    let error = refused(c.run(&["v", "verify", "--repository", &repo]), 74);
+    assert!(
+        error.contains(&format!(
+            "the config row gossil-branch:{NAME} says that the branch {NAME:?} is shared"
+        )),
+        "{error}"
+    );
+    let locked = "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='user'";
+    assert_eq!(c.value(locked), "1");
+    run_printed_repair(&c.repo, &error);
+    assert_eq!(c.value(locked), "1");
+    assert_eq!(branch_rows(&c), ["gossil-branch:rel|shared"]);
+    verified(&c);
+    ok(c.run(&["v", "unlock", "--repository", &repo]));
     verified(&c);
 }
 

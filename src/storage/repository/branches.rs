@@ -217,8 +217,27 @@ pub(super) async fn refuse_branch_rows(
     let [name, hidden] = columns(row, SHAPE)?;
     let (name, hidden) = (text_value(name, SHAPE)?, text_value(hidden, SHAPE)?);
     Err(StorageError::state(format!(
-        "the config row {BRANCH_ROW}{name} says that the branch {name:?} is shared, and the private check-in {hidden} is on that branch. A gos command that makes a branch with this name rolls back on this refusal and writes nothing, so give the new branch another name. Otherwise a private commit on the branch came after the row, as a commit of Gossil 0.59.0 writes it. Nothing private is public. To keep the private branch, delete the row with fossil sql -R REPO \"DELETE FROM config WHERE name='{BRANCH_ROW}{name}'\"; a public branch with no row stays shared"
+        "the config row {BRANCH_ROW}{name} says that the branch {name:?} is shared, and the private check-in {hidden} is on that branch. A gos command that makes a branch with this name rolls back on this refusal and writes nothing, so give the new branch another name. Otherwise a private commit on the branch came after the row, as a commit of Gossil 0.59.0 writes it. Nothing private is public. To keep the private branch, delete the row with {}; a public branch with no row stays shared",
+        row_repair(&name)
     )))
+}
+
+/// Give the shell command that deletes the row `gossil-branch:NAME`.
+///
+/// The command runs `sqlite3`, and not `fossil sql`, because stock Fossil refuses a
+/// SQLite file that `gos v lock` locked. The SQL doubles each `'` of the name, and the
+/// shell takes the statement as one single-quoted word, so it expands no character of
+/// the name.
+/// # Arguments
+/// * `name` - The name of the branch.
+/// # Returns
+/// The command, with `REPO` in place of the path of the SQLite file.
+fn row_repair(name: &str) -> String {
+    let statement = format!(
+        "DELETE FROM config WHERE name='{BRANCH_ROW}{}'",
+        name.replace('\'', "''")
+    );
+    format!("sqlite3 REPO '{}'", statement.replace('\'', "'\\''"))
 }
 
 /// Read the branch of one check-in, from its `branch` tag.
@@ -508,6 +527,38 @@ async fn open_leaf(
 mod tests {
     //! Check the parts that need no repository.
     use super::*;
+
+    /// The shell gives `sqlite3` the repair SQL of the name as one argument, and the SQL
+    /// names the row of the name, whatever quote, dollar or backtick the name holds.
+    #[test]
+    fn the_row_repair_quotes_the_name_for_the_shell_and_for_sql() {
+        assert_eq!(
+            row_repair("rel"),
+            r"sqlite3 REPO 'DELETE FROM config WHERE name='\''gossil-branch:rel'\'''"
+        );
+        for name in [
+            "rel", "it's", "''", "$HOME", "`id`", "$(id)", "a\"b", r"x\y", "!!",
+        ] {
+            assert!(
+                super::super::private_branch::new_branch_name(name).is_ok(),
+                "{name}"
+            );
+            // Run the command with printf in place of sqlite3, which prints the argument
+            // that sqlite3 would get.
+            let script = row_repair(name).replacen("sqlite3 REPO", "printf %s", 1);
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{name}");
+            let literal = format!("'{BRANCH_ROW}{}'", name.replace('\'', "''"));
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("DELETE FROM config WHERE name={literal}"),
+                "{name}"
+            );
+        }
+    }
 
     /// A branch name takes `private:` or `shared:`, and any other prefix exits 69.
     #[test]
