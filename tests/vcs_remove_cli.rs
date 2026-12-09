@@ -28,6 +28,8 @@ struct Checkout {
     binary: &'static str,
     /// The group name, `vcs` or `v`.
     group: &'static str,
+    /// Whether a commit has started the private branch `notes` of the working copy.
+    branched: std::cell::Cell<bool>,
 }
 
 impl Checkout {
@@ -52,6 +54,7 @@ impl Checkout {
             repo,
             binary,
             group,
+            branched: std::cell::Cell::new(false),
         };
         let repo = checkout.repo.to_str().unwrap().to_owned();
         ok(checkout.run(&[
@@ -129,39 +132,52 @@ impl Checkout {
         self.verb(verb, &flags)
     }
 
-    /// Track paths and choose their private scope.
+    /// Track paths.
     /// # Arguments
     /// * `paths` - The paths.
     /// # Panics
-    /// Panics if add or scope fails.
+    /// Panics if add fails.
     fn track(&self, paths: &[&str]) {
         ok(self.paths("add", paths));
-        let mut flags = vec!["--scope", "private"];
-        flags.extend(paths.iter().flat_map(|path| ["--path", path]));
-        ok(self.verb("scope", &flags));
     }
 
-    /// Commit every tracked file at the given second of 2026-11-20.
+    /// Commit every tracked working file at the given second of 2026-11-20. The first
+    /// commit that passes starts the private branch `notes`, and each later commit
+    /// extends it.
     /// # Arguments
     /// * `second` - The second of the date.
     /// # Returns
     /// The finished process.
     fn commit(&self, second: u32) -> Output {
+        self.commit_with(second, &[])
+    }
+
+    /// Commit every tracked working file at the given second of 2026-11-20, with more
+    /// flags. The first commit that passes starts the private branch `notes`.
+    /// # Arguments
+    /// * `second` - The second of the date.
+    /// * `extra` - The flags after the others, such as `--hash`.
+    /// # Returns
+    /// The finished process.
+    fn commit_with(&self, second: u32, extra: &[&str]) -> Output {
         let date = format!("2026-11-20T00:00:{second:02}");
-        self.verb(
-            "commit",
-            &[
-                "--scope",
-                "private",
-                "--all-tracked",
-                "--user",
-                "tester",
-                "--comment",
-                "change",
-                "--date-override",
-                &date,
-            ],
-        )
+        let mut flags = vec![
+            "--user",
+            "tester",
+            "--comment",
+            "change",
+            "--date-override",
+            &date,
+        ];
+        if !self.branched.get() {
+            flags.extend(["--branch", "notes"]);
+        }
+        flags.extend_from_slice(extra);
+        let output = self.verb("commit", &flags);
+        if output.status.success() {
+            self.branched.set(true);
+        }
+        output
     }
 
     /// Commit and return the hash of the new check-in.
@@ -189,7 +205,6 @@ impl Checkout {
             .map(|line| {
                 let mut parts = line.split('\t');
                 let state = parts.next().unwrap().to_owned();
-                let _scope = parts.next().unwrap();
                 let path = parts.next().unwrap().trim_matches('"').to_owned();
                 (state, path)
             })
@@ -208,7 +223,7 @@ impl Checkout {
             .map(|line| {
                 let mut parts = line.split('\t');
                 let state = parts.next().unwrap().to_owned();
-                let path = parts.nth(1).unwrap().trim_matches('"').to_owned();
+                let path = parts.next().unwrap().trim_matches('"').to_owned();
                 (state, path)
             })
             .collect()
@@ -289,10 +304,7 @@ fn rm_and_forget_through_every_alias() {
         c.track(&["a", "b"]);
         c.checkin(1);
         let listed = ok(c.paths(name, &["b"]));
-        assert_eq!(
-            listed,
-            format!("{HEADING}R\tprivate\t\"a\"\nD\tprivate\t\"b\"\n")
-        );
+        assert_eq!(listed, format!("{HEADING}R\t\"a\"\nD\t\"b\"\n"));
         assert_eq!(std::fs::read(c.root.join("b")).unwrap(), b"b1");
         c.checkin(2);
         assert_eq!(c.states(), pairs(&[("R", "a")]));
@@ -354,7 +366,7 @@ fn rm_refusals_and_added_paths() {
 
 #[test]
 /// An added file that is missing shows `!`, and a commit refuses with its name. rm
-/// drops its row at once. A removed file that add tracks again is `R` with its scope,
+/// drops its row at once. A removed file that add tracks again is `R`,
 /// and the commit records no change.
 /// # Panics
 /// Panics if a state, a refusal or a commit differs.
@@ -377,7 +389,7 @@ fn missing_added_file_and_add_after_rm() {
     ok(c.paths("rm", &["b"]));
     assert_eq!(c.states(), pairs(&[("R", "a"), ("D", "b")]));
     let listed = ok(c.paths("add", &["b"]));
-    assert!(listed.ends_with("R\tprivate\t\"b\"\n"), "{listed}");
+    assert!(listed.ends_with("R\t\"b\"\n"), "{listed}");
     assert_eq!(
         refused(c.commit(2)),
         "No changes: no tracked file of the commit has changed, so it records nothing\n"
@@ -389,7 +401,7 @@ fn missing_added_file_and_add_after_rm() {
 /// While rm marks a path, add tracks a case alias or a path below it, as Fossil does.
 /// The marked path leaves at the commit, so no check-in holds both. A path that stays
 /// tracked still may not alias another, and rm's path may not come back beside its
-/// alias. Open, scope, commit and verify admit each state.
+/// alias. Open, commit and verify admit each state.
 /// # Panics
 /// Panics if a state, a refusal or a check-in differs.
 fn add_tracks_an_alias_of_a_removed_path() {
@@ -419,11 +431,6 @@ fn add_tracks_an_alias_of_a_removed_path() {
     std::fs::remove_file(c.root.join("b")).unwrap();
     c.write("b/x", b"x1");
     ok(c.paths("add", &["b/x"]));
-    // The directory form of scope selects the path below the removed file too.
-    assert_eq!(
-        ok(c.verb("scope", &["--scope", "private", "--path", "b"])),
-        "Selected scopes: 2\n"
-    );
     assert_eq!(c.states(), pairs(&[("R", "A"), ("D", "b"), ("A", "b/x")]));
     ok(c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]));
     c.checkin(3);
@@ -791,21 +798,7 @@ fn status_prints_e_for_an_edit_and_hash_reads_every_file() {
         );
         assert!(!c.verb("status", &["--hash", "--hash"]).status.success());
         assert!(!c.verb("status", &["--hash", "x"]).status.success());
-        let out = c.verb(
-            "commit",
-            &[
-                "--scope",
-                "private",
-                "--all-tracked",
-                "--user",
-                "tester",
-                "--comment",
-                "edits",
-                "--date-override",
-                "2026-11-20T00:00:02",
-                "--hash",
-            ],
-        );
+        let out = c.commit_with(2, &["--hash"]);
         assert!(ok(out).starts_with("Recorded private check-in: "));
         assert_eq!(
             c.states_with(&["--hash"]),

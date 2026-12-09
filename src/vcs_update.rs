@@ -124,8 +124,7 @@ fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
     if kind == MaterializeKind::Checkout && !latest && version.is_none() {
         return Err("checkout requires VERSION or --latest".into());
     }
-    // `--latest` names the tip, the newest check-in of the private line, or of the
-    // shared line when the private line has none.
+    // `--latest` names the tip, the newest check-in of the repository, as in Fossil.
     if latest {
         version = Some("tip".to_owned());
     }
@@ -440,8 +439,7 @@ mod tests {
             repository_id: "r".into(),
             checkout_id: "c".into(),
             registered_root: PathBuf::from("/x"),
-            shared_head: "s".into(),
-            combined_head: None,
+            head: "s".into(),
             generation: 0,
             pending_version: 0,
         };

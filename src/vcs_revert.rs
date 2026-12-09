@@ -425,8 +425,7 @@ mod tests {
             repository_id: "r".into(),
             checkout_id: "c".into(),
             registered_root: PathBuf::from("/x"),
-            shared_head: "s".into(),
-            combined_head: None,
+            head: "s".into(),
             generation: 0,
             pending_version: 0,
         };

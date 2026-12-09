@@ -11,11 +11,11 @@
 //! The output of a run differs from the guide in some values, and [`Masker`] hides only
 //! those values:
 //!
-//! - The project ID and the server ID of `gos v init` are new in each run. So is the name
-//!   of the private branch, which each private check-in names, so the hash of each
-//!   check-in is new too. Each run of 10 or more hexadecimal digits gets a name, `H1`,
-//!   `H2` and so on, in the order in which a transcript first shows it, with its length.
-//!   A hash and its first 10 digits get the same name.
+//! - The project ID and the server ID of `gos v init` are new in each run, and so is the
+//!   hash of each artifact that names one of them, such as a ticket. Each run of 10 or
+//!   more hexadecimal digits gets a name, `H1`, `H2` and so on, in the order in which a
+//!   transcript first shows it, with its length. A hash and its first 10 digits get the
+//!   same name.
 //! - The Gest IDs of `gos i` are random. Each word of exactly 8 or 32 letters from `k` to
 //!   `z` gets a name, `G1`, `G2` and so on. A full ID and its first 8 letters get the same
 //!   name.

@@ -100,17 +100,6 @@ impl Fixture {
             .map(|c| (c.path, c.state))
             .collect()
     }
-
-    /// Give the paths with a scope row.
-    async fn scoped(&mut self) -> Vec<String> {
-        self.owner
-            .path_scopes("work", bounds(), tracking())
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|s| s.path)
-            .collect()
-    }
 }
 
 /// The tree of V3 with some files replaced or added.
@@ -217,8 +206,6 @@ async fn revert_undo_and_redo_round_trip() {
     }
     f.holds(&back);
     assert_eq!(f.changes().await, edited);
-    // A restored pending addition comes back unselected.
-    assert!(!f.scoped().await.contains(&"new".to_owned()));
     f.verified().await;
     assert!(
         f.undo()
@@ -259,7 +246,7 @@ async fn undo_takes_an_update_back() {
         Some(v3.as_str())
     );
     f.holds(V3);
-    assert_eq!(f.view.combined_head.as_deref(), Some(v3.as_str()));
+    assert_eq!(f.view.head, v3);
     f.verified().await;
     let redone = f.redo().await.unwrap();
     assert_eq!(
@@ -267,7 +254,7 @@ async fn undo_takes_an_update_back() {
         Some(v1.as_str())
     );
     f.holds(V1);
-    assert_eq!(f.view.combined_head.as_deref(), Some(v1.as_str()));
+    assert_eq!(f.view.head, v1);
     assert_eq!(f.changes().await, []);
     f.verified().await;
     // An update that changes nothing saves nothing.
@@ -292,7 +279,6 @@ async fn a_commit_and_a_checkout_clear_the_saved_state() {
                 hash_every_file: false,
                 expected: &view,
                 paths: &["a", "d/e/f", "g", "m", "x"],
-                scope: PathScope::Private,
                 actor: b"User",
                 comment: b"four",
                 date: b"2026-11-20T00:00:05",
@@ -721,8 +707,8 @@ async fn a_crash_at_each_step_of_an_undo_or_a_redo_is_finished() {
     }
 }
 
-/// Open refuses a saved state that does not match its keys, and a key `undo_shared`
-/// that is alone or names no public check-in.
+/// Open refuses a saved state that does not match its keys, a saved row with a
+/// scope, and the key `undo_shared` of a former carried pair.
 #[tokio::test]
 async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
     let refused = "the saved undo state does not match the checkout";
@@ -764,22 +750,6 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
             "a saved scope that is no text",
             "UPDATE g_undo_vfile SET rid=0,mrid=0,scope=X'736861726564';",
         ),
-        (
-            "a shared head of a carried pair that is private",
-            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',(SELECT uuid FROM blob WHERE rid=(SELECT max(rid) FROM private)) FROM g_checkout;",
-        ),
-        (
-            "a shared head of a carried pair that names no check-in",
-            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared','nothing' FROM g_checkout;",
-        ),
-        (
-            "a shared head of a carried pair with no other key",
-            "DELETE FROM g_vvar WHERE name LIKE 'undo_%'; DELETE FROM g_file_undo; DELETE FROM g_undo_vfile; INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',shared_head FROM g_checkout;",
-        ),
-        (
-            "a shared head of a carried pair that is no text",
-            "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',X'31' FROM g_checkout;",
-        ),
     ];
     for (case, sql) in cases {
         let mut f = Fixture::new().await;
@@ -792,6 +762,23 @@ async fn open_refuses_a_saved_state_that_does_not_match_its_keys() {
             .map(|e| e.operation);
         assert_eq!(error.as_deref(), Some(refused), "{case}");
     }
+    // The key `undo_shared` of a former carried pair is no key of a working copy.
+    let mut f = Fixture::new().await;
+    std::fs::write(f.root.join("a"), b"edit").unwrap();
+    f.revert(&["a"]).await.unwrap();
+    tamper(
+        &f.repository,
+        "INSERT INTO g_vvar(checkout_id,name,value) SELECT checkout_id,'undo_shared',shared_head FROM g_checkout;",
+    )
+    .await;
+    let error = LocalOwnerRepository::open(&f.repository, bounds())
+        .await
+        .err()
+        .map(|e| e.operation);
+    assert_eq!(
+        error.as_deref(),
+        Some("recording native checkout selection")
+    );
     let mut f = Fixture::new().await;
     std::fs::write(f.root.join("a"), b"edit").unwrap();
     f.revert(&["a"]).await.unwrap();

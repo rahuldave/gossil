@@ -30,19 +30,15 @@ $ gos v open --repository ~/demo/demo.gossil --checkout work --root ~/demo/work
 Opened checkout work at ~/demo/work (repository e11a10948be0b79e1159f51d7b89693bab4186fb, head ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30)
 ```
 
-Add a file, give it the private scope and record it. Private history stays in
-this repository and is not shared. `--path .` gives the scope to every tracked
-file. A directory, such as `--path notes`, gives it to each tracked file below
-that directory. A file that already has that scope keeps it.
-
-A directory never changes a stored scope. So if one selected file has the other
-scope, `gos v scope` refuses the whole command and changes nothing. To change the
-scope of one file, give its exact path, as
-[change the scope of a recorded file](cli.md#change-the-scope-of-a-recorded-file) says.
+Add a working file and record it on a private branch. A working copy is on one branch,
+and each commit goes to that branch. The working copy starts on `trunk`, the shared branch.
+`--branch demo` starts the private branch `demo`, as `fossil commit --private --branch demo`
+does. The working copy is then on `demo`, and each later commit goes there. Private history
+stays in this repository, and a push or a clone does not send it.
 
 The date of a check-in must come after the date of the empty check-in that
 `gos v init` made. Otherwise `gos v commit` exits with status 1 and prints
-a message that starts `private manifest date must follow all parents`. The dates are in UTC, and each
+a message that starts `branch manifest date must follow all parents`. The dates are in UTC, and each
 check-in must also come after the one before it. So in your own run leave `--date-override` out, and
 each commit takes the time of the clock.
 
@@ -56,11 +52,9 @@ own user name. Without `--user`, the commit takes the default user, as the
 $ echo hello > README.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path README.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	"README.txt"
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
-Selected scopes: 1
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add the readme" --date-override 2026-11-25T14:00:00
-Recorded private check-in: 4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7
+A	"README.txt"
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --branch demo --user me --comment "Add the readme" --date-override 2026-11-25T14:00:00
+Recorded private check-in: f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4
 ```
 
 ## Make the Gest project
@@ -209,28 +203,26 @@ guide](issue-read.md) explains each field and the search by prefix.
 
 ## Record more files after the tasks
 
-The file commands work as before after you create tasks. Record a second file, then read
-the history and the tracked files. The scope of `.` counts both files, and
-`README.txt` keeps its private scope:
+The file commands work as before after you create tasks. Record a second working file,
+then read the history and the tracked working files. The working copy is on the branch
+`demo`, so the commit goes there with no `--branch`:
 
 ```text
 $ echo notes > NOTES.txt
 $ gos v add --repository ~/demo/demo.gossil --checkout work --path NOTES.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	unselected	"NOTES.txt"
-R	private	"README.txt"
-$ gos v scope --repository ~/demo/demo.gossil --checkout work --scope private --path .
-Selected scopes: 2
-$ gos v commit --repository ~/demo/demo.gossil --checkout work --scope private --all-tracked --user me --comment "Add the notes" --date-override 2026-11-25T14:05:00
-Recorded private check-in: a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db
+A	"NOTES.txt"
+R	"README.txt"
+$ gos v commit --repository ~/demo/demo.gossil --checkout work --user me --comment "Add the notes" --date-override 2026-11-25T14:05:00
+Recorded private check-in: e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work
-{"hash":"a3e4de678d864919a194b6b46a139ac47c41637fb42e26caac2d751c026697db","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true,"branch":"gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34","tags":["gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34"]}
-{"hash":"4a2cc7ea4fcaf7d31b299f58c9d9058571d28842e162e1f803561b6b4290e2b7","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true,"branch":"gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34","tags":["gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34"]}
+{"hash":"e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true,"branch":"demo","tags":["demo"]}
+{"hash":"f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true,"branch":"demo","tags":["demo"]}
 {"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	private	"NOTES.txt"
-R	private	"README.txt"
+R	"NOTES.txt"
+R	"README.txt"
 ```
 
 `gos v timeline` lists the check-ins only, and not the tasks.
@@ -276,8 +268,8 @@ low-level database integrity-check: ok
 ```text
 $ fossil timeline -R ~/demo/demo.gossil
 === 2026-11-25 ===
-14:05:00 [a3e4de678d] *MERGE* *UNPUBLISHED* Add the notes (user: me tags: gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34)
-14:00:00 [4a2cc7ea4f] *UNPUBLISHED* Add the readme (user: me tags: gossil-private/1f07f5bb7fcdd26f943fb75ffea4c227d9518a34)
+14:05:00 [e3367192c7] *UNPUBLISHED* Add the notes (user: me tags: demo)
+14:00:00 [f6383cb72b] *UNPUBLISHED* Add the readme (user: me tags: demo)
 12:21:52 [72f1dbc799] *UNPUBLISHED* New ticket [9dfb5cf383] "Check stock Fossil". (user: me)
 12:21:51 [675b687bb4] *UNPUBLISHED* New ticket [e3faa7a638] "Fix the parser". (user: me)
 12:21:50 [55d2174fdd] *UNPUBLISHED* New ticket [09303112e3] "Write the guide". (user: me)
@@ -286,10 +278,8 @@ $ fossil timeline -R ~/demo/demo.gossil
 +++ no more data (7) +++
 ```
 
-`*UNPUBLISHED*` marks private content. The second private check-in shows
-`*MERGE*`, because it names the shared root as a second parent, as the [native
-storage guide](native-storage.md) explains. The ticket without a title is the
-project.
+`*UNPUBLISHED*` marks private content. Both check-ins are on the private branch
+`demo`, and each has one parent. The ticket without a title is the project.
 
 `fossil ticket show` prints the ticket fields of each task, one row for each
 task and one column for each field. The command below keeps four of the
@@ -328,7 +318,7 @@ $ cp ~/demo/demo.gossil ~/demo/copy.gossil
 $ fossil rebuild ~/demo/copy.gossil
   100.0% complete...
 $ fossil sql -R ~/demo/demo.gossil "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'g_*'"
-96
+121
 $ fossil sql -R ~/demo/copy.gossil "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'g_*'"
 0
 ```

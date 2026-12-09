@@ -10,10 +10,9 @@ repository through [`vcs init`](cli.md#initialize-a-repository), without creatin
 The source [`vcs open` command](cli.md#open-a-native-checkout) registers or reopens
 one native checkout and publishes its lookup locator without selecting files.
 
-The CLI and library also select explicit path scopes and record a complete private
-tracked tree. Scope assigns a tracked path to shared or owner-local private
-history. A shared commit records a public check-in on `trunk` or on a shared
-branch, beside the private check-ins.
+The CLI and library also record the complete tracked tree on the branch of the
+working copy. A commit on `trunk` or on a shared branch records a public check-in,
+and a commit on a private branch records a private one.
 
 Read the [tutorial](tutorial.md). It follows one working day with the commands of
 this build, from an empty folder to a public check-in and a list of tasks.
@@ -83,11 +82,11 @@ through `recorded_timeline`, with native metadata bytes and the shared root last
 
 The [concepts guide](concepts.md) explains how these modules fit together.
 Gossil is under development. [`update` and `checkout`](cli.md#update-or-check-out-a-version)
-move a checkout between the versions of the private and the shared line. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
+move a working copy to any version of any branch. [`revert`, `undo` and `redo`](cli.md#revert-undo-and-redo)
 drop edits and take the last revert or update back. [`cat`](cli.md#print-a-recorded-file) prints a
 recorded file of any version, and [`diff`](cli.md#show-the-changes-of-files) shows the changes of files
-as `fossil diff` does. [`scope`](cli.md#change-the-scope-of-a-recorded-file) moves a recorded file
-to the other scope at the next shared commit.
+as `fossil diff` does. A working copy is on one branch, and a
+[commit](cli.md#commit-the-working-files) records a check-in on that branch.
 
 [`branch`](cli.md#list-the-branches) lists the branches, and each command that takes a version
 also takes a branch or tag name. `branch new` and `commit --branch` start a
@@ -109,24 +108,24 @@ See [development](development-plan.md) for current limits and contribution steps
 The source [add command](cli.md#add-explicit-paths-and-inspect-pending-additions)
 enrolls named files, and each file under a named directory, as `fossil add DIR`
 does. The [status command](cli.md#add-explicit-paths-and-inspect-pending-additions)
-lists each tracked path with its state and stored scope.
+lists each tracked path with its state.
 The state is a pending addition, a recorded path, an edited file, a pending
 removal or a missing file. Status writes nothing, and it reads a file only with
 `--hash` or when the size, time, inode and change time of the file do not show
 that it is unchanged.
 
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
-Add stores no file bytes, and it gives the private scope to a new agentic path, such as
-a file under `.agents/`. It chooses no scope for each other new path.
-[`gos v roles`](cli.md#choose-the-agentic-paths) sets the patterns of the agentic paths.
+Add stores no file bytes, and gives no path a scope.
+[`gos v roles`](cli.md#choose-the-agentic-paths) sets the patterns of the agentic paths,
+which this build keeps for the compartments of a later step.
 
-The [private recording library](native-storage.md#private-recording-library)
-requires an explicit scope for every tracked path. A commit captures the current
-bytes and executable modes of the files of its scope. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-read the repository and the checkout from the locator of the current folder, and need
-a scope and a comment. Try the
+The [recording library](native-storage.md#private-recording-library)
+captures the current bytes and executable modes of every tracked file, and records
+them on the branch of the working copy. The source [commit command](cli.md#commit-the-working-files)
+reads the repository and the checkout from the locator of the current folder, and needs
+a comment. Try the
 [private recording walkthrough](getting-started.md#record-private-files-from-source).
-Scope and commit were first released in `v0.6.0`.
+Commit was first released in `v0.6.0`.
 [Development](development-plan.md#current-scope) lists what remains.
 
 ## Glob source checkpoint

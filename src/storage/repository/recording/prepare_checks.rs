@@ -10,7 +10,7 @@ type Stored = (Vec<Vec<Value>>, Vec<Vec<Value>>, Vec<Vec<Value>>);
 
 /// Read the stored files and their deltas, and the count of check-ins stored as deltas.
 ///
-/// Each history names its private line at random, so the check-ins of two histories
+/// Each history has its own dates and receipts, so the check-ins of two histories
 /// differ, and only their count is compared.
 /// # Arguments
 /// * `owner` - The open repository.

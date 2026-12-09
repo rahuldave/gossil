@@ -19,10 +19,10 @@ Emit the creation artifact first, with `task_creation_bytes` or `project_creatio
 bytes to the writer, with explicit limits:
 
 ```rust
-use gossil::storage::{IssueLimits, PathScope, PrivateIssueRequest};
+use gossil::storage::{IssueLimits, PrivateIssueRequest};
 
 let limits = IssueLimits { admission, sql_rows: 100_000, sql_bytes: 64 << 20 };
-let request = PrivateIssueRequest { artifact: &bytes, scope: PathScope::Private };
+let request = PrivateIssueRequest { artifact: &bytes };
 let stored = owner.create_private_issue(request, limits).await?;
 let read = owner.read_private_issue(&stored.ticket_id, limits).await?;
 assert_eq!(read.record, stored.record);
@@ -120,9 +120,9 @@ hold any subset of the rows that replay gives, because a stock `fossil push` or 
 nothing deletes rows from it. If any of these tables holds another row, for example a changed or extra
 row, the full proof refuses the repository.
 
-Issues and private check-ins can come in any order in one repository. Each check-in and each issue owns
+Issues and check-ins can come in any order in one repository. Each check-in and each issue owns
 one receipt, and the receipts after the root's have no gaps. Tags above the 12 built-in tags take their
-IDs in the order of the receipts that created them. So the full proof looks up the private branch tag by
+IDs in the order of the receipts that created them. So the full proof looks up each branch tag by
 name. A Gest ID names one task or one project. The full proof refuses a project that reuses the Gest ID of a task,
 and a second ticket with the same ticket ID.
 
@@ -218,12 +218,11 @@ The writer adds no `unclustered` row, no `unsent` row and no `backlink` row. Sto
 rows for a private ticket, except a `modreq` row for moderation, which Gossil does not write. The three
 local audit tables `transactions`, `transaction_events` and `g_command_audit` stay empty.
 
-Tag IDs above 12 follow the order of the writes. When a ticket comes before the first check-in, that
-ticket takes `tagid` 13, and the first check-in gives its branch tag the next free number. When the
-first check-in comes before the first ticket, its branch tag takes 13, and the first ticket takes 14.
-The first check-in of each new branch gives its tag `sym-NAME` the next free number in the same way.
-One shared commit can start a branch and write the first private check-in beside it. Then the tag of
-the branch takes the lower number, and the tag of the private line the next one.
+Tag IDs above 12 follow the order of the writes. The 12 tags of a new repository include `sym-trunk`,
+so a check-in on `trunk` makes no tag. Each ticket gives its tag `tkt-K` the next free number. The
+first check-in of each new branch gives the tag `sym-NAME` the next free number, and so does the first
+use of each tag name. So the first ticket of a new repository takes `tagid` 13 when no branch or tag name came
+before it.
 
 A push or a pull from stock Fossil gives the new tags of its artifacts the next free numbers, in the
 order that Fossil crosslinks the artifacts. The rows do not record that order, so within one push or
@@ -272,7 +271,6 @@ refuses each other shape as not supported in this build, and the refusal leaves 
 - a task whose Gest ID a project holds, or a project whose Gest ID a task holds
 - a change to a ticket, a ticket attachment or an artifact that is not a ticket
 - an artifact that the emitter does not write again byte for byte, for example one with an unknown field
-- a request with a scope other than private
 - a Gest artifact that holds `gossil_declaration`. Such an artifact is an entry of
   [the source registry](cli.md#register-a-git-repository), and `write_private_records` stores it with
   its declaration.

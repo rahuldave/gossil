@@ -67,7 +67,7 @@ fn ok(home: &Path, args: &[&str]) -> String {
 /// # Arguments
 /// * `home` - An empty fixture home.
 /// * `tasks` - The number of tasks to create.
-/// * `commit` - True to record one private commit.
+/// * `commit` - True to record one commit, the first of the private branch `notes`.
 fn fixture(home: &Path, tasks: usize, commit: bool) {
     let root = home.join("root");
     std::fs::create_dir(&root).unwrap();
@@ -92,12 +92,11 @@ fn fixture(home: &Path, tasks: usize, commit: bool) {
     }
     std::fs::write(root.join("file"), "content").unwrap();
     with("add", &["--path", "file"]);
-    with("scope", &["--scope", "private", "--path", "file"]);
     with(
         "commit",
         &[
-            "--scope",
-            "private",
+            "--branch",
+            "notes",
             "--all-tracked",
             "--user",
             "tester",

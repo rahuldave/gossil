@@ -1,8 +1,10 @@
 //! Show and replace the path roles of a repository with `roles show` and `roles set`.
 //!
 //! The path roles are the ordered list of Fossil glob patterns of COMP-09, in the
-//! config row `gossil-agentic-glob`. A path that a pattern matches is agentic, and an
-//! add gives it the private scope when it first tracks it. `roles show` prints one
+//! config row `gossil-agentic-glob`. A path that a pattern matches is agentic. In this
+//! build the list changes no add and no commit.
+//!
+//! `roles show` prints one
 //! pattern on each line, in order. `roles set PATTERN ...` checks each pattern and
 //! replaces the list in one transaction, changes no stored scope, and prints the new
 //! list. Both need only the repository. `--repository REPO` names it, or else the

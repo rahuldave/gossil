@@ -128,7 +128,7 @@ impl Repo {
         format!("2026-12-08T10:{:02}:{:02}", second / 60, second % 60)
     }
 
-    /// Commit the tracked files of checkout `id` in one scope.
+    /// Commit the tracked working files of checkout `id` on the branch of its head.
     fn commit(&self, id: &str, extra: &[&str]) -> Output {
         let date = self.date();
         let mut verb = vec![
@@ -145,13 +145,12 @@ impl Repo {
         self.v(id, &verb)
     }
 
-    /// Add a file with its scope in checkout `id`.
-    fn add(&self, id: &str, path: &str, bytes: &[u8], scope: &str) {
+    /// Write and add a working file in checkout `id`.
+    fn add(&self, id: &str, path: &str, bytes: &[u8]) {
         let file = self.root(id).join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, bytes).unwrap();
         ok(self.v(id, &["add", "--path", path]));
-        ok(self.v(id, &["scope", "--scope", scope, "--path", path]));
     }
 
     /// Give every row of checkout `id` in each table that a checkout owns, and every
@@ -243,16 +242,16 @@ fn fails(output: Output, status: i32) -> String {
     String::from_utf8(output.stderr).unwrap()
 }
 
-/// Make a history in checkout `a`, open `b` and `c` on it, and give each of them
-/// state of its own: an edit and a pending addition in `b`, and saved undo state in
-/// `c`.
+/// Make a history in checkout `a`, a check-in on trunk and then one on the private
+/// branch `notes`, open `b` and `c` on it, and give each of them state of its own: an
+/// edit and a pending addition in `b`, and saved undo state in `c`.
 fn three() -> Repo {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "pub.txt", b"public\n", "shared");
-    r.add("a", "notes.txt", b"private\n", "private");
-    ok(r.commit("a", &["--scope", "shared"]));
+    r.add("a", "pub.txt", b"public\n");
     ok(r.commit("a", &[]));
+    r.add("a", "notes.txt", b"private\n");
+    ok(r.commit("a", &["--branch", "notes"]));
     let opened = ok(r.open("b", &["tip"]));
     assert!(opened.contains("updated-to:"), "{opened}");
     assert_eq!(
@@ -261,7 +260,7 @@ fn three() -> Repo {
     );
     ok(r.open("c", &["tip"]));
     std::fs::write(r.root("b").join("notes.txt"), b"edit of b\n").unwrap();
-    r.add("b", "b-only.txt", b"b\n", "private");
+    r.add("b", "b-only.txt", b"b\n");
     std::fs::write(r.root("c").join("pub.txt"), b"edit of c\n").unwrap();
     ok(r.v("c", &["revert"]));
     r
@@ -286,34 +285,14 @@ fn each_command_leaves_the_other_checkouts_untouched() {
     };
     let first = hash(&r);
     let mut steps: Vec<(&str, Step)> = vec![
-        (
-            "add",
-            Box::new(|r| r.add("a", "new.txt", b"n\n", "private")),
-        ),
+        ("add", Box::new(|r| r.add("a", "new.txt", b"n\n"))),
         ("status", Box::new(|r| drop(ok(r.v("a", &["status"]))))),
-        ("commit private", Box::new(|r| drop(ok(r.commit("a", &[]))))),
-        (
-            "scope",
-            Box::new(|r| {
-                drop(ok(r.v(
-                    "a",
-                    &["scope", "--scope", "shared", "--path", "new.txt"],
-                )))
-            }),
-        ),
-        (
-            "commit shared",
-            Box::new(|r| drop(ok(r.commit("a", &["--scope", "shared"])))),
-        ),
+        ("commit", Box::new(|r| drop(ok(r.commit("a", &[]))))),
         (
             "rm",
             Box::new(|r| drop(ok(r.v("a", &["rm", "--path", "new.txt"])))),
         ),
-        // new.txt is shared now, so its removal needs a shared commit.
-        (
-            "commit rm",
-            Box::new(|r| drop(ok(r.commit("a", &["--scope", "shared"])))),
-        ),
+        ("commit rm", Box::new(|r| drop(ok(r.commit("a", &[]))))),
         (
             "cat",
             Box::new(|r| drop(ok(r.v("a", &["cat", "--path", "pub.txt"])))),
@@ -406,8 +385,8 @@ fn each_command_leaves_the_other_checkouts_untouched() {
     assert_ne!(hash(&r), first);
     // b and c still show their own changes only.
     let status = ok(r.v("b", &["status"]));
-    assert!(status.contains("E\tprivate\t\"notes.txt\""), "{status}");
-    assert!(status.contains("A\tprivate\t\"b-only.txt\""), "{status}");
+    assert!(status.contains("E\t\"notes.txt\""), "{status}");
+    assert!(status.contains("A\t\"b-only.txt\""), "{status}");
     assert!(!status.contains("new.txt"), "{status}");
     let status = ok(r.v("c", &["status"]));
     assert!(!status.contains("E\t"), "{status}");
@@ -421,11 +400,11 @@ fn two_checkouts_that_commit_meet_would_fork() {
     let r = Repo::new();
     ok(r.open("a", &[]));
     ok(r.open("b", &[]));
-    r.add("a", "x.txt", b"1\n", "private");
+    r.add("a", "x.txt", b"1\n");
     ok(r.commit("a", &[]));
     // Without an edit, plain update moves b to the tip, and its commit passes.
     ok(r.v("b", &["update"]));
-    r.add("b", "y.txt", b"1\n", "private");
+    r.add("b", "y.txt", b"1\n");
     ok(r.commit("b", &[]));
     // a is now behind: an edit there goes to a branch of its own.
     std::fs::write(r.root("a").join("x.txt"), b"2\n").unwrap();
@@ -446,7 +425,7 @@ fn two_checkouts_that_commit_meet_would_fork() {
 fn interrupted() -> Repo {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"one\n", "private");
+    r.add("a", "f", b"one\n");
     ok(r.commit("a", &[]));
     std::fs::write(r.root("a").join("f"), b"two\n").unwrap();
     ok(r.commit("a", &[]));
@@ -460,7 +439,7 @@ fn interrupted() -> Repo {
     std::fs::write(r.root("a").join("f"), b"two\n").unwrap();
     let statements = format!(
         "UPDATE g_checkout SET availability='recovering' WHERE checkout_id='a';\
-         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,shared_head,'{tip}',shared_head,combined_head,'pending' FROM g_checkout WHERE checkout_id='a';\
+         INSERT INTO g_journal SELECT checkout_id,'test',generation-1,pending_version-1,pending_version,generation,'{tip}',NULL,shared_head,NULL,'pending' FROM g_checkout WHERE checkout_id='a';\
          INSERT INTO g_journal_file VALUES('a','f','{old}','{new}',0,0,'pending','regular','regular');",
         tip = versions[0],
         old = hash(b"two\n"),
@@ -529,7 +508,7 @@ fn sql(repo: &Path, statements: &str) {
 fn two_commits_at_the_same_moment_never_corrupt() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"0\n", "private");
+    r.add("a", "f", b"0\n");
     ok(r.commit("a", &[]));
     ok(r.open("b", &[]));
     for round in 0..4 {
@@ -626,7 +605,7 @@ fn two_commits_at_the_same_moment_never_corrupt() {
 fn close_removes_a_checkout_and_keeps_its_files() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"one\n", "private");
+    r.add("a", "f", b"one\n");
     ok(r.commit("a", &[]));
     ok(r.open("b", &["tip"]));
     std::fs::write(r.root("b").join("f"), b"edit\n").unwrap();
@@ -670,7 +649,7 @@ fn close_removes_a_checkout_and_keeps_its_files() {
 fn a_moved_folder_or_repository_is_bound_again() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"one\n", "private");
+    r.add("a", "f", b"one\n");
     ok(r.commit("a", &[]));
     ok(r.run(&r.root("a"), &["i", "init"]));
     ok(r.open("b", &["tip"]));
@@ -691,7 +670,7 @@ fn a_moved_folder_or_repository_is_bound_again() {
         "{rebound}"
     );
     let status = ok(r.v_in(&moved, "b", &["status"]));
-    assert!(status.contains("E\tprivate\t\"f\""), "{status}");
+    assert!(status.contains("E\t\"f\""), "{status}");
     ok(r.run(&moved, &["i", "task", "list"]));
     // A copy of a checkout that is still in place is refused by name.
     let copy = r.home.join("b-copy");
@@ -752,11 +731,11 @@ fn copy_dir(from: &Path, to: &Path) {
 fn open_refuses_overlaps_and_takes_a_version() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"one\n", "shared");
-    ok(r.commit("a", &["--scope", "shared"]));
+    r.add("a", "f", b"one\n");
+    ok(r.commit("a", &[]));
     let first = r.version("a");
     std::fs::write(r.root("a").join("f"), b"two\n").unwrap();
-    ok(r.commit("a", &["--scope", "shared"]));
+    ok(r.commit("a", &[]));
     let repo = r.repo.to_str().unwrap().to_owned();
     // A folder inside a checkout is refused, as fossil open refuses it.
     let inner = r.root("a").join("inner");
@@ -903,13 +882,13 @@ fn stock_fossil_matches_two_checkouts() {
     std::fs::create_dir(&fa).unwrap();
     std::fs::create_dir(&fb).unwrap();
     f_ok(&fa, &["open", &frepo_text]);
-    // The same shared history in both tools.
+    // The same history on trunk in both tools.
     ok(r.open("a", &[]));
     for (step, bytes) in [b"one\n".as_slice(), b"two\n"].into_iter().enumerate() {
         std::fs::write(fa.join("f"), bytes).unwrap();
         if step == 0 {
             f_ok(&fa, &["add", "f"]);
-            r.add("a", "f", bytes, "shared");
+            r.add("a", "f", bytes);
         } else {
             std::fs::write(r.root("a").join("f"), bytes).unwrap();
         }
@@ -930,8 +909,6 @@ fn stock_fossil_matches_two_checkouts() {
             "a",
             &[
                 "commit",
-                "--scope",
-                "shared",
                 "--all-tracked",
                 "--user",
                 "me",
@@ -966,8 +943,6 @@ fn stock_fossil_matches_two_checkouts() {
         "a",
         &[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -1003,8 +978,6 @@ fn stock_fossil_matches_two_checkouts() {
         "b",
         &[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -1056,13 +1029,13 @@ fn stock_fossil_matches_two_checkouts() {
 fn open_and_close_refusals_name_the_way_out() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"one\n", "shared");
-    ok(r.commit("a", &["--scope", "shared"]));
+    r.add("a", "f", b"one\n");
+    ok(r.commit("a", &[]));
     let repo = r.repo.to_str().unwrap().to_owned();
     // VERSION is for a new checkout only.
     let refused = fails(r.v("a", &["open", "trunk"]), 1);
     assert!(refused.contains("use gos v update VERSION"), "{refused}");
-    // A VERSION that names nothing leaves the new checkout at the shared root.
+    // A VERSION that names nothing leaves the new checkout at the root.
     let refused = fails(r.open("b", &["no-such-version"]), 1);
     assert!(refused.contains("its update failed"), "{refused}");
     let status = ok(r.v("b", &["status"]));
@@ -1120,12 +1093,12 @@ fn open_and_close_refusals_name_the_way_out() {
 #[test]
 /// A closed checkout whose commits no other checkout made keeps bounding the walk of
 /// the history through `closed_generation`, so the other checkout and `verify` still
-/// pass. Close refuses a pending addition, a pending removal and a change of scope
-/// without `--force`, as it refuses an edit.
+/// pass. Close refuses a pending addition and a pending removal without `--force`, as
+/// it refuses an edit.
 fn close_keeps_the_bound_and_refuses_each_pending_change() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"0\n", "private");
+    r.add("a", "f", b"0\n");
     for step in 0..5 {
         std::fs::write(r.root("a").join("f"), format!("{step}\n")).unwrap();
         ok(r.commit("a", &[]));
@@ -1137,7 +1110,6 @@ fn close_keeps_the_bound_and_refuses_each_pending_change() {
     r.verify();
     std::fs::write(r.root("b").join("g"), b"g\n").unwrap();
     ok(r.v("b", &["add", "--path", "g"]));
-    ok(r.v("b", &["scope", "--scope", "private", "--path", "g"]));
     ok(r.commit("b", &[]));
     r.verify();
     ok(r.v("c", &["update"]));
@@ -1157,8 +1129,6 @@ fn close_keeps_the_bound_and_refuses_each_pending_change() {
     ok(r.v("c", &["rm", "--path", "g"]));
     unsaved(&r);
     ok(r.v("c", &["revert", "--path", "g"]));
-    ok(r.v("c", &["scope", "--scope", "shared", "--path", "g"]));
-    unsaved(&r);
     r.verify();
 }
 
@@ -1168,7 +1138,7 @@ fn close_keeps_the_bound_and_refuses_each_pending_change() {
 fn verify_refuses_damage_in_another_checkout() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"0\n", "private");
+    r.add("a", "f", b"0\n");
     ok(r.commit("a", &[]));
     ok(r.open("b", &["tip"]));
     r.verify();
@@ -1184,12 +1154,12 @@ fn verify_refuses_damage_in_another_checkout() {
 #[test]
 /// A new checkout whose version would overwrite an untracked file in its folder is
 /// refused by name. The file keeps its bytes, and the checkout stays registered at the
-/// shared root.
+/// root.
 fn open_keeps_an_untracked_file_in_the_way() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "f", b"tracked\n", "shared");
-    ok(r.commit("a", &["--scope", "shared"]));
+    r.add("a", "f", b"tracked\n");
+    ok(r.commit("a", &[]));
     std::fs::create_dir_all(r.root("b")).unwrap();
     std::fs::write(r.root("b").join("f"), b"mine\n").unwrap();
     let refused = fails(r.open("b", &[]), 1);
@@ -1213,16 +1183,17 @@ fn the_last_checkout_of_a_repository_with_only_issues_closes() {
 }
 
 #[test]
-/// A new checkout holds the shared files of the tip of `trunk` alone, with or without
-/// the version `trunk`, even when the tip of the private line includes that tip. Its
-/// refusal to close an edit is the one line of Fossil.
-fn a_new_checkout_holds_the_shared_files_alone() {
+/// A new checkout opens at the tip of `trunk`, with or without the version `trunk`,
+/// even when a newer check-in of a private branch follows that tip. Its refusal to
+/// close an edit is the one line of Fossil.
+fn a_new_checkout_opens_at_the_tip_of_trunk() {
     let r = Repo::new();
     ok(r.open("a", &[]));
-    r.add("a", "s", b"s\n", "shared");
-    ok(r.commit("a", &["--scope", "shared"]));
-    r.add("a", "p", b"p\n", "private");
+    r.add("a", "s", b"s\n");
     ok(r.commit("a", &[]));
+    let trunk = r.version("a");
+    r.add("a", "p", b"p\n");
+    ok(r.commit("a", &["--branch", "notes"]));
     for (id, version) in [("b", None), ("c", Some("trunk"))] {
         let extra: Vec<&str> = version.into_iter().collect();
         let opened = ok(r.open(id, &extra));
@@ -1232,7 +1203,7 @@ fn a_new_checkout_holds_the_shared_files_alone() {
         let status = ok(r.v(id, &["status"]));
         assert!(!status.contains("\"p\""), "{status}");
         let info = ok(r.v(id, &["info"]));
-        assert!(info.contains("private-head: none"), "{info}");
+        assert!(info.contains(&format!("checkout: {trunk}")), "{info}");
     }
     std::fs::write(r.root("b").join("s"), b"edited\n").unwrap();
     let refused = fails(r.v("b", &["close"]), 1);
@@ -1329,7 +1300,7 @@ fn refusals_after_a_move_name_the_way_out() {
     let r = Repo::new();
     ok(r.open("a", &[]));
     ok(r.run(&r.root("a"), &["i", "init"]));
-    r.add("a", "f", b"f\n", "private");
+    r.add("a", "f", b"f\n");
     ok(r.commit("a", &[]));
     for force in [&[][..], &["-f"][..]] {
         let mut args = vec!["close"];
@@ -1388,9 +1359,7 @@ fn burst_verb(r: &Repo, i: usize, round: usize) -> Vec<String> {
     let words: Vec<String> = match i {
         0 => {
             std::fs::write(r.root(&id).join("pub.txt"), format!("round {round}\n")).unwrap();
-            ["commit", "--scope", "shared", "--all-tracked"]
-                .map(str::to_owned)
-                .to_vec()
+            ["commit", "--all-tracked"].map(str::to_owned).to_vec()
         }
         1..=24 => {
             std::fs::write(r.root(&id).join("own.txt"), format!("round {round}\n")).unwrap();
@@ -1500,11 +1469,9 @@ fn clock_history() -> Repo {
     let r = Repo::new();
     let first = burst_id(0);
     ok(r.open(&first, &[]));
-    r.add(&first, "pub.txt", b"public\n", "shared");
+    r.add(&first, "pub.txt", b"public\n");
     let base = [
         "commit",
-        "--scope",
-        "shared",
         "--all-tracked",
         "--user",
         "me",
@@ -1517,7 +1484,7 @@ fn clock_history() -> Repo {
     }
     for i in 1..=24 {
         let id = burst_id(i);
-        r.add(&id, "own.txt", b"own\n", "private");
+        r.add(&id, "own.txt", b"own\n");
         let name = format!("br{i}");
         ok(r.v(
             &id,

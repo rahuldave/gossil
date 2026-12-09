@@ -17,8 +17,7 @@
 //! Every command that writes `g_vfile.mtime` must also write the racy stamp, with the
 //! second at which it began, through `store_racy_stamp`. A command that does not read
 //! each racy file first calls `forget_racy_times`, so that the new stamp trusts no
-//! record that nobody read. A commit reads only the files of its own scope, so it
-//! first calls `forget_racy_times_of` for the other scope.
+//! record that nobody read.
 use super::recorded_history::{bounded_rows, native_name};
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
@@ -294,9 +293,9 @@ impl WriteTransaction<'_> {
     ///
     /// It is the row `racy-stamp` of `g_vvar`, which each commit, update, revert, undo
     /// and redo writes with the second at which it began. A checkout with no such row
-    /// counts from the receipt of its head, `combined_head`, which a commit wrote at the
-    /// same second. A checkout with no check-in has no `combined_head` and so no stamp,
-    /// and each of its files with a version is read.
+    /// counts from the receipt of its head, which a commit wrote at the same second. A
+    /// checkout at the shared root has no stamp, and each of its files with a version is
+    /// read.
     /// # Arguments
     /// * `checkout` - Exact admitted checkout identity.
     /// * `work` - Shared operation ledger.
@@ -323,7 +322,7 @@ impl WriteTransaction<'_> {
         }
         let rows = bounded_rows(
             self,
-            "SELECT r.mtime FROM g_checkout c JOIN blob b ON b.uuid=c.combined_head JOIN rcvfrom r ON r.rcvid=b.rcvid WHERE c.checkout_id=?1",
+            "SELECT r.mtime FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head JOIN rcvfrom r ON r.rcvid=b.rcvid WHERE c.checkout_id=?1 AND EXISTS(SELECT 1 FROM plink p WHERE p.cid=b.rid)",
             vec![Value::Text(checkout.into())],
             1,
             64,
@@ -390,81 +389,14 @@ impl WriteTransaction<'_> {
         checkout: &str,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
-        self.forget_racy_times_of(checkout, None, work).await
-    }
-
-    /// Set the time 0 on each record of one scope that is racy under the stamp.
-    ///
-    /// A commit reads each racy file of its own scope, and not those of the other
-    /// scope. So before it stores its stamp, it calls this for the other scope. The next
-    /// status or commit then still finds an edit of the other scope that kept the size
-    /// and the time of the file.
-    /// # Arguments
-    /// * `checkout` - Exact admitted checkout identity.
-    /// * `scope` - The scope whose records it sets, or `None` for every record.
-    /// * `work` - Shared operation ledger.
-    /// # Returns
-    /// Success after the rows are written.
-    /// # Errors
-    /// Refuses a malformed stamp, SQL failures and exhausted work.
-    pub(super) async fn forget_racy_times_of(
-        &mut self,
-        checkout: &str,
-        scope: Option<super::path_scope::PathScope>,
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
         let stamp = self.racy_stamp(checkout, work).await?;
         // A record is trusted only when its time is at least 2 seconds before the stamp.
         self.recording_execute(
-            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2) AND (?3 IS NULL OR pathname IN (SELECT path FROM g_path_scope WHERE checkout_id=?1 AND scope=?3))",
+            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2)",
             vec![
                 Value::Text(checkout.into()),
                 stamp.map_or(Value::Null, Value::Integer),
-                scope.map_or(Value::Null, |scope| Value::Text(scope.token().into())),
             ],
-            work,
-        )
-        .await?;
-        Ok(())
-    }
-
-    /// Set the time 0 on the record of each named path that is racy under the stamp.
-    ///
-    /// A private commit does not read a file of the shared line that moves to the
-    /// private scope, though the file now has the scope of the commit. So before it
-    /// stores its stamp, it calls this for those files, as it calls
-    /// [`Self::forget_racy_times_of`] for the other scope. One prepared statement serves every path.
-    /// # Arguments
-    /// * `checkout` - Exact admitted checkout identity.
-    /// * `paths` - The tracked paths, possibly none.
-    /// * `work` - Shared operation ledger.
-    /// # Returns
-    /// Success after the rows are written.
-    /// # Errors
-    /// Refuses a malformed stamp, SQL failures and exhausted work.
-    pub(super) async fn forget_racy_times_at(
-        &mut self,
-        checkout: &str,
-        paths: &[String],
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let stamp = self.racy_stamp(checkout, work).await?;
-        let rows = paths
-            .iter()
-            .map(|path| {
-                vec![
-                    Value::Text(checkout.into()),
-                    stamp.map_or(Value::Null, Value::Integer),
-                    Value::Text(path.clone()),
-                ]
-            })
-            .collect();
-        self.recording_execute_each(
-            "UPDATE g_vfile SET mtime=0 WHERE checkout_id=?1 AND mtime<>0 AND (?2 IS NULL OR mtime>?2-2) AND pathname=?3",
-            rows,
             work,
         )
         .await?;

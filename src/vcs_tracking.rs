@@ -3,8 +3,7 @@
 //! ## Recommendations
 //! Run `vcs open` to establish or recover the locator first. Add explicit regular
 //! files, or every file under a directory as `fossil add DIR` does, stop tracking
-//! files with `rm`, choose scopes explicitly through the
-//! library, and inspect recorded, edited, pending, removed and missing paths.
+//! files with `rm`, and inspect recorded, edited, pending, removed and missing paths.
 use crate::storage::TrackingLimits;
 use crate::vcs_open::tracking_limits as limits;
 use std::{ffi::OsString, path::PathBuf};
@@ -297,7 +296,7 @@ thread_local! {
 /// * `args` - Exact command suffix after add, rm or status.
 /// * `verb` - The command, which enrolls or removes the requested paths before listing, or only lists.
 /// # Returns
-/// Success after complete tracked state and actual scope output completes.
+/// Success after the complete tracked state is printed.
 /// # Errors
 /// Propagates exact grammar, admission, capture, transaction and output failures.
 /// A failed output after add or rm cannot undo its committed change.
@@ -395,12 +394,6 @@ where
                     limits(),
                 )
                 .await?;
-            let scopes = owner
-                .path_scopes(&view.checkout_id, crate::vcs_open::limits(), limits())
-                .await?;
-            let moves = owner
-                .scope_moves(&view.checkout_id, crate::vcs_open::limits(), limits())
-                .await?;
             // Status names each leaf of the branch of the checkout that stock Fossil added.
             let stock = if verb == Verb::Status {
                 owner
@@ -410,31 +403,20 @@ where
                 Vec::new()
             };
             let root = view.registered_root.clone();
-            Ok::<_, Error>((changes, (scopes, moves, stock), (warnings, root)))
+            Ok::<_, Error>((changes, stock, (warnings, root)))
         }
     };
-    let (changes, (scopes, moves, stock), (warnings, root)) =
-        tokio::runtime::Builder::new_current_thread()
-            .build()?
-            .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
-                crate::vcs_open::is_locked(&**error)
-            }))?;
+    let (changes, stock, (warnings, root)) = tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
+            crate::vcs_open::is_locked(&**error)
+        }))?;
     for warning in warnings {
         eprintln!("{warning}");
     }
     use std::io::Write;
     let mut output = std::io::stdout().lock();
     writeln!(output, "{HEADING}")?;
-    // A map keeps the status of many files linear in their count.
-    let chosen: std::collections::BTreeMap<&str, crate::storage::PathScope> = scopes
-        .iter()
-        .map(|entry| (entry.path.as_str(), entry.scope))
-        .collect();
-    // A recorded file whose chosen scope differs shows both, as `private>shared`.
-    let moved: std::collections::BTreeMap<&str, crate::storage::PathScope> = moves
-        .iter()
-        .map(|change| (change.path.as_str(), change.recorded))
-        .collect();
     // Status names each path from the current folder, as `fossil status` does. Add and
     // rm name it from the root of the checkout, as `fossil add` and `fossil rm` do.
     let below = if verb == Verb::Status {
@@ -444,40 +426,13 @@ where
     };
     for change in changes {
         let shown = crate::vcs_open::from_here(&change.path, &below);
-        let path = change.path;
         let state = letter(change.state);
-        let scope = scope_column(
-            chosen.get(path.as_str()).copied(),
-            moved.get(path.as_str()).copied(),
-        );
-        writeln!(output, "{state}\t{scope}\t{shown:?}")?;
+        writeln!(output, "{state}\t{shown:?}")?;
     }
     for leaf in stock {
         writeln!(output, "{}", stock_line(&leaf))?;
     }
     Ok(())
-}
-
-/// Give the scope column of status for a path.
-/// # Arguments
-/// * `chosen` - The chosen scope, if any.
-/// * `recorded` - The recorded scope, when it differs from the chosen one.
-/// # Returns
-/// `shared`, `private` or `unselected`, or for a change of scope the recorded scope,
-/// `>` and the chosen scope.
-fn scope_column(
-    chosen: Option<crate::storage::PathScope>,
-    recorded: Option<crate::storage::PathScope>,
-) -> String {
-    let word = |scope: Option<crate::storage::PathScope>| match scope {
-        Some(crate::storage::PathScope::Private) => "private",
-        Some(crate::storage::PathScope::Shared) => "shared",
-        None => "unselected",
-    };
-    match recorded {
-        Some(recorded) => format!("{}>{}", word(Some(recorded)), word(chosen)),
-        None => word(chosen).to_owned(),
-    }
 }
 
 /// Give the letter of status for the state of a path.
@@ -526,17 +481,6 @@ fn stock_line(leaf: &crate::storage::StockLeaf) -> String {
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
-    /// The scope column names the chosen scope, and for a change of scope the recorded
-    /// scope before it.
-    #[test]
-    fn the_scope_column_shows_a_change_of_scope() {
-        use crate::storage::PathScope::{Private, Shared};
-        assert_eq!(scope_column(Some(Shared), None), "shared");
-        assert_eq!(scope_column(Some(Private), None), "private");
-        assert_eq!(scope_column(None, None), "unselected");
-        assert_eq!(scope_column(Some(Shared), Some(Private)), "private>shared");
-        assert_eq!(scope_column(Some(Private), Some(Shared)), "shared>private");
-    }
     /// Each state has its own letter.
     #[test]
     fn each_state_has_its_letter() {

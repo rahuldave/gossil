@@ -64,31 +64,25 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["status"],
         usage: "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash]",
-        summary: "List the tracked files, their state, such as edited, removed or missing, and their scope",
-        own_help: false,
-    },
-    VcsCommand {
-        names: &["scope"],
-        usage: "Usage: gossil vcs scope [--repository REPO] [--checkout ID] --scope shared|private --path PATH [--path PATH ...]",
-        summary: "Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope",
+        summary: "List the tracked files and their state, such as edited, removed or missing",
         own_help: false,
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--scope private|shared] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
-        summary: "Record the tracked files of one scope: private by default, or publicly on the shared branch of the checkout with --scope shared",
+        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
+        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one",
         own_help: false,
     },
     VcsCommand {
         names: &["update"],
         usage: "Usage: gossil vcs update [VERSION] [--repository REPO] [--checkout ID] [-n|--dry-run] [-v|--verbose] [--latest] [--nosync]",
-        summary: "Move a clean checkout to a version, the tip of its branch by default, and write its files, keeping the private files at a shared version",
+        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files",
         own_help: false,
     },
     VcsCommand {
         names: &["checkout", "co"],
         usage: "Usage: gossil vcs checkout|co VERSION|--latest [--repository REPO] [--checkout ID]",
-        summary: "Move a clean checkout to a version and write its files, listing each one",
+        summary: "Move a clean working copy to a version and write its files, listing each one",
         own_help: false,
     },
     VcsCommand {
@@ -154,7 +148,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["roles"],
         usage: crate::vcs_roles::USAGE,
-        summary: "Show or set the path patterns whose new files get the private scope, such as .agents/*",
+        summary: "Show or set the path patterns of agentic files, such as .agents/*",
         own_help: false,
     },
     VcsCommand {

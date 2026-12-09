@@ -2,8 +2,9 @@
 
 Gossil implements byte primitives, structural artifact parsing and bounded local
 storage. The `gos` executable, also named `gossil`, initializes and opens
-repositories. It adds files and directories, removes them, selects their scopes
-and commits private check-ins. It prints the timeline, proves a repository with
+repositories. It adds files and directories, removes them, and commits on the
+branch of the working copy. A commit on `trunk` is public, and one on a private
+branch is private. It prints the timeline, proves a repository with
 `verify`, and runs four Gest issue commands.
 
 The executable also has three delta diagnostics and a glob diagnostic. The
@@ -51,54 +52,43 @@ Done in 0.56.3:
   open` binds a moved checkout folder or repository file again.
 - **Tracking.** `add` of files and directories reads `ignore-glob`,
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
-  a path for removal. `status` prints each tracked path, its state and its scope,
+  a path for removal. `status` prints each tracked path and its state,
   and finds an edited file by its size, time, inode and change time, as Git does,
   or by its hash with `--hash`.
-  `scope` selects the scope of a path or of each path below a directory.
 - **Path roles.** `roles show` and `roles set` read and replace the patterns of
-  the agentic paths, such as `.agents/*`. `add` gives a new agentic path the
-  private scope, and leaves each other new path unselected. A rebuild keeps the
+  the agentic paths, such as `.agents/*`. This build keeps them for the
+  compartments of a later step, and `add` gives no path a scope. A rebuild keeps the
   row `gossil-agentic-glob`, and a clone over the network does not get it.
-- **Private commits.** `commit` takes `--comment` or `--message-file` and records
-  every tracked file of the private scope in a private check-in, beside the files
-  of the shared check-in of the checkout. A commit without `--scope` is private. It stores the old version of each
+- **One branch per working copy.** A working copy is on one branch, the branch
+  of its head. `commit` takes `--comment` or `--message-file` and records every
+  tracked file on that branch, with the head as its one parent. On `trunk` or a
+  shared branch it records a public check-in with the same bytes and native rows
+  as `fossil commit`. On a private branch it records a private check-in, as
+  `fossil commit` on a private branch does. `-n`/`--dry-run` prints what a public
+  commit would publish and records nothing. A commit stores the old version of each
   changed file and the parent manifest as deltas, as `fossil commit` does. A
   commit with no change stores the new time of each touched file, so the next
-  status or commit does not read it again.
-- **Shared commits.** `commit --scope shared` records a public check-in on
-  `trunk`, with the same bytes and native rows as `fossil commit`. Beside a
-  private line, it also writes the private check-in that includes the shared
-  one, in the same transaction. An edit of a file of the other scope stays
-  pending. `-n`/`--dry-run` prints what it would publish and records nothing.
-  `just shared-oracle` checks both lines against the pinned Fossil, a
-  `fossil rebuild`, both forms of a stock clone and a push.
-- **Scope changes.** `scope` with the exact path of a file changes its stored
-  scope, and `status` shows the move, such as `private>shared`. The next shared
-  commit publishes the bytes of the file on disk, or leaves the file out of
-  `trunk` and keeps it on the private line. A directory never changes a stored
-  scope. `update` and `checkout` refuse a pending move as an unsaved change, and
-  so do `undo` and `redo` to another version.
-- **Update and checkout.** `update` and `checkout`, or `co`, move the checkout
-  to any version of either line, and write its files, as Fossil does. An update
-  to a shared check-in keeps the private files of the checkout, and refuses by
-  name a private file that the shared check-in holds. `update` with no version
-  stays on the branch of the checkout, and never goes back to an older private
-  check-in. The name `trunk` selects the tip of the shared line.
+  status or commit does not read it again. `just shared-oracle` checks the
+  check-ins against the pinned Fossil, a `fossil rebuild`, both forms of a stock
+  clone and a push.
+- **Update and checkout.** `update` and `checkout`, or `co`, move the working copy
+  to any version of any branch, and write its tree, as Fossil does. The working
+  copy is then on the branch of that version. `update` with no version goes to the
+  leaf of the branch of the working copy. The name `trunk` selects the tip of `trunk`.
   Each refuses an edit or an untracked file in the way before any write. A
   journal lets the next write command finish an update that stopped.
 - **Private branches.** `commit --branch NAME` and `branch new NAME BASIS`
-  start a private branch, whose check-ins hold the files of both scopes as
-  private content. A commit from a version that is not a tip needs `--branch`.
+  start a private branch from any check-in, as `fossil commit --private --branch`
+  does. Each of its check-ins has one parent and holds every tracked file as
+  private content. A commit from a version that is not a leaf needs `--branch`.
   `update` with no version stays on the branch. `branch close` and `reopen`
   write private control artifacts, where stock Fossil writes public ones.
   `just branch-oracle` checks the history against the pinned Fossil, a rebuild,
   both forms of a stock clone and a push.
 - **Shared branches.** `branch new NAME BASIS --scope shared` and
-  `commit --scope shared --branch NAME` start a public branch beside `trunk`, and
-  `commit --close` closes the new check-in. The private line follows the
-  checkout to any shared branch. A shared commit there writes the public
-  check-in and the private one beside it, and a private commit there writes a
-  private check-in that includes the leaf of the branch.
+  `commit --branch NAME --scope shared` start a public branch beside `trunk`, and
+  `commit --close` closes the new check-in. A plain commit on a shared branch
+  records the next public check-in of the branch.
   `branch close` and `reopen` of a shared branch write a public control
   artifact, as Fossil does. `just branch-oracle` checks that Gossil writes the
   same bytes as the pinned Fossil.
@@ -123,12 +113,10 @@ Done in 0.56.3:
   a date that does not follow the newest date names that date. A command with no
   date takes the time of the clock, or one millisecond after the newest date, in its
   write transaction. So when several commands run at once, none of them fails on its date.
-  A commit with nothing of its scope to record exits with status 1, as `fossil commit` does, and its message counts
-  the edited files of the other scope.
+  A commit with nothing to record exits with status 1, as `fossil commit` does.
 - **User guide.** [Keep versions of your files](vcs.md) walks from an empty
   folder through a commit, an update to an older version and back, a revert and
-  an undo. It then records shared files beside private ones, works on private
-  and shared branches and tags, and shares them with a team through a stock
+  an undo. It then works on private and shared branches and tags, and shares them with a team through a stock
   Fossil clone and a push.
   `tests/vcs_guide.rs` runs each of its commands on the real programs, and
   `just tutorial-fossil` also runs its stock Fossil steps.
@@ -148,14 +136,11 @@ Done in 0.56.3:
   verdict with the pinned Fossil.
 - **Capacity.** `just capacity` measures an update across 20,000 files, an
   update to the shared root and back with a file of 100,000,000 bytes, and a
-  revert of 1,000 edited files, beside Fossil and Git. It also measures a
-  shared commit of one of 20,000 shared files beside 1,000 private ones. It
-  measures the publication of a private file of 100,000,000 bytes stored as a
-  delta, and a history of 2,000 shared and 2,000 private check-ins with a stock
-  clone. It measures 1,000 branches and 1,000 tags, and a branch of 20,000
-  files. The [capacity page](capacity.md) gives the results.
+  revert of 1,000 edited files, beside Fossil and Git. It also measures long
+  histories, 1,000 branches and 1,000 tags, and a branch of 20,000 files. The
+  [capacity page](capacity.md) gives the cases and the results.
 - **Reads and proof.** `info`, `timeline` and `log` read the checkout and its
-  history. `cat` prints recorded files of any version of either line, by the
+  history. `cat` prints recorded files of any version of any branch, by the
   names of `update`, and `just cat-oracle` compares it with `fossil cat`.
   `diff` shows the changes of the working files, or between two versions, in
   the unified text of `fossil diff`, and `just diff-oracle` compares it with
@@ -579,7 +564,8 @@ A source tag, installed checkpoint and default command are separate delivery fac
 The current branch adds explicit immutable path scopes, complete private file
 recording, and status that reports each tracked path's state and actual scope.
 Its first checkpoint exposes recording through the library. The second adds
-`scope` and `commit` to both executables and both command-group aliases.
+`scope` and `commit` to both executables and both command-group aliases. A later
+release removed `scope`, when a working copy came to hold one branch.
 
 The committed library checkpoint is
 `fca8c89f8c3d42a0a1fa7c7589042a4c1cc324d4`. Its normal full qualification passed
@@ -608,11 +594,11 @@ superseded for library qualification by the committed checkpoint above.
 The source is based on the [accepted tracking merge](#delivered-tracking-baseline).
 The recorder retains the original parent-directory descriptors to check that
 captured paths still have the same ancestry, charging the same operation budget.
-Native controls are in `tests/native_path_scope.rs`, `tests/native_recording.rs`
+Native controls are in `tests/native_recording.rs`
 and the private storage modules. CLI controls are in `src/vcs_recording.rs`
 and `tests/vcs_recording_cli.rs`.
 
-The native controls cover the complete expected view, immutable scopes,
+The native controls cover the complete expected view,
 exact all-tracked requests, current bytes and modes, no-change behavior, rollback,
 strict history projections and shared work limits. Source controls alone do not
 establish execution. The qualification results above identify the checks that ran.

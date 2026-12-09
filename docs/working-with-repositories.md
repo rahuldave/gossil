@@ -11,8 +11,8 @@ Most of this page describes planned repository workflows. The source CLI support
 Initialization creates no checkout and selects no files. The source
 [`vcs open` command](cli.md#open-a-native-checkout) registers any number of
 checkouts, as Fossil does, or reopens one with locator recovery.
-The source also supports [explicit tracking, scope selection and private
-recording](cli.md#select-scopes-and-record-private-files). Its Rust library
+The source also supports [explicit tracking and commits on the branch of the
+working copy](cli.md#commit-the-working-files). Its Rust library
 implements [the corresponding storage contracts](native-storage.md).
 
 Library registration selects no files and
@@ -20,9 +20,11 @@ publishes no locator, the local file that lets commands find and verify a checko
 Catalog1 private content operations follow their separate
 [native storage contract](native-storage.md).
 
-The private recording library saves the complete tracked tree within the
-[resource limits](native-storage.md#private-recording-library) in its storage contract. A commit with `--scope shared` records shared check-ins on `trunk` or on a shared branch, beside the private ones, as
-[shared recording](native-storage.md#shared-recording) says. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
+The recording library saves the complete tracked tree within the
+[resource limits](native-storage.md#private-recording-library) in its storage contract.
+A working copy is on one branch. A commit on `trunk` or on a shared branch records a public
+check-in, as [shared recording](native-storage.md#shared-recording) says, and a commit on
+a private branch records a private check-in. The library does not provide issue management. The Fossil references teach the inherited workflow; their commands
 are not Gossil aliases.
 
 ## Try the installed development preview
@@ -35,8 +37,8 @@ Use a disposable folder and copies of files, and keep Git
 as the source authority.
 
 These commands require that preview's installed `gos` or `gossil` executable.
-The source CLI supports `init`, native `open`, add, rm, status, scope, private
-commit, update and checkout with the [explicit source grammar](cli.md#select-scopes-and-record-private-files).
+The source CLI supports `init`, native `open`, add, rm, status, commit, update and
+checkout with the [explicit source grammar](cli.md#commit-the-working-files).
 Its [timeline and log grammar](cli.md#read-recorded-ancestry) differs
 from the preview. It accepts `-n` or `--limit` and `--offset`, but not `--json`. The source also
 rejects the preview's commit grammar, and its [diff command](cli.md#show-the-changes-of-files)
@@ -91,10 +93,8 @@ requesting the integrated operation. The operation checks expected revisions
 and commits artifacts, derived records, scope, local command history and Gossil
 checkout heads together. Record-only work creates no file check-in.
 
-The shared head selects shared files. An optional private combined head contains
-those files with the same bytes and attributes, plus selected private files.
-Each checkout stores its own head pair. Historical review chooses a permitted
-file head and the exact contributing artifact sets for issues and discussions.
+Each working copy stores its own head, a public or a private check-in. Historical
+review chooses a permitted file head and the exact contributing artifact sets for issues and discussions.
 
 Two task-only edits can share one file head, so a check-in hash does not select
 an issue revision. Complete references also retain required notes, link targets
@@ -324,32 +324,31 @@ To keep a copy of the whole repository, run `gos v backup`, which makes the same
 The [add command](cli.md#add-explicit-paths-and-inspect-pending-additions)
 tracks named files and the files under named directories. The
 [status command](cli.md#add-explicit-paths-and-inspect-pending-additions) shows
-pending additions, recorded paths, pending removals and missing files with their
-actual scope. [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next
+pending additions, recorded paths, pending removals and missing files.
+[`rm`](cli.md#stop-tracking-files) stops tracking a file at the next
 commit. Add stores no file bytes.
 
-New paths remain unselected until `vcs scope` or a library caller makes an explicit scope choice. A new
-agentic path, which is a path that a pattern of the path roles matches, gets the private scope
-when add tracks it. `gos v roles show` prints the patterns.
+A path has no scope. A working copy is on one branch, and the next commit records each
+tracked path on that branch. `gos v roles show` prints the patterns of the agentic paths,
+which this build keeps for the compartments of a later step.
 
-The [private recording API](native-storage.md#private-recording-library) requires
-an explicit scope for every tracked path, and records the paths of the scope of
-the request. Supply the complete tracked set
+The [recording API](native-storage.md#private-recording-library) records every tracked
+path on the branch of the head. Supply the complete tracked set
 and the latest checkout view. It reads each file whose size or time differs from
-its checkout record, as Fossil does. So it finds changes made since add. A private
-commit records one complete private snapshot, which also holds the files of the
-tip of the shared line. An identical tree is a checked no-op,
+its checkout record, as Fossil does. So it finds changes made since add. A commit
+records one complete snapshot, public on `trunk` or a shared branch, and private on
+a private branch. An identical tree is a checked no-op,
 and recording never modifies working files.
 
 Use the [source walkthrough](getting-started.md#record-private-files-from-source)
-for explicit scope selection, private commit, edits without re-add and reopen.
+for a private branch, edits without re-add and reopen.
 The separate preview above has a different command contract. Consult
 [development status](development-plan.md#private-recording-qualification) before
 assuming that a source feature is installed or released.
 
 For a stored history view, library callers can use
 [`recorded_timeline`](native-storage.md#read-recorded-checkout-ancestry).
-It returns the check-ins of both lines, newest first, with the shared root last.
+It returns each check-in of every branch once, newest first, with the shared root last.
 Pending additions and dirty or deleted working files do not alter these records.
 
 The source [timeline and log commands](cli.md#read-recorded-ancestry)
@@ -363,9 +362,8 @@ no new evidence about the installed preview or its reopen behavior.
 
 The prepared [glob module](glob.md) and repository-free
 [`test-glob` diagnostic](cli.md#inspect-a-fossil-glob-list) inspect pattern lists.
-They add no wildcard tracking. Pass paths, not patterns, to the add and scope
-commands. For a directory path, add finds each file below it, and scope
-selects each tracked path below it. The [focused source checkpoint](glob.md#current-source-status)
+They add no wildcard tracking. Pass paths, not patterns, to the add command. For
+a directory path, add finds each working file below it. The [focused source checkpoint](glob.md#current-source-status)
 passed its recorded controls; complete delivery qualification and the installed
 development preview are separate.
 
@@ -373,5 +371,5 @@ development preview are separate.
 
 Keep Git as the source authority and plan a small explicit selection of agent
 files for Gossil. Next, try the source private recording walkthrough with
-disposable files and explicit scopes. For future integrated review, retain the
+disposable files on a private branch. For future integrated review, retain the
 file head and complete issue boundaries together.

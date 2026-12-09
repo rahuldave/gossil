@@ -1,6 +1,6 @@
 //! Read the ancestry of the checkout, whole or one page at a time.
 //!
-//! The reader walks the manifests from the tips of both lines to the end of the page
+//! The reader walks the manifests from the tip of each branch to the end of the page
 //! and reads the event row of each check-in that it prints. Dates and hashes come
 //! from the manifests, never from display projections or working files. `gos v
 //! verify` compares the event rows with the manifests.
@@ -14,7 +14,7 @@ use crate::storage::{WriteTransaction, content::Budget};
 use libsql::Value;
 
 /// One authenticated native check-in of the ancestry of a checkout, which runs newest
-/// first from the tips of both lines.
+/// first from the tip of each branch.
 ///
 /// Byte fields preserve the original native date token and decoded user/comment
 /// bytes. The supported admitted family requires UTF-8 metadata without NUL.
@@ -28,8 +28,7 @@ pub struct RecordedCheckin {
     pub actor: Vec<u8>,
     /// Exact decoded original native C-card bytes.
     pub comment: Vec<u8>,
-    /// True for a private check-in, of the private line or of a private branch. False
-    /// for a public check-in, of `trunk` or of a shared branch, and for the immutable
+    /// True for a private check-in, of a private branch. False for a public check-in, of `trunk` or of a shared branch, and for the immutable
     /// shared root.
     pub private: bool,
     /// The branch of the check-in, the value of its `branch` tag, or `None` when it
@@ -48,7 +47,7 @@ impl LocalOwnerRepository {
     /// * `checkout` - Existing nonempty NUL-free registration ID, at most 1024 bytes and parser input bytes.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// Complete authenticated ancestry of both lines, newest first, with the shared root last,
+    /// Complete authenticated ancestry of every branch, newest first, with the shared root last,
     /// only after checked transaction completion; never a truncated or empty history.
     /// # Errors
     /// The refusals of [`Self::recorded_timeline_page`].
@@ -69,17 +68,16 @@ impl LocalOwnerRepository {
 
     /// Read one page of the native ancestry of an explicitly selected checkout.
     ///
-    /// The ancestry holds the check-ins of the private line and of the shared line,
-    /// newest first by date, and ends with the immutable shared empty root. Each line
-    /// is read from its tip by its first parents. On a tie of dates, a private
-    /// check-in comes before the shared check-in that it includes. Before the first
+    /// The ancestry holds each check-in once, of each shared and private branch,
+    /// newest first by date, and ends with the immutable shared empty root. Each branch
+    /// is read from its tip by its first parents. Before the first
     /// recording, that root is the only entry. The page skips the first
     /// `offset` entries and then holds at most `limit` entries, or every remaining
     /// entry when `limit` is 0, as the `--offset` and `--limit` options of
     /// `fossil timeline` do.
     ///
     /// One transaction runs the checks of each command, then walks the manifests from
-    /// the tips of both lines to the end of the page, and reads the event row of each
+    /// the tip of each branch to the end of the page, and reads the event row of each
     /// entry of the page. Each manifest has the ceilings of one artifact, and each row
     /// the ceilings of one row. The read has no parser or content ceiling on the whole
     /// chain.
@@ -177,7 +175,7 @@ impl LocalOwnerRepository {
             let root = walk
                 .complete
                 .then_some((walk.shared, false, walk.shared_cards));
-            // Each check-in of the shared line is public.
+            // The privacy of each check-in comes from the walk.
             let entries = walk
                 .commits
                 .into_iter()
@@ -414,8 +412,8 @@ mod tests {
     use super::*;
     use crate::artifact::{ParseLimits, ParseUsage};
     use crate::storage::{
-        InitializeOptions, Limits, LocalStore, PathScope, PathScopeSelection,
-        PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
+        InitializeOptions, Limits, LocalStore, PrivateRecordingOutcome, PrivateRecordingRequest,
+        TrackingLimits,
     };
 
     /// Supply generous finite native and aggregate parser bounds for independent fixtures.
@@ -482,19 +480,6 @@ mod tests {
                 .add_files("work", &["a"], &view, limits, tracking)
                 .await
                 .unwrap();
-            view = owner
-                .select_path_scopes(
-                    "work",
-                    &view,
-                    &[PathScopeSelection {
-                        path: "a".into(),
-                        scope: PathScope::Private,
-                    }],
-                    limits,
-                    tracking,
-                )
-                .await
-                .unwrap();
         }
         for (index, date) in [
             b"2026-11-20T00:00:01".as_slice(),
@@ -514,7 +499,6 @@ mod tests {
                             hash_every_file: false,
                             expected: &view,
                             paths: &["a"],
-                            scope: PathScope::Private,
                             actor: "User 雪".as_bytes(),
                             comment: "quote \" \\ newline\n".as_bytes(),
                             date,
@@ -592,7 +576,6 @@ mod tests {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["a"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"unchanged",
                     date: b"2026-11-20T00:00:02",
@@ -941,7 +924,7 @@ mod tests {
         let limits = bounds();
         let mut tx = owner.store.begin_write().await.unwrap();
         let rows = tx
-            .query("SELECT shared_head,0 FROM g_checkout")
+            .query("SELECT uuid,0 FROM blob WHERE rid=1")
             .await
             .unwrap();
         let shared = native_identity(&rows[0]).0.to_string();
@@ -1012,7 +995,7 @@ mod tests {
         let limits = bounds();
         let mut tx = owner.store.begin_write().await.unwrap();
         let rows = tx
-            .query("SELECT shared_head,0 FROM g_checkout")
+            .query("SELECT uuid,0 FROM blob WHERE rid=1")
             .await
             .unwrap();
         let shared = native_identity(&rows[0]).0.to_string();

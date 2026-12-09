@@ -98,30 +98,14 @@ impl Fixture {
         self.root.join("d")
     }
 
-    /// Track the three files from `d`, give them scopes, and commit the private
-    /// files and then the shared one. Give the output of the first commit.
+    /// Track the two working files of `d` and commit them on trunk from `d`, then
+    /// track `top.txt` and commit it. Give the output of the first commit.
     fn first_commit(&self) -> Output {
         let d = self.sub();
-        ok(self.run(
-            &d,
-            &[
-                "v",
-                "add",
-                "--path",
-                "n.txt",
-                "--path",
-                "../top.txt",
-                "--path",
-                "e",
-            ],
-        ));
-        ok(self.run(&d, &["v", "scope", "--scope", "private", "--path", "."]));
-        ok(self.run(
-            &d,
-            &["v", "scope", "--scope", "shared", "--path", "../top.txt"],
-        ));
+        ok(self.run(&d, &["v", "add", "--path", "n.txt", "--path", "e"]));
         let first = ok(self.run(&d, &["v", "commit", "-m", "one"]));
-        ok(self.run(&d, &["v", "commit", "--scope", "shared", "-m", "two"]));
+        ok(self.run(&d, &["v", "add", "--path", "../top.txt"]));
+        ok(self.run(&d, &["v", "commit", "-m", "two"]));
         first
     }
 }
@@ -156,7 +140,7 @@ fn status_paths(output: &Output) -> Vec<String> {
     text(output)
         .lines()
         .skip(1)
-        .filter_map(|line| line.split('\t').nth(2))
+        .filter_map(|line| line.split('\t').nth(1))
         .map(|path| path.trim_matches('"').to_owned())
         .collect()
 }
@@ -210,7 +194,6 @@ fn each_command_finds_its_checkout() {
         &["v", "branch", "reopen", "feature"],
         &["v", "rm", "--path", "e/m.txt"],
         &["v", "add", "--path", "e/m.txt"],
-        &["v", "scope", "--scope", "private", "--path", "e"],
         &["v", "user", "default", "tester"],
     ];
     for args in writes {
@@ -277,7 +260,6 @@ fn paths_are_relative_to_the_current_folder() {
         status_paths(&ok(f.run(&d.join("e"), &["v", "status"]))),
         ["m.txt", "../n.txt", "../../top.txt"]
     );
-    ok(f.run(&d, &["v", "scope", "--scope", "private", "--path", ".."]));
     ok(f.run(&d, &["v", "commit", "-m", "one"]));
     let cat = ok(f.run(&d.join("e"), &["v", "cat", "--path", "m.txt"]));
     assert_eq!(cat.stdout, b"m\n");
@@ -305,7 +287,7 @@ fn paths_are_relative_to_the_current_folder() {
     ok(f.run(&d, &["v", "rm", "--path", "./e/../e/m.txt"]));
     let status = ok(f.run(&f.root, &["v", "status"]));
     assert!(
-        text(&status).contains("D\tprivate\t\"d/e/m.txt\""),
+        text(&status).contains("D\t\"d/e/m.txt\""),
         "{}",
         text(&status)
     );
@@ -610,16 +592,17 @@ fn vvar_rows(repo: &Path) -> i64 {
         })
 }
 
-/// A default user sits beside the racy stamp and the four undo keys of a carried
-/// update, so the checkout holds all nine keys of `g_vvar`, and each command admits
-/// them.
+/// A default user sits beside the racy stamp and the three undo keys of an update,
+/// so the checkout holds all eight keys of `g_vvar`, and each command admits them.
 #[test]
 fn a_default_user_sits_beside_the_undo_keys() {
     let f = Fixture::new();
     f.first_commit();
     let d = f.sub();
     ok(f.run(&d, &["v", "user", "default", "carol"]));
-    // A move to the shared root carries the private files.
+    // A move to the root, which holds no working file, removes the folder `d`, so the
+    // later commands run from the root of the working copy.
+    let d = f.root.clone();
     let timeline = text(&ok(f.run(&d, &["v", "timeline"])));
     let root: serde_json::Value = serde_json::from_str(timeline.lines().last().unwrap()).unwrap();
     let root = root["hash"].as_str().unwrap().to_owned();
@@ -628,9 +611,8 @@ fn a_default_user_sits_beside_the_undo_keys() {
     ok(f.run(&d, &["v", "status"]));
     ok(f.run(&d, &["v", "undo"]));
     let after_undo = vvar_rows(&f.repo);
-    // The update saves three undo keys. The undo saves the carried pair that it
-    // leaves, so it adds the shared check-in of the pair as the fourth.
-    assert_eq!((after_update, after_undo), (8, 9));
+    // The update saves three undo keys, and the undo saves the same three.
+    assert_eq!((after_update, after_undo), (8, 8));
     ok(f.run(&d, &["v", "redo"]));
     ok(f.run(&d, &["v", "status"]));
     ok(f.run(
@@ -717,7 +699,6 @@ fn stock_fossil_takes_the_same_paths_from_a_subfolder() {
             "status from d/{dir}"
         );
     }
-    ok(f.run(&ours, &["v", "scope", "--scope", "private", "--path", ".."]));
     ok(f.run(&ours, &["v", "commit", "-m", "one"]));
     ok(fossil(
         &binary,

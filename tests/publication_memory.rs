@@ -1,10 +1,10 @@
-//! Count the heap of a shared commit that publishes a large private file.
+//! Count the heap of a commit on `trunk` that publishes a large private working file.
 //!
-//! A private file of 10,000,000 random bytes is committed, then committed again with one
-//! more line, so the first version becomes a delta of the second. The first version is
-//! written back, moved to the shared scope and published by a shared commit. That commit
-//! reads the file, compares it with the stored version, and stores the published version
-//! in full.
+//! A working file of 10,000,000 random bytes is committed on a private branch, then
+//! committed again with one more line, so the first version becomes a delta of the
+//! second. The working copy then moves to `trunk`, the first version is written back and
+//! added, and a commit on `trunk` publishes it. That commit reads the working file,
+//! compares it with the stored version, and stores the published version in full.
 //!
 //! The commit frees the bytes of the file and of the stored version before it publishes.
 //! Without each of those frees the commit holds one more copy of the file at its peak. The
@@ -22,8 +22,9 @@
 //! process.
 use gossil::artifact::ParseLimits;
 use gossil::storage::{
-    AdmissionLimits, CheckoutView, InitializeOptions, Limits, LocalOwnerRepository, PathScope,
-    PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
+    AdmissionLimits, CheckoutView, CommitOptions, InitializeOptions, Limits, LocalOwnerRepository,
+    MaterializeKind, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
+    UpdateRequest,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -175,32 +176,35 @@ fn random(size: usize) -> Vec<u8> {
 /// Commit the file, and require a new check-in.
 /// # Arguments
 /// * `owner` - The repository.
-/// * `view` - The view of the checkout before the commit.
-/// * `scope` - The scope of the commit.
+/// * `view` - The view of the working copy before the commit.
+/// * `branch` - The name of a new private branch, or `None` for the branch of the head.
 /// * `second` - The second of the date of the check-in.
 /// # Returns
-/// The view of the checkout after the commit.
+/// The view of the working copy after the commit.
 /// # Panics
 /// Panics if the commit fails or records nothing.
 async fn commit(
     owner: &mut LocalOwnerRepository,
     view: &CheckoutView,
-    scope: PathScope,
+    branch: Option<&str>,
     second: u32,
 ) -> CheckoutView {
     let date = format!("2026-11-20T00:00:{second:02}");
     let outcome = owner
-        .commit_private_tracked_files(
+        .commit_with_options(
             "work",
             PrivateRecordingRequest {
                 clock: None,
                 hash_every_file: false,
                 expected: view,
                 paths: &["data.bin"],
-                scope,
                 actor: b"Owner",
                 comment: b"publish",
                 date: date.as_bytes(),
+            },
+            CommitOptions {
+                branch,
+                ..CommitOptions::default()
             },
             limits(),
             tracking(),
@@ -244,7 +248,7 @@ async fn stored(repo: &std::path::Path, content: &[u8]) -> (bool, bool) {
 }
 
 #[tokio::test]
-/// The shared commit that publishes a private file of 10 MB, stored as a delta, holds
+/// The commit on `trunk` that publishes a private file of 10 MB, stored as a delta, holds
 /// less than 4.8 times the file in Rust's heap at its peak, which lies between the
 /// peaks with and without the frees.
 /// # Panics
@@ -281,54 +285,45 @@ async fn publication_frees_the_file_before_it_publishes() {
         .add_files("work", &["data.bin"], &view, limits(), tracking())
         .await
         .unwrap();
-    let scope = |scope| {
-        [PathScopeSelection {
-            path: "data.bin".into(),
-            scope,
-        }]
-    };
-    let mut view = owner
-        .select_path_scopes(
-            "work",
-            &view,
-            &scope(PathScope::Private),
-            limits(),
-            tracking(),
-        )
-        .await
-        .unwrap();
-    view = commit(&mut owner, &view, PathScope::Private, 1).await;
+    let mut view = commit(&mut owner, &view, Some("feat"), 1).await;
     let mut bytes = std::fs::read(&file).unwrap();
     bytes.extend_from_slice(b"\none more line\n");
     std::fs::write(&file, &bytes).unwrap();
     drop(bytes);
-    view = commit(&mut owner, &view, PathScope::Private, 2).await;
-    // Write version 1 back, and move the file to the shared scope.
-    std::fs::File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_len(u64::try_from(FILE).unwrap())
-        .unwrap();
+    view = commit(&mut owner, &view, None, 2).await;
+    // Move to trunk, which removes the working file, then write version 1 back and add it.
     view = owner
-        .select_path_scopes(
+        .update_checkout(
             "work",
-            &view,
-            &scope(PathScope::Shared),
+            UpdateRequest {
+                expected: &view,
+                version: Some("trunk"),
+                kind: MaterializeKind::Update,
+                dry_run: false,
+                command: "update trunk",
+                planned: &Default::default(),
+            },
             limits(),
             tracking(),
         )
+        .await
+        .unwrap()
+        .view;
+    assert!(!file.exists());
+    std::fs::write(&file, &first).unwrap();
+    view = owner
+        .add_files("work", &["data.bin"], &view, limits(), tracking())
         .await
         .unwrap();
     // Version 1 is a private delta of version 2, so the commit rewrites it in full.
     assert_eq!(stored(&repo, &first).await, (true, true));
     let start = CURRENT.load(Ordering::SeqCst);
     PEAK.store(start, Ordering::SeqCst);
-    commit(&mut owner, &view, PathScope::Shared, 3).await;
+    commit(&mut owner, &view, None, 3).await;
     let above = PEAK.load(Ordering::SeqCst) - start;
     assert!(
         above * 10 < 48 * FILE,
-        "the shared commit held {above} bytes above its start, {:.2} times the file",
+        "the commit on trunk held {above} bytes above its start, {:.2} times the file",
         above as f64 / FILE as f64
     );
     assert_eq!(stored(&repo, &first).await, (false, false));

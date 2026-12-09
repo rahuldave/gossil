@@ -4,12 +4,13 @@ Gossil aims to keep agent work, issues and file history together alongside Git.
 Fossil is a version-control system. This build exposes a Rust library for Fossil's delta bytes, artifact records
 and local storage. Its `gossil` CLI creates, applies and checks deltas between files.
 It also initializes empty repositories, opens and closes native checkouts,
-adds files and directories, lists the tracked files, selects their scopes, records private and shared history
+adds files and directories, lists the tracked files, records history on the branch of a working copy
 and reads recorded ancestry one page at a time.
 
-The CLI and library can select
-path scopes and record the files of each scope. A scope assigns a path to shared
-history on `trunk` or a shared branch, or to owner-local private history.
+A working copy is on one branch, as in Fossil and Git. A commit goes to that branch. `trunk` is
+shared, and a new branch is private unless `--scope shared` makes it shared. A commit on `trunk` writes
+what `fossil commit` writes, and a commit on a private branch writes what `fossil commit --private
+--branch` writes.
 
 The library includes bounded compression, content hashes, token escaping,
 artifact checksums, [lexical filename simplification](docs/file-path.md),
@@ -134,14 +135,13 @@ Catalog names identify storage formats. Catalog1 creation binds a checkout and
 supports bounded private content operations. Catalog 10 starts at an empty shared
 check-in and accepts the private history described below.
 
-[`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a checkout
-between the versions of the private and the shared line. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
+[`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a working copy
+to any version of any branch, as `fossil update` does. [`revert`, `undo` and `redo`](docs/cli.md#revert-undo-and-redo) drop edits and
 take the last revert or update back. [`cat`](docs/cli.md#print-a-recorded-file) prints a recorded
 file of any version, and [`diff`](docs/cli.md#show-the-changes-of-files) shows the changes of files as
-`fossil diff` does. [Shared commits](docs/cli.md#record-shared-check-ins-on-trunk) record
-public check-ins on `trunk` or on a shared branch, beside the private check-ins of the same checkout.
-[`scope`](docs/cli.md#change-the-scope-of-a-recorded-file) with the exact path of a recorded file
-moves it to the other scope at the next shared commit.
+`fossil diff` does. A [commit](docs/cli.md#commit-the-working-files) records every changed working file
+on the branch of the working copy, with public
+[check-ins on `trunk` and on shared branches](docs/cli.md#check-ins-on-trunk-and-on-shared-branches).
 
 [`branch`](docs/cli.md#list-the-branches) lists the branches, and each command that takes a
 version also takes a branch or tag name. `branch new` and `commit --branch` start a
@@ -162,36 +162,35 @@ verification, documentation generation and the evidence archive.
 `gossil-conformance` is separate development infrastructure for explicit
 inherited-test configurations. See its [runner guide](docs/conformance.md).
 
-## Track and record private files
+## Track and record working files
 
-Add enrolls paths without staging their bytes. New paths have unselected scope,
-except agentic paths, which get the private scope. An agentic path holds the work of an
-agent, such as a file under `.agents/`, and a pattern of the repository matches it.
+Add enrolls paths without staging their bytes. A list of patterns in the SQLite file names the
+agentic paths, such as the working files under `.agents/`, and
 [`gos v roles`](docs/cli.md#choose-the-agentic-paths) shows and sets those patterns.
 
-The library's `select_path_scopes` persists an explicit choice for each
-tracked path, and `select_scopes` gives one scope to each tracked path below a
-directory. `commit_private_tracked_files` requires every tracked path to be
-private. It reads each file whose size or time differs from its checkout record,
-as Fossil does, so it finds edits made without re-adding.
-It writes a private check-in and leaves the shared line as it is.
+The library's `commit_private_tracked_files` records every tracked working file on the branch of the
+working copy. It reads each working file whose size or time differs from its record, as Fossil does,
+so it finds edits made without re-adding.
 
 Use [`vcs info`](docs/cli.md#inspect-current-recorded-checkout-identity) in a checkout
 to inspect the current recorded checkout.
-It prints complete shared and private heads, and whether the file is locked against
+It prints the complete hash of the check-in that the working copy is at, and whether the SQLite file is locked against
 stock Fossil. It prints the repository path as the locator or `--repository` spells it, as a JSON
 string, and requires a complete existing locator.
 This bounded current-checkout command does not offer timeline or revision selection.
 
 The source CLI offers [add and status](docs/cli.md#add-explicit-paths-and-inspect-pending-additions).
 Status marks each path as a pending addition, a recorded path, an edited file, a
-pending removal or a missing file, and prints its actual scope. [`rm`](docs/cli.md#stop-tracking-files),
+pending removal or a missing file. [`rm`](docs/cli.md#stop-tracking-files),
 or `forget`, stops tracking a file at the next commit and leaves it on disk.
 
-Use [`vcs scope` and `vcs commit`](docs/cli.md#select-scopes-and-record-private-files)
-in a checkout. Each command reads the repository and the checkout from the locator
-`.gossil/checkout.json` of the current folder, and takes each path relative to that
-folder. Scope needs `--scope`, and commit needs `--comment` or `--message-file`.
+Use [`vcs commit`](docs/cli.md#commit-the-working-files) in a working copy. It
+records the tracked working files on the branch of the working copy. On `trunk` or a
+shared branch it records a public check-in, and on a private branch a private one. It reads the
+repository and the working copy from the locator `.gossil/checkout.json` of the current
+folder, and takes each path relative to that folder. Commit needs `--comment` or
+`--message-file`.
+
 Without `--user`, a commit takes the default user in the order of Fossil, which
 [`vcs user default`](docs/cli.md#find-the-checkout-the-paths-and-the-user) sets. Without
 `--date-override`, the commit takes the time of the clock in UTC. When the
@@ -201,12 +200,11 @@ commit takes one millisecond after that date.
 The [source walkthrough](docs/getting-started.md#record-private-files-from-source)
 records an edit without adding the file again.
 See [native storage](docs/native-storage.md#private-recording-library) for the
-request, limits and no-change result. Scope and commit were first released in
-`v0.6.0`.
+request, limits and no-change result. Commit was first released in `v0.6.0`.
 
 The library can read [complete recorded checkout ancestry](docs/native-storage.md#read-recorded-checkout-ancestry)
 through `LocalOwnerRepository::recorded_timeline` and `RecordedCheckin`.
-It returns full native identities and exact metadata bytes of both lines, newest
+It returns full native identities and exact metadata bytes of every branch, newest
 first from their tips and shared root last, within explicit operation limits. The source
 [`vcs timeline` and `vcs log` commands](docs/cli.md#read-recorded-ancestry)
 print that ancestry as compact NDJSON, for the checkout that holds the current folder,

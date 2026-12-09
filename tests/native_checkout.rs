@@ -103,14 +103,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
     );
     assert_eq!(view.checkout_id, "work");
     assert_eq!(view.registered_root, root);
-    assert_eq!(
-        (
-            view.combined_head.clone(),
-            view.generation,
-            view.pending_version
-        ),
-        (None, 0, 0)
-    );
+    assert_eq!((view.generation, view.pending_version), (0, 0));
     assert_eq!(owner.checkout_view("work", limits()).await.unwrap(), view);
     drop(owner);
     let mut owner = LocalOwnerRepository::open(&path, limits()).await.unwrap();
@@ -132,7 +125,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
     );
     assert_eq!(
         rows(&c, "SELECT value FROM g_vvar WHERE name='checkout-hash'").await,
-        vec![vec![Value::Text(view.shared_head)]]
+        vec![vec![Value::Text(view.head)]]
     );
     let native = rows(&c, "SELECT value FROM g_vvar WHERE name='fingerprint'").await;
     let parts = rows(
@@ -657,7 +650,7 @@ async fn sha1_head_and_finite_registration_limits_are_preserved() {
         .register_checkout("work", &root, bounds)
         .await
         .unwrap();
-    assert_eq!(view.shared_head.len(), 40);
+    assert_eq!(view.head.len(), 40);
     drop(owner);
     assert_eq!(
         LocalOwnerRepository::open(&path, bounds)

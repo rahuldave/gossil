@@ -487,7 +487,7 @@ fn failed(error: &(dyn std::error::Error + 'static)) -> std::process::ExitCode {
 ///
 /// # Returns
 /// The success exit code after initialization, native checkout open, tracking,
-/// scope selection, private recording, checkout timeline/information or a completed diagnostic. Returns the failure exit code
+/// recording, checkout timeline/information or a completed diagnostic. Returns the failure exit code
 /// after printing an adapter error to standard error. A repository at an older Gossil catalog
 /// returns 78. The first argument `v` is accepted
 /// as an alias for `vcs`. In the `issue` group, or its alias `i`, `init`,
@@ -564,11 +564,9 @@ pub fn entry() -> std::process::ExitCode {
         );
     }
     if args.first().is_some_and(|arg| arg == "vcs")
-        && args
-            .get(1)
-            .is_some_and(|arg| arg == "scope" || arg == "commit")
+        && args.get(1).is_some_and(|arg| arg == "commit")
     {
-        return crate::vcs_recording::run(&args[2..], args[1] == "commit").map_or_else(
+        return crate::vcs_recording::run(&args[2..]).map_or_else(
             |error| failed(&*error),
             |()| std::process::ExitCode::SUCCESS,
         );
@@ -851,7 +849,6 @@ mod tests {
             "rm",
             "forget",
             "status",
-            "scope",
             "commit",
             "update",
             "checkout",

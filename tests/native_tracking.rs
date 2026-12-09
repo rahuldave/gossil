@@ -95,7 +95,7 @@ async fn cumulative_adds_survive_reopen_and_leave_working_bytes_live() {
         .add_files("work", &["alpha"], &second, limits(), tracking())
         .await
         .unwrap();
-    assert_eq!(third.shared_head, first.shared_head);
+    assert_eq!(third.head, first.head);
     assert_eq!(third.generation, 0);
     assert_eq!(third.pending_version, 2);
     assert_eq!(std::fs::read(root.join("zeta")).unwrap(), b"first");
@@ -535,13 +535,6 @@ async fn totals_do_not_bound_add() {
     assert_eq!(
         owner.tracked_paths("work", tiny, tracking()).await.unwrap(),
         ["a", "b"]
-    );
-    assert!(
-        owner
-            .path_scopes("work", tiny, tracking())
-            .await
-            .unwrap()
-            .is_empty()
     );
 }
 

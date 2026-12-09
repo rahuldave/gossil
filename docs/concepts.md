@@ -106,8 +106,8 @@ shared root stays a check-in with no files.
 Admission validates the stored root and authority before repository operations.
 For catalog 10, open checks only the facts whose cost does not grow with the
 history. Each command then checks what it reads and writes, in its own
-transaction. `gos v verify` gives the full proof of the tracking, scope and
-private history state, and of each private issue ticket against its artifact.
+transaction. `gos v verify` gives the full proof of the tracking and
+history state, and of each private issue ticket against its artifact.
 `SharedView` restricts access to public content that passed admission. Read and write
 access to the database file through the operating system establishes local owner
 authority.
@@ -186,36 +186,25 @@ stores a task or project creation privately. The command `gos i init` stores a p
 `gos i task create` stores a task. The commands `gos i task list` and `gos i task show`
 read the tasks. The other commands for these records remain separate work.
 
-## Explicit scope and private recording
+## One branch per working copy
 
-Tracking and scope are separate choices. `add_files` enrolls paths without
-staging their bytes. An absent scope row means unselected, not shared or private.
-`add_files` leaves each new path unselected, except a new agentic path, which a pattern of
-the config row `gossil-agentic-glob` matches. It gives an agentic path the private scope in
-the same transaction, as [choose the agentic paths](cli.md#choose-the-agentic-paths) says.
+A working copy is on one branch, the branch of its head. `add_files` enrolls paths
+without staging their bytes, and gives no path a scope. A working file has no scope of
+its own. A later step brings compartments, which keep a private working file beside
+shared ones.
 
-`select_path_scopes` persists a `PathScope::Shared` or
-`PathScope::Private` choice for an already tracked path. Repeating an equal
-choice is a checked no-op.
-
-Only the exact path of a file changes a stored choice, and the next shared commit
-records the [change of scope](native-storage.md#change-of-scope).
-`select_scopes` gives one scope to tracked files and to each tracked path below
-a named directory, with the same rules.
-
-`commit_private_tracked_files` requires every tracked path to have the scope of
-the request. A shared request records a public check-in on `trunk` or on the
-shared branch of the checkout, as
-[shared recording](native-storage.md#shared-recording) says. The rest of this
-section describes a private request.
+`commit_private_tracked_files` records every tracked path on the branch of the head,
+with the head as the one parent of the new check-in. From the shared root or a check-in
+of `trunk` or of a shared branch, it records a public check-in, as
+[shared recording](native-storage.md#shared-recording) says. From a check-in of a
+private branch, it records a private check-in on that branch. `commit_with_options`
+takes `CommitOptions`. Its `branch` starts a private branch from any head, and `branch`
+with `shared` starts a shared branch from a public head.
 
 The caller supplies the complete path set and the latest `CheckoutView`.
 The recorder reads the current bytes and executable mode of each file whose size
 or time changed, so edits after add need no second add. It writes one complete
-private check-in and updates the combined head, and leaves the shared head as
-it is. The combined head
-selects the owner's private tree together with the files of the shared check-in
-that it names. Before the first shared commit, that check-in is the empty root.
+check-in and moves the head of the working copy to it.
 
 The operation checks every field of the tracked rows, and checks its parent in
 full against the parent of that parent. So its cost does not grow with the
@@ -234,21 +223,22 @@ Read [native storage](native-storage.md#private-recording-library) for request
 metadata and limits. Synchronization,
 the other issue commands and links between issues and code remain planned.
 
-The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-use these library contracts. They read the repository and the checkout from the
-locator of the current folder, and scope needs an explicit scope. Commit needs a
+The source [commit command](cli.md#commit-the-working-files)
+uses these library contracts. It reads the repository and the checkout from the
+locator of the current folder. It needs a
 comment, and takes the default user without `--user`. The date is the time of the clock unless
 `--date-override` gives one. [Final CLI qualification](development-plan.md#private-recording-qualification)
 is still pending.
 
-`update_checkout` moves the checkout to any version of the private or the shared
-line, and writes the working files of that version. A journal in the repository lets
+`update_checkout` moves the working copy to any version of any branch, and writes the
+working files of that version. The version becomes the head, so the working copy is
+then on its branch. A journal in the repository lets
 `finish_update` complete an update that stopped. See the
 [update journal](native-storage.md#update-journal).
 
 The library reader `recorded_timeline` returns the complete ancestry. It lists the
-check-ins of the private and the shared line, newest first, and ends with the shared
-empty root. It walks every manifest of both lines. In the same transaction, it checks the user and comment of each
+check-ins of every branch, each once, newest first, and ends with the shared
+empty root. It walks every manifest of each branch. In the same transaction, it checks the user and comment of each
 event against the U and C cards of its manifest. It reads no working-file contents and
 returns no partial result when a bound fails. See the
 [recorded ancestry contract](native-storage.md#read-recorded-checkout-ancestry).

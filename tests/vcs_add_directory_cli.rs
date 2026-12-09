@@ -27,6 +27,8 @@ struct Checkout {
     binary: &'static str,
     /// The group name, `vcs` or `v`.
     group: &'static str,
+    /// Whether a commit has started the private branch `notes` of the working copy.
+    branched: std::cell::Cell<bool>,
 }
 
 impl Checkout {
@@ -65,6 +67,7 @@ impl Checkout {
             repo,
             binary,
             group,
+            branched: std::cell::Cell::new(false),
         };
         let repo = checkout.repo.to_str().unwrap().to_owned();
         ok(checkout.run(&[
@@ -141,39 +144,15 @@ impl Checkout {
             .map(|line| {
                 let mut parts = line.split('\t');
                 let state = parts.next().unwrap().to_owned();
-                let _scope = parts.next().unwrap();
                 let path = parts.next().unwrap().trim_matches('"').to_owned();
                 (state, path)
             })
             .collect()
     }
 
-    /// Choose the private scope of every tracked path that has none.
-    /// # Panics
-    /// Panics if status or scope fails.
-    fn scope_all(&self) {
-        let text = ok(self.verb("status", &[]));
-        let paths: Vec<String> = text
-            .lines()
-            .skip(1)
-            .filter(|line| line.split('\t').nth(1) == Some("unselected"))
-            .map(|line| {
-                line.split('\t')
-                    .nth(2)
-                    .unwrap()
-                    .trim_matches('"')
-                    .to_owned()
-            })
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
-        let mut flags = vec!["--scope", "private"];
-        flags.extend(paths.iter().flat_map(|path| ["--path", path.as_str()]));
-        ok(self.verb("scope", &flags));
-    }
-
-    /// Commit every tracked file at the given second of 2026-11-20, and give the hash.
+    /// Commit every tracked working file at the given second of 2026-11-20, and give
+    /// the hash. The first commit starts the private branch `notes`, and each later
+    /// commit extends it.
     /// # Arguments
     /// * `second` - The second of the date.
     /// # Returns
@@ -182,24 +161,24 @@ impl Checkout {
     /// Panics if the commit fails or changes nothing.
     fn checkin(&self, second: u32) -> String {
         let date = format!("2026-11-20T00:00:{second:02}");
-        ok(self.verb(
-            "commit",
-            &[
-                "--scope",
-                "private",
-                "--all-tracked",
-                "--user",
-                "tester",
-                "--comment",
-                "change",
-                "--date-override",
-                &date,
-            ],
-        ))
-        .strip_prefix("Recorded private check-in: ")
-        .expect("a check-in")
-        .trim_end()
-        .to_owned()
+        let mut flags = vec![
+            "--user",
+            "tester",
+            "--comment",
+            "change",
+            "--date-override",
+            &date,
+        ];
+        if !self.branched.get() {
+            flags.extend(["--branch", "notes"]);
+        }
+        let output = ok(self.verb("commit", &flags));
+        self.branched.set(true);
+        output
+            .strip_prefix("Recorded private check-in: ")
+            .expect("a check-in")
+            .trim_end()
+            .to_owned()
     }
 }
 
@@ -307,7 +286,6 @@ fn a_walk_keeps_a_removal_and_a_named_file_ends_it() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
     write_tree(&c.root, &["d/a", "d/b"]);
     ok(c.verb("add", &["--path", "d"]));
-    c.scope_all();
     c.checkin(1);
     ok(c.verb("rm", &["--path", "d/a"]));
     write_tree(&c.root, &["d/c"]);
@@ -431,7 +409,6 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
             ("A", "x/_FOSSIL_/f"),
         ])
     );
-    c.scope_all();
     c.checkin(1);
     ok(c.run(&[c.group, "verify", "--repository", c.repo.to_str().unwrap()]));
 }
@@ -608,7 +585,6 @@ fn stock_fossil_adds_the_same_tree() {
         ]
     );
     fossil_ok(&fossil, &home, &work, &["rm", "src/link.c"]);
-    c.scope_all();
     let commit = |second: u32| {
         let date = format!("2026-11-20T00:00:{second:02}");
         fossil_ok(
@@ -649,7 +625,6 @@ fn stock_fossil_adds_the_same_tree() {
     );
     // The walk of Fossil found the symlink again; keep it out of both check-ins.
     fossil_ok(&fossil, &home, &work, &["rm", "src/link.c"]);
-    c.scope_all();
     checkins.push((c.checkin(2), commit(2)));
     let ls = |dir: &Path, repo: Option<&str>, hash: &str| {
         let mut args = vec!["ls"];

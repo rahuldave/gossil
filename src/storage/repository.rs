@@ -12,8 +12,6 @@ mod checkout_close;
 pub use checkout_close::CloseRequest;
 /// Compare the native tables with the replay of the history, one check-in at a time.
 mod history_proof;
-/// Persist and read explicit tracked-path scope choices, and find each change of scope.
-mod path_scope;
 /// Read complete authenticated check-in metadata without changing repository state.
 mod reading;
 /// Validate the complete supported shared-root and private manifest chain.
@@ -60,7 +58,6 @@ mod undo;
 mod update;
 /// Read the name of a version, which is a keyword, a hash prefix, or a branch or tag name.
 mod version_name;
-pub use path_scope::{PathScope, PathScopeSelection, ScopeMove, ScopeOutcome};
 pub use recording::{ClockDate, CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use stock_artifacts::StockLeaf;
 pub use tracking::{
@@ -401,7 +398,9 @@ impl LocalOwnerRepository {
     /// * `options` - Explicit administrator, password, date, hash policy and finite limits.
     /// # Returns
     /// An admitted owner of the canonical empty catalog 10 repository.
-    /// Initialization stores no file tree. [`Self::register_checkout`] can register one existing directory; then explicitly track paths and select private scopes before [`Self::commit_private_tracked_files`].
+    /// Initialization stores no file tree. [`Self::register_checkout`] can register one
+    /// existing directory. Then track paths explicitly before
+    /// [`Self::commit_private_tracked_files`].
     /// No environment variables, preference database or templates supply defaults.
     /// # Examples
     /// ```no_run
@@ -1411,14 +1410,13 @@ impl super::WriteTransaction<'_> {
         // The one rule of the public artifacts, which each write runs too.
         self.refuse_exposed(principal, work, parse).await?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;
-        let (_, tags, tag_groups) = issue_ticket::assign_tags(None, "", &issues.facts, &[]);
+        let (tags, tag_groups) = issue_ticket::assign_tags(&issues.facts, &[]);
         self.expect_shared_tables(
             history_proof::SharedTables {
                 shared_rid: 1,
                 shared_hash: root.to_owned(),
                 shared_receipt: 1,
                 replay: history_proof::ReplayFacts::default(),
-                branch_tag: 0,
                 tags,
                 tag_groups,
                 leaves: vec![vec![Value::Integer(1)]],

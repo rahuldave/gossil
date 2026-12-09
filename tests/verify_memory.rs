@@ -8,7 +8,7 @@
 //! and fails if the proof holds the files of each check-in. The binary holds one test,
 //! so that no other test allocates while it measures.
 use gossil::storage::{
-    LocalOwnerRepository, PathScope, PrivateRecordingOutcome, PrivateRecordingRequest,
+    CommitOptions, LocalOwnerRepository, PrivateRecordingOutcome, PrivateRecordingRequest,
 };
 use std::path::Path;
 
@@ -30,7 +30,7 @@ fn path(n: usize) -> String {
     format!("{}/file-{n:04}", "d".repeat(120))
 }
 
-/// Make the repository, open the checkout `work` and track [`FILES`] private files.
+/// Make the repository, open the checkout `work` and track [`FILES`] working files.
 /// # Arguments
 /// * `home` - An empty fixture home.
 fn fixture(home: &Path) {
@@ -53,11 +53,6 @@ fn fixture(home: &Path) {
         std::fs::write(root.join(path(n)), format!("file {n}")).unwrap();
     }
     ok(&vcs(home, &["add", "--path", "."], true));
-    ok(&vcs(
-        home,
-        &["scope", "--scope", "private", "--path", "."],
-        true,
-    ));
 }
 
 /// Commit [`CHECKINS`] check-ins of every file, each with one changed file.
@@ -72,19 +67,24 @@ async fn commit(owner: &mut LocalOwnerRepository, home: &Path) {
         if n > 0 {
             std::fs::write(home.join("root").join(path(n)), format!("change {n}")).unwrap();
         }
+        // The first check-in starts the private branch `work`, and the others follow it.
+        let options = CommitOptions {
+            branch: (n == 0).then_some("work"),
+            ..CommitOptions::default()
+        };
         let outcome = owner
-            .commit_private_tracked_files(
+            .commit_with_options(
                 "work",
                 PrivateRecordingRequest {
                     clock: None,
                     hash_every_file: false,
                     expected: &view,
                     paths: &paths,
-                    scope: PathScope::Private,
                     actor: b"tester",
                     comment: format!("change {n}").as_bytes(),
                     date: format!("2026-11-21T00:00:{n:02}").as_bytes(),
                 },
+                options,
                 cli_limits(),
                 tracking(),
             )

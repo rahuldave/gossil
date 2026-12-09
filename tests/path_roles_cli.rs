@@ -1,8 +1,9 @@
-//! Check the path roles of COMP-09 through fresh processes: `gos v roles show`,
-//! `gos v roles set`, and the private scope that `gos v add` gives a new agentic path.
+//! Check the path roles of COMP-09 through fresh processes: `gos v roles show` and
+//! `gos v roles set`. A working copy is on one branch, so `gos v add` gives an agentic
+//! path no scope.
 //!
-//! The tests follow the acceptance cases ROLE-T01 to ROLE-T09, COMP-T15, COMP-T26,
-//! COMP-T27 and CAT-T14 of the specification. The ignored tests run the pinned Fossil
+//! The tests follow the acceptance cases ROLE-T01, ROLE-T03 and ROLE-T05 to ROLE-T08,
+//! and CAT-T14 of the specification. The ignored tests run the pinned Fossil
 //! 2.29. A rebuild keeps the row (ROLE-T06), a clone over HTTP does not get it, and a
 //! clone of the file keeps it, as the accepted difference SYNC-DEV-04 says (ROLE-T05).
 //! `roles set` repairs a bad row after a stock arrival. Run them with
@@ -97,7 +98,7 @@ impl Fixture {
         std::fs::write(path, text).unwrap();
     }
 
-    /// The lines of `status` after its legend, each as `STATE\tSCOPE\t"PATH"`.
+    /// The lines of `status` after its legend, each as `STATE\t"PATH"`.
     fn status(&self) -> Vec<String> {
         let out = ok(self.here(&["v", "status"]));
         out.lines().skip(1).map(str::to_owned).collect()
@@ -197,78 +198,10 @@ fn init_writes_the_default_list() {
     }
 }
 
-/// ROLE-T02, ROLE-T09 and COMP-T15: with the default list, an add gives each agentic
-/// path the private scope, and leaves each code path unselected. A private commit then
-/// records the agentic files.
+/// ROLE-T03: `roles set` writes the lists `.agent/*` and `.agent/**`, and `roles show`
+/// prints each as written.
 #[test]
-fn add_gives_agentic_paths_the_private_scope() {
-    let f = Fixture::new();
-    let agentic = [
-        ".agents/a.md",
-        ".agents/notes.md",
-        ".claude/settings.json",
-        ".jlog/run/x.log",
-        ".agent/a/b.md",
-    ];
-    // The file `.agent` cannot sit beside the folder `.agent`, so the unit tests of
-    // the match check that name.
-    let code = ["src/a.rs", ".gest/gest.db", ".agentic", "x/.agent/y"];
-    for path in agentic.iter().chain(&code) {
-        f.write(path, "text\n");
-    }
-    let mut args = vec!["v", "add"];
-    for path in agentic.iter().chain(&code) {
-        args.extend(["--path", path]);
-    }
-    ok(f.here(&args));
-    let mut expected: Vec<String> = agentic
-        .iter()
-        .map(|path| format!("A\tprivate\t\"{path}\""))
-        .chain(code.iter().map(|path| format!("A\tunselected\t\"{path}\"")))
-        .collect();
-    expected.sort_by_key(|line| line.rsplit('\t').next().unwrap().to_owned());
-    assert_eq!(f.status(), expected);
-    // An add that stores a scope advances the counter twice: once for the rows, once
-    // for the scope.
-    let pending = "SELECT CAST(pending_version AS TEXT) FROM g_checkout";
-    assert_eq!(rows(&f.repo, pending), ["2"]);
-    // Verify accepts the state after the add, before any commit.
-    let repo = f.repo_text();
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-    // A commit refuses each code path that has no scope.
-    let error = refused(f.here(&["v", "commit", "-m", "traces"]));
-    assert!(error.contains("\".gest/gest.db\""), "{error}");
-    for path in code {
-        ok(f.here(&["v", "rm", "--path", path]));
-    }
-    let out = ok(f.here(&["v", "commit", "-m", "traces"]));
-    assert!(out.starts_with("Recorded private check-in: "), "{out}");
-    for line in f.status() {
-        assert!(line.starts_with("R\tprivate\t"), "{line}");
-    }
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-}
-
-/// The walk of a directory gives each agentic file that it finds the private scope too.
-#[test]
-fn a_walk_gives_agentic_files_the_private_scope() {
-    let f = Fixture::new();
-    f.write(".agents/plan.md", "plan\n");
-    f.write("hello.py", "print()\n");
-    ok(f.here(&["v", "add", "--dotfiles", "--path", "."]));
-    assert_eq!(
-        f.status(),
-        [
-            "A\tprivate\t\".agents/plan.md\"",
-            "A\tunselected\t\"hello.py\""
-        ]
-    );
-}
-
-/// ROLE-T03 and COMP-T26: `.agent/*` and `.agent/**` match the same paths, and a code
-/// path needs an explicit scope before a commit.
-#[test]
-fn set_lists_choose_the_agentic_paths() {
+fn set_and_show_keep_both_forms_of_a_list() {
     for list in [".agent/*", ".agent/**"] {
         let f = Fixture::new();
         assert_eq!(
@@ -276,49 +209,7 @@ fn set_lists_choose_the_agentic_paths() {
             format!("{list}\n")
         );
         assert_eq!(ok(f.here(&["v", "roles", "show"])), format!("{list}\n"));
-        f.write(".agent/a/b.md", "b\n");
-        f.write(".claude/x", "x\n");
-        ok(f.here(&["v", "add", "--path", ".agent/a/b.md", "--path", ".claude/x"]));
-        assert_eq!(
-            f.status(),
-            [
-                "A\tprivate\t\".agent/a/b.md\"",
-                "A\tunselected\t\".claude/x\""
-            ]
-        );
-        let error = refused(f.here(&["v", "commit", "-m", "x"]));
-        assert!(error.contains("\".claude/x\""), "{error}");
-        ok(f.here(&["v", "scope", "--scope", "private", "--path", ".claude/x"]));
-        ok(f.here(&["v", "commit", "-m", "x"]));
     }
-}
-
-/// ROLE-T04: a change of the list changes no stored scope, and a path that is already
-/// tracked with no scope stays unselected.
-#[test]
-fn a_new_list_keeps_each_scope() {
-    let f = Fixture::new();
-    f.write(".claude/x", "x\n");
-    f.write("src/a.rs", "a\n");
-    ok(f.here(&["v", "add", "--path", ".claude/x", "--path", "src/a.rs"]));
-    ok(f.here(&["v", "roles", "set", "src/*"]));
-    let before = f.status();
-    assert_eq!(
-        before,
-        ["A\tprivate\t\".claude/x\"", "A\tunselected\t\"src/a.rs\""]
-    );
-    // An add of a path that is already tracked changes nothing.
-    ok(f.here(&["v", "add", "--path", "src/a.rs", "--path", ".claude/x"]));
-    assert_eq!(f.status(), before);
-    // A new path takes the new list.
-    f.write("src/b.rs", "b\n");
-    f.write(".claude/y", "y\n");
-    ok(f.here(&["v", "add", "--path", "src/b.rs", "--path", ".claude/y"]));
-    assert!(f.status().contains(&"A\tprivate\t\"src/b.rs\"".to_owned()));
-    assert!(
-        f.status()
-            .contains(&"A\tunselected\t\".claude/y\"".to_owned())
-    );
 }
 
 /// ROLE-T07: each invalid list is refused before any effect, and the row keeps its
@@ -364,10 +255,6 @@ fn set_keeps_patterns_with_separators_and_quotes() {
         f.row().as_deref(),
         Some("'a,b/*','c d/*',it's/*,'say \"hi\"/*',\"'lead\"")
     );
-    // A path under the quoted pattern is agentic.
-    f.write("c d/x", "x\n");
-    ok(f.here(&["v", "add", "--path", "c d/x"]));
-    assert_eq!(f.status(), ["A\tprivate\t\"c d/x\""]);
     assert_eq!(
         ok(f.here(&["v", "roles", "set", "--", "-dash/*"])),
         "-dash/*\n"
@@ -380,7 +267,7 @@ fn set_keeps_patterns_with_separators_and_quotes() {
     assert_eq!(f.row().as_deref(), Some(".x/*"));
 }
 
-/// An absent row is an empty list, so no path is agentic.
+/// An absent row is an empty list, and add still tracks a path.
 #[test]
 fn an_absent_row_is_an_empty_list() {
     let f = Fixture::new();
@@ -388,7 +275,7 @@ fn an_absent_row_is_an_empty_list() {
     assert_eq!(ok(f.here(&["v", "roles", "show"])), "");
     f.write(".agents/a.md", "a\n");
     ok(f.here(&["v", "add", "--path", ".agents/a.md"]));
-    assert_eq!(f.status(), ["A\tunselected\t\".agents/a.md\""]);
+    assert_eq!(f.status(), ["A\t\".agents/a.md\""]);
 }
 
 /// CAT-T14: a value that `roles set` would not write makes verify, show and add refuse,
@@ -427,70 +314,8 @@ fn a_bad_row_is_refused_until_set_replaces_it() {
         ok(f.here(&["v", "roles", "set", ".agents/*"]));
         ok(f.here(&["v", "verify", "--repository", &repo]));
         ok(f.here(&["v", "add", "--path", ".agents/a.md"]));
-        assert_eq!(f.status(), ["A\tprivate\t\".agents/a.md\""]);
+        assert_eq!(f.status(), ["A\t\".agents/a.md\""]);
     }
-}
-
-/// COMP-T27: the owner may share an agentic file by its exact path. The shared commit
-/// then records it in the shared check-in beside code.
-#[test]
-fn an_agentic_file_can_be_shared_on_purpose() {
-    let f = Fixture::new();
-    f.write(".agents/howto.md", "how\n");
-    f.write("src/a.rs", "a\n");
-    ok(f.here(&[
-        "v",
-        "add",
-        "--path",
-        ".agents/howto.md",
-        "--path",
-        "src/a.rs",
-    ]));
-    ok(f.here(&[
-        "v",
-        "scope",
-        "--scope",
-        "shared",
-        "--path",
-        ".agents/howto.md",
-        "--path",
-        "src/a.rs",
-    ]));
-    ok(f.here(&["v", "commit", "--scope", "shared", "-m", "share"]));
-    assert_eq!(
-        f.status(),
-        ["R\tshared\t\".agents/howto.md\"", "R\tshared\t\"src/a.rs\""]
-    );
-    assert_eq!(
-        ok(f.here(&["v", "cat", "-r", "trunk", "--path", ".agents/howto.md"])),
-        "how\n"
-    );
-}
-
-/// `rm` of a new agentic path drops its scope, and an add of it again gives it the
-/// private scope again.
-#[test]
-fn rm_and_add_again_keep_the_role() {
-    let f = Fixture::new();
-    f.write(".agents/a.md", "a\n");
-    ok(f.here(&["v", "add", "--path", ".agents/a.md"]));
-    ok(f.here(&["v", "rm", "--path", ".agents/a.md"]));
-    assert_eq!(f.status(), Vec::<String>::new());
-    ok(f.here(&["v", "add", "--path", ".agents/a.md"]));
-    assert_eq!(f.status(), ["A\tprivate\t\".agents/a.md\""]);
-    let repo = f.repo_text();
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-    ok(f.here(&["v", "commit", "-m", "a"]));
-    // After a check-in, an agentic add advances the counter by 2 as well.
-    let pending = "SELECT CAST(pending_version AS TEXT) FROM g_checkout";
-    let before: i64 = rows(&f.repo, pending)[0].parse().unwrap();
-    f.write(".agents/b.md", "b\n");
-    ok(f.here(&["v", "add", "--path", ".agents/b.md"]));
-    let after: i64 = rows(&f.repo, pending)[0].parse().unwrap();
-    assert_eq!(after, before + 2);
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-    ok(f.here(&["v", "commit", "-m", "b"]));
-    ok(f.here(&["v", "verify", "--repository", &repo]));
 }
 
 /// ROLE-T05 and ROLE-T06 with the pinned Fossil: a rebuild of a copy keeps the row, a
@@ -621,8 +446,8 @@ fn set_repairs_a_bad_row_after_a_stock_arrival() {
 }
 
 /// Revert, undo and redo of a lone agentic add before the first check-in keep a state
-/// that verify and commit accept. The add stores a scope with the row, so an undo that
-/// brings the row back must leave the pending version as high as an add and a scope do.
+/// that verify and commit accept. An undo that brings the row back must leave the
+/// pending version as high as the add left it.
 #[test]
 fn undo_of_a_reverted_agentic_add_keeps_a_valid_counter() {
     let f = Fixture::new();
@@ -631,7 +456,7 @@ fn undo_of_a_reverted_agentic_add_keeps_a_valid_counter() {
     ok(f.here(&["v", "revert"]));
     assert_eq!(f.status(), Vec::<String>::new());
     ok(f.here(&["v", "undo"]));
-    assert_eq!(f.status(), ["A\tprivate\t\".agents/x.md\""]);
+    assert_eq!(f.status(), ["A\t\".agents/x.md\""]);
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
     ok(f.here(&["v", "redo"]));
@@ -642,21 +467,34 @@ fn undo_of_a_reverted_agentic_add_keeps_a_valid_counter() {
     ok(f.here(&["v", "verify", "--repository", &repo]));
 }
 
-/// Before the first check-in, revert and undo of a code path with an explicit scope keep
-/// a counter that commit and verify accept, as for an agentic path.
+/// After a check-in, admission takes a pending version one above the generation of
+/// the working copy, since no scope step lifts it a second time, and refuses a pending
+/// version equal to the generation.
 #[test]
-fn undo_of_a_reverted_scoped_code_add_keeps_a_valid_counter() {
+fn admission_takes_a_pending_version_one_above_the_generation() {
     let f = Fixture::new();
-    f.write("src/a.rs", "a\n");
-    ok(f.here(&["v", "add", "--path", "src/a.rs"]));
-    ok(f.here(&["v", "scope", "--scope", "private", "--path", "src/a.rs"]));
-    ok(f.here(&["v", "revert"]));
-    ok(f.here(&["v", "undo"]));
-    assert_eq!(f.status(), ["A\tprivate\t\"src/a.rs\""]);
-    let repo = f.repo_text();
-    ok(f.here(&["v", "verify", "--repository", &repo]));
+    f.write("a.txt", "a\n");
+    ok(f.here(&["v", "add", "--path", "a.txt"]));
     ok(f.here(&["v", "commit", "-m", "a"]));
+    let repo = f.repo_text();
+    let generation: i64 = rows(&f.repo, "SELECT CAST(generation AS TEXT) FROM g_checkout")[0]
+        .parse()
+        .unwrap();
+    assert!(generation > 0, "{generation}");
+    f.edit(&format!(
+        "UPDATE g_checkout SET pending_version={} WHERE checkout_id='work'",
+        generation + 1
+    ));
+    ok(f.here(&["v", "status"]));
     ok(f.here(&["v", "verify", "--repository", &repo]));
+    f.edit(&format!(
+        "UPDATE g_checkout SET pending_version={generation} WHERE checkout_id='work'"
+    ));
+    let refusal = refused(f.here(&["v", "status"]));
+    assert!(
+        refusal.contains("unsupported recording checkout state"),
+        "{refusal}"
+    );
 }
 
 /// `--help` after the subcommand prints the usage and writes nothing.

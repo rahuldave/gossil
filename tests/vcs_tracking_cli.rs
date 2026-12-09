@@ -95,7 +95,7 @@ fn fresh_process_tracking_is_persistent_and_requires_complete_binding() {
         );
         assert_eq!(
             String::from_utf8(result.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\tunselected\t\"first\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\t\"first\"\n"
         );
         std::fs::write(root.join("first"), b"edited without re-add").unwrap();
         assert!(
@@ -106,7 +106,7 @@ fn fresh_process_tracking_is_persistent_and_requires_complete_binding() {
         let result = invoke(binary, home, &root, &repo, "status", &[]);
         assert_eq!(
             String::from_utf8(result.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\tunselected\t\"first\"\nA\tunselected\t\"second\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\t\"first\"\nA\t\"second\"\n"
         );
         assert!(
             !invoke(
@@ -177,15 +177,15 @@ fn fresh_process_tracking_is_persistent_and_requires_complete_binding() {
     }
 }
 
-/// Existing commands report library-created scopes and history without new CLI verbs.
+/// Existing commands report a library recording and the tracked paths without new CLI verbs.
 /// # Panics
 /// Panics if native setup, an explicit library operation or exact status output differs.
 #[tokio::test]
-async fn status_reports_library_scopes_and_recorded_paths() {
+async fn status_reports_a_library_recording_and_tracked_paths() {
     use gossil::artifact::ParseLimits;
     use gossil::storage::{
-        AdmissionLimits, InitializeOptions, Limits, LocalOwnerRepository, PathScope,
-        PathScopeSelection, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
+        AdmissionLimits, InitializeOptions, Limits, LocalOwnerRepository, PrivateRecordingOutcome,
+        PrivateRecordingRequest, TrackingLimits,
     };
     let admission = AdmissionLimits {
         content: Limits {
@@ -253,19 +253,6 @@ async fn status_reports_library_scopes_and_recorded_paths() {
         );
         let mut owner = LocalOwnerRepository::open(&repo, admission).await.unwrap();
         let view = owner.checkout_view("work", admission).await.unwrap();
-        let view = owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[PathScopeSelection {
-                    path: "first".into(),
-                    scope: PathScope::Private,
-                }],
-                admission,
-                tracking,
-            )
-            .await
-            .unwrap();
         drop(owner);
         let result = invoke(binary, home, &root, &repo, "status", &[]);
         assert!(
@@ -275,7 +262,7 @@ async fn status_reports_library_scopes_and_recorded_paths() {
         );
         assert_eq!(
             String::from_utf8(result.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\tprivate\t\"first\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nA\t\"first\"\n"
         );
         let mut owner = LocalOwnerRepository::open(&repo, admission).await.unwrap();
         assert_eq!(owner.checkout_view("work", admission).await.unwrap(), view);
@@ -287,7 +274,6 @@ async fn status_reports_library_scopes_and_recorded_paths() {
                     hash_every_file: false,
                     expected: &view,
                     paths: &["first"],
-                    scope: PathScope::Private,
                     actor: b"Owner",
                     comment: b"library recording",
                     date: b"2026-11-20T00:00:01",
@@ -307,36 +293,20 @@ async fn status_reports_library_scopes_and_recorded_paths() {
         );
         assert_eq!(
             String::from_utf8(result.stdout).unwrap(),
-            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\tprivate\t\"first\"\n"
+            "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\t\"first\"\n"
         );
         assert!(
             invoke(binary, home, &root, &repo, "add", &["--path", "second"])
                 .status
                 .success()
         );
-        let mut owner = LocalOwnerRepository::open(&repo, admission).await.unwrap();
-        let view = owner.checkout_view("work", admission).await.unwrap();
-        owner
-            .select_path_scopes(
-                "work",
-                &view,
-                &[PathScopeSelection {
-                    path: "second".into(),
-                    scope: PathScope::Shared,
-                }],
-                admission,
-                tracking,
-            )
-            .await
-            .unwrap();
-        drop(owner);
         let result = invoke(binary, home, &root, &repo, "add", &["--path", "third"]);
         assert!(
             result.status.success(),
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let expected = "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\tprivate\t\"first\"\nA\tshared\t\"second\"\nA\tunselected\t\"third\"\n";
+        let expected = "Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):\nR\t\"first\"\nA\t\"second\"\nA\t\"third\"\n";
         assert_eq!(String::from_utf8(result.stdout).unwrap(), expected);
         let mut owner = LocalOwnerRepository::open(&repo, admission).await.unwrap();
         let before_status = owner.checkout_view("work", admission).await.unwrap();

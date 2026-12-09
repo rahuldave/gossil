@@ -58,13 +58,12 @@ pub use repository::{
     CHECKOUT_ROOT, CatRequest, CheckoutView, ClockDate, CloseRequest, CommitOptions, CreateOptions,
     DEFAULT_AGENTIC_GLOB, DefaultLocation, DiffRequest, FileAction, FileChange, FossilLock,
     InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
-    MaterializeKind, PathScope, PathScopeSelection, PendingAdd, PrivateIssueRequest,
-    PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest,
-    ScopeMove, ScopeOutcome, SharedView, SkippedPath, SourceEntry, SourceLocation, StockLeaf,
-    TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits, UndoAction,
-    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
-    UserSource, VerifySummary, VersionStamp,
+    MaterializeKind, PendingAdd, PrivateIssueRequest, PrivateRecordWrite, PrivateRecordingOutcome,
+    PrivateRecordingRequest, ProjectInitRequest, RecordReference, RecordedCheckin, RevertAction,
+    RevertLine, RevertOutcome, RevertRequest, SharedView, SkippedPath, SourceEntry, SourceLocation,
+    StockLeaf, TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits,
+    UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome,
+    UpdateRequest, UserSource, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]

@@ -4,7 +4,7 @@
 use super::*;
 use crate::change_record::{CompartmentDeclaration, EntityId, EntityState, LogicalChange, Scope};
 use crate::gest_value_validation::CanonicalValue;
-use crate::storage::{InitializeOptions, Limits, PathScope, PrivateIssueRequest};
+use crate::storage::{InitializeOptions, Limits, PrivateIssueRequest};
 
 /// The repository ID of the fixture host.
 const HOST: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -91,13 +91,7 @@ async fn repository(path: &std::path::Path) -> LocalOwnerRepository {
     )
     .unwrap();
     owner
-        .create_private_issue(
-            PrivateIssueRequest {
-                artifact: &bytes,
-                scope: PathScope::Private,
-            },
-            limits(),
-        )
+        .create_private_issue(PrivateIssueRequest { artifact: &bytes }, limits())
         .await
         .unwrap();
     owner
@@ -739,7 +733,6 @@ async fn the_write_refuses_each_broken_rule() {
         .create_private_issue(
             PrivateIssueRequest {
                 artifact: &entity(OTHER_K, "n", Some(&hash_of(&other))),
-                scope: PathScope::Private,
             },
             limits(),
         )

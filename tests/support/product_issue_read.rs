@@ -5,8 +5,8 @@ use super::*;
 use crate::gest_task_values::{TaskValueInputs, task_from_values};
 use crate::native_date::NativeDate;
 use crate::storage::{
-    AdmissionLimits, CheckoutView, InitializeOptions, Limits, PathScope, PathScopeSelection,
-    PrivateIssueRequest, PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
+    AdmissionLimits, CheckoutView, CommitOptions, InitializeOptions, Limits, PrivateIssueRequest,
+    PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits,
 };
 use serde_json::{Value as Json, json};
 
@@ -606,10 +606,7 @@ async fn repository(path: std::path::PathBuf) -> LocalOwnerRepository {
 /// # Returns
 /// The stored ticket.
 async fn put(owner: &mut LocalOwnerRepository, artifact: &[u8]) -> IssueTicket {
-    let request = PrivateIssueRequest {
-        artifact,
-        scope: PathScope::Private,
-    };
+    let request = PrivateIssueRequest { artifact };
     owner.create_private_issue(request, limits()).await.unwrap()
 }
 
@@ -630,7 +627,8 @@ async fn store(owner: &mut LocalOwnerRepository, inputs: TaskValueInputs, n: usi
     put(owner, &artifact).await
 }
 
-/// Record one private check-in of the file `a` in the registered checkout.
+/// Record one private check-in of the working file `a` in the registered working
+/// copy, as the first check-in of the private branch `work`.
 /// # Arguments
 /// * `owner` - The admitted owner.
 /// * `root` - The checkout root.
@@ -642,26 +640,21 @@ async fn check_in(owner: &mut LocalOwnerRepository, root: &std::path::Path, view
         .add_files("work", &["a"], &view, a, tracking())
         .await
         .unwrap();
-    let scopes = [PathScopeSelection {
-        path: "a".into(),
-        scope: PathScope::Private,
-    }];
-    let view = owner
-        .select_path_scopes("work", &view, &scopes, a, tracking())
-        .await
-        .unwrap();
     let request = PrivateRecordingRequest {
         clock: None,
         hash_every_file: false,
         expected: &view,
         paths: &["a"],
-        scope: PathScope::Private,
         actor: b"Owner",
         comment: b"first",
         date: b"2026-11-20T00:00:01",
     };
+    let options = CommitOptions {
+        branch: Some("work"),
+        ..CommitOptions::default()
+    };
     let outcome = owner
-        .commit_private_tracked_files("work", request, a, tracking())
+        .commit_with_options("work", request, options, a, tracking())
         .await
         .unwrap();
     assert!(matches!(outcome, PrivateRecordingOutcome::Recorded { .. }));

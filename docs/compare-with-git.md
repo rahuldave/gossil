@@ -10,7 +10,7 @@ The source CLI initializes empty repositories without a checkout, registers or
 reopens one native checkout, and offers three delta diagnostics. It
 [adds files and directories](cli.md#add-explicit-paths-and-inspect-pending-additions),
 records private check-ins, and reads them with timeline and verify. Status marks pending additions, recorded paths,
-pending removals and missing files, and shows their actual scope.
+pending removals and missing files.
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit and
 leaves it on disk, as `fossil rm` does by default.
 
@@ -20,9 +20,9 @@ task artifact emitter and native storage primitives. It stores and reads private
 tickets, as the [issue ticket guide](issue-ticket.md) says.
 
 [Native checkout open](cli.md#open-a-native-checkout) registers or reopens an
-existing directory and publishes its lookup locator. The library can record
-the complete private tracked tree. The source [scope and commit commands](cli.md#select-scopes-and-record-private-files)
-expose that operation. They find the repository and the checkout from the current folder, and take
+existing directory and publishes its lookup locator. The library records
+the complete tracked tree on the branch of the working copy. The source [commit command](cli.md#commit-the-working-files)
+exposes that operation. It finds the repository and the checkout from the current folder, and takes
 the default user when `--user` is absent.
 
 The [`issue` group](cli.md#issue-commands) recognises the names of the Gest commands. It runs
@@ -141,24 +141,21 @@ Rosalind Reid, Shreya Shankar and Oskar Austegard.
 
 ## Current private recording
 
-The [private recorder](native-storage.md#private-recording-library) saves a
+The [recorder](native-storage.md#private-recording-library) saves a
 snapshot of every tracked file, except the files that a remove has marked.
 Add enrolls paths rather than staging their bytes.
 The recorder reads those paths again, so it includes edits made without re-adding.
-Each path needs a stored scope before recording, and a commit
-records the paths of one scope. Add stores the private scope of a new agentic path,
-which is a path for the work of an agent, such as a file under `.agents/`.
-`gos v scope` stores the scope of each other path.
+Synchronization remains unsupported. Private recording was first released in `v0.6.0`.
 
-A private commit creates owner-local file history. A commit with `--scope shared`
-records public check-ins on `trunk` or on a shared branch, beside the private ones, as
-[shared recording](native-storage.md#shared-recording) says.
-Synchronization remains unsupported. Scope selection and private recording were
-first released in `v0.6.0`.
+A working copy is on one branch, as a Git worktree is. A commit records every tracked
+file on that branch. On `trunk` or a shared branch it records a public check-in, as
+[shared recording](native-storage.md#shared-recording) says. On a private branch it
+records a private check-in. A working file has no scope of its own. A private working file
+beside shared ones waits for compartments, which a later step adds.
 
 The source library also reads [complete recorded ancestry](native-storage.md#read-recorded-checkout-ancestry)
 through `recorded_timeline`. Its rows preserve full native hashes and exact
-metadata bytes of both lines, newest first and shared root last. The source
+metadata bytes of every branch, each check-in once, newest first and shared root last. The source
 [timeline and log commands](cli.md#read-recorded-ancestry) print those
 rows as compact NDJSON, from the checkout that the current folder names,
 20 at a time unless `--limit` and `--offset` choose another page.

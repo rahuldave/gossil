@@ -27,13 +27,12 @@ pub struct CheckoutView {
     pub checkout_id: String,
     /// Canonical directory verified against its retained device and inode.
     pub registered_root: PathBuf,
-    /// Actual authenticated public initial check-in name.
-    pub shared_head: String,
-    /// Current private combined check-in, absent before the first recording.
-    pub combined_head: Option<String>,
+    /// The one head of the working copy: the check-in that it is at, public or private.
+    /// It is the shared root before the first commit or update.
+    pub head: String,
     /// Number of committed private recordings in this checkout.
     pub generation: u64,
-    /// Persisted pending version; advances once per changed tracking, scope or recording operation.
+    /// Persisted pending version; advances once per changed tracking or recording operation.
     pub pending_version: u64,
 }
 
@@ -638,10 +637,11 @@ fn checkout_view_from_rows(
     let [row] = rows else {
         return Err(StorageError::state("checkout unavailable"));
     };
+    // A working copy has one head, in `shared_head`; `combined_head` stays NULL.
     let [
         Value::Text(root),
         Value::Text(head),
-        combined,
+        Value::Null,
         Value::Integer(generation),
         Value::Integer(pending),
     ] = row.as_slice()
@@ -652,20 +652,11 @@ fn checkout_view_from_rows(
         u64::try_from(*pending).map_err(|_| StorageError::state("invalid checkout view"))?;
     let generation =
         u64::try_from(*generation).map_err(|_| StorageError::state("invalid checkout view"))?;
-    // A checkout with no combined head has no private line: it is at the shared
-    // root before the first check-in, or at a shared check-in. A combined head
-    // needs a check-in.
-    let combined_head = match combined {
-        Value::Null => None,
-        Value::Text(value) if generation > 0 => Some(value.clone()),
-        _ => return Err(StorageError::state("invalid checkout view")),
-    };
     Ok(CheckoutView {
         repository_id: principal.repository.clone(),
         checkout_id: id.into(),
         registered_root: PathBuf::from(root),
-        shared_head: head.clone(),
-        combined_head,
+        head: head.clone(),
         generation,
         pending_version,
     })
@@ -1007,17 +998,16 @@ mod defensive_controls {
                 repository_id: "repository".into(),
                 checkout_id: "work".into(),
                 registered_root: PathBuf::from("/root"),
-                shared_head: "shared".into(),
-                combined_head: None,
+                head: "shared".into(),
                 generation: 0,
                 pending_version: 7,
             }
         );
         let mut recorded = valid.clone();
-        recorded[2] = Value::Text("private".into());
+        recorded[1] = Value::Text("private".into());
         recorded[3] = Value::Integer(2);
         let changed = checkout_view_from_rows(&principal, "work", &[recorded.clone()]).unwrap();
-        assert_eq!(changed.combined_head.as_deref(), Some("private"));
+        assert_eq!(changed.head, "private");
         assert_eq!(changed.generation, 2);
         assert_eq!(changed.pending_version, 7);
         for rows in [vec![], vec![valid.clone(), valid.clone()]] {
@@ -1045,19 +1035,14 @@ mod defensive_controls {
                 corrupt.push(row);
             }
         }
-        // A recorded checkout with no combined head and no private line is at a
-        // shared check-in or the root, so it decodes.
-        let mut root = recorded.clone();
-        root[2] = Value::Null;
-        assert_eq!(
-            checkout_view_from_rows(&principal, "work", &[root])
-                .unwrap()
-                .combined_head,
-            None
-        );
-        let mut premature = valid.clone();
-        premature[2] = Value::Text("private".into());
-        corrupt.push(premature);
+        // A working copy has one head, so a value in the column `combined_head`, before
+        // or after a check-in, never decodes.
+        for generation in [0, 2] {
+            let mut combined = valid.clone();
+            combined[2] = Value::Text("private".into());
+            combined[3] = Value::Integer(generation);
+            corrupt.push(combined);
+        }
         let mut blob = recorded;
         blob[2] = Value::Blob(b"private".to_vec());
         corrupt.push(blob);

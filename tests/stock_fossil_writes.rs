@@ -1,15 +1,15 @@
 //! Check what Gossil does when stock Fossil adds public artifacts to a Gossil file.
 //!
-//! Each ignored test builds one Gossil repository with a private file, a shared
-//! check-in, a private branch, a shared branch, a private and a shared tag, and a
-//! private task. It makes a stock clone of the file and a checkout of the clone. Then
+//! Each ignored test builds one Gossil repository with a shared check-in on `trunk`, a
+//! private branch of two check-ins that tracks a private working file, a shared branch,
+//! a private and a shared tag, and a private task. The working copy ends on `trunk`. It makes a stock clone of the file and a checkout of the clone. Then
 //! stock Fossil changes the file in one way, most often by a commit in the clone and
 //! a push back, and the test checks five things:
 //!
 //! 1. The reads work: `timeline`, `log`, `info`, `status`, `cat`, `diff`, `branch list`,
 //!    `tag list`, `task list` and `task show`.
 //! 2. `verify` passes, or it names the true fault and the recovery.
-//! 3. The owner can update and commit again, in both scopes.
+//! 3. The owner can update and commit again, on `trunk` and on the private branch.
 //! 4. A push of the file to the clone sends no private hash, path, branch, tag,
 //!    comment or file content.
 //! 5. A case that Gossil refuses has a recovery, which the test runs.
@@ -42,13 +42,17 @@ const PRIVATE: &[&str] = &[
     "PRIVEQUAL",
 ];
 
-/// The start of the name of the private line. Some tests make the clone write it
-/// itself, so the check looks for it only in the artifacts that a push adds.
+/// The reserved start of a branch name, `gossil-private/`, which no public branch may
+/// take. Some tests make the clone write it itself, so the check looks for it only in
+/// the artifacts that a push adds.
 const PRIVATE_LINE: &str = "gossil-private/";
 
-/// The server code of every fixture, which names the private line, so that each run
-/// writes the same artifacts.
+/// The server code of every fixture, so that each run writes the same artifacts.
 const SERVER: &str = "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e";
+
+/// The first bytes of the private working file `notes/plan.md`, which the first
+/// check-in of the private branch `privbranch` records.
+const PLAN: &str = "secret plan PRIVSECRET\n";
 
 /// One Gossil repository, its checkout, a stock clone and a checkout of the clone.
 struct Fixture {
@@ -270,19 +274,7 @@ impl Fixture {
             f.v(&["add", "--path", "hello.py", "--path", "README.md"]),
             "add",
         );
-        ok(
-            f.v(&[
-                "scope",
-                "--scope",
-                "shared",
-                "--path",
-                "hello.py",
-                "--path",
-                "README.md",
-            ]),
-            "scope",
-        );
-        f.commit(Some("shared"), "Add script", "2026-12-01T09:02:00.000", &[]);
+        f.commit("Add script", "2026-12-01T09:02:00.000", &[]);
         f.save_backup();
         f
     }
@@ -344,45 +336,27 @@ impl Fixture {
 
     /// Write the history of the full fixture in `f`, and its backup.
     fn history(f: Self) -> Self {
-        std::fs::create_dir_all(f.ck.join("notes")).unwrap();
-        std::fs::write(f.ck.join("notes/plan.md"), "secret plan PRIVSECRET\n").unwrap();
-        ok(f.v(&["add", "--path", "notes"]), "add notes");
-        ok(
-            f.v(&["scope", "--scope", "private", "--path", "notes"]),
-            "scope notes",
-        );
-        f.commit(None, "Private plan PRIVCOMMENT", "2026-12-01T09:01:00", &[]);
         std::fs::write(f.ck.join("hello.py"), "print('hi')\n").unwrap();
         std::fs::write(f.ck.join("README.md"), "# Hello\n").unwrap();
         ok(
             f.v(&["add", "--path", "hello.py", "--path", "README.md"]),
             "add",
         );
-        ok(
-            f.v(&[
-                "scope",
-                "--scope",
-                "shared",
-                "--path",
-                "hello.py",
-                "--path",
-                "README.md",
-            ]),
-            "scope",
-        );
-        f.commit(Some("shared"), "Add script", "2026-12-01T09:02:00.000", &[]);
-        std::fs::write(
-            f.ck.join("notes/plan.md"),
-            "secret plan PRIVSECRET\nidea PRIVIDEA\n",
-        )
-        .unwrap();
+        f.commit("Add script", "2026-12-01T09:02:00.000", &[]);
+        // The private branch `privbranch` starts at the shared check-in, and tracks the
+        // private working file `notes/plan.md` in two check-ins.
+        std::fs::create_dir_all(f.ck.join("notes")).unwrap();
+        std::fs::write(f.ck.join("notes/plan.md"), PLAN).unwrap();
+        ok(f.v(&["add", "--path", "notes"]), "add notes");
         f.commit(
-            None,
-            "Idea PRIVBRANCHCOMMENT",
+            "Private plan PRIVCOMMENT",
             "2026-12-01T09:03:00",
             &["--branch", "privbranch"],
         );
-        ok(f.v(&["update", "tip"]), "update tip");
+        std::fs::write(f.ck.join("notes/plan.md"), format!("{PLAN}idea PRIVIDEA\n")).unwrap();
+        f.commit("Idea PRIVBRANCHCOMMENT", "2026-12-01T09:03:30", &[]);
+        // The working copy goes back to `trunk`, which holds no private working file.
+        ok(f.v(&["update", "trunk"]), "update trunk");
         ok(
             f.v(&[
                 "branch",
@@ -540,8 +514,9 @@ impl Fixture {
         self.gos(&all)
     }
 
-    /// Commit every tracked file, private without a scope.
-    fn commit(&self, scope: Option<&str>, comment: &str, date: &str, extra: &[&str]) -> String {
+    /// Commit every tracked working file on the branch of the working copy, or on a new
+    /// branch that `extra` names.
+    fn commit(&self, comment: &str, date: &str, extra: &[&str]) -> String {
         let mut args = vec![
             "commit",
             "--all-tracked",
@@ -552,9 +527,6 @@ impl Fixture {
             "--date-override",
             date,
         ];
-        if let Some(scope) = scope {
-            args.extend_from_slice(&["--scope", scope]);
-        }
         args.extend_from_slice(extra);
         ok(self.v(&args), comment)
     }
@@ -686,27 +658,20 @@ impl Fixture {
         )
     }
 
-    /// Update to the shared tip, then commit in both scopes, and verify.
+    /// Update to the leaf of the branch of the working copy and commit there, then commit
+    /// on the private branch `privbranch`, go back to `trunk`, and verify.
     fn owner_commits(&self, date: u32) {
         ok(self.v(&["update"]), "update");
         let mut text = std::fs::read_to_string(self.ck.join("hello.py")).unwrap();
         text.push_str("x\n");
         std::fs::write(self.ck.join("hello.py"), text).unwrap();
-        self.commit(
-            Some("shared"),
-            "after",
-            &format!("2026-12-0{date}T10:01:00.000"),
-            &[],
-        );
+        self.commit("after", &format!("2026-12-0{date}T10:01:00.000"), &[]);
+        ok(self.v(&["update", "privbranch"]), "update privbranch");
         let mut text = std::fs::read_to_string(self.ck.join("notes/plan.md")).unwrap();
         text.push_str("more PRIVSECRET\n");
         std::fs::write(self.ck.join("notes/plan.md"), text).unwrap();
-        self.commit(
-            None,
-            "private after",
-            &format!("2026-12-0{date}T10:02:00"),
-            &[],
-        );
+        self.commit("private after", &format!("2026-12-0{date}T10:02:00"), &[]);
+        ok(self.v(&["update", "trunk"]), "update trunk");
         self.verified();
     }
 
@@ -796,7 +761,8 @@ impl Fixture {
     }
 }
 
-/// Run `verify`, a commit in each scope, `revert`, `update`, `add`, `rm`, `undo`,
+/// Run `verify`, a commit on the branch of the working copy and one that starts a
+/// private branch, `revert`, `update`, `add`, `rm`, `undo`,
 /// `branch new`, `gos i task create` and an open of a new checkout on a file that the
 /// rule of the public artifacts refuses, and give the refusal of `verify`.
 ///
@@ -820,8 +786,8 @@ fn rule_refuses(f: &Fixture, words: &str) -> String {
     let path = f.ck.join("hello.py");
     let kept = std::fs::read(&path).unwrap();
     std::fs::write(&path, "print('hi')\nmine\n").unwrap();
-    for scope in ["shared", "private"] {
-        let args = [
+    for branch in [&[][..], &["--branch", "beside"]] {
+        let mut args = vec![
             "commit",
             "--all-tracked",
             "--user",
@@ -830,10 +796,9 @@ fn rule_refuses(f: &Fixture, words: &str) -> String {
             "beside",
             "--date-override",
             "2026-12-02T10:00:00.000",
-            "--scope",
-            scope,
         ];
-        check(&format!("commit --scope {scope}"), f.v(&args), 1);
+        args.extend_from_slice(branch);
+        check(&format!("commit {branch:?}"), f.v(&args), 1);
     }
     check("revert", f.v(&["revert", "--path", "hello.py"]), 1);
     std::fs::write(&path, kept).unwrap();
@@ -887,8 +852,6 @@ fn behind_tip_refused(f: &Fixture) {
     let message = refused(
         f.v(&[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -909,15 +872,12 @@ fn behind_tip_refused(f: &Fixture) {
     ok(f.v(&["revert", "--path", "hello.py"]), "revert");
 }
 
-/// Commit a new shared file `own.txt`, which a fork case needs before the stock commit.
+/// Commit a new working file `own.txt` on the shared branch of the working copy, which a
+/// fork case needs before the stock commit.
 fn own_commit(f: &Fixture) {
     std::fs::write(f.ck.join("own.txt"), "own\n").unwrap();
     ok(f.v(&["add", "--path", "own.txt"]), "add");
-    ok(
-        f.v(&["scope", "--scope", "shared", "--path", "own.txt"]),
-        "scope",
-    );
-    f.commit(Some("shared"), "own", "2026-12-02T08:00:00.000", &[]);
+    f.commit("own", "2026-12-02T08:00:00.000", &[]);
 }
 
 /// The checks after a stock commit on `trunk`.
@@ -932,14 +892,15 @@ fn trunk_checks(f: &Fixture) {
     f.verified();
     let update = ok(f.v(&["update"]), "update");
     assert!(update.contains("UPDATE README.md"), "{update}");
-    assert!(f.ck.join("notes/plan.md").exists());
+    // The working copy holds the tree of the stock tip alone, with no private file.
+    assert!(!f.ck.join("notes/plan.md").exists());
     f.owner_commits(3);
 }
 
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
 /// A stock commit on `trunk`, pushed back, moves the shared tip: status says so, a
-/// commit behind it is refused, and update moves there with the private files.
+/// commit behind it is refused, and update moves there.
 fn stock_commit_on_trunk() {
     let f = Fixture::new();
     let before = f.snapshot();
@@ -960,8 +921,7 @@ fn a_stock_commit_on_trunk() {
 }
 
 /// The checks of two checkouts after a stock commit on `trunk`: in each, the reads
-/// work, status names the new tip, and plain update moves there with the private
-/// files.
+/// work, status names the new tip, and plain update moves there.
 fn two_checkout_checks(f: &Fixture, two: &Path) {
     let stock = f.public("stock on trunk");
     for (id, dir) in [("work", f.ck.as_path()), ("two", two)] {
@@ -985,15 +945,10 @@ fn two_checkout_checks(f: &Fixture, two: &Path) {
         assert!(info.contains(&stock), "{id}: {info}");
         f.vcs_reads(id, dir);
     }
-    // Plain update from a shared check-in moves each checkout to the carried pair of
-    // the stock tip and the private tip, so both hold the private files.
+    // Plain update on `trunk` writes the tree of the stock tip alone, so neither
+    // working copy holds the private working file.
     for dir in [f.ck.as_path(), two] {
-        assert_eq!(
-            std::fs::read_to_string(dir.join("notes/plan.md")).unwrap(),
-            "secret plan PRIVSECRET\n",
-            "{}",
-            dir.display()
-        );
+        assert!(!dir.join("notes/plan.md").exists(), "{}", dir.display());
     }
     f.verified();
     f.owner_commits(3);
@@ -1047,7 +1002,7 @@ fn three_stock_checks(f: &Fixture) {
         "# Hello\none\ntwo\nthree\n"
     );
     std::fs::write(f.ck.join("hello.py"), "print('hi')\nx\n").unwrap();
-    f.commit(Some("shared"), "after", "2026-12-03T10:01:00.000", &[]);
+    f.commit("after", "2026-12-03T10:01:00.000", &[]);
     f.verified();
     f.vcs_reads("work", &f.ck);
 }
@@ -1227,7 +1182,7 @@ fn merge_checks(f: &Fixture) {
     ok(f.v(&["update"]), "update");
     assert!(f.ck.join("hi.py").exists());
     std::fs::write(f.ck.join("hi.py"), "print('hi')\nx\n").unwrap();
-    f.commit(Some("shared"), "after", "2026-12-03T10:01:00.000", &[]);
+    f.commit("after", "2026-12-03T10:01:00.000", &[]);
     f.verified();
 }
 
@@ -1372,7 +1327,7 @@ fn docs_fork_checks(f: &Fixture) {
     f.verified();
     // A shared commit on `docs` makes the leaf of Gossil newer than the stock fork.
     std::fs::write(f.ck.join("own.txt"), "own again\n").unwrap();
-    f.commit(Some("shared"), "own docs", "2026-12-03T09:00:00.000", &[]);
+    f.commit("own docs", "2026-12-03T09:00:00.000", &[]);
     let status = ok(f.v(&["status"]), "status");
     assert!(
         status.contains("WARNING: docs has a second open leaf"),
@@ -1408,34 +1363,22 @@ fn a_stock_fork_of_a_shared_branch() {
     docs_fork_checks(&f);
 }
 
-/// The checks after a stock tip that holds the path of a private file.
+/// The checks after a stock tip on `trunk` that holds the path of the private working
+/// file of `privbranch`. A working copy on `trunk` holds no private working file, so
+/// the path is free.
 fn collide_checks(f: &Fixture) {
-    let held = refused(f.v(&["update"]), 1, "update onto a private path");
-    assert!(held.contains("notes/plan.md"), "{held}");
-    assert!(held.contains("gos v rm"), "{held}");
-    // The refusal comes before any write.
-    assert_eq!(
-        std::fs::read_to_string(f.ck.join("notes/plan.md")).unwrap(),
-        "secret plan PRIVSECRET\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(f.ck.join("README.md")).unwrap(),
-        "# Hello\n"
-    );
-    ok(f.v(&["rm", "--path", "notes/plan.md"]), "rm");
-    f.commit(None, "drop the private plan", "2026-12-02T10:00:00", &[]);
-    std::fs::rename(f.ck.join("notes/plan.md"), f.home.join("plan.md")).unwrap();
+    assert!(!f.ck.join("notes/plan.md").exists());
     // An edit of a file that the stock tip changed: the update refuses it, and a
-    // shared commit refuses to fork. The way out: keep the edit aside, revert, update,
-    // and make the edit again in the new version of the file.
+    // commit refuses to fork. The way out: keep the edit aside, revert, update, and
+    // make the edit again in the new version of the file.
     std::fs::write(f.ck.join("README.md"), "# Hello\nmine\n").unwrap();
     let edits = refused(f.v(&["update"]), 1, "update with an edit");
     assert!(edits.contains("README.md"), "{edits}");
+    // The refusal comes before any write.
+    assert!(!f.ck.join("notes/plan.md").exists());
     let fork = refused(
         f.v(&[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -1453,18 +1396,22 @@ fn collide_checks(f: &Fixture) {
     );
     ok(f.v(&["revert", "--path", "README.md"]), "revert");
     ok(f.v(&["update"]), "update");
+    assert_eq!(
+        std::fs::read_to_string(f.ck.join("notes/plan.md")).unwrap(),
+        "team notes\n"
+    );
     let mut text = std::fs::read_to_string(f.ck.join("README.md")).unwrap();
     text.push_str("mine\n");
     std::fs::write(f.ck.join("README.md"), text).unwrap();
-    f.commit(Some("shared"), "mine", "2026-12-02T10:01:00.000", &[]);
+    f.commit("mine", "2026-12-02T10:01:00.000", &[]);
     f.reads();
     f.verified();
 }
 
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
-/// An update to a stock tip that adds a path of a private file is refused by name
-/// before any write, and the recovery in the refusal works. An edit of a file that the
+/// A stock tip on `trunk` that adds the path of the private working file of a private
+/// branch is admitted, and an update on `trunk` writes it. An edit of a file that the
 /// stock tip changed is refused with the way to keep it.
 fn a_stock_tip_that_needs_a_merge_or_holds_a_private_path() {
     let f = Fixture::new();
@@ -1480,8 +1427,8 @@ fn a_stock_tip_that_needs_a_merge_or_holds_a_private_path() {
 }
 
 #[test]
-/// The rows of a stock tip that holds the path of a private file give the checks of
-/// the oracle.
+/// The rows of a stock tip that holds the path of the private working file of a private
+/// branch give the checks of the oracle.
 fn a_stock_tip_that_holds_a_private_path() {
     let f = Fixture::gossil();
     f.apply("collide");
@@ -1654,16 +1601,12 @@ fn a_stock_branch_from_a_privately_tagged_check_in() {
 }
 
 /// Give the fixture a shared check-in that `commit --tag dual` tags, then a private tag
-/// of the same name on the checkout, and return the full hash of the shared check-in.
+/// of the same name on the leaf of the private branch `privbranch`, and return the full
+/// hash of the shared check-in.
 fn shared_and_private_tag(f: &Fixture) -> String {
     ok(f.v(&["update", "trunk"]), "update trunk");
     std::fs::write(f.ck.join("hello.py"), "print('dual')\n").unwrap();
-    f.commit(
-        Some("shared"),
-        "Tag dual",
-        "2026-12-03T09:00:00.000",
-        &["--tag", "dual"],
-    );
+    f.commit("Tag dual", "2026-12-03T09:00:00.000", &["--tag", "dual"]);
     let shared = one(
         &f.repo,
         "SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='sym-dual' AND b.rid NOT IN(SELECT rid FROM private)",
@@ -1677,7 +1620,7 @@ fn shared_and_private_tag(f: &Fixture) -> String {
             "--date-override",
             "2026-12-03T09:01:00.000",
             "dual",
-            "current",
+            "privbranch",
         ]),
         "private dual",
     );
@@ -1916,18 +1859,23 @@ fn a_public_check_in_that_names_a_private_file() {
     f.verified();
 }
 
-/// The hash of the private check-in at the head of the checkout. A publish of it
-/// leaves the checkout at a head that is no longer private.
+/// The hash of the leaf of the private branch `privbranch`. A publish of it leaves a
+/// public check-in whose parent is private.
 fn private_tip(f: &Fixture) -> String {
-    one(&f.repo, "SELECT combined_head FROM g_checkout")
+    one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.comment LIKE 'Idea PRIVBRANCHCOMMENT%'",
+    )
 }
 
 /// The checks after `fossil publish` of the private tip, or a stock `fossil amend` of
 /// its comment: verify and each write refuse the file alike, and the backup recovers.
 fn tip_checks(f: &Fixture, name: &str) {
-    // The public check-in names the private check-in before it as a parent.
+    // The published leaf names the private check-in before it as a parent, and holds a
+    // version of the private working file that no public check-in held. The rule names
+    // that file first.
     let words = if name == "publish-tip" {
-        "as a parent"
+        "was private content before the check-in"
     } else {
         "which this build does not read"
     };
@@ -1942,8 +1890,8 @@ fn tip_checks(f: &Fixture, name: &str) {
 
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
-/// `fossil publish` of the private tip makes public a check-in whose parent is private,
-/// and leaves the checkout at a head that is no longer private. A stock `fossil amend
+/// `fossil publish` of the leaf of a private branch makes public a check-in whose
+/// parent is private. A stock `fossil amend
 /// --comment` of the private tip writes a private control artifact with a card that
 /// this build does not read. Verify and each write refuse both by name, with the
 /// recovery.
@@ -2102,18 +2050,16 @@ fn a_stock_attachment_on_a_private_task_is_refused() {
 const EQUAL_BYTES: &[(&str, &str)] = &[("empty", ""), ("bytes", "the same words\n")];
 
 /// Commit the private files of the cases of equal bytes, `notes/empty.txt` and
-/// `notes/bytes.txt`.
+/// `notes/bytes.txt`, on the private branch `privbranch`, and go back to `trunk`.
 fn equal_setup(f: &Fixture) {
+    ok(f.v(&["update", "privbranch"]), "update privbranch");
     for (name, text) in EQUAL_BYTES {
         let path = format!("notes/{name}.txt");
         std::fs::write(f.ck.join(&path), text).unwrap();
         ok(f.v(&["add", "--path", &path]), "add");
-        ok(
-            f.v(&["scope", "--scope", "private", "--path", &path]),
-            "scope",
-        );
     }
-    f.commit(None, "PRIVEQUAL", "2026-12-01T09:30:00", &[]);
+    f.commit("PRIVEQUAL", "2026-12-01T09:30:00", &[]);
+    ok(f.v(&["update", "trunk"]), "update trunk");
 }
 
 /// The checks of a case of equal bytes. The empty file shows nothing, so verify and
@@ -2144,7 +2090,7 @@ fn equal_checks(f: &Fixture, bytes: &str, way: &str, oracle: bool) {
     let order = [
         "Do not push this file",
         "restore the backup",
-        "gos v scope --scope shared",
+        "commit the working file in a working copy on a shared branch",
     ];
     let places: Vec<usize> = order
         .iter()
@@ -2158,14 +2104,13 @@ fn equal_checks(f: &Fixture, bytes: &str, way: &str, oracle: bool) {
     f.restore();
     f.verified();
     if oracle && way != "direct" {
-        // The recovery: publish the bytes with gos, then the clone pushes the same
-        // check-in again, which Gossil now admits.
+        // The recovery: publish the bytes with a commit on `trunk`, then the clone
+        // pushes the same check-in again, which Gossil now admits.
         let path = format!("notes/{bytes}.txt");
-        ok(
-            f.v(&["scope", "--scope", "shared", "--path", &path]),
-            "scope",
-        );
-        f.commit(Some("shared"), "publish", "2026-12-01T09:40:00.000", &[]);
+        std::fs::create_dir_all(f.ck.join("notes")).unwrap();
+        std::fs::write(f.ck.join(&path), "the same words\n").unwrap();
+        ok(f.v(&["add", "--path", &path]), "add");
+        f.commit("publish", "2026-12-01T09:40:00.000", &[]);
         f.push_back();
         f.verified();
         f.owner_commits(3);
@@ -2372,7 +2317,7 @@ fn a_stock_commit_of_private_bytes_is_refused() {
         f.fossil(&direct, &["open", "--force", &repo, "trunk"]),
         "open the file",
     );
-    std::fs::copy(f.ck.join("notes/plan.md"), direct.join("copy.md")).unwrap();
+    std::fs::write(direct.join("copy.md"), PLAN).unwrap();
     ok(f.fossil(&direct, &["add", "copy.md"]), "add");
     ok(
         f.fossil(
@@ -2494,12 +2439,7 @@ const ARRIVALS: [(&str, &str); 8] = [
 fn arrival_setup(f: &Fixture, name: &str) {
     if name == "arrival-cancel-trunk" || name == "arrival-raw-closed" {
         std::fs::write(f.ck.join("README.md"), "# Hello\nsecond\n").unwrap();
-        f.commit(
-            Some("shared"),
-            "second shared",
-            "2026-12-01T12:00:00.000",
-            &[],
-        );
+        f.commit("second shared", "2026-12-01T12:00:00.000", &[]);
     }
 }
 
@@ -2570,11 +2510,7 @@ fn arrival_write(f: &Fixture, name: &str) {
             direct(&["test-content-put", raw.to_str().unwrap()]);
         }
         "arrival-private-basis" => {
-            let tip = one(
-                &f.repo,
-                "SELECT combined_head FROM g_checkout WHERE checkout_id='work'",
-            );
-            direct(&["branch", "new", "leaked", &tip]);
+            direct(&["branch", "new", "leaked", &private_tip(f)]);
         }
         _ => unreachable!("{name}"),
     }
@@ -2606,8 +2542,6 @@ fn arrival_checks(f: &Fixture, two: &Path, words: &str) {
             "two",
             "--date-override",
             "2026-12-02T10:00:00.000",
-            "--scope",
-            "shared",
         ],
         vec![
             "commit",
@@ -2618,8 +2552,8 @@ fn arrival_checks(f: &Fixture, two: &Path, words: &str) {
             "two",
             "--date-override",
             "2026-12-02T10:00:00.000",
-            "--scope",
-            "private",
+            "--branch",
+            "two",
         ],
         vec!["update"],
     ] {
@@ -2791,7 +2725,7 @@ fn direct_commit(f: &Fixture, version: &str, steps: &[(&str, &str, &[&str])]) {
     );
     for (step, (comment, date, extra)) in steps.iter().enumerate() {
         if step == 0 {
-            std::fs::copy(f.ck.join("notes/plan.md"), direct.join("copy.md")).unwrap();
+            std::fs::write(direct.join("copy.md"), PLAN).unwrap();
             ok(f.fossil(&direct, &["add", "copy.md"]), "add");
         } else if step == 1 {
             ok(f.fossil(&direct, &["rm", "copy.md"]), "rm");
@@ -2825,8 +2759,6 @@ fn exposed_off_tip_checks(f: &Fixture) {
     let commit = refused(
         f.v(&[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -2843,10 +2775,12 @@ fn exposed_off_tip_checks(f: &Fixture) {
         one(&f.repo, "SELECT count(*) FROM event WHERE type='ci'"),
         checkins
     );
+    // The refused update wrote no working file of a stock check-in.
     assert_eq!(
-        std::fs::read_to_string(f.ck.join("notes/plan.md")).unwrap(),
-        "secret plan PRIVSECRET\n"
+        std::fs::read_to_string(f.ck.join("README.md")).unwrap(),
+        "# Hello\n"
     );
+    assert!(!f.ck.join("copy.md").exists() && !f.ck.join("more.txt").exists());
     // A revert is a write too, so it refuses as well; the backup recovers.
     refused(f.v(&["revert", "--path", "hello.py"]), 1, "revert");
     f.restore();
@@ -2918,8 +2852,6 @@ fn private_name_branch_checks(f: &Fixture) {
     let commit = refused(
         f.v(&[
             "commit",
-            "--scope",
-            "shared",
             "--all-tracked",
             "--user",
             "me",
@@ -3258,7 +3190,7 @@ fn verify_refuses_stock_rows_that_differ() {
         ),
         (
             "pull-order",
-            "UPDATE tag SET tagid=23 WHERE tagid=22; UPDATE tagxref SET tagid=23 WHERE tagid=22",
+            "UPDATE tag SET tagid=22 WHERE tagid=21; UPDATE tagxref SET tagid=22 WHERE tagid=21",
             "recording native projection differs",
         ),
         (
@@ -3980,11 +3912,16 @@ fn a_stock_erase_of_the_newest_artifact_is_refused() {
 fn a_stock_erase_of_the_head_of_the_checkout() {
     for (scope, path) in [("shared", "hello.py"), ("private", "notes/plan.md")] {
         let f = Fixture::gossil();
-        ok(f.v(&["update"]), "update");
+        let branch = if scope == "shared" {
+            "trunk"
+        } else {
+            "privbranch"
+        };
+        ok(f.v(&["update", branch]), "update");
         let mut text = std::fs::read_to_string(f.ck.join(path)).unwrap();
         text.push_str("head\n");
         std::fs::write(f.ck.join(path), text).unwrap();
-        f.commit(Some(scope), "head", "2026-12-03T10:00:00.000", &[]);
+        f.commit("head", "2026-12-03T10:00:00.000", &[]);
         exec(&f.repo, "PRAGMA wal_checkpoint(TRUNCATE)");
         f.save_backup();
         assert_eq!(
@@ -4114,7 +4051,7 @@ fn a_stock_check_in_dated_at_its_parent_is_admitted() {
     let mut text = std::fs::read_to_string(f.ck.join("hello.py")).unwrap();
     text.push_str("x\n");
     std::fs::write(f.ck.join("hello.py"), text).unwrap();
-    f.commit(Some("shared"), "after", "2026-12-01T10:00:00.000", &[]);
+    f.commit("after", "2026-12-01T10:00:00.000", &[]);
     f.verified();
 }
 
@@ -4136,4 +4073,130 @@ fn two_stock_check_ins_at_one_date_are_admitted() {
         f.verified();
         ok(f.v(&["status"]), "status");
     }
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock `fossil publish` of the leaf p3 of the private branch `priv` leaves its
+/// ancestors p1 and p2 in Fossil's `private` table. A read goes on with a note, and
+/// shows p1 and p2 as private and p3 as public. `branch list -a` lists `priv` once, as
+/// stock `fossil branch list -a` does. `verify` and a write still refuse the SQLite
+/// file.
+fn a_read_after_a_stock_publish_of_a_private_leaf_keeps_its_ancestors_private() {
+    let mut f = Fixture::bare();
+    f.fossil = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let repo = f.repo.to_str().unwrap().to_owned();
+    std::fs::write(f.ck.join("a.txt"), "a\n").unwrap();
+    ok(f.v(&["add", "--path", "a.txt"]), "add");
+    f.commit("base", "2026-12-01T09:01:00", &[]);
+    for (n, (comment, extra)) in [
+        ("p1", &["--branch", "priv"][..]),
+        ("p2", &[][..]),
+        ("p3", &[][..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut text = std::fs::read_to_string(f.ck.join("a.txt")).unwrap();
+        text.push_str(comment);
+        text.push('\n');
+        std::fs::write(f.ck.join("a.txt"), text).unwrap();
+        f.commit(comment, &format!("2026-12-01T09:0{}:00", n + 2), extra);
+    }
+    let p3 = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.comment='p3'",
+    );
+    ok(f.fossil(&f.home, &["publish", "-R", &repo, &p3]), "publish");
+    assert_eq!(
+        rows(
+            &f.repo,
+            "SELECT e.comment FROM event e JOIN private p ON p.rid=e.objid ORDER BY e.mtime"
+        ),
+        ["p1", "p2"]
+    );
+    let note = format!(
+        "NOTE: the working copy is at the check-in {p3}, which Gossil wrote private and which is now public"
+    );
+    let timeline = f.v(&["timeline"]);
+    let stderr = String::from_utf8_lossy(&timeline.stderr).into_owned();
+    assert!(stderr.contains(&note), "{stderr}");
+    let flags: Vec<(String, bool)> = ok(timeline, "timeline")
+        .lines()
+        .map(|line| {
+            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                entry["comment"].as_str().unwrap().to_owned(),
+                entry["private"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let flag = |comment: &str| flags.iter().find(|(c, _)| c == comment).unwrap().1;
+    assert_eq!(
+        [flag("p3"), flag("p2"), flag("p1"), flag("base")],
+        [false, true, true, false],
+        "{flags:?}"
+    );
+    let text = ok(f.v(&["timeline", "--format", "text"]), "timeline text");
+    for (comment, private) in [("p3", false), ("p2", true), ("p1", true)] {
+        let line = text
+            .lines()
+            .find(|line| line.ends_with(&format!(" {comment} (user: me tags: priv)")))
+            .unwrap_or_else(|| panic!("{comment}: {text}"));
+        assert_eq!(line.contains("*PRIVATE*"), private, "{line}");
+    }
+    let list = f.v(&["branch", "list", "-a"]);
+    assert!(
+        String::from_utf8_lossy(&list.stderr).contains(&note),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let list = ok(list, "branch list");
+    let stock = ok(
+        f.fossil(&f.home, &["branch", "list", "-a", "-R", &repo]),
+        "fossil branch list",
+    );
+    let names = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.get(3..).unwrap_or_default().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&list), ["priv", "trunk"], "{list}");
+    assert_eq!(names(&list), names(&stock), "{list}{stock}");
+    assert_eq!(list, " * priv\n   trunk\n");
+    let message = f.verify_refuses();
+    assert!(
+        message.contains(&format!("was private content before the check-in {p3}")),
+        "{message}"
+    );
+    let update = refused(f.v(&["update"]), 1, "update");
+    assert!(update.contains("Do not push this file"), "{update}");
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just shared-oracle"]
+/// A stock commit after `fossil hash-policy sha1` in a clone, pushed back, adds a
+/// check-in with a SHA1 name. Gossil reads only SHA3-256 check-ins, so `update`,
+/// `verify` and `timeline` refuse it with the message of the hash policy.
+fn a_stock_sha1_check_in_is_refused_by_its_hash_policy() {
+    const POLICY: &str = "recording manifest hash policy";
+    let f = Fixture::with_fossil(Fixture::minimal());
+    f.team(&["hash-policy", "sha1"]);
+    f.team_edit("hello.py", "print('team')\n");
+    f.team_commit("Team SHA1", "2026-12-01T09:03:00", &["--allow-older"]);
+    f.push_back();
+    let sha1 = one(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.comment='Team SHA1'",
+    );
+    assert_eq!(sha1.len(), 40, "{sha1}");
+    let update = refused(f.v(&["update"]), 1, "update");
+    assert!(update.starts_with(POLICY), "{update}");
+    assert!(update.contains(&sha1), "{update}");
+    let verify = f.verify_refuses();
+    assert!(verify.starts_with(POLICY), "{verify}");
+    let timeline = refused(f.v(&["timeline"]), 1, "timeline");
+    assert!(timeline.contains(POLICY), "{timeline}");
 }

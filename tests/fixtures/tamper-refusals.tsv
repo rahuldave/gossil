@@ -1,11 +1,11 @@
-DELETE FROM blob WHERE uuid=(SELECT combined_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup
+DELETE FROM blob WHERE uuid=(SELECT shared_head FROM g_checkout)	the admitted mark in g_admitted differs from the file: it names an artifact or a receive record past the end of the file, so the file lost its newest rows. A stock command that removes artifacts, such as fossil test-content-erase, does this, and so does an edit of the file by hand. Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP, then make again each gos change that you made after that backup
 DELETE FROM config WHERE name='server-code'	native server identity unavailable
 DELETE FROM g_checkout_owner	unsupported native checkout inventory
 DELETE FROM g_local_owner	local repository binding unavailable
 DELETE FROM g_vvar	recording native checkout keys
-DELETE FROM leaf WHERE rid<>1	recording checkout version is not on the private line
+DELETE FROM leaf WHERE rid<>1	recording checkout head is not a check-in of the history
 DELETE FROM mlink	recording native projection differs
-DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, publish the file with gos v scope --scope shared --path PATH and a shared commit in that backup; a stock check-in of the same bytes is then admitted
+DELETE FROM private	the file HASH was private content before the check-in HASH that stock Fossil added (by Owner, 2026-11-20 00:00:01) named it, and Fossil made it public without a publication by Gossil; a push from this file would send it. Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted
 DELETE FROM tagxref WHERE tagid=8	root branch crosslinks differ from canonical bytes
 DROP INDEX delta_i1	missing required repository catalog object
 INSERT INTO event(type,mtime,objid) VALUES('ci',2461363.5,2)	recording native projection differs
@@ -14,8 +14,9 @@ INSERT INTO g_admission VALUES('hash','owner_unclassified','test')	unsupported n
 INSERT INTO g_checkout VALUES('checkout','/tmp','root',NULL,0,0,'ready')	unsupported populated catalog7 checkout scope
 INSERT INTO g_diagnostic VALUES('scope','ticket','hash','field','code','detail')	unsupported nonempty table: g_diagnostic
 INSERT INTO g_gest_tags VALUES('scope','tag','tag','2026','2026')	unsupported nonempty table: g_gest_tags
-INSERT INTO g_path_scope VALUES('work','first','private',NULL)	recording pending counter unreachable
-INSERT INTO g_path_scope VALUES('work','first','shared',NULL)	recording pending counter unreachable
+INSERT INTO g_path_scope VALUES('work','a','private',NULL)	unsupported nonempty table: g_path_scope
+INSERT INTO g_path_scope VALUES('work','first','private',NULL)	unsupported nonempty table: g_path_scope
+INSERT INTO g_path_scope VALUES('work','first','shared',NULL)	unsupported nonempty table: g_path_scope
 INSERT INTO g_pending_path(checkout_id,path,action,selected_scope) VALUES('work','first','remove','shared')	unsupported nonempty table: g_pending_path
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'FIRST',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
 INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'first/child',origname,mhash,inode,ctime FROM g_vfile	recording tracked alias
@@ -54,7 +55,6 @@ UPDATE g_checkout SET pending_version='invalid'	unsupported recording checkout s
 UPDATE g_checkout SET pending_version=0	unsupported recording checkout state
 UPDATE g_checkout SET pending_version=0.5	unsupported recording checkout state
 UPDATE g_checkout_owner SET owner_id='other'	unsupported recording checkout state
-DELETE FROM g_path_scope WHERE path='a'	recording historical private scope missing
 UPDATE g_public_receipt SET native_hash=CAST(native_hash AS BLOB)	corrupt public root binding
 UPDATE g_public_receipt SET validation_class='independent-public-receipt'	unsupported required public graph closure
 UPDATE g_storage SET checkout_count=1	unsupported populated catalog7 checkout scope

@@ -5,10 +5,9 @@
 //! [`crate::glob`], the format of `ignore-glob`. `gos v init` writes
 //! [`DEFAULT_AGENTIC_GLOB`], and an absent row means an empty list.
 //!
-//! A path that a pattern matches is an agentic path. When `gos v add` first tracks an
-//! agentic path, it stores the private scope for it in the same transaction. A path
-//! that matches no pattern is a code path. As in the first tracking cut, a code path
-//! needs an explicit scope.
+//! A path that a pattern matches is an agentic path, and a path that matches no
+//! pattern is a code path. In this build the list changes no add and no commit, so a
+//! commit on `trunk` publishes a tracked agentic working file.
 //!
 //! The row is local to the repository file. Fossil's network sync and clone do not
 //! send it, because the name is not in the `aConfig` table of Fossil's `configure.c`.
@@ -205,6 +204,13 @@ impl Roles {
     /// Whether a pattern matches the path. With no list, no path is agentic.
     /// # Errors
     /// Refuses a path over 1 MiB, far over the ceiling of a tracked path.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "an add writes no scope now; the compartments of the next change read the roles again"
+        )
+    )]
     pub(super) fn agentic(&self, path: &str) -> Result<bool, StorageError> {
         let Some(glob) = &self.0 else {
             return Ok(false);
@@ -299,9 +305,8 @@ impl LocalOwnerRepository {
     /// Replace the list of path patterns that make a path agentic.
     ///
     /// The write first checks each pattern and the list, then runs the checks of every
-    /// write, and writes the row in the same transaction. It changes no stored scope,
-    /// because the list gives the scope of a path only when an add first tracks it. It also
-    /// replaces a stored value that is not valid.
+    /// write, and writes the row in the same transaction. It changes no tracked working
+    /// file. It also replaces a stored value that is not valid.
     /// # Arguments
     /// * `patterns` - The new list, in order, with at least one pattern.
     /// * `limits` - The ceilings of one artifact and one row.

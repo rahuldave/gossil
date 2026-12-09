@@ -434,8 +434,7 @@ async fn catalog1_never_admits_native_pending_additions() {
         repository_id: "0123456789abcdef0123456789abcdef01234567".into(),
         checkout_id: "legacy".into(),
         registered_root: root.clone(),
-        shared_head: String::new(),
-        combined_head: None,
+        head: String::new(),
         generation: 0,
         pending_version: 0,
     };
@@ -531,16 +530,15 @@ async fn foreign_and_altered_expected_views_preserve_all_state() {
     let before = disk_state(&path).await;
     let foreign_before = disk_state(&foreign_path).await;
     let mut candidates = vec![foreign, initial];
-    for index in 0..7 {
+    for index in 0..6 {
         let mut changed = view.clone();
         match index {
             0 => changed.repository_id = "different-repository".into(),
             1 => changed.checkout_id = "different-checkout".into(),
             2 => changed.registered_root = foreign_root.clone(),
-            3 => changed.shared_head = "different-head".into(),
-            4 => changed.combined_head = Some("different-combined".into()),
-            5 => changed.generation = 1,
-            6 => changed.pending_version = view.pending_version + 1,
+            3 => changed.head = "different-head".into(),
+            4 => changed.generation = 1,
+            5 => changed.pending_version = view.pending_version + 1,
             _ => unreachable!(),
         }
         candidates.push(changed);

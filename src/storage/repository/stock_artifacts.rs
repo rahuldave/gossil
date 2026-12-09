@@ -378,7 +378,7 @@ impl super::LocalOwnerRepository {
             let rows = bounded_rows(
                 &mut tx,
                 "WITH head AS (SELECT b.rid,coalesce((SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),'trunk') AS branch FROM blob b WHERE b.uuid=?1) SELECT CAST(b.uuid AS BLOB),CAST(head.branch AS BLOB),CAST(coalesce(e.user,'') AS BLOB),CAST(coalesce(datetime(e.mtime),'') AS BLOB),EXISTS(SELECT 1 FROM leaf h WHERE h.rid=head.rid) FROM head,leaf l JOIN blob b ON b.rid=l.rid JOIN event e ON e.objid=l.rid JOIN tagxref x ON x.rid=l.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=head.branch WHERE l.rid<>head.rid AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid) AND NOT EXISTS(SELECT 1 FROM tagxref c WHERE c.rid=l.rid AND c.tagid=9 AND c.tagtype>0) AND NOT EXISTS(SELECT 1 FROM g_public_receipt r WHERE r.native_hash=b.uuid AND r.supporting_root=b.uuid) ORDER BY l.rid",
-                vec![Value::Text(view.shared_head.clone())],
+                vec![Value::Text(view.head.clone())],
                 limits.parser.entries.saturating_add(1),
                 limits.parser.input_bytes,
                 &mut budget,
@@ -397,7 +397,7 @@ impl super::LocalOwnerRepository {
                     || bounded_scalar(
                         &mut tx,
                         FOLLOWS,
-                        vec![Value::Text(hash.clone()), Value::Text(view.shared_head.clone())],
+                        vec![Value::Text(hash.clone()), Value::Text(view.head.clone())],
                         &mut budget,
                     )
                     .await?

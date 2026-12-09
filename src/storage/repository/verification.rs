@@ -25,7 +25,7 @@ pub(crate) const UNMETERED: u64 = 1 << 60;
 /// fixed entry ceiling of a command. The proof reads the rows of a check-in or an
 /// issue by key, and most other tables in pages. It still reads a few small tables
 /// whole, such as `tag`, `leaf` and `g_vfile`.
-const ROWS: &str = "SELECT (SELECT count(*) FROM blob)+(SELECT count(*) FROM event)+(SELECT count(*) FROM tag)+(SELECT count(*) FROM tagxref)+(SELECT count(*) FROM rcvfrom)+(SELECT count(*) FROM ticket)+(SELECT count(*) FROM ticketchng)+(SELECT count(*) FROM filename)+(SELECT count(*) FROM plink)+(SELECT count(*) FROM mlink)+(SELECT count(*) FROM g_vfile)+(SELECT count(*) FROM g_path_scope)+(SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";
+const ROWS: &str = "SELECT (SELECT count(*) FROM blob)+(SELECT count(*) FROM event)+(SELECT count(*) FROM tag)+(SELECT count(*) FROM tagxref)+(SELECT count(*) FROM rcvfrom)+(SELECT count(*) FROM ticket)+(SELECT count(*) FROM ticketchng)+(SELECT count(*) FROM filename)+(SELECT count(*) FROM plink)+(SELECT count(*) FROM mlink)+(SELECT count(*) FROM g_vfile)+(SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";
 
 /// The first artifacts that stock Fossil added above the mark of `g_admitted`, with the
 /// kind, the user and the date of each one that has an event.

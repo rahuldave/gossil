@@ -447,23 +447,21 @@ impl Fixture {
             .args(["--checkout", "work"]);
         result
     }
-    /// Add and explicitly scope one real regular file through accepted commands.
+    /// Add one real regular working file through accepted commands.
     /// # Arguments
     /// * `path` - Exact fixture relative path.
     /// * `bytes` - Initial working bytes.
     /// # Panics
     /// Panics on filesystem or producer command failure.
-    fn add_private(&self, path: &str, bytes: &[u8]) {
+    fn add_file(&self, path: &str, bytes: &[u8]) {
         std::fs::write(self.root.join(path), bytes).unwrap();
         let binary = env!("CARGO_BIN_EXE_gossil");
         setup_ok(run(self
             .operation(binary, "vcs", "add")
             .args(["--path", path])));
-        setup_ok(run(self
-            .operation(binary, "vcs", "scope")
-            .args(["--path", path, "--scope", "private"])));
     }
-    /// Commit actual changed content with literal native metadata.
+    /// Commit actual changed content with literal native metadata on the private branch
+    /// `notes`. The first commit, from `trunk`, starts the branch.
     /// # Arguments
     /// * `actor` - Exact U-card input.
     /// * `comment` - Exact nonempty C-card input supported by the accepted CLI producer.
@@ -473,11 +471,15 @@ impl Fixture {
     /// # Panics
     /// Panics when the accepted producer fails or returns an unexpected head.
     fn commit(&self, actor: &str, comment: &str, date: &str) -> String {
+        let start = sql(identity(
+            &self.repo,
+            "SELECT CASE WHEN EXISTS(SELECT 1 FROM private) THEN 'later' ELSE 'start' END",
+        )) == "start";
+        let branch: &[&str] = if start { &["--branch", "notes"] } else { &[] };
         setup_ok(run(self
             .operation(env!("CARGO_BIN_EXE_gossil"), "vcs", "commit")
+            .args(branch)
             .args([
-                "--scope",
-                "private",
                 "--all-tracked",
                 "--user",
                 actor,
@@ -488,7 +490,7 @@ impl Fixture {
             ])));
         let hash = sql(identity(
             &self.repo,
-            "SELECT combined_head FROM g_checkout WHERE checkout_id='work'",
+            "SELECT shared_head FROM g_checkout WHERE checkout_id='work'",
         ));
         let native = sql(manifest(&self.repo, &hash));
         assert_eq!(card(&native, b'D'), date.as_bytes());
@@ -529,18 +531,6 @@ fn ndjson(
     )
 }
 
-/// Name the private line of a repository, as its manifests name it.
-/// # Arguments
-/// * `repo` - The repository.
-/// # Returns
-/// `gossil-private/` and the server code of the repository.
-fn private_line(repo: &Path) -> String {
-    sql(identity(
-        repo,
-        "SELECT 'gossil-private/'||value FROM config WHERE name='server-code'",
-    ))
-}
-
 /// Require complete exact successful output and empty diagnostic stream.
 /// # Arguments
 /// * `output` - Fresh product process result.
@@ -572,8 +562,8 @@ fn all_aliases_report_complete_native_history_after_dirty_deleted_pending_and_re
     assert_eq!(card(&root_native, b'U'), "Róot 雪".as_bytes());
     assert_eq!(card(&root_native, b'D'), b"2026-11-20T00:00:00.000");
     assert_eq!(card(&root_native, b'C'), b"initial empty check-in");
-    f.add_private("first", b"first recorded bytes");
-    f.add_private("deleted", b"later missing on disk");
+    f.add_file("first", b"first recorded bytes");
+    f.add_file("deleted", b"later missing on disk");
     let first = f.commit("First 雪", ".", "2026-11-20T00:00:01");
     std::fs::write(f.root.join("first"), b"second recorded bytes").unwrap();
     let actor = "Zoë 雪 \"actor\" \\ \n\t";
@@ -581,7 +571,7 @@ fn all_aliases_report_complete_native_history_after_dirty_deleted_pending_and_re
     let second = f.commit(actor, comment, "2026-11-20T00:00:02");
     // Parent cards are native ancestry evidence independent of timeline ordering.
     let parent = card(&sql(manifest(&f.repo, &second)), b'P');
-    assert_eq!(parent, format!("{first} {shared}").as_bytes());
+    assert_eq!(parent, first.as_bytes());
     let parent = card(&sql(manifest(&f.repo, &first)), b'P');
     assert_eq!(parent, shared.as_bytes());
     std::fs::write(f.root.join("pending"), b"unrecorded pending addition").unwrap();
@@ -596,9 +586,9 @@ fn all_aliases_report_complete_native_history_after_dirty_deleted_pending_and_re
         "vcs",
         "open",
     )));
-    let line = private_line(&f.repo);
-    let expected = ndjson(&second, "2026-11-20T00:00:02", actor, comment, true, &line)
-        + &ndjson(&first, "2026-11-20T00:00:01", "First 雪", ".", true, &line)
+    let line = "notes";
+    let expected = ndjson(&second, "2026-11-20T00:00:02", actor, comment, true, line)
+        + &ndjson(&first, "2026-11-20T00:00:01", "First 雪", ".", true, line)
         + &ndjson(
             &shared,
             "2026-11-20T00:00:00.000",
@@ -759,7 +749,7 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
     ]);
     for mutation in shares::share(corruptions, part, METADATA_PARTS) {
         let f = Fixture::new("Owner");
-        f.add_private("first", b"recorded bytes");
+        f.add_file("first", b"recorded bytes");
         f.commit("Owner", "recorded comment", "2026-11-20T00:00:01");
         assert_eq!(
             std::fs::metadata(&f.repo).unwrap().permissions().mode() & 0o777,
@@ -775,8 +765,9 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
                 "projection"
             }
         } else if mutation == "DELETE FROM private" {
-            // Open refuses a private head that is no longer private, and names the
-            // file that the change made public.
+            // A read goes on at a private head that is no longer private, with a note.
+            // The full proof of verify refuses it, and names the working file that the
+            // change made public.
             "was private content before the check-in"
         } else if mutation.contains("generation") {
             "unsupported recording checkout state"
@@ -793,8 +784,6 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
             Some("recorded event metadata must be original text")
         } else if mutation.contains("char(65,0,66)") || mutation.contains("forged metadata") {
             Some("recorded event metadata differs from its manifest")
-        } else if mutation == "DELETE FROM private" {
-            Some("was private content before the check-in")
         } else if mutation.contains("generation") {
             Some("unsupported recording checkout state")
         } else {
@@ -805,10 +794,23 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse(part: usize) {
             if let Some(guard) = timeline_guard {
                 assert_eq!(output.status.code(), Some(1), "admitted {mutation}");
                 assert!(output.stdout.is_empty(), "partial history for {mutation}");
-                let diagnostic = String::from_utf8(output.stderr).unwrap();
+                let diagnostic = String::from_utf8_lossy(&output.stderr);
                 assert!(
                     diagnostic.contains(guard),
                     "wrong refusal for {mutation}: {diagnostic}"
+                );
+            }
+            if mutation == "DELETE FROM private" {
+                // A read does not prove the public artifacts. It reads on, and names the
+                // private head that is now public and gos v verify.
+                assert_eq!(output.status.code(), Some(0), "{mutation}");
+                let diagnostic = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    diagnostic.contains("NOTE: the working copy is at the check-in")
+                        && diagnostic
+                            .contains("which Gossil wrote private and which is now public")
+                        && diagnostic.contains("run gos v verify"),
+                    "no note for {mutation}: {diagnostic}"
                 );
             }
             assert_eq!(sql(snapshot(&f.repo)), before, "repaired {mutation}");
@@ -884,7 +886,7 @@ fn metadata_types_nuls_tampering_amendments_and_authority_refuse_5() {
 /// Panics if a closed pipe succeeds, loses its cause or changes durable/working state.
 fn closed_stdout_retains_io_cause_and_preserves_existing_commits() {
     let f = Fixture::new("Owner");
-    f.add_private("first", b"recorded bytes");
+    f.add_file("first", b"recorded bytes");
     let head = f.commit("Owner", "durable before read", "2026-11-20T00:00:01");
     let shared = sql(identity(
         &f.repo,
@@ -896,7 +898,7 @@ fn closed_stdout_retains_io_cause_and_preserves_existing_commits() {
         "Owner",
         "durable before read",
         true,
-        &private_line(&f.repo),
+        "notes",
     ) + &ndjson(
         &shared,
         "2026-11-20T00:00:00.000",
@@ -934,14 +936,14 @@ fn closed_stdout_retains_io_cause_and_preserves_existing_commits() {
 /// Panics if an empty comment is accepted, fails for another cause or changes state.
 fn empty_comment_is_a_producer_refusal_without_mutation() {
     let f = Fixture::new("Owner");
-    f.add_private("first", b"candidate recorded bytes");
+    f.add_file("first", b"candidate recorded bytes");
     let before = sql(snapshot(&f.repo));
     let files = tree(&f.root);
     let output = run(f
         .operation(env!("CARGO_BIN_EXE_gossil"), "vcs", "commit")
         .args([
-            "--scope",
-            "private",
+            "--branch",
+            "notes",
             "--all-tracked",
             "--user",
             "Owner",

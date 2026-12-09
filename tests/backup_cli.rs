@@ -146,31 +146,34 @@ impl Repo {
 
     /// Commit the tracked files of checkout `id` with `comment`.
     fn commit_as(&self, id: &str, comment: &str) -> Output {
+        self.commit_with(id, comment, &[])
+    }
+
+    /// Commit the tracked files of checkout `id` with `comment` and the options `extra`.
+    fn commit_with(&self, id: &str, comment: &str, extra: &[&str]) -> Output {
         let second = self
             .second
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
         let date = format!("2026-12-08T10:{:02}:{:02}", second / 60, second % 60);
-        self.v(
-            id,
-            &[
-                "commit",
-                "--all-tracked",
-                "--user",
-                "me",
-                "--comment",
-                comment,
-                "--date-override",
-                &date,
-            ],
-        )
+        let mut args = vec![
+            "commit",
+            "--all-tracked",
+            "--user",
+            "me",
+            "--comment",
+            comment,
+            "--date-override",
+            &date,
+        ];
+        args.extend_from_slice(extra);
+        self.v(id, &args)
     }
 
-    /// Add a private file in checkout `id`.
+    /// Write and add a working file in checkout `id`.
     fn add(&self, id: &str, path: &str, bytes: &[u8]) {
         std::fs::write(self.root(id).join(path), bytes).unwrap();
         ok(self.v(id, &["add", "--path", path]));
-        ok(self.v(id, &["scope", "--scope", "private", "--path", path]));
     }
 
     /// Give the status lines of checkout `id`, without the legend.
@@ -236,12 +239,13 @@ fn one_named(home: &Path, prefix: &str) -> PathBuf {
     found[0].clone()
 }
 
-/// Make a repository with checkout `a` and one private commit.
+/// Make a repository with checkout `a` and one commit, which starts the private
+/// branch `notes`. Each later commit of `a` follows it on that branch.
 fn one_commit() -> Repo {
     let r = Repo::new();
     ok(r.open("a"));
     r.add("a", "notes.txt", b"one\n");
-    ok(r.commit("a"));
+    ok(r.commit_with("a", "work", &["--branch", "notes"]));
     r
 }
 
@@ -414,7 +418,7 @@ fn a_restore_with_several_checkouts() {
         "verified: 1 check-ins, 0 issues, 16 tables compared\n"
     );
     assert_eq!(r.version("a"), before);
-    assert_eq!(r.status("a"), "E\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "E\t\"notes.txt\"\n");
     assert_eq!(r.status("b"), "");
     let refused = fails(r.v("c", &["status"]), 1);
     assert!(
@@ -470,7 +474,7 @@ fn a_restore_beside_an_open_log_keeps_the_file_whole() {
         r.verify(&r.repo),
         "verified: 1 check-ins, 0 issues, 16 tables compared\n"
     );
-    assert_eq!(r.status("a"), "E\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "E\t\"notes.txt\"\n");
 }
 
 #[test]
@@ -491,17 +495,11 @@ fn a_restore_shows_how_to_record_lost_work_again() {
     ok(r.commit("a"));
     let text = ok(r.restore("b.gossil"));
     assert!(text.contains("Run gos v rm again for each file removed after the backup, and gos v add for each file added after it."));
-    assert_eq!(
-        r.status("a"),
-        "!\tprivate\t\"gone.txt\"\nE\tprivate\t\"notes.txt\"\n"
-    );
+    assert_eq!(r.status("a"), "!\t\"gone.txt\"\nE\t\"notes.txt\"\n");
     ok(r.v("a", &["rm", "--path", "gone.txt"]));
     r.add("a", "new.txt", b"new\n");
     ok(r.commit("a"));
-    assert_eq!(
-        r.status("a"),
-        "R\tprivate\t\"new.txt\"\nR\tprivate\t\"notes.txt\"\n"
-    );
+    assert_eq!(r.status("a"), "R\t\"new.txt\"\nR\t\"notes.txt\"\n");
     assert!(
         r.verify(&r.repo).contains("3 check-ins"),
         "{}",
@@ -543,7 +541,7 @@ fn a_restore_recovers_lost_tables_and_refuses_the_wrong_file() {
     assert_eq!(fails(r.backup("lost.gossil", &[]), 78).lines().count(), 1);
     std::fs::copy(&r.repo, r.home.join("lost-copy.gossil")).unwrap();
     ok(r.restore("b.gossil"));
-    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "R\t\"notes.txt\"\n");
 
     // Each refusal changes no byte of the repository and keeps no copy of it.
     let kept = |home: &Path| {
@@ -606,7 +604,7 @@ fn a_restore_recovers_lost_tables_and_refuses_the_wrong_file() {
     std::fs::remove_file(&r.repo).unwrap();
     let text = ok(r.restore("b.gossil"));
     assert!(!text.contains("before the restore"), "{text}");
-    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "R\t\"notes.txt\"\n");
     r.verify(&r.repo);
 }
 
@@ -717,7 +715,7 @@ fn a_backup_and_a_restore_refuse_a_damaged_file() {
     );
     assert_eq!(std::fs::read(&clone).unwrap(), image);
     ok(r.restore("b.gossil"));
-    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "R\t\"notes.txt\"\n");
 }
 
 #[test]
@@ -1022,7 +1020,7 @@ fn a_restore_runs_again_after_a_held_lock() {
     assert!(!stderr.contains("move it aside"), "{stderr}");
     let text = ok(out);
     assert!(text.starts_with("Restored repository "), "{text}");
-    assert_eq!(r.status("a"), "R\tprivate\t\"notes.txt\"\n");
+    assert_eq!(r.status("a"), "R\t\"notes.txt\"\n");
 }
 
 #[test]
@@ -1068,7 +1066,7 @@ fn a_checkout_binds_to_a_backup_only_after_its_file_is_gone() {
             "a",
         ],
     ));
-    assert!(status.ends_with("R\tprivate\t\"notes.txt\"\n"), "{status}");
+    assert!(status.ends_with("R\t\"notes.txt\"\n"), "{status}");
 }
 
 #[test]
@@ -1186,30 +1184,16 @@ fn a_restore_keeps_the_lock_of_the_repository() {
 
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just backup-oracle"]
-/// Stock Fossil reads a backup of a repository with shared and private check-ins, and
-/// a backup of `gos` has the same size as the `fossil backup` of the same file.
+/// Stock Fossil reads a backup of a repository with a check-in on a private branch and
+/// one on trunk, and a backup of `gos` has the same size as the `fossil backup` of the
+/// same file.
 fn stock_fossil_reads_a_backup() {
     let r = one_commit();
+    // Back to trunk, which does not hold notes.txt, for a public check-in there.
+    ok(r.v("a", &["update", "trunk"]));
     std::fs::write(r.root("a").join("pub.txt"), b"public\n").unwrap();
     ok(r.v("a", &["add", "--path", "pub.txt"]));
-    ok(r.v("a", &["scope", "--scope", "shared", "--path", "pub.txt"]));
-    let second = r.second.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let date = format!("2026-12-08T10:00:{second:02}");
-    ok(r.v(
-        "a",
-        &[
-            "commit",
-            "--all-tracked",
-            "--scope",
-            "shared",
-            "--user",
-            "me",
-            "--comment",
-            "public",
-            "--date-override",
-            &date,
-        ],
-    ));
+    ok(r.commit_as("a", "public"));
     ok(r.backup("b.gossil", &[]));
     let fossil = PathBuf::from(
         std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
@@ -1375,9 +1359,10 @@ fn a_restore_in_a_checkout_folder_keeps_its_copies_out_of_add() {
     ));
     std::fs::write(r.home.join("notes.txt"), b"one\n").unwrap();
     ok(top(&["add", "--path", "notes.txt"]));
-    ok(top(&["scope", "--scope", "private", "--path", "notes.txt"]));
     ok(top(&[
         "commit",
+        "--branch",
+        "notes",
         "--all-tracked",
         "--user",
         "me",

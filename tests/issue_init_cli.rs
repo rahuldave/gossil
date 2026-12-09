@@ -128,31 +128,30 @@ fn open_checkout(home: &Path) -> PathBuf {
     root
 }
 
-/// Add, scope and commit one new file with the CLI.
+/// Add and commit one new working file with the CLI. The first commit starts the
+/// private branch `notes`, and each later one extends it.
 /// # Arguments
 /// * `home` - The fixture home.
-/// * `n` - The number of the commit, which names the file and the date.
+/// * `n` - The number of the commit, which names the working file and the date.
 fn commit(home: &Path, n: usize) {
     let file = format!("file{n}");
     std::fs::write(home.join("root").join(&file), format!("content {n}")).unwrap();
     vcs(home, &["add", "--path", &file]);
-    vcs(home, &["scope", "--scope", "private", "--path", &file]);
-    vcs(
-        home,
-        &[
-            "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
-            "--user",
-            "tester",
-            "--comment",
-            &format!("commit {n}"),
-            "--date-override",
-            &format!("2099-01-01T00:00:{n:02}"),
-            "--allow-future",
-        ],
-    );
+    let branch: &[&str] = if n == 1 { &["--branch", "notes"] } else { &[] };
+    let comment = format!("commit {n}");
+    let date = format!("2099-01-01T00:00:{n:02}");
+    let mut args = vec!["commit"];
+    args.extend_from_slice(branch);
+    args.extend_from_slice(&[
+        "--user",
+        "tester",
+        "--comment",
+        &comment,
+        "--date-override",
+        &date,
+        "--allow-future",
+    ]);
+    vcs(home, &args);
 }
 
 /// Read the rows of one query on a separate connection.
@@ -221,7 +220,7 @@ fn file_bytes(path: &Path) -> (Vec<u8>, Vec<u8>) {
 /// * `archived` - Whether the project is archived.
 fn store_project(repo: &Path, letter: char, archived: bool) {
     use gossil::gest_project_values::{ProjectValueInputs, project_from_values};
-    use gossil::storage::{IssueLimits, LocalOwnerRepository, PathScope, PrivateIssueRequest};
+    use gossil::storage::{IssueLimits, LocalOwnerRepository, PrivateIssueRequest};
     let stamp = serde_json::json!("2026-11-18T12:00:00Z");
     let project = project_from_values(ProjectValueInputs {
         gest_id: serde_json::json!(letter.to_string().repeat(32)),
@@ -272,7 +271,6 @@ fn store_project(repo: &Path, letter: char, archived: bool) {
                 .create_private_issue(
                     PrivateIssueRequest {
                         artifact: &artifact,
-                        scope: PathScope::Private,
                     },
                     limits,
                 )
@@ -488,10 +486,7 @@ fn vcs_commands_work_before_and_after_init() {
             }
             commit(home, n);
             let status = vcs(home, &["status"]);
-            assert!(
-                status.contains(&format!("R\tprivate\t\"file{n}\"")),
-                "{status}"
-            );
+            assert!(status.contains(&format!("R\t\"file{n}\"")), "{status}");
         }
         assert_eq!(vcs(home, &["timeline"]).lines().count(), 3);
         assert_eq!(vcs(home, &["log"]).lines().count(), 3);

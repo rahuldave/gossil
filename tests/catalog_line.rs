@@ -254,12 +254,10 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
     let (temp, root, _second, repo) = registered_with(binary, "SELECT 1");
     for args in [
         &["add", "--path", "file"][..],
-        &["scope", "--scope", "private", "--path", "file"][..],
         &[
             "commit",
-            "--scope",
-            "private",
-            "--all-tracked",
+            "--branch",
+            "work",
             "--user",
             "CLI Owner",
             "--comment",
@@ -438,17 +436,15 @@ fn invoke(binary: &str, home: &Path, root: &Path, repo: &Path, args: &[&str]) ->
 }
 
 /// Every command family that opens an existing repository, with its explicit flags.
-const FAMILIES: [&[&str]; 9] = [
+const FAMILIES: [&[&str]; 8] = [
     &["open"],
     &["info"],
     &["status"],
     &["add", "--path", "file"],
-    &["scope", "--scope", "private", "--path", "file"],
     &[
         "commit",
-        "--scope",
-        "private",
-        "--all-tracked",
+        "--branch",
+        "work",
         "--user",
         "CLI Owner",
         "--comment",
@@ -1018,10 +1014,10 @@ fn login_and_admin_log_rows_are_accepted() {
     });
     for args in [
         &["add", "--path", "file"][..],
-        &["scope", "--scope", "private", "--path", "file"],
         &[
             "commit",
-            "--all-tracked",
+            "--branch",
+            "work",
             "--user",
             "me",
             "--comment",

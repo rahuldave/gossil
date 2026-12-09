@@ -7,7 +7,7 @@ fn binaries() -> [&'static str; 2] {
 }
 
 /// Every vcs command and alias that the help lists and the entry dispatches.
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 16] = [
     "init",
     "new",
     "open",
@@ -15,7 +15,6 @@ const COMMANDS: [&str; 17] = [
     "info",
     "add",
     "status",
-    "scope",
     "commit",
     "timeline",
     "log",
@@ -131,14 +130,11 @@ fn vcs_group_help_for_every_alias() {
             assert!(help.contains(command), "{command}");
         }
         assert!(!help.contains("issue"));
-        // The summaries of scope and commit name the directory form and the files
-        // that rm marked.
-        for line in [
-            "  scope               Choose the shared or private scope of tracked files, or of every tracked file under a directory; only the exact path of a file changes a stored scope\n",
-            "  commit              Record the tracked files of one scope: private by default, or publicly on the shared branch of the checkout with --scope shared\n",
-        ] {
-            assert!(help.contains(line), "{line}");
-        }
+        // The summary of commit names the branch of the working copy, and no command
+        // chooses the scope of a working file.
+        let line = "  commit              Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one\n";
+        assert!(help.contains(line), "{line}");
+        assert!(!help.contains("  scope "), "{help}");
     }
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
 }
@@ -205,12 +201,8 @@ fn command_help_text_matches_each_grammar() {
             "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash]\n",
         ),
         (
-            "scope",
-            "Usage: gossil vcs scope [--repository REPO] [--checkout ID] --scope shared|private --path PATH [--path PATH ...]\n",
-        ),
-        (
             "commit",
-            "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--scope private|shared] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
+            "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]\n",
         ),
         (
             "test-delta-apply",
@@ -310,6 +302,10 @@ fn unknown_commands_point_to_help() {
             (
                 vec!["v", "frob"],
                 format!("gossil: unknown vcs command \"frob\"\n{vcs}"),
+            ),
+            (
+                vec!["v", "scope", "--help"],
+                format!("gossil: unknown vcs command \"scope\"\n{vcs}"),
             ),
             (
                 vec!["vcs", "help", "frob"],

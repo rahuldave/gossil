@@ -93,7 +93,7 @@ fn ok(home: &Path, verb: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// Make a repository and a checkout `root` that tracks the private file `a.txt`.
+/// Make a repository and a working copy `root` that tracks the working file `a.txt`.
 /// # Returns
 /// The fixture home.
 fn checkout() -> tempfile::TempDir {
@@ -115,11 +115,11 @@ fn checkout() -> tempfile::TempDir {
     ok(home, &["open", "--root", root.to_str().unwrap()]);
     std::fs::write(root.join("a.txt"), b"one\n").unwrap();
     ok(home, &["add", "--path", "a.txt"]);
-    ok(home, &["scope", "--scope", "private", "--path", "a.txt"]);
     temp
 }
 
-/// Commit every tracked file with the comment in `--message-file FILE`.
+/// Commit every tracked working file with the comment in `--message-file FILE`, on the
+/// private branch `notes`. The first commit from `trunk` starts the branch.
 /// # Arguments
 /// * `home` - The fixture home.
 /// * `file` - The value of `--message-file`.
@@ -128,10 +128,10 @@ fn checkout() -> tempfile::TempDir {
 /// # Returns
 /// The finished process output.
 fn commit(home: &Path, file: &OsStr, date: &str, stdin: Option<&[u8]>) -> Output {
+    let start = ok(home, &["branch", "current"]) == "trunk\n";
+    let branch: &[&str] = if start { &["--branch", "notes"] } else { &[] };
     let flags = [
         "commit",
-        "--scope",
-        "private",
         "--all-tracked",
         "--user",
         "tester",
@@ -142,6 +142,7 @@ fn commit(home: &Path, file: &OsStr, date: &str, stdin: Option<&[u8]>) -> Output
     ];
     let mut verb: Vec<&OsStr> = flags.iter().map(OsStr::new).collect();
     verb.push(file);
+    verb.extend(branch.iter().map(OsStr::new));
     vcs(home, &verb, stdin)
 }
 
@@ -322,8 +323,6 @@ fn a_bad_message_file_is_refused_and_changes_nothing() {
         home,
         &[
             "commit",
-            "--scope",
-            "private",
             "--all-tracked",
             "--user",
             "tester",

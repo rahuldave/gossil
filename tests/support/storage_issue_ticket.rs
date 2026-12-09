@@ -264,13 +264,7 @@ async fn create_with(
     limits: IssueLimits,
 ) -> Result<IssueTicket, StorageError> {
     owner
-        .create_private_issue(
-            PrivateIssueRequest {
-                artifact: bytes,
-                scope: PathScope::Private,
-            },
-            limits,
-        )
+        .create_private_issue(PrivateIssueRequest { artifact: bytes }, limits)
         .await
 }
 

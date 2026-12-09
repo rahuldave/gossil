@@ -45,7 +45,7 @@ const PRIVATE: &[&str] = &[
     "gossil-private",
 ];
 
-/// Build the fixture: a private file, a shared check-in, a private branch, a private
+/// Build the fixture: a check-in on trunk, a private branch of two check-ins, a private
 /// tag and a private task. With `STOCK=1`, also a teammate's stock clone with a
 /// checkout, and a stock checkout of the Gossil file, both made before the lock.
 const FIXTURE: &str = r##"
@@ -55,17 +55,14 @@ cd "$CK"
 gos v init --date-override 2026-12-01T09:00:00 "$R" >/dev/null
 gos v open --repository "$R" --checkout work --root "$CK" >/dev/null
 v() { verb=$1; shift; gos v "$verb" --repository "$R" --checkout work "$@" >/dev/null; }
-echo "secret plan PRIVSECRET" > plan.md
-v add --path plan.md
-v scope --scope private --path plan.md
-v commit --all-tracked --user me --comment "Private plan PRIVCOMMENT" --date-override 2026-12-01T09:01:00
 echo "# Hello" > README.md
 v add --path README.md
-v scope --scope shared --path README.md
-v commit --all-tracked --user me --comment "Add readme" --date-override 2026-12-01T09:02:00 --scope shared
+v commit --all-tracked --user me --comment "Add readme" --date-override 2026-12-01T09:01:00
+echo "secret plan PRIVSECRET" > plan.md
+v add --path plan.md
+v commit --all-tracked --user me --comment "Private plan PRIVCOMMENT" --date-override 2026-12-01T09:02:00 --branch privbranch
 echo "idea" >> plan.md
-v commit --all-tracked --user me --comment "Idea PRIVBRANCHCOMMENT" --date-override 2026-12-01T09:03:00 --branch privbranch
-v update tip
+v commit --all-tracked --user me --comment "Idea PRIVBRANCHCOMMENT" --date-override 2026-12-01T09:03:00
 v tag add --user me --date-override 2026-12-01T09:04:00 privtag trunk
 gos i init >/dev/null
 gos i task create "Private task PRIVTASK" --description d >/dev/null

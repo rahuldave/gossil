@@ -10,7 +10,7 @@
 //! the live bytes of every Rust allocation, and not the memory of SQLite. The binary
 //! holds one test, so that no other test allocates while it measures.
 use gossil::storage::{
-    LocalOwnerRepository, PathScope, PrivateRecordingOutcome, PrivateRecordingRequest,
+    CommitOptions, LocalOwnerRepository, PrivateRecordingOutcome, PrivateRecordingRequest,
 };
 
 #[path = "support/live_memory.rs"]
@@ -67,11 +67,6 @@ fn the_commit_holds_few_copies_of_a_long_comment() {
     ));
     std::fs::write(root.join("file"), "content").unwrap();
     ok(&vcs(home, &["add", "--path", "file"], true));
-    ok(&vcs(
-        home,
-        &["scope", "--scope", "private", "--path", "file"],
-        true,
-    ));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -83,19 +78,24 @@ fn the_commit_holds_few_copies_of_a_long_comment() {
                 .await
                 .unwrap();
             let view = owner.checkout_view("work", cli_limits()).await.unwrap();
+            // The check-in starts the private branch `work`.
+            let options = CommitOptions {
+                branch: Some("work"),
+                ..CommitOptions::default()
+            };
             owner
-                .commit_private_tracked_files(
+                .commit_with_options(
                     "work",
                     PrivateRecordingRequest {
                         clock: None,
                         hash_every_file: false,
                         expected: &view,
                         paths: &["file"],
-                        scope: PathScope::Private,
                         actor: b"tester",
                         comment: &text,
                         date: b"2026-11-21T00:00:00",
                     },
+                    options,
                     cli_limits(),
                     tracking(),
                 )

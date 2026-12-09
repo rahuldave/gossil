@@ -4,13 +4,13 @@
 //! A branch is the value of the propagating tag `branch` of Fossil, as `fossil branch`
 //! reads it from `tagxref`. The list follows the query of `branch.c` of Fossil. A
 //! branch is closed when its newest check-in has the tag `closed`, and private when that
-//! check-in is private. When both scopes hold a name, Gossil lists the name once for
-//! each scope, and Fossil lists it once.
+//! check-in is private. When both scopes hold a leaf of a name, Gossil lists the name
+//! once for each scope, and Fossil lists it once. A scope that holds check-ins of a
+//! name and no leaf of it, as after a stock `fossil publish` of a private leaf, gives
+//! no row.
 //!
-//! The branch of the checkout is the branch of the combined head when that head is a
-//! check-in of a private branch, and otherwise the branch of the shared head. A check-in
-//! of the private line is not on a private branch, so beside the private line the
-//! branch of the checkout is the shared branch of its shared head, such as `trunk`.
+//! The branch of the checkout is the branch of its one head, a check-in of a shared or
+//! a private branch, or `trunk` at the shared root.
 //!
 //! Each subcommand runs the checks that every command runs, in one read snapshot. It
 //! takes no write lock and changes nothing.
@@ -116,7 +116,11 @@ fn order(request: &BranchListRequest<'_>) -> &'static str {
 
 /// The branches of each check-in, one row for each name and scope, as the temporary
 /// table `tmp_brlist` of Fossil's `branch.c` holds them.
-const BRANCHES: &str = "WITH brlist AS (SELECT tagxref.value AS name,max(event.mtime) AS mtime,EXISTS(SELECT 1 FROM tagxref AS tx WHERE tx.rid=tagxref.rid AND tx.tagid=(SELECT tagid FROM tag WHERE tagname='closed') AND tx.tagtype>0) AS isclosed,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid) AS isprivate FROM tagxref,tag,event WHERE tagxref.tagid=tag.tagid AND tagxref.tagtype>0 AND tag.tagname='branch' AND event.objid=tagxref.rid GROUP BY 1,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid)) SELECT CAST(name AS BLOB),isprivate FROM brlist WHERE ";
+///
+/// A scope of a name gives a row only when it holds a leaf of that name. After a stock
+/// `fossil publish` of the leaf of a private branch, the private check-ins before it
+/// hold no leaf, so the branch is listed once, as Fossil lists it.
+const BRANCHES: &str = "WITH brlist AS (SELECT tagxref.value AS name,max(event.mtime) AS mtime,EXISTS(SELECT 1 FROM tagxref AS tx WHERE tx.rid=tagxref.rid AND tx.tagid=(SELECT tagid FROM tag WHERE tagname='closed') AND tx.tagtype>0) AS isclosed,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid) AS isprivate FROM tagxref,tag,event WHERE tagxref.tagid=tag.tagid AND tagxref.tagtype>0 AND tag.tagname='branch' AND event.objid=tagxref.rid GROUP BY 1,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid)) SELECT CAST(name AS BLOB),isprivate FROM brlist WHERE EXISTS(SELECT 1 FROM leaf l JOIN tagxref lx ON lx.rid=l.rid AND lx.tagtype>0 AND lx.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE lx.value=brlist.name AND EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid)=brlist.isprivate) AND ";
 
 /// Read the branch of one check-in, from its `branch` tag.
 /// # Arguments
@@ -150,10 +154,7 @@ async fn branch_of(
 }
 
 impl WriteTransaction<'_> {
-    /// Give the branch of the checkout.
-    ///
-    /// The branch is that of the combined head when the head is a check-in of a private
-    /// branch, and otherwise the branch of the shared head.
+    /// Give the branch of the checkout, which is the branch of its one head.
     /// # Arguments
     /// * `view` - The checkout.
     /// * `width` - The ceiling of one value.
@@ -168,15 +169,7 @@ impl WriteTransaction<'_> {
         width: usize,
         work: &mut Budget,
     ) -> Result<(String, bool), StorageError> {
-        if let Some(combined) = &view.combined_head {
-            let (name, private) = branch_of(self, combined, width, work).await?;
-            // A check-in of the private line names its private line, which is not a
-            // branch that a person works on.
-            if private && !name.starts_with("gossil-private/") {
-                return Ok((name, private));
-            }
-        }
-        branch_of(self, &view.shared_head, width, work).await
+        branch_of(self, &view.head, width, work).await
     }
 }
 

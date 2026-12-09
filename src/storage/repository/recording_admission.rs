@@ -173,12 +173,11 @@ const MOVE_MARK: &str =
 /// in every check, skipped or not. `admit_arrivals` reads them in the full proof,
 /// which runs only when `ARRIVED` finds new rows of `blob` or `rcvfrom`, both watched.
 /// Add a table here only after the same reasoning holds for it.
-pub(super) const UNWATCHED_TABLES: [&str; 8] = [
+pub(super) const UNWATCHED_TABLES: [&str; 7] = [
     "g_checkout",
     "g_file_undo",
     "g_journal",
     "g_journal_file",
-    "g_path_scope",
     "g_undo_vfile",
     "g_vfile",
     "g_vvar",
@@ -588,7 +587,7 @@ impl WriteTransaction<'_> {
         width: usize,
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
-        let checkouts = bounded_rows(self, "SELECT c.checkout_id,coalesce(c.combined_head,c.shared_head),b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=coalesce(c.combined_head,c.shared_head) ORDER BY c.checkout_id", vec![], count, width, budget).await?;
+        let checkouts = bounded_rows(self, "SELECT c.checkout_id,c.shared_head,b.rid,b.rcvid FROM g_checkout c JOIN blob b ON b.uuid=c.shared_head ORDER BY c.checkout_id", vec![], count, width, budget).await?;
         // A head with no blob drops its row, so the count finds it.
         let selection = || StorageError::state("recording native checkout selection");
         ensure(
@@ -729,7 +728,7 @@ impl WriteTransaction<'_> {
         budget: &mut Budget,
     ) -> Result<(), StorageError> {
         budget.charge_decoded(width.min(4096).saturating_add(256))?;
-        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS c.combined_head AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE NOT EXISTS(SELECT 1 FROM g_journal j WHERE j.checkout_id=f.checkout_id)) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
+        let state = self.query_bound("SELECT c.availability,(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal_file f WHERE f.checkout_id=c.checkout_id),(SELECT count(*) FROM g_journal j WHERE j.checkout_id=c.checkout_id AND j.resulting_generation=c.generation AND j.resulting_pending_version=c.pending_version AND j.new_shared=c.shared_head AND j.new_combined IS NULL AND j.old_combined IS NULL AND c.combined_head IS NULL AND j.state=CASE c.availability WHEN 'recovering' THEN 'pending' WHEN 'blocked' THEN 'blocked' END),(SELECT count(*) FROM g_journal_file f WHERE NOT EXISTS(SELECT 1 FROM g_journal j WHERE j.checkout_id=f.checkout_id)) FROM g_checkout c WHERE c.checkout_id=?1", vec![Value::Text(checkout.into())]).await?;
         // The checkout ID is a key, so at most one row comes.
         let valid = state.iter().any(|row| match row.as_slice() {
             [
@@ -940,10 +939,10 @@ impl WriteTransaction<'_> {
     /// Check the registration of each checkout, and name a public artifact that shows
     /// private data when the check refuses.
     ///
-    /// `fossil publish` of the private tip of a checkout leaves the checkout at a head
-    /// that is no longer private, which the check of the registration refuses. The
-    /// refusal of [`WriteTransaction::refuse_exposed`] names the artifact and gives the
-    /// recovery, so it comes first.
+    /// A stock command can leave a registration that the check refuses, such as one
+    /// whose head is no longer a check-in. When a public artifact shows private data,
+    /// the refusal of [`WriteTransaction::refuse_exposed`] names the artifact and gives
+    /// the recovery, so it comes first.
     /// # Arguments
     /// * `principal` - Sealed owner binding.
     /// * `shared` - The hash of the shared root.
@@ -975,9 +974,9 @@ impl WriteTransaction<'_> {
 
     /// Check exact owner/root and scalar boundaries independently of private history.
     ///
-    /// The shared head is the root, or a public check-in. A check-in of stock Fossil has
-    /// no receipt, and a checkout is at one after an update to it. A combined head is a
-    /// private check-in.
+    /// The one head of the working copy, in `shared_head`, is the root or a check-in,
+    /// public or private. A check-in of stock Fossil has no receipt, and a checkout is
+    /// at one after an update to it. `combined_head` is NULL.
     ///
     /// Before the first check-in, the pending version is 0 exactly when the checkout
     /// tracks nothing. After it, the version is above 0, and a commit that removed the
@@ -999,7 +998,7 @@ impl WriteTransaction<'_> {
         // Admission reads no folder, so it checks the spelling of each root alone: an
         // absolute path with no NUL, no empty, `.` or `..` component and no final `/`.
         // The view of the selected checkout then checks its folder.
-        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=c.shared_head AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)))) AND (typeof(c.combined_head)='null' OR (typeof(c.combined_head)='text' AND length(CAST(c.combined_head AS BLOB)) IN(40,64) AND EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=c.combined_head))) AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+2) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
+        let valid=self.query_bound("SELECT typeof(c.checkout_id)='text' AND length(CAST(c.checkout_id AS BLOB)) BETWEEN 1 AND ?1 AND typeof(c.root)='text' AND length(CAST(c.root AS BLOB)) BETWEEN 1 AND ?2 AND substr(c.root,1,1)='/' AND instr(CAST(c.root AS BLOB),x'00')=0 AND instr(c.root,'//')=0 AND instr(c.root,'/./')=0 AND instr(c.root,'/../')=0 AND c.root NOT GLOB '*/.' AND c.root NOT GLOB '*/..' AND (c.root='/' OR c.root NOT GLOB '*/') AND typeof(c.shared_head)='text' AND (c.shared_head IS ?3 OR (length(CAST(c.shared_head AS BLOB))=64 AND EXISTS(SELECT 1 FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=c.shared_head))) AND typeof(c.combined_head)='null' AND typeof(c.generation)='integer' AND c.generation>=0 AND typeof(c.pending_version)='integer' AND c.pending_version>=c.generation AND (c.generation=0 OR c.pending_version>=c.generation+1) AND (c.generation>0 OR (c.pending_version=0)=(NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id))) AND typeof(c.availability)='text' AND c.availability IN('ready','recovering','blocked') AND typeof(o.checkout_id)='text' AND o.checkout_id IS c.checkout_id AND typeof(o.owner_id)='text' AND o.owner_id IS ?4 AND typeof(o.root_device)='text' AND length(CAST(o.root_device AS BLOB)) BETWEEN 1 AND 20 AND typeof(o.root_inode)='text' AND length(CAST(o.root_inode AS BLOB)) BETWEEN 1 AND 20 AND instr(CAST(o.root_device AS BLOB),x'00')=0 AND instr(CAST(o.root_inode AS BLOB),x'00')=0 AND o.root_device NOT GLOB '*[^0-9]*' AND o.root_inode NOT GLOB '*[^0-9]*' FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id",vec![Value::Integer(limits.parser.input_bytes.min(1024) as i64),Value::Integer(limits.parser.input_bytes.min(4096) as i64),Value::Text(shared.into()),Value::Text(principal.owner.clone())]).await?;
         if valid.is_empty() || valid.iter().any(|row| row != &vec![Value::Integer(1)]) {
             return Err(StorageError::state("unsupported recording checkout state"));
         }
@@ -1037,6 +1036,13 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
+            // A working copy is on one branch, and a commit records every tracked file,
+            // so no command writes a scope.
+            (
+                "g_checkin_scope",
+                "SELECT EXISTS(SELECT 1 FROM g_checkin_scope)",
+            ),
+            ("g_path_scope", "SELECT EXISTS(SELECT 1 FROM g_path_scope)"),
             // The tables of catalog 10 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
@@ -1223,16 +1229,6 @@ impl WriteTransaction<'_> {
         if self.query_bound("SELECT EXISTS(SELECT 1 FROM backlink k WHERE NOT ((k.srctype=0 AND EXISTS(SELECT 1 FROM event e WHERE e.objid=k.srcid AND e.type='ci') AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=k.srcid)) OR (k.srctype=2 AND EXISTS(SELECT 1 FROM tag t WHERE t.tagid=k.srcid AND t.tagname GLOB 'wiki-*'))))", vec![]).await? != vec![vec![Value::Integer(0)]] {
             return Err(StorageError::state(
                 "unsupported table: backlink holds a row whose source is not a public check-in or a wiki page, which neither Gossil nor stock Fossil writes",
-            ));
-        }
-        // Each row of `g_checkin_scope` names a check-in W of a private branch: a
-        // private check-in whose branch is neither the private line nor `trunk`. The
-        // table holds a row only where a commit on a private branch chose another scope
-        // than the rule, so the scan stays small. The command that reads a W checks its
-        // rows against its tree, and `verify` checks every row.
-        if self.query_bound("SELECT EXISTS(SELECT 1 FROM g_checkin_scope s WHERE NOT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 WHERE b.uuid=s.checkin AND x.value NOT GLOB 'gossil-private/*' AND x.value<>'trunk'))", vec![]).await? != vec![vec![Value::Integer(0)]] {
-            return Err(StorageError::state(
-                "a row of g_checkin_scope names no check-in of a private branch",
             ));
         }
         Ok(())

@@ -194,24 +194,23 @@ cd "$CK"
 gos v init --date-override 2026-12-01T09:00:00 "$R" >/dev/null
 gos v open --repository "$R" --checkout work --root "$CK" >/dev/null
 v() { verb=$1; shift; gos v "$verb" --repository "$R" --checkout work "$@" >/dev/null; }
-mkdir notes
-echo "secret plan PRIVSECRET" > notes/plan.md
-v add --path notes
-v scope --scope private --path notes
-v commit --all-tracked --user me --comment "Private plan PRIVCOMMENT" --date-override 2026-12-01T09:01:00
 echo "print('hi')" > hello.py
 echo "# Hello" > README.md
 v add --path hello.py --path README.md
-v scope --scope shared --path hello.py --path README.md
-v commit --all-tracked --user me --comment "Add script" --date-override 2026-12-01T09:02:00.000 --scope shared
+v commit --user me --comment "Add script" --date-override 2026-12-01T09:01:00.000
+mkdir notes
+echo "secret plan PRIVSECRET" > notes/plan.md
+v add --path notes
+echo "A private draft" >> README.md
+v commit --user me --comment "Private plan PRIVCOMMENT" --date-override 2026-12-01T09:02:00 --branch privbranch
 printf 'secret plan PRIVSECRET\nidea PRIVIDEA\n' > notes/plan.md
-v commit --all-tracked --user me --comment "Idea PRIVBRANCHCOMMENT" --date-override 2026-12-01T09:03:00 --branch privbranch
-v update tip
+v commit --user me --comment "Idea PRIVBRANCHCOMMENT" --date-override 2026-12-01T09:03:00
 v branch new --user me --date-override 2026-12-01T09:04:00.000 --scope shared docs trunk
 v tag add --user me --date-override 2026-12-01T09:05:00.000 privtag trunk
 v tag add --user me --date-override 2026-12-01T09:06:00.000 --scope shared v0.1 trunk
 gos i init >/dev/null
 gos i task create "Private task PRIVTASK" --description d >/dev/null
+v update privbranch
 "##;
 
 /// The functions that each script of a case can call.
@@ -469,7 +468,17 @@ fn rows() -> Vec<Row> {
                 home(r#"fossil amend "$DOCS" --author ann -R "$R""#),
             ],
         ),
-        row("`fossil repack FILE`", vec![home(r#"fossil repack "$R""#)]),
+        // Gossil stores each version as a delta where `fossil commit` does, so repack finds
+        // work only beside a private check-in whose manifest is like a later public one,
+        // which Fossil does not deltify on a write.
+        row(
+            "`fossil repack FILE`",
+            vec![home(
+                r#"cd "$CK" && gv update trunk >/dev/null && for i in $(seq 40); do echo "$i" > "f$i.txt"; gv add --path "f$i.txt" >/dev/null; done && gv commit --user me --comment "Many" --date-override 2026-12-02T00:00:00.000 >/dev/null && echo more >> f1.txt && gv commit --user me --comment "Many PRIVCOMMENT" --date-override 2026-12-02T00:01:00 --branch manyprivate >/dev/null && gv branch new --user me --date-override 2026-12-02T00:02:00.000 --scope shared many trunk >/dev/null && gv update privbranch >/dev/null
+#stock
+fossil repack "$R""#,
+            )],
+        ),
         row(
             "`fossil status`, `fossil changes`, `fossil add hello.py`, `fossil commit -m x`, `fossil revert`, `fossil update`, `fossil stash`, `fossil clean --force`, `fossil undo`, `fossil close` and `fossil open FILE trunk`, run in a Gossil checkout folder that holds tracked files",
             vec![
@@ -1475,29 +1484,19 @@ struct Action {
 fn actions() -> Vec<Action> {
     vec![
         Action {
-            key: "A private commit",
-            script: r#"echo B1PRIV >> notes/plan.md && gv commit --all-tracked --user me --comment "B1PRIV note" --date-override 2026-12-02T10:00:00"#,
+            key: "A commit on a private branch",
+            script: r#"gv update privbranch >/dev/null && echo B1PRIV >> notes/plan.md && gv commit --user me --comment "B1PRIV note" --date-override 2026-12-02T10:00:00"#,
             private: &["B1PRIV"],
         },
         Action {
             key: "A private branch, from `gos v branch new` or `gos v commit --branch`",
-            script: r#"echo B2PRIV >> notes/plan.md && gv commit --all-tracked --user me --comment "B2PRIV work" --date-override 2026-12-02T10:00:00 --branch b2priv && gv branch new --user me --date-override 2026-12-02T10:01:00.000 b2other trunk"#,
+            script: r#"echo "print('B2PRIV')" >> hello.py && gv commit --user me --comment "B2PRIV work" --date-override 2026-12-02T10:00:00 --branch b2priv && gv branch new --user me --date-override 2026-12-02T10:01:00.000 b2other trunk"#,
             private: &["B2PRIV", "b2priv", "b2other"],
         },
         Action {
-            key: "A shared commit",
-            script: r#"echo "print('B3PUB')" >> hello.py && gv commit --all-tracked --user me --comment "B3PUB shared" --date-override 2026-12-02T10:00:00.000 --scope shared"#,
+            key: "A commit on `trunk`",
+            script: r#"echo "print('B3PUB')" >> hello.py && gv commit --user me --comment "B3PUB shared" --date-override 2026-12-02T10:00:00.000"#,
             private: &[],
-        },
-        Action {
-            key: "`gos v scope --scope shared` of a private file, then a shared commit",
-            script: r#"gv scope --scope shared --path notes/plan.md && gv commit --all-tracked --user me --comment "B4PUB publish" --date-override 2026-12-02T10:00:00.000 --scope shared"#,
-            private: &[],
-        },
-        Action {
-            key: "`gos v scope --scope private` of a shared file, then a shared commit, and later private edits of it",
-            script: r#"gv scope --scope private --path hello.py && gv commit --all-tracked --user me --comment "B5PUB withdraw" --date-override 2026-12-02T10:00:00.000 --scope shared && echo "print('B5PRIV')" >> hello.py && gv commit --all-tracked --user me --comment "B5PRIV edit" --date-override 2026-12-02T10:01:00"#,
-            private: &["B5PRIV"],
         },
         Action {
             key: "A task from `gos i init` or `gos i task create`",
@@ -1530,8 +1529,8 @@ fn actions() -> Vec<Action> {
             private: &[],
         },
         Action {
-            key: "An add of an agentic file, such as `.agents/trace.md`, then a private commit",
-            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && gv add --path .agents/b12trace.md && gv commit --all-tracked --user me --comment "B12PRIV trace" --date-override 2026-12-02T10:00:00"#,
+            key: "An add of an agentic file, such as `.agents/trace.md`, then a commit on a private branch",
+            script: r#"gv update privbranch >/dev/null && mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && gv add --path .agents/b12trace.md && gv commit --user me --comment "B12PRIV trace" --date-override 2026-12-02T10:00:00"#,
             private: &["B12PRIV", "b12trace"],
         },
         Action {
