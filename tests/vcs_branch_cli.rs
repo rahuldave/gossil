@@ -3105,20 +3105,20 @@ fn a_shared_fork_takes_a_name_and_may_close() {
     );
     assert_eq!(snapshot(&c), after_private);
     assert_ne!(before, after_private);
-    // A reopen refuses a leaf whose name an open branch of the other scope holds.
+    // A branch is wholly shared or wholly private, so a shared branch cannot take the
+    // name of a closed private branch either. The refusal names the branch, and the
+    // command writes nothing.
     ok(branch_at(&c, &["close", "mine"], 9));
-    ok(branch_at(
-        &c,
-        &["new", "mine", "trunk", "--scope", "shared"],
-        10,
-    ));
-    let before_reopen = snapshot(&c);
-    let error = refused(branch_at(&c, &["reopen", "private:mine"], 11), 1);
+    let before_shared = snapshot(&c);
+    let error = refused(
+        branch_at(&c, &["new", "mine", "trunk", "--scope", "shared"], 10),
+        1,
+    );
     assert!(
-        error.contains("an open branch named \"mine\" already exists"),
+        error.contains("the config row gossil-branch:mine says that the branch \"mine\" is shared"),
         "{error}"
     );
-    assert_eq!(snapshot(&c), before_reopen);
+    assert_eq!(snapshot(&c), before_shared);
     verified(&c);
 }
 
@@ -5035,4 +5035,347 @@ fn the_tag_check_table_follows_a_full_parse() {
 /// Return the bytes as upper-case hexadecimal digits, as SQLite's `hex` does.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// Give the config rows `gossil-branch:NAME`, each as its key and value.
+fn branch_rows(c: &Checkout) -> Vec<String> {
+    rows(
+        &c.repo,
+        "SELECT name,value FROM config WHERE name GLOB 'gossil-branch:*' ORDER BY name",
+    )
+}
+
+/// Give the count of the check-ins of the repository.
+fn checkins(c: &Checkout) -> String {
+    c.value("SELECT count(*) FROM event WHERE type='ci'")
+}
+
+#[test]
+/// Each command that makes a branch shared writes the config row `gossil-branch:NAME`
+/// with the value `shared` and the time in Unix seconds, as Fossil's `db_set` writes a
+/// setting. A dry run and a private branch write none, and `branch list` marks only the
+/// private branch with `#`.
+fn a_shared_branch_has_a_config_row() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(c.verb("update", &["trunk"]));
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "-n", "rel", "trunk"],
+        3,
+    ));
+    assert_eq!(branch_rows(&c), Vec::<String>::new());
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "rel", "trunk"],
+        3,
+    ));
+    assert_eq!(branch_rows(&c), ["gossil-branch:rel|shared"]);
+    let mtime: i64 = c
+        .value("SELECT mtime FROM config WHERE name='gossil-branch:rel'")
+        .parse()
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(mtime.abs_diff(now as i64) < 600, "{mtime} {now}");
+    std::fs::write(c.root.join("s"), b"release two\n").unwrap();
+    ok(shared_with(&c, &["--branch", "rel2", "-n"], 4));
+    assert_eq!(branch_rows(&c), ["gossil-branch:rel|shared"]);
+    ok(shared_with(&c, &["--branch", "rel2"], 4));
+    assert_eq!(
+        branch_rows(&c),
+        ["gossil-branch:rel|shared", "gossil-branch:rel2|shared"]
+    );
+    // A later commit on the shared branch and a new private branch write no row.
+    std::fs::write(c.root.join("s"), b"release three\n").unwrap();
+    ok(commit_with(&c, &[], 5));
+    ok(branch_at(&c, &["new", "wip", "trunk"], 6));
+    assert_eq!(branch_rows(&c).len(), 2);
+    assert_eq!(
+        ok(c.branch(&["list", "-a"])),
+        "   rel\n * rel2\n#  side\n   trunk\n#  wip\n"
+    );
+    verified(&c);
+}
+
+#[test]
+/// `verify` and each write refuse a row that Gossil never writes, and a branch whose
+/// privacy differs from its row, and name the branch. A gos command that would make
+/// such a branch writes nothing.
+fn a_branch_must_agree_with_its_config_row() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(c.verb("update", &["trunk"]));
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "rel", "trunk"],
+        3,
+    ));
+    let repo = c.repo.to_str().unwrap().to_owned();
+    let verify = || refused(c.run(&["v", "verify", "--repository", &repo]), 74);
+    let mut second = 4;
+    let mut write_refuses = |words: &str| {
+        std::fs::write(c.root.join("s"), format!("edit {second}\n")).unwrap();
+        let count = checkins(&c);
+        let error = refused(commit_with(&c, &[], second), 1);
+        assert!(error.contains(words), "{error}");
+        assert_eq!(checkins(&c), count);
+        second += 1;
+    };
+    // A row that Gossil never writes.
+    for (statement, words) in [
+        (
+            "UPDATE config SET value='private' WHERE name='gossil-branch:rel'",
+            "the config row gossil-branch:rel has a value other than shared",
+        ),
+        (
+            "UPDATE config SET value=1 WHERE name='gossil-branch:rel'",
+            "the config row gossil-branch:rel has a value other than shared",
+        ),
+        (
+            "INSERT INTO config VALUES('gossil-branch:trunk','shared',0)",
+            "the config row gossil-branch:trunk names no valid branch",
+        ),
+        (
+            "INSERT INTO config VALUES('gossil-branch:a b','shared',0)",
+            "the config row gossil-branch:a b names no valid branch",
+        ),
+    ] {
+        let copy = c.home.join("copy.gossil");
+        std::fs::copy(&c.repo, &copy).unwrap();
+        sql(&c.repo, statement);
+        let error = verify();
+        assert!(error.contains(words), "{statement}: {error}");
+        assert!(
+            error.contains("gos v backup --repository REPO --restore BACKUP"),
+            "{error}"
+        );
+        write_refuses(words);
+        std::fs::copy(&copy, &c.repo).unwrap();
+        verified(&c);
+    }
+    // A row whose branch holds a private check-in, as a commit of Gossil 0.59.0 on a
+    // closed shared branch with a row leaves it. The message names the delete of the
+    // row as the repair, and after it verify and a commit pass.
+    sql(
+        &c.repo,
+        &format!("INSERT INTO config VALUES('gossil-branch:{SIDE}','shared',0)"),
+    );
+    let words = format!(
+        "the config row gossil-branch:{SIDE} says that the branch \"{SIDE}\" is shared, and the private check-in"
+    );
+    let repair = format!("DELETE FROM config WHERE name='gossil-branch:{SIDE}'");
+    let error = verify();
+    assert!(
+        error.contains(&words)
+            && error.contains("Nothing private is public")
+            && error.contains(&format!("fossil sql -R REPO \"{repair}\"")),
+        "{error}"
+    );
+    assert!(!error.contains("Do not push"), "{error}");
+    write_refuses(&words);
+    sql(&c.repo, &repair);
+    verified(&c);
+    std::fs::write(c.root.join("s"), b"after the repair\n").unwrap();
+    ok(commit_with(&c, &[], 9));
+    // Through the row, a shared branch of the name of a closed private branch is
+    // refused, and writes nothing.
+    ok(branch_at(&c, &["close", SIDE], 10));
+    let count = checkins(&c);
+    let error = refused(
+        branch_at(&c, &["new", "--scope", "shared", SIDE, "trunk"], 11),
+        1,
+    );
+    assert!(
+        error.contains(&format!(
+            "the config row gossil-branch:{SIDE} says that the branch \"{SIDE}\" is shared"
+        )) && error.contains("rolls back on this refusal and writes nothing"),
+        "{error}"
+    );
+    assert_eq!(checkins(&c), count);
+    assert_eq!(branch_rows(&c), ["gossil-branch:rel|shared"]);
+    // A shared branch with no row, as stock Fossil or Gossil 0.59.0 makes one, beside a
+    // closed private branch of the same name, blocks no write. The private branch
+    // starts after the shared one closes, then closes, and the shared one reopens.
+    ok(branch_at(&c, &["close", "rel"], 12));
+    sql(&c.repo, "DELETE FROM config WHERE name='gossil-branch:rel'");
+    verified(&c);
+    std::fs::write(c.root.join("s"), b"private rel\n").unwrap();
+    ok(commit_with(&c, &["--branch", "rel"], 13));
+    ok(branch_at(&c, &["close", "private:rel"], 14));
+    ok(branch_at(&c, &["reopen", "shared:rel"], 15));
+    verified(&c);
+    // A reopen refuses a leaf whose name an open branch of the other scope holds.
+    let before_reopen = snapshot(&c);
+    let error = refused(branch_at(&c, &["reopen", "private:rel"], 15), 1);
+    assert!(
+        error.contains("an open branch named \"rel\" already exists"),
+        "{error}"
+    );
+    assert_eq!(snapshot(&c), before_reopen);
+    ok(c.verb("update", &["shared:rel"]));
+    std::fs::write(c.root.join("s"), b"shared rel again\n").unwrap();
+    ok(commit_with(&c, &[], 16));
+    ok(branch_at(&c, &["new", "late", "trunk"], 17));
+    assert_eq!(branch_rows(&c), Vec::<String>::new());
+    assert_eq!(
+        ok(c.branch(&["list", "-a"])),
+        "#  late\n * rel\n#  rel\n#  side\n   trunk\n"
+    );
+    verified(&c);
+}
+
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just branch-oracle"]
+/// Stock Fossil and the rows `gossil-branch:NAME`. A stock `fossil branch new` on the
+/// file and a branch that a pull brings write no row and block no write, even a pulled
+/// branch with the name of a private branch. A stock
+/// `fossil publish` of a private branch is refused through the private ledger. A stock
+/// rebuild and a clone of the file keep the rows, and a clone over HTTP gets none.
+fn stock_fossil_and_the_branch_rows() {
+    let binary = PathBuf::from(
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"),
+    );
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let private = c.head();
+    ok(c.verb("update", &["trunk"]));
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "rel", "trunk"],
+        3,
+    ));
+    let repo = c.repo.to_str().unwrap().to_owned();
+    let home = c.home.clone();
+    let stock = |args: &[&str]| fossil_ok(&binary, &home, &home, args);
+    // A stock branch in the file itself.
+    stock(&[
+        "branch",
+        "new",
+        "stockb",
+        "trunk",
+        "-R",
+        &repo,
+        "--date-override",
+        "2026-11-20T00:00:04",
+    ]);
+    // A branch of a clone, brought by a pull.
+    let clone = home.join("team.fossil");
+    let clone = clone.to_str().unwrap().to_owned();
+    stock(&["clone", &repo, &clone]);
+    stock(&[
+        "branch",
+        "new",
+        "pulled",
+        "trunk",
+        "-R",
+        &clone,
+        "--date-override",
+        "2026-11-20T00:00:05",
+    ]);
+    // A public branch of the clone with the name of the private branch of the file.
+    stock(&[
+        "branch",
+        "new",
+        SIDE,
+        "trunk",
+        "-R",
+        &clone,
+        "--date-override",
+        "2026-11-20T00:00:05.500",
+    ]);
+    stock(&["pull", &clone, "-R", &repo, "--once"]);
+    verified(&c);
+    std::fs::write(c.root.join("s"), b"after the stock branches\n").unwrap();
+    ok(commit_with(&c, &[], 6));
+    ok(branch_at(&c, &["new", "wip", "trunk"], 7));
+    verified(&c);
+    assert_eq!(branch_rows(&c), ["gossil-branch:rel|shared"]);
+    assert_eq!(
+        ok(c.branch(&["list"])),
+        "   pulled\n   rel\n   side\n#  side\n   stockb\n * trunk\n#  wip\n"
+    );
+    // A stock rebuild of a copy, and a clone of the file, keep the rows.
+    let copy = home.join("rebuilt.gossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    stock(&["rebuild", copy.to_str().unwrap()]);
+    let query = "SELECT name,value FROM config WHERE name GLOB 'gossil-branch:*'";
+    assert_eq!(rows(&copy, query), ["gossil-branch:rel|shared"]);
+    let file_clone = home.join("file.fossil");
+    stock(&["clone", &repo, file_clone.to_str().unwrap()]);
+    assert_eq!(rows(&file_clone, query), ["gossil-branch:rel|shared"]);
+    // A clone over HTTP from a stock server gets no row.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut server = Command::new(&binary)
+        .env("HOME", &home)
+        .current_dir(&home)
+        .args(["server", "--localhost", "--port", &port.to_string(), &repo])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let http_clone = home.join("http.fossil");
+    let url = format!("http://127.0.0.1:{port}/");
+    let mut cloned = false;
+    for _ in 0..100 {
+        if fossil(
+            &binary,
+            &home,
+            &home,
+            &["clone", &url, http_clone.to_str().unwrap()],
+        )
+        .status
+        .success()
+        {
+            cloned = true;
+            break;
+        }
+        let _ = std::fs::remove_file(&http_clone);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(cloned, "no clone over HTTP");
+    assert_eq!(rows(&http_clone, query), Vec::<String>::new());
+    // A stock publish of the private branch is refused by the ledger.
+    stock(&["publish", &private, "-R", &repo]);
+    let error = refused(c.run(&["v", "verify", "--repository", &repo]), 74);
+    assert!(error.contains("is in the private ledger"), "{error}");
+    std::fs::write(c.root.join("s"), b"after the publish\n").unwrap();
+    let error = refused(commit_with(&c, &[], 8), 1);
+    assert!(error.contains("is in the private ledger"), "{error}");
+}
+
+#[test]
+/// A private branch cannot take the name of a closed shared branch that keeps its row
+/// `gossil-branch:NAME`. `commit --branch NAME` and `branch new NAME BASIS` each exit 1,
+/// name the row and change no byte of the SQLite file, and verify still passes.
+fn a_private_branch_refuses_the_name_of_a_closed_shared_branch_with_a_row() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    ok(c.verb("update", &["trunk"]));
+    ok(branch_at(
+        &c,
+        &["new", "--scope", "shared", "rel", "trunk"],
+        3,
+    ));
+    ok(branch_at(&c, &["close", "rel"], 4));
+    let config = || rows(&c.repo, "SELECT name,value,mtime FROM config ORDER BY name");
+    let (count, branches, settings) = (checkins(&c), branch_rows(&c), config());
+    assert_eq!(branches, ["gossil-branch:rel|shared"]);
+    let words = "the config row gossil-branch:rel says that the branch";
+    std::fs::write(c.root.join("s"), b"private rel\n").unwrap();
+    let before = snapshot(&c);
+    let error = refused(commit_with(&c, &["--branch", "rel"], 5), 1);
+    assert!(error.contains(words), "{error}");
+    assert_eq!(snapshot(&c), before);
+    let error = refused(branch_at(&c, &["new", "rel", "trunk"], 6), 1);
+    assert!(error.contains(words), "{error}");
+    assert_eq!(snapshot(&c), before);
+    assert_eq!(checkins(&c), count);
+    assert_eq!(branch_rows(&c), branches);
+    assert_eq!(config(), settings);
+    verified(&c);
 }

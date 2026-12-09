@@ -309,7 +309,7 @@ path-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test infer_selection_cli stock_fossil_takes_the_same_paths_from_a_subfolder -- --ignored --exact
 
-# Compare branch and tag names, gos v branch, the timeline fields, private branches, shared branches and a working copy that moves between them with the pinned Fossil reference; exit 5 means not-run.
+# Compare branch and tag names, gos v branch, the timeline fields, private branches, shared branches and a working copy that moves between them with the pinned Fossil reference, and check the config rows gossil-branch:NAME beside stock branches, a stock publish, a rebuild and both kinds of clone; exit 5 means not-run.
 branch-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -322,6 +322,7 @@ branch-oracle:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_private_branches -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_shared_branches -- --ignored --exact
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_matches_tags -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_branch_cli stock_fossil_and_the_branch_rows -- --ignored --exact
 
 # Compare gos v diff with the pinned Fossil reference on the same history and the same working edits; exit 5 means not-run.
 diff-oracle:

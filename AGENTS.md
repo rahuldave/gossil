@@ -556,6 +556,25 @@ check-in with the T cards of `fossil branch new` and `fossil commit --branch`.
 adds `T +closed *` and is refused on `trunk`. A plain commit on a shared branch must
 be at the open leaf of its branch, and writes the next S there.
 
+Branch rows: `trunk` is shared. Each other branch that Gossil makes is private unless
+Fossil's table `config` holds the row `gossil-branch:NAME` with the value `shared`.
+`write_check_in` in `recording.rs` writes it, through `record_shared_branch` in
+`branches.rs`, in the transaction of the first public check-in of a branch. So
+`branch new --scope shared` and `commit --branch NAME --scope shared` write it, and a
+dry run writes none.
+
+`refuse_branch_rows` in `branches.rs` runs last in `refuse_exposed`, so `verify`
+and each write run it. It refuses a row with a value other than `shared`, and a row
+whose name `new_branch_name` refuses. It refuses a row whose branch holds a private
+check-in. A public branch with no row is never refused here, even beside a private
+branch of the same name, as after a pull, a stock `fossil branch new` or a SQLite file
+of 0.59.0. A stock `fossil publish` is refused earlier, by the ledger part of
+`refuse_exposed`.
+
+`branch list` keeps Fossil's lines, where a `#` marks a private branch. The cases
+are in `tests/vcs_branch_cli.rs`. `stock_fossil_and_the_branch_rows` there, which
+`just branch-oracle` runs, checks them with the pinned Fossil.
+
 `branch close` and `branch reopen`
 write one public control artifact for the shared leaves, and a private one, with
 its ledger row, for the private leaves. `shared_branch_facts` in

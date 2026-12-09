@@ -1971,7 +1971,9 @@ once.
 | `GLOB` | List only the names that match the pattern |
 
 Each line of `list` holds a mark, then the name. The mark is `#` for a private
-branch, and `*` for the branch of the checkout, as in Fossil:
+branch, and `*` for the branch of the checkout, as in Fossil. A branch with no
+`#` is shared, as the section [the privacy of a branch](#the-privacy-of-a-branch)
+says:
 
 ```text
 #* idea
@@ -1998,7 +2000,7 @@ options `-m`, `--merged`, `-M`, `--unmerged`, `--self`, `--username` and
 `--users`. Any other prefix of a NAME, such as `tag:`, also exits 69. An unknown
 subcommand or option, and a second GLOB, exit 1.
 
-`just branch-oracle` runs five tests with stock Fossil. The first adds tags to a
+`just branch-oracle` runs six tests with stock Fossil. The first adds tags to a
 Gossil repository with stock Fossil. It then compares `fossil info NAME` with
 the version that each name selects in Gossil, and compares `fossil branch` and
 the timeline fields with Gossil. The second runs one history of private branches
@@ -2007,6 +2009,10 @@ fourth do the same for shared branches, and for one working copy that moves to a
 private branch, as the section
 [make a shared branch](#make-a-shared-branch) says. The fifth does the same for
 tags, as the section [tag a check-in](#tag-a-check-in) says.
+
+The sixth test checks the rows `gossil-branch:NAME` with stock Fossil, as the
+section [the privacy of a branch](#the-privacy-of-a-branch) says. It makes
+branches with stock Fossil, and runs a stock publish, a rebuild and both kinds of clone.
 
 ## Make a private branch
 
@@ -2171,16 +2177,62 @@ the shared check-in.
 artifact, with the bytes of `fossil branch close`. A stock clone holds it.
 
 A branch is wholly shared or wholly private, so a new branch of either scope takes
-no name of an open branch. Such a name exits 1.
+no name of an open branch. Such a name exits 1. A command that makes a shared branch with the name
+of a closed private branch exits 1 too. So does a command that makes a private branch
+with the name of a closed shared branch that has the row of the next section.
 
 | Case | Status |
 |---|---|
 | A shared branch from a check-in of a private branch, which would publish a private hash | 1 |
 | A name of an open branch of either scope, or the name of the branch of the basis | 1 |
 | A name that the name rules of a private branch refuse, such as `trunk` or `gossil-private/x` | 1 |
+| A shared branch with the name of a closed private branch, or a private branch with the name of a closed shared branch that has a row | 1 |
 | `--close` at `trunk`, without `--branch` | 1 |
 | A commit at a closed leaf | 1 |
 | A commit at a check-in of a shared branch that is not its leaf | 1 |
+
+### The privacy of a branch
+
+`trunk` is shared. Each other branch that Gossil makes is private unless Fossil's
+table `config` holds the row `gossil-branch:NAME` with the value `shared`. `branch new --scope
+shared` and `commit --branch NAME --scope shared` write that row when they write
+the first check-in of the branch, in the same transaction. The row holds the time
+in Unix seconds in `mtime`, as Fossil's `db_set` writes it. A dry run writes no row. No other command
+writes it.
+
+A public branch with no row is shared too. Stock Fossil never writes the row, so
+a branch that a pull or a stock `fossil branch new` brings has none. Such a branch
+blocks no write, even when a private branch has the same name, and Gossil writes no
+row for it. `branch list` then lists the name once for each scope.
+
+`gos v verify` and each write refuse these states, and name the branch:
+
+| Case | Status of verify | Status of a write |
+|---|---|---|
+| A row with a value other than `shared` | 74 | 1 |
+| A row whose NAME the rules of a new branch name refuse, such as `trunk` | 74 | 1 |
+| A row whose branch holds a private check-in | 74 | 1 |
+
+A gos command that would make such a state rolls back and writes nothing. But a commit
+of Gossil 0.59.0 on a closed shared branch with a row leaves a
+private check-in beside the row. In that state nothing private is public, and the message
+of the refusal names the repair, which deletes the row:
+
+```sh
+fossil sql -R REPO "DELETE FROM config WHERE name='gossil-branch:NAME'"
+```
+
+The shared branch then has no row, and stays shared. The refusal of a row with a bad
+value or name names the recovery `gos v backup --repository REPO --restore BACKUP`. The
+check of the private ledger refuses a stock `fossil publish` of a private check-in, as
+[public artifacts that stock Fossil adds](vcs.md#public-artifacts-that-stock-fossil-adds)
+says.
+
+A stock clone over HTTP, a pull and a push carry no row. Fossil sends only the
+rows of `config` that `aConfig` of `configure.c` names. `fossil clone FILE`
+and a stock `fossil rebuild` keep the rows.
+
+### Proof of a shared branch
 
 `gos v verify` proves each check-in of a shared branch and its cards. It proves
 each `+closed` card and each public control artifact, which may name only a
@@ -3463,6 +3515,11 @@ Then the command replays every check-in and every issue artifact. It
 compares each native and typed table with that replay. Open and the other commands
 do not. They check only the facts that each one reads, as
 [check a repository](native-storage.md#check-a-repository) says.
+
+Before the replay, the proof checks the rows `gossil-branch:NAME` against the
+privacy of each branch, as the section
+[the privacy of a branch](#the-privacy-of-a-branch) says. Each write runs the
+same check.
 
 The replay finds the `ticket` row of an issue by its ticket ID, and admits any
 `tkt_id`, because Fossil's `ticket_rebuild` numbers the tickets again. It admits the
