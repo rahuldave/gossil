@@ -837,6 +837,8 @@ mod vcs_init;
 mod vcs_lock;
 /// Compose native registration and locator recovery for the product CLI.
 mod vcs_open;
+/// Remove the bytes of a path from the private commits with `purge`.
+mod vcs_purge;
 /// Adapt the commit of every tracked file on the branch of the working copy for product executables.
 mod vcs_recording;
 /// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.

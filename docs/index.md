@@ -101,6 +101,8 @@ other Gest commands, a server and a user interface remain planned.
 and found safe on a Gossil repository file. It also says what a stock clone gets.
 On a server or an agent host, [`gos v lock`](cli.md#lock-a-repository-against-stock-fossil) makes
 stock Fossil refuse the file.
+[`gos v purge`](cli.md#remove-a-path-from-the-private-commits) removes the bytes of a path from
+the private commits, and keeps each commit and its hash.
 See [development](development-plan.md) for current limits and contribution steps.
 
 ## Tracking and private recording

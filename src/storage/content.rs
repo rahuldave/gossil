@@ -46,7 +46,7 @@ pub struct Limits {
     /// Total compressed envelope bytes consumed by the operation; positive.
     pub max_total_stored_bytes: u64,
     /// Total decoded content and reconstructed intermediates; positive.
-    /// Catalog 12 operations also charge metadata, parser, capture and retained SQL work.
+    /// Catalog 13 operations also charge metadata, parser, capture and retained SQL work.
     pub max_total_decoded_bytes: u64,
 }
 impl Limits {
@@ -475,6 +475,9 @@ const PAYLOAD_ROW: &str = "SELECT content FROM blob WHERE rid=?1";
 const NAME_ROW: &str = "SELECT uuid FROM blob WHERE rid=?1";
 /// A shun row for one name.
 const SHUN_ROW: &str = "SELECT 1 FROM shun WHERE uuid=?1";
+/// The paths and the time of the purge of a hash that has no row in `blob`. The query
+/// gives no row when no purge names such a hash.
+const PURGED_ROW: &str = "SELECT group_concat(path,', '),max(purged_at) FROM (SELECT path,purged_at FROM g_purged WHERE artifact_hash=?1 AND NOT EXISTS(SELECT 1 FROM blob WHERE uuid=?1) ORDER BY path) HAVING count(*)>0";
 /// The RID and size of one name.
 const IDENTITY_ROW: &str = "SELECT rid,size FROM blob WHERE uuid=?1";
 /// The RID of one name.
@@ -1278,6 +1281,16 @@ impl WriteTransaction<'_> {
             // Scalar output and bind storage are bounded before asking for any payload.
             // The name holds 40 or 64 bytes, so this cannot overflow.
             budget.charge_decoded(name.len() * 2 + 1024)?;
+            // A version that `gos v purge` removed reads as its tombstone, so cat and
+            // diff print `PATH: purged on DATE`.
+            if let [row] = self
+                .query_bound(PURGED_ROW, vec![Value::Text(name.into())])
+                .await?
+                .as_slice()
+                && let [Value::Text(path), Value::Text(at)] = row.as_slice()
+            {
+                return Err(StorageError::state(format!("{path}: purged on {at}")));
+            }
             self.read_chain(name, budget, &mut SqlMeter::Unmetered)
                 .await
         }

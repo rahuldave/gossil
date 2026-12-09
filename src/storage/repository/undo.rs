@@ -471,9 +471,9 @@ impl LocalOwnerRepository {
                         let mode = seen.executable();
                         ensure(State::Regular(hash.clone(), mode) == before_state, &moved)?;
                         hints.insert(path.to_owned(), (seen, hash));
-                        tx.save_undo_row(checkout, path, Some((bytes, mode)), &mut work).await?;
+                        tx.save_undo_row("revert", checkout, path, Some((bytes, mode)), &mut work).await?;
                     }
-                    Saved::Absent => tx.save_undo_row(checkout, path, None, &mut work).await?,
+                    Saved::Absent => tx.save_undo_row("revert", checkout, path, None, &mut work).await?,
                     Saved::Nothing => (),
                 }
                 if change.state == TrackedState::Removed {
@@ -693,6 +693,11 @@ impl LocalOwnerRepository {
                 args.extend([Value::Integer(exists), Value::Integer(mode)]);
                 match content {
                     Some(content) => {
+                        // The swap saves the working bytes for the other direction, and
+                        // must not save bytes that `gos v purge` removed.
+                        if let Value::Blob(bytes) = &content {
+                            tx.refuse_purged_bytes(request.direction.name(), path, bytes).await?;
+                        }
                         args.push(content);
                         tx.recording_execute("UPDATE g_file_undo SET existsflag=?3,isExe=?4,content=?5 WHERE checkout_id=?1 AND pathname=?2", args, &mut work).await?;
                     }
@@ -889,6 +894,7 @@ impl WriteTransaction<'_> {
 
     /// Save the state of one path before a command changes it.
     /// # Arguments
+    /// * `command` - The name of the command, for the refusal of purged bytes.
     /// * `checkout` - The checkout.
     /// * `path` - The path.
     /// * `file` - The bytes and executable flag of the file, or `None` when no file is
@@ -897,14 +903,20 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Success.
     /// # Errors
-    /// Refuses SQL failures.
+    /// Refuses bytes that `gos v purge` removed, and SQL failures.
     pub(super) async fn save_undo_row(
         &mut self,
+        command: &str,
         checkout: &str,
         path: &str,
         file: Option<(Vec<u8>, i64)>,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
+        // An update saves bytes of the SQLite file, which never hold purged bytes; the
+        // check keeps the one rule of the saved rows for each writer.
+        if let Some((bytes, _)) = &file {
+            self.refuse_purged_bytes(command, path, bytes).await?;
+        }
         let (exists, mode, content) = match file {
             Some((bytes, mode)) => (1, mode, Value::Blob(bytes)),
             None => (0, 0, Value::Null),
@@ -982,7 +994,8 @@ impl WriteTransaction<'_> {
                 )),
                 State::Absent | State::Directory => None,
             };
-            self.save_undo_row(checkout, path, file, work).await?;
+            self.save_undo_row("update", checkout, path, file, work)
+                .await?;
         }
         Ok(UndoNote::Saved)
     }

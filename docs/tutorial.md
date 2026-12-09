@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.58.0
+gossil 0.59.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -818,6 +818,79 @@ The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agen
 so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
 [command reference](cli.md#temporary-rules-of-add-until-compartments) gives these temporary rules of add.
 
+## Remove a secret with purge
+
+Your agent pasted an API token into a working file, and a commit recorded it. `gos v purge files PATH`
+removes the bytes of each version of PATH from the private commits. Each commit keeps its hash, its
+comment and its date. Git has no such command. A rewrite of the history, such as `git filter-repo`,
+gives each later commit a new hash.
+
+A purge refuses a path that a public check-in names, so it works only on private branches. A private
+branch that starts at the empty first check-in holds no public working file. Go to that check-in,
+commit the token on a new private branch, then remove the working file and commit again. The tip of
+the branch must not hold the path:
+
+```text
+$ gos v update 71da2f1854
+REMOVE README.md
+REMOVE agent-notes/plan.md
+REMOVE hello.py
+-------------------------------------------------------------------------------
+updated-from: 5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
+updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+changes:      3 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ printf 'API_TOKEN=sk-live-1234\n' > token.txt
+$ gos v add --path token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	"token.txt"
+$ gos v commit --branch agent --comment "Save the token" --date-override 2026-12-01T09:15:00
+Recorded private check-in: f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
+User: me (from USER)
+$ gos v rm --path token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+D	"token.txt"
+$ rm token.txt
+$ gos v commit --comment "Drop the token" --date-override 2026-12-01T09:16:00
+Recorded private check-in: e49f2d6b2fd9bc9dfbf737ce4ee5587c803741144a3216480d4cce6e04899619
+User: me (from USER)
+```
+
+A purge has no undo, so without `--yes` it only prints its plan and exits with status 1. Read the plan,
+then purge with `--yes`, and look at the old version:
+
+```text
+$ gos v purge files token.txt  # exit status 1
+purge token.txt: would remove 1 versions from 1 private commits, which keep their hashes
+  version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
+  commit  f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+purge changed nothing: run it again with --yes to purge, or with --dry-run to only print the plan
+$ gos v purge files token.txt --yes
+purge token.txt: removed 1 versions from 1 private commits, which keep their hashes
+  version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
+  commit  f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+$ gos v cat -r prev --path token.txt  # exit status 1
+token.txt: purged on 2026-12-09 14:06:04
+$ gos v purge list
+e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:06:04 token.txt
+$ gos v update trunk
+ADD README.md
+ADD agent-notes/plan.md
+ADD hello.py
+-------------------------------------------------------------------------------
+updated-from: e49f2d6b2fd9bc9dfbf737ce4ee5587c80374114 2026-12-01 09:16:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
+changes:      3 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+```
+
+`gos v cat` says when the purge removed the bytes. `gos v purge list` prints the hash of each removed
+version, the time of the purge and the path. A backup made before the purge still holds the token, so
+change the token in any case. The [command reference](cli.md#remove-a-path-from-the-private-commits)
+gives the refusals and the limits of a purge.
+
 ## Keep the code in Git
 
 Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
@@ -865,14 +938,15 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 10 check-ins, 3 issues, 15 tables compared
+verified: 12 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 10 check-ins are the three of `plans`, one each of `idea` and `later`, the three of `trunk` and
-the two of the shared branch `docs`. The count leaves out the empty check-in of `gos v init`. It also leaves out the records of the closes
-and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
+The 12 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
+three of `trunk` and the two of the shared branch `docs`. The two check-ins of `agent` keep their
+hashes after the purge, and the proof accepts the purged token. The count leaves out the empty
+check-in of `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
 ## Back up the repository
 
@@ -947,7 +1021,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 10 check-ins, 3 issues, 15 tables compared
+verified: 12 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1037,7 +1111,8 @@ an option that you turn on.
   history. Fossil has no rebase. `fossil amend` adds a record that changes how Fossil shows a
   check-in, and the old check-in stays.
 - **Gossil** records the branch as Fossil does. It has no rebase, no amend and no command that
-  removes a check-in. `gos v branch close` and `gos v branch reopen` mark a branch.
+  removes a check-in. `gos v purge files` removes the bytes of a path and keeps each check-in.
+  `gos v branch close` and `gos v branch reopen` mark a branch.
 
 A branch of Gossil is private by default. `gos v commit --branch NAME` or `gos v branch new NAME BASIS`
 starts one, and its check-ins stay in your repository. `gos v branch new` with `--scope shared` starts
@@ -1171,6 +1246,7 @@ file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 | Take back the last revert or update | No command | `fossil undo`, `fossil redo` | `gos v undo`, `gos v redo` |
 | Check the repository | `git fsck` | `fossil test-integrity` | `gos v verify` |
 | Back up the repository | Copy the `.git` folder, or `git bundle create FILE --all` | `fossil backup FILE` | `gos v backup FILE` |
+| Remove a secret from the history | `git filter-repo`, which gives each later commit a new hash | `fossil purge files PATH`, then a shun on the page `/shun` | `gos v purge files PATH --yes`, on a private branch |
 | Track tasks | No command | `fossil ticket` | `gos i task create`, `list`, `show` |
 | Make stock Fossil refuse the repository file | No command | No command | `gos v lock`, `gos v unlock` |
 
@@ -1261,6 +1337,10 @@ The features below are planned, and this build does not have them. Look for them
   branch. To keep the notes of an agent out of `trunk`, commit them on a private branch. A later step
   adds compartments, which keep the private working files of a working copy beside the shared ones.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
+- **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
+  cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot
+  yet remove every commit of a branch, as `fossil purge checkins` does, or carry a purge to your
+  other computers.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **The binding of a Git commit to a trace and a task.** `gos v source add` registers a Git repository.

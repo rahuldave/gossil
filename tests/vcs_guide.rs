@@ -36,8 +36,8 @@ fn guide() -> Vec<Step> {
 fn covers_every_feature(steps: &[Step]) {
     // The guide walks init, open, add, commit, edit, status, update to an older version,
     // update back, cat, diff, revert, undo, redo, verify, and a backup and its restore. It
-    // then commits on trunk, works on private and shared branches and tags, and shares
-    // through a clone.
+    // then commits on trunk, works on private and shared branches and tags, purges a
+    // secret from a private branch, and shares through a clone.
     for verb in [
         "gos v init ",
         "gos v open ",
@@ -60,6 +60,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v tag add ",
         "gos v tag list ",
         "gos v tag find ",
+        "gos v purge files ",
+        "gos v purge list",
         "fossil clone ",
         "fossil remote off ",
         "fossil push ",
@@ -195,4 +197,13 @@ fn the_parser_and_the_mask_read_the_guide_format() {
     );
     // The names go on across outputs, so that a later output keeps the same name.
     assert_eq!(masker.mask("fedcba9876"), "H2:10");
+    // The time of a purge is masked after `purged on ` and in a line of `purge list`, and
+    // a date elsewhere stays.
+    let hash = "ab".repeat(32);
+    assert_eq!(
+        masker.mask(&format!(
+            "a.txt: purged on 2026-12-09 14:01:32\n{hash} 2026-12-09 14:01:32 a.txt\nupdated-to: 2026-12-01 09:03:00 UTC\n"
+        )),
+        "a.txt: purged on TIME\nH3:64 TIME a.txt\nupdated-to: 2026-12-01 09:03:00 UTC\n"
+    );
 }

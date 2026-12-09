@@ -125,6 +125,10 @@ repository. With
 `--restore BACKUP`, it writes the backup back over the repository through SQLite. A backup holds
 every private file, check-in and task, so keep it private.
 
+The command [`gos v purge files PATH --yes`](docs/cli.md#remove-a-path-from-the-private-commits)
+removes the bytes of each version of a path from the private commits, such as a secret that an agent
+committed. Each commit keeps its hash. A backup made before the purge still holds the bytes.
+
 Native storage initializes an empty public root without a checkout through the
 library API. It can then register any number of existing directories that do not
 overlap, and authenticate each registration by ID or exact root. Registration changes the database only; it
@@ -132,7 +136,7 @@ selects no files and publishes no checkout locator. See the
 [native storage guide](docs/native-storage.md#register-one-existing-directory).
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
-supports bounded private content operations. Catalog 12 starts at an empty shared
+supports bounded private content operations. Catalog 13 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a working copy

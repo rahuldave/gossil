@@ -251,6 +251,9 @@ impl WriteTransaction<'_> {
     }
 
     /// Store one artifact in full again, as `content_undelta` of Fossil does.
+    ///
+    /// `make_public` and `gos v purge` call it. The purge stores in full each kept
+    /// artifact whose delta source it removes.
     /// # Arguments
     /// * `rid` - An artifact that is a delta.
     /// * `budget` - The operation's content budget.
@@ -260,7 +263,7 @@ impl WriteTransaction<'_> {
     /// over the stored ceiling of one artifact.
     /// # Errors
     /// Refuses unreadable content, exhausted work and SQL failures.
-    async fn undelta(
+    pub(in crate::storage) async fn undelta(
         &mut self,
         rid: i64,
         budget: &mut Budget,

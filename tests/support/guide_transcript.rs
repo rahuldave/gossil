@@ -27,6 +27,8 @@
 //! - The byte counts of `fossil push` and of `gos v backup` are masked.
 //! - The time in the name of the copy that `gos v backup --restore` keeps, such as
 //!   `.before-restore-20261207T101500Z`, becomes `.before-restore-TIME`.
+//! - The time of a purge, such as `2026-12-09 14:01:32`, after `purged on ` and after the
+//!   hash that starts a line of `gos v purge list`, becomes `TIME`.
 //!
 //! So a hash or an ID that a run prints in the place of another still fails the
 //! comparison. Each line keeps only its last text that a carriage return ends or starts,
@@ -153,6 +155,46 @@ fn mask_times(text: &str) -> String {
     out
 }
 
+/// Tell whether a text starts with the time of a purge, such as `2026-12-09 14:01:32`.
+/// # Arguments
+/// * `text` - The text.
+/// # Returns
+/// Whether its first 19 bytes have the shape of such a time.
+fn starts_with_purge_time(text: &str) -> bool {
+    // The shape of the time; `9` stands for a digit.
+    const SHAPE: &[u8] = b"9999-99-99 99:99:99";
+    text.len() >= SHAPE.len()
+        && SHAPE.iter().zip(text.as_bytes()).all(|(shape, byte)| {
+            if *shape == b'9' {
+                byte.is_ascii_digit()
+            } else {
+                shape == byte
+            }
+        })
+}
+
+/// Replace the time of a purge with `TIME`, after `purged on ` and after the hash that
+/// starts a line of `gos v purge list`.
+/// # Arguments
+/// * `line` - One line.
+/// # Returns
+/// The line with that time masked.
+fn mask_purge_time(line: &str) -> String {
+    if let Some((head, rest)) = line.split_once("purged on ")
+        && starts_with_purge_time(rest)
+    {
+        return format!("{head}purged on TIME{}", &rest[19..]);
+    }
+    if let Some((hash, rest)) = line.split_once(' ')
+        && matches!(hash.len(), 40 | 64)
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && starts_with_purge_time(rest)
+    {
+        return format!("{hash} TIME{}", &rest[19..]);
+    }
+    line.to_owned()
+}
+
 /// Mask the values of one line that are not names: a password, a version, the byte
 /// counts of a push and of a backup, and the time of the copy that a restore keeps.
 /// # Arguments
@@ -194,6 +236,7 @@ fn mask_line(line: &str) -> String {
             line = format!("{head}.before-restore-TIME{}", &rest[16..]);
         }
     }
+    line = mask_purge_time(&line);
     if line.contains("wire bytes sent: ") {
         line = line
             .split(' ')

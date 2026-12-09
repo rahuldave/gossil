@@ -28,15 +28,16 @@ INSERT INTO tagxref(tagid,tagtype,srcid,origid,mtime,rid) VALUES(1,1,2,2,2461363
 INSERT INTO unclustered SELECT rid FROM private LIMIT 1	recording native projection differs
 INSERT INTO unclustered VALUES(2)	recording native projection differs
 INSERT INTO unsent VALUES(1)	recording native projection differs
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	gossil: repository REPO is at catalog 10, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11	gossil: repository REPO is at catalog 11, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=13	unsupported storage version
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 12.
-PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 12.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=10	gossil: repository REPO is at catalog 10, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=11	gossil: repository REPO is at catalog 11, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=12	gossil: repository REPO is at catalog 12, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=14	unsupported storage version
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=4	gossil: repository REPO is at catalog 4, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=5	gossil: repository REPO is at catalog 5, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=6	gossil: repository REPO is at catalog 6, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=7	gossil: repository REPO is at catalog 7, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=8	gossil: repository REPO is at catalog 8, and this build needs catalog 13.
+PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=9	gossil: repository REPO is at catalog 9, and this build needs catalog 13.
 UPDATE blob SET content=x'00000000'	native content envelope has no payload
 UPDATE blob SET rcvid=1 WHERE rid<>1	recording exact receipt sequence
 UPDATE blob SET uuid=CAST(uuid AS BLOB)	unsupported required public graph closure

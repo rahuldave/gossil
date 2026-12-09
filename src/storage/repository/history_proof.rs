@@ -491,7 +491,9 @@ pub(super) fn expected_links<'a>(
             .map(|index| &files[index])
     };
     let changed = |old: Option<&RecordedFile>, file: &RecordedFile| {
-        old.is_none_or(|old| old.rid != file.rid || old.mode != file.mode)
+        // The hash, and not the RID, tells a version apart: each version that a purge
+        // removed has RID 0, and a stock rebuild still writes a row for each of them.
+        old.is_none_or(|old| old.hash != file.hash || old.mode != file.mode)
     };
     let mut links = Vec::new();
     for file in &commit.files {
@@ -751,7 +753,8 @@ impl WriteTransaction<'_> {
         }
         let mut named = BTreeSet::new();
         for (file, receipt) in commit.files.iter().zip(&walked.receipts) {
-            if named.insert(file.rid) {
+            // A tombstone of `gos v purge` has no artifact to use.
+            if file.rid != 0 && named.insert(file.rid) {
                 // A push of stock Fossil can bring a file in an earlier round trip than
                 // its check-in, and a public commit of Gossil can make public a file
                 // that a private commit stored. `refuse_exposed` refuses a file of the
@@ -2157,9 +2160,9 @@ mod controls {
     /// expected row, once.
     #[test]
     fn links_match_by_path() {
-        let file = |path: &str, rid| RecordedFile {
+        let file = |path: &str, rid: i64| RecordedFile {
             path: path.into(),
-            hash: String::new(),
+            hash: rid.to_string(),
             rid,
             mode: 0,
         };

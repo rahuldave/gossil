@@ -82,6 +82,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v roles show",
         "gos v source add ",
         "gos v source list",
+        "gos v purge files ",
+        "gos v purge list",
         "gos i init",
         "gos i task create ",
         "gos i task list",

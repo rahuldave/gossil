@@ -932,7 +932,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 12 that this build does not write yet.
+            // The tables of catalog 13 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",
@@ -978,7 +978,6 @@ impl WriteTransaction<'_> {
                 "g_current_change",
                 "SELECT EXISTS(SELECT 1 FROM g_current_change)",
             ),
-            ("g_purged", "SELECT EXISTS(SELECT 1 FROM g_purged)"),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",
@@ -1080,13 +1079,15 @@ impl WriteTransaction<'_> {
             ("modreq", "SELECT EXISTS(SELECT 1 FROM modreq)"),
             ("orphan", "SELECT EXISTS(SELECT 1 FROM orphan)"),
             ("phantom", "SELECT EXISTS(SELECT 1 FROM phantom)"),
-            ("shun", "SELECT EXISTS(SELECT 1 FROM shun)"),
             (
                 "transaction_events",
                 "SELECT EXISTS(SELECT 1 FROM transaction_events)",
             ),
             ("transactions", "SELECT EXISTS(SELECT 1 FROM transactions)"),
         ];
+        // `g_purged` and `shun` hold the record of `gos v purge`, which its own rules
+        // prove.
+        self.prove_purges().await?;
         for &(table, sql) in GUARDS {
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
                 if table == "attachment" {

@@ -646,6 +646,18 @@ impl LocalOwnerRepository {
             let target = line
                 .version(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
                 .await?;
+            // A version whose file `gos v purge` removed cannot be shown, so the move
+            // refuses it before any write, where stock Fossil stops at `missing content`.
+            if let Some(file) = target.files.iter().find(|file| file.rid == 0) {
+                let at = tx
+                    .purged_on(&file.hash)
+                    .await?
+                    .map_or_else(String::new, |(_, at)| format!(" on {at}"));
+                return Err(StorageError::state(format!(
+                    "update refuses: the version {} holds {}, which gos v purge removed{at}, so no working copy can show it; choose another version",
+                    target.hash, file.path
+                )));
+            }
             tx.validate_recorded_tracking(
                 checkout,
                 &current,

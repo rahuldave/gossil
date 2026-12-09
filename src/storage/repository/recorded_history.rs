@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 12 boundary.
+//! Admit this family only together with the immutable catalog 13 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -1178,6 +1178,24 @@ fn preflight_text_total(rows: &[Vec<Value>], limits: AdmissionLimits) -> Result<
     Ok(*total)
 }
 
+/// Refuse a native name that is not 40 or 64 lowercase hexadecimal digits.
+/// # Arguments
+/// * `name` - The name.
+/// # Returns
+/// Success for a full canonical native name.
+/// # Errors
+/// Refuses any other name.
+fn native_name_grammar(name: &str) -> Result<(), StorageError> {
+    if !matches!(name.len(), 40 | 64)
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(StorageError::state("recording native name grammar"));
+    }
+    Ok(())
+}
+
 /// Decode one native identity, stored full or as a delta, after the fixed filtered query.
 /// # Arguments
 /// * `rows` - Exact RID and receive-ID result; SQL filters remain the caller's duty.
@@ -1620,16 +1638,52 @@ impl WriteTransaction<'_> {
         name: &str,
         work: &mut Budget,
     ) -> Result<(i64, i64), StorageError> {
-        if !matches!(name.len(), 40 | 64)
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(StorageError::state("recording native name grammar"));
-        }
+        native_name_grammar(name)?;
         // blob.uuid is unique, so the lookup reads one row in one statement.
         let rows=unique_row(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0",vec![Value::Text(name.into())],64,work).await?;
         content_identity(&rows)
+    }
+
+    /// Find the row of the version of a file that an F card names, or its tombstone.
+    ///
+    /// The row may hold the full content or a delta, as for
+    /// [`Self::recorded_identity`]. When the file has no row, a row of `g_purged` that
+    /// names the hash with the same path makes it a tombstone, which `gos v purge`
+    /// left. Its RID and its receipt are 0.
+    /// # Arguments
+    /// * `name` - Exact full canonical native name.
+    /// * `path` - The path of the F card.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RID and the receipt of the row, or `(0, 0)` for a tombstone.
+    /// # Errors
+    /// Refuses a malformed name, a phantom or malformed row, a missing row whose
+    /// hash no purge of the same path names, and SQL failures.
+    async fn file_identity(
+        &mut self,
+        name: &str,
+        path: &str,
+        work: &mut Budget,
+    ) -> Result<(i64, i64), StorageError> {
+        native_name_grammar(name)?;
+        let rows=unique_row(self,"SELECT rid,rcvid FROM blob WHERE uuid=?1 AND typeof(rid)='integer' AND typeof(rcvid)='integer' AND size>=0 UNION ALL SELECT 0,0 FROM g_purged WHERE artifact_hash=?1 AND path=?2 AND NOT EXISTS(SELECT 1 FROM blob WHERE uuid=?1)",vec![Value::Text(name.into()),Value::Text(path.into())],64,work).await?;
+        match rows.as_slice() {
+            [row] if row.as_slice() == [Value::Integer(0), Value::Integer(0)] => Ok((0, 0)),
+            [] if bounded_scalar(
+                self,
+                "SELECT NOT EXISTS(SELECT 1 FROM blob WHERE uuid=?1)",
+                vec![Value::Text(name.into())],
+                work,
+            )
+            .await?
+                != 0 =>
+            {
+                Err(StorageError::state(super::purge::missing_artifact(
+                    name, path,
+                )))
+            }
+            _ => content_identity(&rows),
+        }
     }
 
     /// Read the F cards of a parsed manifest, with the row of each file.
@@ -1676,8 +1730,11 @@ impl WriteTransaction<'_> {
             .map_err(because("recording file hash UTF-8"))?
             .to_owned();
             // Only the identity of each file is read. Its bytes are checked when
-            // stored, and by the proof of every stored artifact.
-            let (fid, file_receipt) = self.recorded_identity(&name, work).await?;
+            // stored, and by the proof of every stored artifact. A version that
+            // `gos v purge` removed has RID 0 and receipt 0, as the `mlink` row of a
+            // stock rebuild of a shunned hash has `fid` 0 (rule 3 of the proof of a
+            // purged history).
+            let (fid, file_receipt) = self.file_identity(&name, &path, work).await?;
             receipts.push(file_receipt);
             files.push(RecordedFile {
                 path,
@@ -2053,6 +2110,13 @@ impl WriteTransaction<'_> {
         } else {
             (Vec::new(), Vec::new())
         };
+        // Rule 6 of the proof of a purged history: no public check-in names a purged
+        // hash, until a purge of a shared branch adds a public tombstone.
+        if !private && let Some(file) = files.iter().find(|file| file.rid == 0) {
+            return Err(StorageError::state(super::purge::public_tombstone(
+                &hash, &file.path, &file.hash,
+            )));
+        }
         let date = artifact
             .date_token()
             .ok_or(StorageError::state("recording date missing"))?
@@ -2199,7 +2263,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 12 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 13 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -3505,7 +3569,7 @@ impl WriteTransaction<'_> {
                 "{subject} names the ticket of the private task or project {named}, so a push from this file would send its ticket ID to a clone; stock fossil ticket change of a private task writes such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
             ),
             Some(Value::Integer(7)) => format!(
-                "the private ledger names the RID {}, which no artifact holds; Gossil removes no private artifact, so only an edit of the file by hand or a stock fossil purge does. Restore a backup with gos v backup --repository REPO --restore BACKUP",
+                "the private ledger names the RID {}, which no artifact holds; gos v purge deletes the ledger row of each artifact that it removes, so only an edit of the file by hand or a stock fossil purge leaves one. Restore a backup with gos v backup --repository REPO --restore BACKUP",
                 row.first()
                     .and_then(Value::as_integer)
                     .copied()
@@ -3568,7 +3632,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 12 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 13 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3935,6 +3999,15 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
+        // Rule 5 of the proof of a purged history: no working copy shows a version
+        // whose file a purge removed.
+        if let Some(file) = selected.files.iter().find(|file| file.rid == 0) {
+            return Err(StorageError::state(super::purge::shown_tombstone(
+                checkout,
+                &selected.hash,
+                &file.path,
+            )));
+        }
         let headed = bounded_scalar(
             self,
             "SELECT count(*) FROM g_checkout WHERE checkout_id=?1 AND head IS ?2",

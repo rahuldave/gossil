@@ -4,7 +4,8 @@ Gossil keeps the versions of the files in one folder, so that you can go back to
 recorded. This page is for a person who has never used Gossil. It starts with an empty folder. Then it
 records two versions of a small file, goes back to the first version and returns to the newest one.
 After that, it drops an edit that you do not want, and brings the edit back. Last, it records public
-check-ins on `trunk`, works on branches and tags, and shares the public check-ins with a team.
+check-ins on `trunk`, works on branches and tags, removes a secret from a private branch, and shares
+the public check-ins with a team.
 
 The command is `gos`. Every command on this page is in its group `v`, short for `vcs`, as in
 `gos v status`. Gossil follows Fossil, a version control program, and a Gossil repository is a file
@@ -463,7 +464,8 @@ selects the newest check-in that has it.
 
 ### Keep work on a private branch
 
-A private branch keeps a chain of commits apart from `trunk`, so no clone and no push gets any of it.
+A private branch keeps a chain of commits apart from `trunk`, so no clone and no push gets any of it,
+except the `shun` rows of a purge, as [Remove a secret](#remove-a-secret-from-a-private-branch) says.
 Each of its check-ins has one parent, as in `fossil commit --private`. Its first check-in names the
 check-in that it starts from, which may be on any branch.
 
@@ -633,6 +635,96 @@ file notes.txt does not exist in check-in shared:summer-1
 
 The public check-in `shared:summer-1` holds no `notes.txt`, because only private branches hold it. Gossil
 refuses to create a name with a colon, so the start of a name never reads as a prefix such as `private:`.
+
+## Remove a secret from a private branch
+
+Sometimes a secret, such as an API token, gets into a commit. `gos v purge files PATH` removes the
+bytes of every version of PATH from the private commits. Each commit keeps its hash, its comment and its
+date, so each chain of commits stays as it was. The bytes leave the SQLite file and its write-ahead log.
+
+A purge refuses a path that a public check-in names, so it works only on private branches. A private
+branch that starts at the empty first commit, the check-in of `gos v init`, holds no public working
+file. Go to that check-in, and commit the token on a new private branch `agent`:
+
+```text
+$ gos v update 71da2f1854
+REMOVE README.md
+REMOVE plans/summer.txt
+-------------------------------------------------------------------------------
+updated-from: a483ba80f162aeca47b6db9d869f1906ae5bb4ff 2026-12-01 09:03:00 UTC
+updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+changes:      2 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+$ printf 'API_TOKEN=sk-live-1234\n' > token.txt
+$ gos v add --path token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	"token.txt"
+$ gos v commit --branch agent --comment "Save the token" --date-override 2026-12-01T09:11:30
+Recorded private check-in: 9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
+User: me (from USER)
+```
+
+The tip of the branch must not hold the path. Remove the working file, and commit:
+
+```text
+$ gos v rm --path token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+D	"token.txt"
+$ rm token.txt
+$ gos v commit --comment "Drop the token" --date-override 2026-12-01T09:11:40
+Recorded private check-in: 4ac22a9e895e5083d1a4327bacb491a359f3612db63901b2cf06c8846be089a7
+User: me (from USER)
+```
+
+Without `--yes`, a purge prints its plan, changes nothing and exits with status 1. Read the plan, then
+purge with `--yes`:
+
+```text
+$ gos v purge files token.txt  # exit status 1
+purge token.txt: would remove 1 versions from 1 private commits, which keep their hashes
+  version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
+  commit  9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+purge changed nothing: run it again with --yes to purge, or with --dry-run to only print the plan
+$ gos v purge files token.txt --yes
+purge token.txt: removed 1 versions from 1 private commits, which keep their hashes
+  version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
+  commit  9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+```
+
+The commit "Save the token" still names `token.txt`, but its bytes are gone. `gos v cat` prints when
+the purge removed them, and exits with status 1. `gos v purge list` prints the hash of each removed
+version, the time of the purge and the path. `gos v verify` admits the purged history:
+
+```text
+$ gos v cat -r prev --path token.txt  # exit status 1
+token.txt: purged on 2026-12-09 14:04:39
+$ gos v purge list
+e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:04:39 token.txt
+$ gos v verify --repository ~/demo/demo.gossil
+verified: 9 check-ins, 0 issues, 15 tables compared
+$ gos v update trunk
+ADD README.md
+ADD plans/summer.txt
+-------------------------------------------------------------------------------
+updated-from: 4ac22a9e895e5083d1a4327bacb491a359f3612d 2026-12-01 09:11:40 UTC
+updated-to:   a483ba80f162aeca47b6db9d869f1906ae5bb4ff 2026-12-01 09:03:00 UTC
+changes:      2 files modified.
+ "gos v undo" is available to undo changes to the working checkout.
+```
+
+The purge cannot reach a backup made before it, another computer or a `fossil clone --private`, and
+each of them still holds the token. Each commit also keeps the hash of each version of `token.txt`. A
+person who guesses the whole content of the working file can check the guess against that hash. So change the token in any case.
+
+A purge also writes one row of Fossil's table `shun` for each removed version. The row holds the hash
+of the version and the fixed comment `gossil purge`. A `fossil clone`, a `fossil configuration push
+all` and a `fossil configuration pull shun` copy these rows, so a public clone gets the hash, but not
+the path. The path stays only in the Gossil table `g_purged`, which no stock command sends.
+
+The [command reference](cli.md#remove-a-path-from-the-private-commits) gives the refusals and
+the rest of the rules.
 
 ## Share files with a team
 

@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.58.0:
+Done in 0.59.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -50,9 +50,9 @@ Done in 0.58.0:
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 12, which keeps one head for each working copy, no
+  repository is at catalog 13, which keeps one head for each working copy, no
   scope for a path and a ledger of its private artifacts. Each command refuses a
-  repository at catalog 11 or older with
+  repository at catalog 12 or older with
   exit 78, and there is no migration.
 - **Private ledger and faster checks.** Catalog 12 drops the receipts of
   `g_public_receipt`. In their place it keeps the
@@ -197,6 +197,12 @@ Done in 0.58.0:
   command. A restore removes the copies that a killed restore left, and `add`
   never tracks a copy of the repository. `just backup-oracle` reads a backup with
   the pinned Fossil.
+- **Purge.** `purge files PATH --yes` removes the bytes of each version of a
+  path from the private commits, and keeps each commit and its hash. It writes a
+  `shun` row and a `g_purged` row for each removed version, then wipes the free
+  pages and the write-ahead log. `purge list` prints the record, and `purge
+  --finish` ends a wipe that a reader blocked. `just purge-oracle` checks a purged
+  SQLite file with the pinned Fossil.
 - **Lock against stock Fossil.** For a server or an agent host, `lock` adds a
   trigger that makes each stock command that opens the file as a repository
   refuse it. `unlock` drops the trigger, and `info` and `lock --status` print the
@@ -226,6 +232,9 @@ Remains:
   more than 2 times as long as in Fossil. With 20,000 files, so does an
   update from one branch to another.
 - **Merge.** No command.
+- **More forms of purge.** `purge` refuses a path of `trunk` or of another
+  shared branch. No command removes the commits of a branch, as `fossil purge
+  checkins` does, or carries a purge to another copy of the repository.
 - **Sync.** No Gossil command pushes, pulls or clones. A stock `fossil push` of
   a Gossil repository to a stock clone works, and `just issue-demo` checks it.
 - **The other Gest commands.** Each other `gos i` command, such as `task update`,

@@ -1,4 +1,7 @@
--- Catalog12: catalog 11 without the receipts of publication. It drops g_public_receipt and
+-- Catalog13: catalog 12 with a check on g_purged, which gos v purge writes: each
+-- purged hash is the full lowercase SHA1 or SHA3-256 name of an artifact, and its key
+-- is the hash and the path, so one hash can name several paths.
+-- Catalog 12 is catalog 11 without the receipts of publication. It drops g_public_receipt and
 -- adds g_private_ledger, the RID of each private artifact that Gossil wrote. The proof
 -- refuses a ledger row whose artifact is no longer in Fossil's table private, which a
 -- stock fossil publish or a stock check-in of the bytes of a private file leaves. It also
@@ -7,7 +10,7 @@
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start at catalog 12,
+-- and names the one head of a working copy `head`. New repositories start at catalog 13,
 -- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
@@ -20,7 +23,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=12),
+ storage_version INTEGER NOT NULL CHECK(storage_version=13),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -184,11 +187,13 @@ CREATE TABLE g_checkout_compartment(
  PRIMARY KEY(checkout_id,compartment_id)
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX g_checkout_agentic ON g_checkout_compartment(checkout_id) WHERE agentic=1;
--- Each artifact that gos v purge removed, with its path and the time. Local durable.
+-- Each artifact that gos v purge removed, with each path that held it and the time.
+-- One purge of several paths that share bytes writes one row for each path. Local durable.
 CREATE TABLE g_purged(
- artifact_hash TEXT PRIMARY KEY NOT NULL,
+ artifact_hash TEXT NOT NULL CHECK(typeof(artifact_hash)='text' AND length(CAST(artifact_hash AS BLOB)) IN (40,64) AND length(artifact_hash)=length(CAST(artifact_hash AS BLOB)) AND artifact_hash NOT GLOB '*[^0-9a-f]*'),
  path TEXT NOT NULL,
- purged_at TEXT NOT NULL
+ purged_at TEXT NOT NULL,
+ PRIMARY KEY(artifact_hash,path)
 ) WITHOUT ROWID;
 -- Derived tables below are wholly replaceable in a rebuild transaction.
 CREATE TABLE g_contributor(
