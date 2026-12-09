@@ -64,6 +64,17 @@ pub struct SkippedPath {
     pub reason: &'static str,
 }
 
+/// A new top-level folder or working file that `add .` held back on a shared branch.
+///
+/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPath {
+    /// The name at the root of the working copy, such as `scratch` or `notes.txt`.
+    pub name: String,
+    /// Whether the name is a folder, with new working files below it.
+    pub folder: bool,
+}
+
 /// What one add did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddOutcome {
@@ -75,7 +86,17 @@ pub struct AddOutcome {
     /// The entries that a walk left out with a reason to tell, in path order, each
     /// once, even when two named directories overlap.
     pub skipped: Vec<SkippedPath>,
+    /// The branch of the head of the working copy, `trunk` for the root.
+    pub branch: String,
+    /// The new top-level folders and working files that the walk of `.` held back on a
+    /// shared branch, in name order, each once. TEMPORARY until step 6.
+    pub held: Vec<HeldPath>,
 }
+
+/// The reason that a walk gives for a path that the row `gossil-agentic-glob` matches.
+///
+/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+const AGENTIC_SKIP: &str = "the config row gossil-agentic-glob matches it, and add leaves such working files out until compartments in a later release take them; gos v roles set changes the list";
 
 /// A native addition awaiting its first recording commit.
 /// Its bytes remain live on disk.
@@ -177,6 +198,25 @@ impl LocalOwnerRepository {
     /// As `fossil add` does, the new checkout rows of one batch take the order of
     /// their paths, whatever the order of `paths`.
     /// Add creates no frozen staging snapshot, and writes no scope.
+    ///
+    /// Three rules are TEMPORARY until step 6 of the build order, where compartments
+    /// own path patterns:
+    ///
+    /// - The config row `gossil-agentic-glob` guards add. A walk skips each new path
+    ///   that the list matches, and reports it with [`SkippedPath`]. Add refuses a
+    ///   named path that the list matches, or whose folder it matches, unless it is a
+    ///   tracked working file. It refuses a named folder even when the folder holds a
+    ///   tracked working file. A tracked path stays tracked when a later list matches
+    ///   it, as with Fossil's `ignore-glob`.
+    /// - On a shared branch, the walk of `.` adds new working files only below the
+    ///   top-level folders that the working copy tracks. It gives each new top-level
+    ///   folder or working file in [`AddOutcome::held`]. The tracked folders are those
+    ///   of the head check-in and of every row. When the head holds no working file and
+    ///   `rm` marks no row, the walk takes every new working file, as a first import.
+    ///   Pending adds do not end the first import. On a private branch, the walk of `.`
+    ///   adds every new working file, as `fossil add .` does.
+    /// - When the root of the working copy holds `.git`, a folder or a file, add
+    ///   refuses every path, because Git holds the code of that working copy.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AddOptions, AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
@@ -212,7 +252,8 @@ impl LocalOwnerRepository {
     /// filesystem call in the walk, in the read of the facts of a file or in their
     /// final recheck. Refuses changed descriptors, exhausted bounds and SQL failures,
     /// invalid patterns when a path names a directory, and a stored list of path roles
-    /// that is not valid. Each refusal is atomic.
+    /// that is not valid. Refuses a named new path that `gossil-agentic-glob` matches,
+    /// and every path when the root holds `.git`. Each refusal is atomic.
     pub async fn add_paths(
         &mut self,
         checkout: &str,
@@ -284,6 +325,43 @@ impl LocalOwnerRepository {
             // The settings of the walk are read only when a path names a directory, so
             // an add of named files reads no setting.
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+            // TEMPORARY until step 6: over a Git worktree, Git holds the code, and add
+            // refuses every path before any write.
+            if pass.git_worktree()? {
+                return Err(StorageError::state(git_refusal(paths)));
+            }
+            // The path roles of COMP-09 must hold a value that `encode` writes. TEMPORARY
+            // until step 6: the list guards add.
+            let roles = tx.agentic_roles().await?;
+            // The head names the branch of the working copy, and whether it is shared.
+            let head = tx.query_bound("SELECT b.rid,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),CAST(coalesce((SELECT x.value FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=b.rid AND t.tagname='branch' AND x.tagtype>0),'trunk') AS BLOB) FROM blob b WHERE b.uuid=?1",vec![Value::Text(before.head.clone())]).await?;
+            let [row] = head.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
+            let [Value::Integer(rid), Value::Integer(private), Value::Blob(branch)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
+            let rid = *rid;
+            let branch = String::from_utf8_lossy(branch).into_owned();
+            // TEMPORARY until step 6: on a shared branch, the walk of `.` adds new working
+            // files only below the top-level folders that the working copy tracks: those
+            // of the head check-in and those of every row. The first import, which adds
+            // every new working file, needs a head that holds no working file and no row
+            // that `rm` marked. Pending adds do not end it. So a pending removal of every
+            // tracked working file still holds back each new top-level name. The add reads
+            // the head only for a walk of `.`.
+            let mut head_folders = BTreeSet::new();
+            let mut first = false;
+            if *private == 0 && paths.contains(&CHECKOUT_ROOT) {
+                let mut parse = super::ParseWork::new(limits.parser)?;
+                let (_, _, bytes) = tx.recorded_content(&self.principal, &before.head, &mut budget).await?;
+                let manifest = super::recorded_history::parse_owned_recording_budgeted(&mut tx, bytes, &mut parse, &mut budget).await?;
+                for file in manifest.files() {
+                    if let Some((top, _)) = std::str::from_utf8(&file.name().bytes).map_err(|_| StorageError::state("tracking head path UTF-8"))?.split_once('/') {
+                        head_folders.insert(top.to_owned());
+                    }
+                }
+                first = manifest.files().is_empty() && removed.is_empty();
+            }
+            let limited = *private == 0 && !first;
+            let mut folders: BTreeSet<&str> = existing.iter().filter_map(|entry| entry.path.split_once('/').map(|(top, _)| top)).collect();
+            folders.extend(head_folders.iter().map(String::as_str));
             // One lookup of each named path; a failed lookup counts as a file.
             let directories: Vec<bool> = paths.iter().map(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true))).collect();
             let rules = if directories.contains(&true) { Some(tx.walk_rules(options, tracking).await?) } else { None };
@@ -291,6 +369,7 @@ impl LocalOwnerRepository {
             // each file below a named directory that vfile does not hold yet.
             let mut named = BTreeSet::new();
             let mut found = Vec::new();
+            let mut from_root = Vec::new();
             for (path, directory) in paths.iter().zip(directories) {
                 if gossil_directory(path, directory) {
                     // A walk never enters a `.gossil` directory, which holds the locator
@@ -299,8 +378,13 @@ impl LocalOwnerRepository {
                         "the path {path:?} is a .gossil directory or is in one, which holds the locator of a checkout"
                     )));
                 }
+                // A tracked path stays tracked when a later list matches it, and its add
+                // changes nothing.
+                if *path != CHECKOUT_ROOT && !known.contains(path) && roles.guards(path, directory)? {
+                    return Err(StorageError::state(agentic_refusal(path)));
+                }
                 if let (true, Some(rules)) = (*path == CHECKOUT_ROOT, &rules) {
-                    pass.walk("", rules, tracking, &mut budget, &mut found)?;
+                    pass.walk("", rules, tracking, &mut budget, &mut from_root)?;
                 // A path that is not a directory, or whose lookup fails, is a named file,
                 // and its observation below gives the refusal.
                 } else if let (true, Some(rules)) = (directory, &rules) {
@@ -326,16 +410,41 @@ impl LocalOwnerRepository {
             }
             let mut skipped = Vec::new();
             let mut chosen = named.clone();
-            for entry in found {
+            let mut held = std::collections::BTreeMap::new();
+            // The walks of named directories come first, so a path that one of them or a
+            // named file takes is never held back by the walk of `.`.
+            for (entry, root_walk) in found.into_iter().map(|entry| (entry, false)).chain(from_root.into_iter().map(|entry| (entry, true))) {
                 match entry {
                     capture::Found::File(path) => {
-                        if !known.contains(path.as_str()) {
-                            chosen.insert(path);
+                        if known.contains(path.as_str()) || chosen.contains(&path) {
+                            continue;
                         }
+                        if root_walk && limited {
+                            match path.split_once('/') {
+                                Some((top, _)) if folders.contains(top) => {}
+                                Some((top, _)) => {
+                                    held.insert(top.to_owned(), true);
+                                    continue;
+                                }
+                                None => {
+                                    held.insert(path, false);
+                                    continue;
+                                }
+                            }
+                        }
+                        chosen.insert(path);
                     }
                     capture::Found::Skipped(path, reason, exact) => skipped.push((SkippedPath { path, reason }, exact)),
+                    // A tracked working file that the list matches stays tracked, and the
+                    // walk says nothing of it.
+                    capture::Found::Agentic(path, exact, folder) => {
+                        if folder || !known.contains(path.as_str()) {
+                            skipped.push((SkippedPath { path, reason: AGENTIC_SKIP }, exact));
+                        }
+                    }
                 }
             }
+            let held: Vec<HeldPath> = held.into_iter().map(|(name, folder)| HeldPath { name, folder }).collect();
             // The order of a directory depends on the filesystem, so give the path order.
             skipped.sort_by(|left, right| (&left.0.path, &left.1).cmp(&(&right.0.path, &right.1)));
             // Two named directories can overlap, as `.` and `d` do, so one entry can be
@@ -378,12 +487,6 @@ impl LocalOwnerRepository {
             if let Some(step) = ADD_OBSERVED.with(|slot| slot.take()) {
                 step();
             }
-            // The path roles of COMP-09 must hold a value that `encode` writes. An add
-            // writes no scope row, so a role gives a new path no scope here.
-            tx.agentic_roles().await?;
-            let rid = tx.query_bound("SELECT rid FROM blob WHERE uuid=?1",vec![Value::Text(before.head.clone())]).await?;
-            let [row] = rid.as_slice() else {return Err(StorageError::state("tracking head unavailable"));};
-            let [Value::Integer(rid)] = row.as_slice() else {return Err(StorageError::state("tracking head invalid"));};
             let mut restored = 0usize;
             let mut added = Vec::new();
             for (path, stat) in &observed {
@@ -403,7 +506,7 @@ impl LocalOwnerRepository {
                 // Fossil add.c add_one_file: vid=current checkout, rid=mrid=0,
                 // chnged=deleted=islink=0. No content or event row is produced.
                 let [inode, ctime] = super::signature::Identity::values(stat.identity);
-                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL,?6,?7 FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(*rid),Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into()),inode,ctime]).await?;
+                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL,?6,?7 FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(rid),Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into()),inode,ctime]).await?;
                 added.push(path.to_owned());
             }
             if total > existing.len() || restored > 0 {
@@ -420,7 +523,7 @@ impl LocalOwnerRepository {
             tx.tracking_protected_paths()?;
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             let view = tx.read_checkout_view_budgeted(&self.principal,checkout,&mut budget).await?;
-            Ok(AddOutcome { view, added, skipped })
+            Ok(AddOutcome { view, added, skipped, branch, held })
         }.await;
         let result = tx.record(result);
         tx.commit().await?;
@@ -776,6 +879,8 @@ impl WriteTransaction<'_> {
     /// An option in place of a pattern list wins over its setting. The settings are the
     /// rows `ignore-glob`, `clean-glob` and `dotfiles` of the table `config`. Fossil
     /// also reads a versioned setting file and the global settings. Gossil has neither.
+    /// The rules also hold the list of the row `gossil-agentic-glob`, which guards the
+    /// walk until step 6 of the build order.
     /// # Arguments
     /// * `options` - The options of the add.
     /// * `tracking` - The path ceiling, which bounds each path that a pattern matches.
@@ -816,6 +921,8 @@ impl WriteTransaction<'_> {
             dotfiles,
             ignore: glob(ignore)?,
             clean: glob(clean)?,
+            // TEMPORARY until step 6: the row `gossil-agentic-glob` guards the walk.
+            agentic: self.agentic_roles().await?.into_glob(),
         })
     }
 
@@ -1138,6 +1245,39 @@ fn alias_of<'a>(
 fn aliased(path: &str, other: &str) -> String {
     format!(
         "aliased tracked path {path:?}: it differs from {other:?} only in letter case, or one names a directory of the other, and a checkout on macOS or Windows holds one file for both. Add tracks neither: rename one of them, or leave one out with --ignore"
+    )
+}
+
+/// Refuse a named new path that the row `gossil-agentic-glob` matches.
+///
+/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+/// # Arguments
+/// * `path` - The named path.
+/// # Returns
+/// The refusal, which names the path, the row, the compartments of a later release and
+/// the command that changes the list.
+fn agentic_refusal(path: &str) -> String {
+    format!(
+        "add refuses {path:?}: the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it"
+    )
+}
+
+/// Refuse an add in a working copy whose root holds `.git`.
+///
+/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+/// # Arguments
+/// * `paths` - The named paths, at least one.
+/// # Returns
+/// The refusal, which names the first path and how many others the add named.
+fn git_refusal(paths: &[&str]) -> String {
+    let first = paths.first().copied().unwrap_or(CHECKOUT_ROOT);
+    let others = match paths.len().saturating_sub(1) {
+        0 => String::new(),
+        1 => " and 1 other path".to_owned(),
+        more => format!(" and {more} other paths"),
+    };
+    format!(
+        "add refuses {first:?}{others}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks the agent working files of a Git worktree in a later release"
     )
 }
 

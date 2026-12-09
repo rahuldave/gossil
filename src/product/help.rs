@@ -23,6 +23,18 @@ struct VcsCommand {
     own_help: bool,
 }
 
+/// Gives the help text of the temporary rules of `add`, which hold until step 6 of the
+/// build order, where compartments own path patterns.
+const ADD_RULES: &str = "\nUntil compartments come in a later release:
+  - A walk skips each new path that the config row gossil-agentic-glob matches, and
+    add refuses a named one, with status 1.
+  - On a shared branch, add of . adds new working files only below the top-level
+    folders that the working copy tracks. It prints each other new top-level folder or
+    working file, adds the rest, and exits with status 3. When the head holds no
+    file and no path is marked by rm, it adds every new working file.
+  - When the root of the working copy holds .git, add refuses every path, with status 1.
+";
+
 /// Lists each command of the `vcs` group that the product entry dispatches, in help order.
 const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
@@ -52,7 +64,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["add"],
         usage: "Usage: gossil vcs add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
-        summary: "Track files of a checkout, and every file under a directory, as fossil add does",
+        summary: "Track files of a checkout, and every file under a directory, as fossil add does, with three temporary rules",
         own_help: false,
     },
     VcsCommand {
@@ -1058,6 +1070,9 @@ pub(super) fn command(name: &OsStr) -> Option<String> {
         let mut out = format!("{}\n\n{}.\n", command.usage, command.summary);
         if command.names.len() > 1 {
             out.push_str(&format!("Names: {}.\n", command.names.join(", ")));
+        }
+        if command.names[0] == "add" {
+            out.push_str(ADD_RULES);
         }
         out
     })

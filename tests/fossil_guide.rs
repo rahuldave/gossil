@@ -1529,8 +1529,10 @@ fn actions() -> Vec<Action> {
             private: &[],
         },
         Action {
-            key: "An add of an agentic file, such as `.agents/trace.md`, then a commit on a private branch",
-            script: r#"gv update privbranch >/dev/null && mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && gv add --path .agents/b12trace.md && gv commit --user me --comment "B12PRIV trace" --date-override 2026-12-02T10:00:00"#,
+            key: "An add of an agentic file, such as `.agents/trace.md`",
+            // TEMPORARY until step 6: the guard refuses the add, exit 1, and the SQLite
+            // file stays as it was.
+            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && before=$(sha256sum "$R") && { gv add --path .agents/b12trace.md 2>&1; echo "exit $?"; } | tr '\n' ' ' | grep -q 'add refuses ".agents/b12trace.md": the config row gossil-agentic-glob matches it.* exit 1 $' && [ "$(sha256sum "$R")" = "$before" ]"#,
             private: &["B12PRIV", "b12trace"],
         },
         Action {

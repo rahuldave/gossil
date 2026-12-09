@@ -74,7 +74,9 @@ one must name what the file names. Outside a checkout, a command stops and names
 ## Record the first version
 
 Write two working files. Then add them and commit them. In `gos v add`, `--path .` adds every working
-file below the folder of the working copy.
+file below the folder of the working copy. It does so as long as the head check-in holds no working file
+and `rm` marks no path. Later, on a shared branch, it adds new working files only below the folders that the
+working copy tracks, as the section [keep the files of agents private](#keep-the-files-of-agents-private) says.
 
 A new working copy is on `trunk`, the shared branch, and a stock Fossil clone gets each check-in of
 `trunk`. These notes are yours, so start a private branch with them. `gos v commit --branch NAME` records
@@ -384,9 +386,22 @@ The section [record a check-in](cli.md#record-a-check-in) of the command referen
 
 An agent writes logs, plans and transcripts beside your code. Gossil calls such a file an agentic
 file. The path roles of the repository are a list of patterns, and a path that a pattern matches is
-agentic. In this build the list changes no commit, so a commit on `trunk` publishes a tracked agentic
-working file too. Record such working files on a private branch. A later release uses the list to keep
-each agentic working file out of the public check-ins.
+agentic. A later release brings compartments, which own such patterns and keep agentic working files
+beside the code. Until then, three rules of `gos v add` are temporary:
+
+- **The list guards add.** A walk of a folder skips each new working file that the list matches, and
+  prints a line for it. Add refuses a named one, and exits 1. A working file that the working copy
+  already tracks stays tracked, as with the setting `ignore-glob` of Fossil, and a commit on `trunk`
+  publishes it.
+- **`add .` on a shared branch.** On `trunk` or another shared branch, `gos v add --path .` adds new
+  working files only below the top-level folders that the working copy tracks. For each new top-level
+  folder or working file, it prints `gos v add --path NAME`, which shares it, and the pattern that keeps
+  it out of every branch. The line writes NAME from the current folder, and the pattern from the
+  root. Add then exits 3. On a private branch, it adds every new working file. It does the same when
+  the head check-in holds no working file and `gos v rm` marks no path, even after an add of a named
+  working file. That case includes a `trunk` after a commit that removed every working file.
+- **Over a Git worktree.** When the root of the working copy holds `.git`, add refuses every path.
+  Git holds the code there.
 
 `gos v init` writes the patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. Show them, or
 replace them with your own list:
@@ -396,9 +411,11 @@ gos v roles show
 gos v roles set '.agents/*' '.claude/*' 'traces/*'
 ```
 
-The list stays in your SQLite file. A clone over the network does not get it, so each person keeps a
-list of their own. The [command reference](cli.md#choose-the-agentic-paths) gives the rules of the
-patterns.
+`gos v roles set` replaces the whole list, so to add a pattern, give the old patterns too. The list
+stays in your SQLite file. A clone over the network does not get it, so each person keeps a list of
+their own. The [command reference](cli.md#temporary-rules-of-add-until-compartments) gives the rules of
+add, and its section [choose the agentic paths](cli.md#choose-the-agentic-paths) gives the rules of
+the patterns.
 
 ## Register the Git repository of your code
 
@@ -417,7 +434,8 @@ see the files of Gossil. The entry is private, so a stock clone does not get it.
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
 Gossil 0.56.0 only registers the repository. Later releases bind a Git commit to a trace check-in and
-a task.
+a task. Until then, `gos v add` refuses every path in a working copy whose root holds `.git`, because Git
+holds the code there.
 
 ## Work on a branch
 

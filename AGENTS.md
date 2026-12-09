@@ -393,6 +393,23 @@ settings `ignore-glob`, `clean-glob` and `dotfiles`, and takes `--dotfiles`,
 `--ignore` and `--clean`. Add reads no byte of a file, and gives no path a scope.
 `just add-oracle` compares the walk with `fossil add DIR`.
 
+Three rules of `add_paths` are TEMPORARY until step 6 of the build order, where
+compartments own path patterns. Each message says so. `tests/vcs_add_directory_cli.rs`
+and `tests/path_roles_cli.rs` hold the cases.
+
+- `gossil-agentic-glob` guards add. `Pass::walk` skips each new path that the list
+  matches as `Found::Agentic`. Add refuses a named path that the list or a folder of
+  it matches, unless it is a tracked working file, through `Roles::guards` in
+  `path_roles.rs`. A named folder is refused even when it holds tracked working files. A tracked path stays tracked.
+- On a shared branch the walk of `.` adds new working files only below the top-level
+  folders that the working copy tracks. It gives each other new top-level name in
+  `AddOutcome::held`, and the CLI prints each one and exits 3 (`HELD_STATUS` in
+  `src/vcs_tracking.rs`). The tracked folders are those of the head check-in and of
+  every `g_vfile` row. A head with no file and no rm-marked row, even with pending adds,
+  and a private branch, take every new working file.
+- Add refuses every path, with exit 1, when the root holds `.git`. `Pass::git_worktree`
+  looks it up relative to the held root, with no gix.
+
 Every command reads content that Fossil stores as a delta, through the one chain
 reader in `src/storage/content.rs`, with no ceiling on the chain length. `verify`
 proves every chain first, as the "Delta storage" section of
@@ -622,9 +639,8 @@ file was missing.
 Path roles: `src/storage/repository/path_roles.rs` holds the config row
 `gossil-agentic-glob` of COMP-09, an ordered Fossil glob list. `gos v init` writes
 `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, and an absent row is an empty list.
-In this build the patterns give no path a scope. `add_paths` in `tracking.rs` only checks
-that the row holds a value that `encode` writes, and advances the pending version once. The
-patterns wait for the compartments of a later step. `gos v roles show` and `gos v roles set`, in
+The patterns give no path a scope. `add_paths` in `tracking.rs` checks that the row holds a
+value that `encode` writes, and advances the pending version once. `gos v roles show` and `gos v roles set`, in
 `src/vcs_roles.rs`, take `--repository` or the repository of the locator, and need no
 checkout.
 

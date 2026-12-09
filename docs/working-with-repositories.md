@@ -329,8 +329,9 @@ pending additions, recorded paths, pending removals and missing files.
 commit. Add stores no file bytes.
 
 A path has no scope. A working copy is on one branch, and the next commit records each
-tracked path on that branch. `gos v roles show` prints the patterns of the agentic paths,
-which this build keeps for the compartments of a later step.
+tracked path on that branch. `gos v roles show` prints the patterns of the agentic paths.
+Until compartments come in a later release, add leaves out each new working file that
+the patterns match.
 
 The [recording API](native-storage.md#private-recording-library) records every tracked
 path on the branch of the head. Supply the complete tracked set

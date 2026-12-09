@@ -1,8 +1,10 @@
 //! Show and replace the path roles of a repository with `roles show` and `roles set`.
 //!
 //! The path roles are the ordered list of Fossil glob patterns of COMP-09, in the
-//! config row `gossil-agentic-glob`. A path that a pattern matches is agentic. In this
-//! build the list changes no add and no commit.
+//! config row `gossil-agentic-glob`. A path that a pattern matches is agentic. The list
+//! changes no commit. TEMPORARY until step 6 of the build order, where compartments
+//! own path patterns, it guards `add`. A walk skips each new agentic path, and add
+//! refuses a named one.
 //!
 //! `roles show` prints one
 //! pattern on each line, in order. `roles set PATTERN ...` checks each pattern and

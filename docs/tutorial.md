@@ -755,31 +755,18 @@ $ gos v roles show
 .agent/*
 ```
 
-In this build the list changes no commit. A commit on `trunk` publishes each tracked working file, an
-agentic file too. So record the traces of an agent on a private branch. Move the working copy to `plans`,
-add the log of the session there, and commit it:
+Until compartments come in a later release, the list guards `gos v add`. Add refuses a working file
+that a pattern matches, and the walk of a folder skips one. So the log of a session stays out of every
+branch and out of each public check-in:
 
 ```text
-$ gos v update plans
-REMOVE README.md
-REMOVE hello.py
--------------------------------------------------------------------------------
-updated-from: 5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
-updated-to:   51af2dbba18c8adbd163ea9f4c91ac62ee85284e 2026-12-01 09:03:00 UTC
-changes:      2 files modified.
- "gos v undo" is available to undo changes to the working checkout.
 $ mkdir .agents
 $ printf 'Asked for a greeting script\nWrote hello.py\n' > .agents/session.log
-$ gos v add --path .agents/session.log
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-A	".agents/session.log"
-R	"agent-notes/plan.md"
-$ gos v commit --comment "Keep the session log" --date-override 2026-12-01T09:15:00
-Recorded private check-in: dd464ff44d2155c92c55dc361a1455bb82b2ec834fbc564191884c8f8861a4cc
-User: me (from USER)
+$ gos v add --path .agents/session.log  # exit status 1
+add refuses ".agents/session.log": the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it
 ```
 
-A stock clone gets no agentic file, because no public check-in holds one:
+A stock clone gets no agentic file, because no check-in holds one:
 
 ```text
 $ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
@@ -798,25 +785,38 @@ README.md
 $ rm -f ~/demo/check.fossil
 ```
 
-Go back to `trunk` for the rest of this page. The update takes the log out of the folder, and `plans`
-keeps it:
+A working file that the working copy tracks stays tracked when a later list matches it, as with the
+setting `ignore-glob` of Fossil. `gos v roles set PATTERN ...` replaces the list. The list stays in your
+SQLite file, so each person keeps a list of their own. The
+[command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+
+On `trunk`, `gos v add --path .` also holds back a new top-level folder or working file, until
+compartments come. It adds new working files only below the folders that `trunk` already tracks. For each
+new name at the root, it prints the command that shares it and the pattern that keeps it out of every
+branch, and then it exits 3:
 
 ```text
-$ gos v update trunk
-REMOVE .agents/session.log
-ADD README.md
-ADD hello.py
--------------------------------------------------------------------------------
-updated-from: dd464ff44d2155c92c55dc361a1455bb82b2ec83 2026-12-01 09:15:00 UTC
-updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
-changes:      3 files modified.
- "gos v undo" is available to undo changes to the working checkout.
+$ mkdir scratch
+$ printf 'Try a French greeting\n' > scratch/idea.txt
+$ gos v add --path .  # exit status 3
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"README.md"
+R	"agent-notes/plan.md"
+A	"agent-notes/questions.md"
+R	"hello.py"
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path 'scratch'. To keep it out of every branch, add the pattern 'scratch/*' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints
+$ rm -r scratch
+$ gos v rm --path agent-notes/questions.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
 ```
 
-`gos v roles set PATTERN ...` replaces the list. The list stays in your SQLite file, so each person keeps
-a list of their own. A later release uses it to keep each agentic working file out of the public
-check-ins, as the section [not yet in Gossil](#not-yet-in-gossil) says. The
-[command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agent-notes`. It held back
+`scratch`. `gos v add --path scratch` would share that folder. Here the idea stays out of the history,
+so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
+[command reference](cli.md#temporary-rules-of-add-until-compartments) gives these temporary rules of add.
 
 ## Keep the code in Git
 
@@ -854,6 +854,9 @@ the checkout, until you commit it to Git or ignore it. The entry is private, so 
 registers the repository. A later release binds a Git commit to the trace check-in and the task of the
 work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
 
+From now on, `gos v add` refuses every path in this working copy, because Git holds the code here. A later
+release tracks the agentic working files of a Git worktree.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -862,12 +865,12 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 11 check-ins, 3 issues, 16 tables compared
+verified: 10 check-ins, 3 issues, 16 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 11 check-ins are the four of `plans`, one each of `idea` and `later`, the three of `trunk` and
+The 10 check-ins are the three of `plans`, one each of `idea` and `later`, the three of `trunk` and
 the two of the shared branch `docs`. The count leaves out the empty check-in of `gos v init`. It also leaves out the records of the closes
 and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
@@ -944,7 +947,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 11 check-ins, 3 issues, 16 tables compared
+verified: 10 check-ins, 3 issues, 16 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of

@@ -1,6 +1,8 @@
 //! Check the path roles of COMP-09 through fresh processes: `gos v roles show` and
 //! `gos v roles set`. A working copy is on one branch, so `gos v add` gives an agentic
-//! path no scope.
+//! path no scope. Until step 6 of the build order, where compartments own path
+//! patterns, the list guards `gos v add`: a walk skips a new agentic path, and add
+//! refuses a named one.
 //!
 //! The tests follow the acceptance cases ROLE-T01, ROLE-T03 and ROLE-T05 to ROLE-T08,
 //! and CAT-T14 of the specification. The ignored tests run the pinned Fossil
@@ -311,7 +313,7 @@ fn a_bad_row_is_refused_until_set_replaces_it() {
         let error = refused(f.here(&["v", "add", "--path", ".agents/a.md"]));
         assert!(error.contains("gossil-agentic-glob"), "{value}: {error}");
         assert_eq!(f.status(), Vec::<String>::new());
-        ok(f.here(&["v", "roles", "set", ".agents/*"]));
+        ok(f.here(&["v", "roles", "set", ".x/*"]));
         ok(f.here(&["v", "verify", "--repository", &repo]));
         ok(f.here(&["v", "add", "--path", ".agents/a.md"]));
         assert_eq!(f.status(), ["A\t\".agents/a.md\""]);
@@ -445,18 +447,18 @@ fn set_repairs_a_bad_row_after_a_stock_arrival() {
     ok(f.here(&["v", "verify", "--repository", &repo]));
 }
 
-/// Revert, undo and redo of a lone agentic add before the first check-in keep a state
-/// that verify and commit accept. An undo that brings the row back must leave the
-/// pending version as high as the add left it.
+/// Revert, undo and redo of a lone add before the first check-in keep a state that
+/// verify and commit accept. An undo that brings the row back must leave the pending
+/// version as high as the add left it.
 #[test]
-fn undo_of_a_reverted_agentic_add_keeps_a_valid_counter() {
+fn undo_of_a_reverted_add_keeps_a_valid_counter() {
     let f = Fixture::new();
-    f.write(".agents/x.md", "x\n");
-    ok(f.here(&["v", "add", "--path", ".agents/x.md"]));
+    f.write("notes/x.md", "x\n");
+    ok(f.here(&["v", "add", "--path", "notes/x.md"]));
     ok(f.here(&["v", "revert"]));
     assert_eq!(f.status(), Vec::<String>::new());
     ok(f.here(&["v", "undo"]));
-    assert_eq!(f.status(), ["A\t\".agents/x.md\""]);
+    assert_eq!(f.status(), ["A\t\"notes/x.md\""]);
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
     ok(f.here(&["v", "redo"]));
@@ -495,6 +497,108 @@ fn admission_takes_a_pending_version_one_above_the_generation() {
         refusal.contains("unsupported recording checkout state"),
         "{refusal}"
     );
+}
+
+/// The refusal of a named agentic path, TEMPORARY until step 6.
+fn agentic_refusal(path: &str) -> String {
+    format!(
+        "add refuses {path:?}: the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it\n"
+    )
+}
+
+/// The line of a walk for an agentic path, TEMPORARY until step 6.
+fn agentic_skip(path: &str) -> String {
+    format!(
+        "add skipped {path:?}: the config row gossil-agentic-glob matches it, and add leaves such working files out until compartments in a later release take them; gos v roles set changes the list\n"
+    )
+}
+
+/// The guard of add: a named new path that the list matches is refused before any
+/// write, also when the list matches one of its folders, and the message names the
+/// path, the row, the compartments and `gos v roles set`. A walk with `--dotfiles`
+/// skips a matched folder and reports it once.
+#[test]
+fn add_refuses_a_named_agentic_path_and_a_walk_skips_one() {
+    let f = Fixture::new();
+    f.write(".claude/a.json", "a\n");
+    f.write(".claude/deep/b", "b\n");
+    f.write("src/main.c", "m\n");
+    for (paths, shown) in [
+        (vec![".claude/a.json"], ".claude/a.json"),
+        (vec!["src/main.c", ".claude/deep/b"], ".claude/deep/b"),
+        (vec![".claude"], ".claude"),
+        (vec![".claude/deep"], ".claude/deep"),
+    ] {
+        let mut args = vec!["v", "add"];
+        for path in paths {
+            args.extend(["--path", path]);
+        }
+        assert_eq!(refused(f.here(&args)), agentic_refusal(shown), "{shown}");
+        assert_eq!(f.status(), Vec::<String>::new(), "{shown}");
+    }
+    let out = f.here(&["v", "add", "--dotfiles", "--path", "."]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        agentic_skip(".claude")
+    );
+    assert_eq!(f.status(), ["A\t\"src/main.c\""]);
+    // A named folder is walked under the same guard.
+    f.write("docs/a.md", "a\n");
+    f.write("docs/trace/t.log", "t\n");
+    ok(f.here(&["v", "roles", "set", ".claude/*", "docs/trace/*"]));
+    let out = f.here(&["v", "add", "--path", "docs"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        agentic_skip("docs/trace")
+    );
+    assert_eq!(f.status(), ["A\t\"docs/a.md\"", "A\t\"src/main.c\""]);
+}
+
+/// A tracked path stays tracked when a later list matches it, as with Fossil's
+/// `ignore-glob`: its add changes nothing, a commit records its edit, and a walk
+/// skips only the new working files beside it.
+#[test]
+fn a_tracked_path_stays_tracked_when_a_new_pattern_matches_it() {
+    let f = Fixture::new();
+    f.write("traces/t", "t\n");
+    ok(f.here(&["v", "add", "--path", "traces/t"]));
+    ok(f.here(&["v", "commit", "-m", "t"]));
+    ok(f.here(&["v", "roles", "set", "traces/*"]));
+    let out = f.here(&["v", "add", "--path", "traces/t"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(f.status(), ["R\t\"traces/t\""]);
+    f.write("traces/t", "edited\n");
+    f.write("traces/u", "u\n");
+    let out = f.here(&["v", "add", "--path", "."]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        agentic_skip("traces")
+    );
+    assert_eq!(f.status(), ["E\t\"traces/t\""]);
+    assert_eq!(
+        refused(f.here(&["v", "add", "--path", "traces/u"])),
+        agentic_refusal("traces/u")
+    );
+    // A named folder is never a tracked working file, so add refuses it even though
+    // it holds one.
+    assert_eq!(
+        refused(f.here(&["v", "add", "--path", "traces"])),
+        agentic_refusal("traces")
+    );
+    ok(f.here(&["v", "commit", "-m", "edit"]));
+    assert_eq!(f.status(), ["R\t\"traces/t\""]);
+    // A pattern of the working file itself: the walk says nothing of the tracked working file.
+    ok(f.here(&["v", "roles", "set", "traces/t"]));
+    f.write("traces/t", "again\n");
+    let out = f.here(&["v", "add", "--path", "."]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    // `traces/u` matches no pattern now, so add takes it.
+    assert_eq!(f.status(), ["E\t\"traces/t\"", "A\t\"traces/u\""]);
 }
 
 /// `--help` after the subcommand prints the usage and writes nothing.

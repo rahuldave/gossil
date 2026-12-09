@@ -130,7 +130,8 @@ Several of them in a row count as one. So `gossil help help` prints the product 
 `init`, `new`, `info`, `branch`, `timeline`, `log`, `verify`, `backup`, `lock` and `unlock` print
 their own help, which the sections below describe. So do `issue init`, `issue task create`, `issue task list`
 and `issue task show`. Every other command prints its usage line and one
-sentence about what it does. When a group holds a command that runs, as `issue task`
+sentence about what it does. The help of `add` also gives its
+[temporary rules](#temporary-rules-of-add-until-compartments). When a group holds a command that runs, as `issue task`
 does, its help names each command below it that runs. It also says that every other
 command below it is not available.
 
@@ -1092,7 +1093,10 @@ Add writes no scope. The next commit records each new path on the branch of the
 working copy. On a shared branch, such as `trunk`, the path becomes public. Add a
 working file that must stay private only in a working copy on a private branch.
 A later step brings compartments, which keep a private working file beside shared ones.
-The patterns of [the agentic paths](#choose-the-agentic-paths) give a new path no scope in this build.
+
+The patterns of [the agentic paths](#choose-the-agentic-paths) give a new path no scope. Until
+compartments come, they guard add instead, as the section [Temporary rules of add until
+compartments](#temporary-rules-of-add-until-compartments) says.
 
 Add grants no recording or sync authority.
 The [library API](native-storage.md#private-recording-library) records all tracked files,
@@ -1128,8 +1132,10 @@ The walk leaves out these entries without a line on stderr, as Fossil does:
 - A FIFO, a socket or a device.
 
 `gos v init` writes the setting `ignore-glob` as `.git,*/.git,.git/*,*/.git/*`.
-So a walk with `--dotfiles` leaves out Git metadata, both a `.git` directory and
-the `.git` file of a Git worktree. The patterns use the grammar of the
+So a walk with `--dotfiles` leaves out a `.git` directory or file below the root,
+such as that of a Git submodule. When the root itself holds `.git`, add refuses every path,
+as the section [Temporary rules of add until compartments](#temporary-rules-of-add-until-compartments)
+says. The patterns use the grammar of the
 [glob module](glob.md). A pattern list has at most 1 MiB and 65,536 patterns.
 
 Gossil reads the settings from the table `config` of the repository. Add reads
@@ -1148,6 +1154,7 @@ matches, even when its name is not UTF-8. The cases with a line are these:
 | A name that is not UTF-8 | `its name is not UTF-8` |
 | A path of more than 4096 bytes or 128 components, or with a backslash | `Gossil does not track its path` |
 | A copy of the repository that `gos v backup` made, such as `REPO.before-restore-20261207T101500Z` | `it is a copy of the repository that gos v backup made, which holds all private data` |
+| A new path that the config row `gossil-agentic-glob` matches, such as `.agents/trace.md` | `the config row gossil-agentic-glob matches it, and add leaves such working files out until compartments in a later release take them; gos v roles set changes the list` |
 
 `gos v backup` names its copies in these forms:
 
@@ -1227,6 +1234,91 @@ Add reads no byte of a file.
 `just add-oracle` adds the same tree with `fossil add DIR` and `gos v add --path DIR`.
 It compares the tracked paths, their row order and the file list of each
 check-in, with and without `--dotfiles`.
+
+### Temporary rules of add until compartments
+
+The three rules of `gos v add` in this section are temporary. They hold until step 6 of the build order
+in the Gossil specification, the step where compartments own path patterns. Each message of these
+rules points to a later release.
+
+**The agentic guard.** The config row `gossil-agentic-glob`, which
+[`gos v roles`](#choose-the-agentic-paths) shows and sets, keeps agent working files out of
+add:
+
+- A walk skips each new path that the list matches. The walk tries a folder as it is and with
+  a final `/`, so the pattern `scratch` or `scratch/*` leaves out the folder `scratch`. The
+  walk does not enter such a folder. It prints one line for each, for example:
+
+  ```text
+  add skipped ".claude": the config row gossil-agentic-glob matches it, and add leaves such working files out until compartments in a later release take them; gos v roles set changes the list
+  ```
+
+- Add refuses a named path that the list matches, or whose folder it matches, before any
+  write, unless the path is a tracked working file. A named folder is never a tracked
+  working file. So add refuses a named folder that the list matches, even when the folder
+  holds tracked working files. Name each tracked working file instead. Add exits 1, as for
+  each other refused path:
+
+  ```text
+  add refuses ".claude/a.json": the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it
+  ```
+
+- A tracked path stays tracked when a later list matches it, as a tracked working file
+  stays tracked when Fossil's `ignore-glob` changes. Its add changes nothing, and a commit
+  records its edits. A walk prints a matched folder even when it holds tracked working
+  files, because the walk skips each new working file in it.
+
+The patterns of `--ignore`, `--clean`, `ignore-glob` and `clean-glob` come first, and a path
+that one of them matches gets no line.
+
+**`add .` on a shared branch.** On a shared branch, such as `trunk`, the head of the working
+copy is a public check-in. There a walk of the root `.` adds new working files only below
+the top-level folders that the working copy tracks. The working copy tracks a folder `FOLDER`
+when a path that starts with `FOLDER/` is in the head check-in, or the working copy tracks it or
+marks it with `rm`. The walk adds no new top-level folder and no new top-level working file. It prints one line for each, once, with the command that shares it and the pattern
+that keeps it out of every branch:
+
+```text
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path 'scratch'. To keep it out of every branch, add the pattern 'scratch/*' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints
+```
+
+For a top-level working file, such as `notes.txt`, the line says `working file` and the
+pattern is the name itself. The pattern puts each `*`, `?` and `[` of the name in a class of its
+own, such as `[*]`, so it matches only that name. So the folder `x[1]` gets the pattern
+`x[[]1]/*`. The line quotes the path and the pattern for a POSIX shell, in single quotes, with
+`'\''` for a single quote in the name.
+
+The line writes the path of `gos v add --path` from the current folder, as `--path` reads it. So
+from the folder `src` the path is `'../scratch'`. The pattern stays from the root, as
+`gos v roles set` reads it. `gos v roles set` replaces the whole list, so give the patterns
+that `gos v roles show` prints and then the new one.
+
+Add still tracks the other new working files, and prints the status table. It then exits 3,
+so a script can tell that add held back a path. With nothing held back, add exits 0.
+
+The walk holds back nothing in these cases:
+
+- **The first import.** When the head check-in holds no working file and no path is marked
+  by `gos v rm`, `add .` adds every new working file, as `fossil add .` does. A pending add,
+  such as `gos v add --path README`, does not end the first import. A removal does, so when
+  `gos v rm` marks every tracked working file, the walk holds back each new top-level name.
+- **A private branch.** On a private branch, `add .` adds every new working file, as
+  `fossil add .` does.
+- **A named path.** `add --path scratch` adds every new working file below `scratch`, and
+  `add --path notes.txt` adds that working file. The agentic guard still applies. The walk of `.` never holds back a path that a named path
+  or a named folder of the same command takes.
+
+**Over a Git worktree.** When the root of the working copy holds `.git`, add refuses every
+path before any write, and exits 1. The entry `.git` can be a folder, or a file as in a linked
+Git worktree. Git holds the code of such a working copy:
+
+```text
+add refuses "src/a.rs": the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks the agent working files of a Git worktree in a later release
+```
+
+When the command names more paths, the message names the first and counts the others, as
+in `add refuses "src/a.rs" and 2 other paths`. Gossil looks up the entry `.git` at the root,
+through the root folder that add holds open, and reads no Git data. A `.git` below the root changes nothing.
 
 ## Stop tracking files
 
@@ -2252,10 +2344,13 @@ gos v roles set [--repository REPO] [--] PATTERN [PATTERN ...]
 
 An agentic path is a path that holds the work of an agent, such as a log, a plan or a
 transcript. The path roles of a repository are an ordered list of patterns. A path that a
-pattern matches is agentic, and each other path is a code path. In this build the list
-changes no add and no commit. A commit on `trunk` publishes an agentic file that the working
-copy tracks, as it publishes each other tracked file. The list keeps the patterns for the
-compartments of a later step.
+pattern matches is agentic, and each other path is a code path. Until compartments come in a
+later release, the list guards `gos v add`. A walk skips a new agentic path, and add refuses a
+named one, as the section [Temporary rules of add until
+compartments](#temporary-rules-of-add-until-compartments) says.
+
+The list changes no commit. A commit on `trunk` publishes an agentic working file that the
+working copy already tracks, as it publishes each other tracked working file.
 
 `gos v init` and `gos v new` write the default list `.agents/*`, `.claude/*`, `.jlog/*` and
 `.agent/*`, in that order. `gos v roles show` prints the list, one pattern on each line.
@@ -2302,7 +2397,7 @@ made before Gossil 0.54.0 has no row. To get the default list there, run
 least one pattern.
 
 Without `--dotfiles`, a walk of `.` skips each folder whose name starts with a dot, such as
-`.agents`. To track the files of such a folder, name the folder in `--path`.
+`.agents`, before add reads the list. With `--dotfiles`, the list leaves out `.agents` too.
 
 The row is local to the repository file. Stock Fossil does not know its name, so
 `fossil settings` neither shows nor changes it. For the same reason, a clone or a sync over the
@@ -2841,6 +2936,10 @@ symlink in a version that `update` would write, as the
 and [`issue task show`](#show-one-task). An unknown group or command returns status 2,
 as the [help section](#get-help) says. A help request with an argument after
 the command name also returns status 2, with two lines on stderr.
+
+`gos v add` returns status 3 when the walk of `.` on a shared branch held back a new
+top-level path. That status is temporary, as the section [Temporary rules of add until
+compartments](#temporary-rules-of-add-until-compartments) says.
 
 A repository whose catalog marker names an older Gossil catalog, 2, 4, 5, 6, 7, 8 or 9,
 returns status 78 before any effect. The three lines on stderr name the

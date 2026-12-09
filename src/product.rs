@@ -558,10 +558,7 @@ pub fn entry() -> std::process::ExitCode {
             Some("status") => crate::vcs_tracking::Verb::Status,
             _ => crate::vcs_tracking::Verb::Remove,
         };
-        return crate::vcs_tracking::run(&args[2..], verb).map_or_else(
-            |error| failed(&*error),
-            |()| std::process::ExitCode::SUCCESS,
-        );
+        return crate::vcs_tracking::run(&args[2..], verb).unwrap_or_else(|error| failed(&*error));
     }
     if args.first().is_some_and(|arg| arg == "vcs")
         && args.get(1).is_some_and(|arg| arg == "commit")

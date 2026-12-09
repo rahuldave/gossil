@@ -61,7 +61,7 @@ mod version_name;
 pub use recording::{ClockDate, CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest};
 pub use stock_artifacts::StockLeaf;
 pub use tracking::{
-    AddOptions, AddOutcome, CHECKOUT_ROOT, PendingAdd, SkippedPath, TrackingLimits,
+    AddOptions, AddOutcome, CHECKOUT_ROOT, HeldPath, PendingAdd, SkippedPath, TrackingLimits,
 };
 pub use undo::{
     RevertAction, RevertLine, RevertOutcome, RevertRequest, UndoAction, UndoDirection, UndoLine,

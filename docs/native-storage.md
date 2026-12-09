@@ -155,7 +155,7 @@ catalog 10.
 
 This source checkout exposes `LocalOwnerRepository::add_paths`, `LocalOwnerRepository::add_files`,
 `LocalOwnerRepository::remove_files` and `LocalOwnerRepository::pending_adds`,
-with `AddOptions`, `AddOutcome`, `SkippedPath`, `TrackingLimits` and `PendingAdd`.
+with `AddOptions`, `AddOutcome`, `SkippedPath`, `HeldPath`, `TrackingLimits` and `PendingAdd`.
 
 Call `add_paths(checkout, paths, options, wanted, limits, tracking)` with the exact
 `CheckoutView` from this owner as `wanted`, plus finite admission and tracking
@@ -177,6 +177,19 @@ The method rejects the batch if the heads,
 generation or pending version are stale, or if the owner changed. It also checks that each table that
 must stay empty, such as the pending removes, is empty.
 Use the returned view for the next mutation.
+
+Until compartments come in a later release, three temporary rules hold:
+
+- When the root of the checkout holds `.git`, the method refuses every path, before any
+  write, because Git holds the code of that checkout.
+- It refuses a named path that the config row `gossil-agentic-glob` matches, unless the
+  checkout already tracks it. A walk gives each such new path as a `SkippedPath`.
+- On a shared branch, the walk of `.` adds new working files only below the top-level
+  folders that the checkout tracks. `AddOutcome::held` holds each other new top-level folder
+  or working file, as a `HeldPath`, and `AddOutcome::branch` names the branch of the head.
+
+The [CLI guide](cli.md#temporary-rules-of-add-until-compartments) gives the details of these
+rules.
 
 `remove_files(checkout, paths, wanted, limits, tracking)` stops tracking files,
 as `fossil rm` does, and takes the same `wanted` view. It marks a recorded path

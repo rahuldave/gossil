@@ -56,9 +56,10 @@ Done in 0.56.3:
   and finds an edited file by its size, time, inode and change time, as Git does,
   or by its hash with `--hash`.
 - **Path roles.** `roles show` and `roles set` read and replace the patterns of
-  the agentic paths, such as `.agents/*`. This build keeps them for the
-  compartments of a later step, and `add` gives no path a scope. A rebuild keeps the
-  row `gossil-agentic-glob`, and a clone over the network does not get it.
+  the agentic paths, such as `.agents/*`. Until compartments come in a later
+  step, `add` refuses a named path that they match, and a walk leaves such a
+  path out. `add` gives no path a scope. A rebuild keeps the row
+  `gossil-agentic-glob`, and a clone over the network does not get it.
 - **One branch per working copy.** A working copy is on one branch, the branch
   of its head. `commit` takes `--comment` or `--message-file` and records every
   tracked file on that branch, with the head as its one parent. On `trunk` or a

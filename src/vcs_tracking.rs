@@ -203,7 +203,8 @@ pub(crate) fn too_many_paths(command: &str, ceiling: usize) -> String {
 /// * `verb` - The command.
 /// * `options` - The parsed paths and walk options.
 /// # Returns
-/// The warnings that add prints, such as each skipped file and each large file.
+/// The warnings that add prints, such as each skipped file and each large file, and
+/// whether add held back a new top-level path.
 /// # Errors
 /// Propagates the refusal of the write.
 async fn write(
@@ -211,8 +212,9 @@ async fn write(
     view: &crate::storage::CheckoutView,
     verb: Verb,
     options: &Options,
-) -> Result<Vec<String>, Error> {
+) -> Result<(Vec<String>, bool), Error> {
     let mut warnings = Vec::new();
+    let mut held = false;
     let paths: Vec<&str> = options.paths.iter().map(String::as_str).collect();
     if verb == Verb::Remove {
         owner
@@ -243,6 +245,14 @@ async fn write(
                 skipped.path, skipped.reason
             ));
         }
+        // TEMPORARY until step 6: each new top-level path that the walk of `.` held
+        // back on a shared branch, with the command to share it and the pattern that
+        // keeps it out.
+        let below = crate::vcs_open::below_root(&view.registered_root);
+        for path in &outcome.held {
+            warnings.push(held_line(path, &outcome.branch, &below));
+        }
+        held = !outcome.held.is_empty();
         // A named file warns even when it is already tracked, and a walk warns
         // for each file that it added.
         let read: std::collections::BTreeSet<&str> = paths
@@ -256,7 +266,68 @@ async fn write(
             &read,
         ));
     }
-    Ok(warnings)
+    Ok((warnings, held))
+}
+
+/// The exit status of an add that held back a new top-level path of `.` on a shared
+/// branch. It added the other paths. TEMPORARY until step 6 of the build order.
+pub(crate) const HELD_STATUS: u8 = 3;
+
+/// Give the line of add for a new top-level path that the walk of `.` held back.
+///
+/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+/// # Arguments
+/// * `path` - The held folder or working file.
+/// * `branch` - The shared branch of the working copy.
+/// * `below` - The folders from the root down to the current folder.
+/// # Returns
+/// The line, which names the path, the rule, the command that shares it and the
+/// pattern that keeps it out of every branch.
+fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) -> String {
+    let name = &path.name;
+    let (kind, pattern) = if path.folder {
+        ("folder", format!("{}/*", glob_literal(name)))
+    } else {
+        ("working file", glob_literal(name))
+    };
+    format!(
+        "add held back the new top-level {kind} {name:?}: on the shared branch {branch}, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path {}. To keep it out of every branch, add the pattern {} to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints",
+        // `--path` is read from the current folder, so the share command names the
+        // path from there, as status does. The pattern stays from the root.
+        shell_quote(&crate::vcs_open::from_here(name, below)),
+        shell_quote(&pattern)
+    )
+}
+
+/// Write a name as a Fossil glob pattern that matches only that name.
+///
+/// `sqlite3_strglob`, which [`crate::glob`] uses, reads `*`, `?` and `[` as wildcards,
+/// so each is put in a class of its own, such as `[*]` or `[[]`.
+/// # Arguments
+/// * `name` - The literal name.
+/// # Returns
+/// The pattern.
+fn glob_literal(name: &str) -> String {
+    let mut pattern = String::with_capacity(name.len());
+    for character in name.chars() {
+        if matches!(character, '*' | '?' | '[') {
+            pattern.push('[');
+            pattern.push(character);
+            pattern.push(']');
+        } else {
+            pattern.push(character);
+        }
+    }
+    pattern
+}
+
+/// Quote a word for a POSIX shell, in single quotes, with `'\''` for each `'`.
+/// # Arguments
+/// * `word` - The word.
+/// # Returns
+/// The quoted word, which a POSIX shell reads back as `word`.
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
 }
 
 /// Give the result of a write that already committed, or run the write once and keep
@@ -296,13 +367,14 @@ thread_local! {
 /// * `args` - Exact command suffix after add, rm or status.
 /// * `verb` - The command, which enrolls or removes the requested paths before listing, or only lists.
 /// # Returns
-/// Success after the complete tracked state is printed.
+/// The exit status after the complete tracked state is printed: 0, or
+/// [`HELD_STATUS`] when add held back a new top-level path.
 /// # Errors
 /// Propagates exact grammar, admission, capture, transaction and output failures.
 /// A failed output after add or rm cannot undo its committed change.
 /// # Panics
 /// Panics if invoked within an already running Tokio runtime.
-pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<(), Error> {
+pub(crate) fn run(args: &[OsString], verb: Verb) -> Result<std::process::ExitCode, Error> {
     run_with(args, verb, admit)
 }
 
@@ -340,10 +412,10 @@ async fn admit(
 /// * `verb` - The command.
 /// * `admit` - Opens the repository of each attempt, as [`admit`] does.
 /// # Returns
-/// Success after the output.
+/// The exit status after the output, as for [`run`].
 /// # Errors
 /// As for [`run`].
-fn run_with<A, F>(args: &[OsString], verb: Verb, admit: A) -> Result<(), Error>
+fn run_with<A, F>(args: &[OsString], verb: Verb, admit: A) -> Result<std::process::ExitCode, Error>
 where
     A: Fn(std::path::PathBuf, String, bool) -> F,
     F: std::future::Future<
@@ -360,7 +432,7 @@ where
     // The warnings of a write that committed. A lock timeout in a later read runs the
     // attempt again, and the second attempt then skips the write. So rm does not remove
     // again a path whose row it already dropped, and report that path as not tracked.
-    let written: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
+    let written: std::cell::RefCell<Option<(Vec<String>, bool)>> = std::cell::RefCell::new(None);
     let written = &written;
     let admit = &admit;
     let attempt = || {
@@ -406,7 +478,7 @@ where
             Ok::<_, Error>((changes, stock, (warnings, root)))
         }
     };
-    let (changes, stock, (warnings, root)) = tokio::runtime::Builder::new_current_thread()
+    let (changes, stock, ((warnings, held), root)) = tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(crate::vcs_open::retry_locked(attempt, |error: &Error| {
             crate::vcs_open::is_locked(&**error)
@@ -432,7 +504,11 @@ where
     for leaf in stock {
         writeln!(output, "{}", stock_line(&leaf))?;
     }
-    Ok(())
+    Ok(if held {
+        std::process::ExitCode::from(HELD_STATUS)
+    } else {
+        std::process::ExitCode::SUCCESS
+    })
 }
 
 /// Give the letter of status for the state of a path.
@@ -481,6 +557,52 @@ fn stock_line(leaf: &crate::storage::StockLeaf) -> String {
 mod tests {
     //! Check explicit selectors, repeated path options and argument ceilings.
     use super::*;
+    /// The held line quotes each command for a POSIX shell, and its pattern matches
+    /// only the held name, even when the name holds a glob character.
+    #[test]
+    fn the_held_line_quotes_for_a_shell_and_escapes_the_pattern() {
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's $x `y`"), "'it'\\''s $x `y`'");
+        assert_eq!(glob_literal("x[1]*?.md"), "x[[]1][*][?].md");
+        let line = held_line(
+            &crate::storage::HeldPath {
+                name: "x[1]'s".into(),
+                folder: true,
+            },
+            "trunk",
+            &["src".to_owned()],
+        );
+        // From the folder `src`, the share command names the path from there, and the
+        // pattern stays from the root.
+        assert!(
+            line.contains("run gos v add --path '../x[1]'\\''s'. To keep"),
+            "{line}"
+        );
+        assert!(line.contains("the pattern 'x[[]1]'\\''s/*' to"), "{line}");
+        let limits = crate::glob::Limits {
+            list_bytes: 1024,
+            candidate_bytes: 1024,
+            patterns: 8,
+            expression_bytes: 4096,
+        };
+        for name in ["x[1]", "a*b", "q?", "plain"] {
+            let pattern = format!("{}/*", glob_literal(name));
+            let glob = crate::glob::glob_create(Some(pattern.as_bytes()), limits).unwrap();
+            assert!(
+                glob.glob_match(format!("{name}/f").as_bytes()).unwrap() > 0,
+                "{name}"
+            );
+            let other = format!("{}z/f", &name[..name.len() - 1]);
+            assert_eq!(glob.glob_match(other.as_bytes()).unwrap(), 0, "{name}");
+        }
+        let one = glob_literal("x1");
+        let glob = crate::glob::glob_create(
+            Some(format!("{}/*", glob_literal("x[1]")).as_bytes()),
+            limits,
+        )
+        .unwrap();
+        assert_eq!(glob.glob_match(format!("{one}/f").as_bytes()).unwrap(), 0);
+    }
     /// Each state has its own letter.
     #[test]
     fn each_state_has_its_letter() {
@@ -588,11 +710,14 @@ mod tests {
         .iter()
         .map(OsString::from)
         .collect();
-        run_with(&named, Verb::Add, admitted).unwrap();
+        assert_eq!(
+            run_with(&named, Verb::Add, admitted).unwrap(),
+            std::process::ExitCode::SUCCESS
+        );
         READ_LOCKED.with(|slot| slot.set(true));
         let removed = run_with(&named, Verb::Remove, admitted);
         let fired = !READ_LOCKED.with(|slot| slot.replace(false));
-        removed.unwrap();
+        assert_eq!(removed.unwrap(), std::process::ExitCode::SUCCESS);
         assert!(fired, "the read never failed");
         let paths = tokio::runtime::Builder::new_current_thread()
             .build()

@@ -140,15 +140,23 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.starts_with("fossil ls ")
                 && step.output.contains("agent-notes/plan.md"))
     );
-    // The page commits an agentic working file on a private branch, and a later stock
-    // clone does not hold it.
+    // Until step 6, add refuses an agentic working file, and a later stock clone does not
+    // hold it. `add .` on trunk holds back a new top-level folder and exits 3.
     let trace = steps
         .iter()
         .position(|step| {
-            step.command.starts_with("gos v add ")
-                && step.output.contains("A\t\".agents/session.log\"")
+            step.command.starts_with("gos v add --path .agents/")
+                && step.status == 1
+                && step.output.contains("gossil-agentic-glob")
         })
-        .expect("the tutorial adds no agentic file");
+        .expect("the tutorial shows no refused agentic file");
+    assert!(steps.iter().any(|step| {
+        step.command == "gos v add --path ."
+            && step.status == 3
+            && step
+                .output
+                .contains("add held back the new top-level folder")
+    }));
     assert!(steps[trace..].iter().any(|step| {
         step.command.starts_with("fossil ls ")
             && step.output.contains("hello.py")

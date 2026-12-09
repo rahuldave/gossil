@@ -6,8 +6,11 @@
 //! [`DEFAULT_AGENTIC_GLOB`], and an absent row means an empty list.
 //!
 //! A path that a pattern matches is an agentic path, and a path that matches no
-//! pattern is a code path. In this build the list changes no add and no commit, so a
-//! commit on `trunk` publishes a tracked agentic working file.
+//! pattern is a code path. TEMPORARY until step 6 of the build order, where
+//! compartments own path patterns, the list guards add. A walk skips each new agentic
+//! path, and add refuses a named one. A tracked path stays tracked when a later list
+//! matches it, as with Fossil's `ignore-glob`, so a commit on `trunk` publishes a
+//! tracked agentic working file. The list changes no commit.
 //!
 //! The row is local to the repository file. Fossil's network sync and clone do not
 //! send it, because the name is not in the `aConfig` table of Fossil's `configure.c`.
@@ -204,13 +207,6 @@ impl Roles {
     /// Whether a pattern matches the path. With no list, no path is agentic.
     /// # Errors
     /// Refuses a path over 1 MiB, far over the ceiling of a tracked path.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "an add writes no scope now; the compartments of the next change read the roles again"
-        )
-    )]
     pub(super) fn agentic(&self, path: &str) -> Result<bool, StorageError> {
         let Some(glob) = &self.0 else {
             return Ok(false);
@@ -218,6 +214,39 @@ impl Roles {
         glob.glob_match(path.as_bytes())
             .map(|index| index > 0)
             .map_err(|error| StorageError::caused("path role match", error))
+    }
+
+    /// Tell whether the list keeps a named path out of add.
+    ///
+    /// TEMPORARY until step 6 of the build order, where compartments own path patterns.
+    /// The list guards a path when a pattern matches the path, or one of its folders, as
+    /// a walk would leave that folder out. A folder is tried as it is and with a final
+    /// `/`, as the walk of `fossil add DIR` tries a folder against `ignore-glob`.
+    /// # Arguments
+    /// * `path` - A named path, relative to the root of the working copy.
+    /// * `directory` - Whether the path names a folder.
+    /// # Returns
+    /// Whether add must refuse the path.
+    /// # Errors
+    /// Refuses a path over 1 MiB.
+    pub(super) fn guards(&self, path: &str, directory: bool) -> Result<bool, StorageError> {
+        if self.agentic(path)? || (directory && self.agentic(&format!("{path}/"))?) {
+            return Ok(true);
+        }
+        for (end, _) in path.match_indices('/') {
+            let folder = &path[..end];
+            if self.agentic(folder)? || self.agentic(&format!("{folder}/"))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Give the parsed list, for the rules of a walk.
+    /// # Returns
+    /// The list, or `None` when the row is absent.
+    pub(super) fn into_glob(self) -> Option<crate::glob::Glob> {
+        self.0
     }
 }
 
@@ -494,5 +523,32 @@ mod tests {
             assert!(!roles.agentic(".claude/x").unwrap());
         }
         assert!(!Roles(None).agentic(".agents/a.md").unwrap());
+    }
+
+    /// The guard of add takes a named path that a pattern matches, or one of whose
+    /// folders a pattern matches, with or without a final `/`.
+    #[test]
+    fn the_guard_takes_a_path_and_each_of_its_folders() {
+        let roles = Roles(Some(decode(".claude/*,scratch,notes.txt").unwrap()));
+        for (path, directory) in [
+            (".claude/a.json", false),
+            (".claude", true),
+            (".claude/deep", true),
+            ("scratch", true),
+            ("scratch/a/b", false),
+            ("notes.txt", false),
+        ] {
+            assert!(roles.guards(path, directory).unwrap(), "{path}");
+        }
+        for (path, directory) in [
+            (".claude", false),
+            ("src/notes.txt", false),
+            ("scratchy/a", false),
+            ("src", true),
+        ] {
+            assert!(!roles.guards(path, directory).unwrap(), "{path}");
+        }
+        assert!(!Roles(None).guards("scratch", true).unwrap());
+        assert!(Roles(Some(decode("a").unwrap())).into_glob().is_some());
     }
 }
