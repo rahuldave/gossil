@@ -447,9 +447,9 @@ a branch of `fossil branch new`. A tag names one check-in. A new branch or tag i
 
 ### List the branches
 
-`gos v branch list` lists the branches, as `fossil branch list` does. A `#` marks a private branch, and
-a `*` marks the branch of the working copy. `gos v branch current` prints the branch of the working
-copy:
+`gos v branch list` lists the branches, as `fossil branch list` does. A `#` marks a private branch,
+and a branch with no `#` is shared. A `*` marks the branch of the working copy. `gos v branch current`
+prints the branch of the working copy:
 
 ```text
 $ gos v branch list
@@ -585,6 +585,15 @@ R	"plans/summer.txt"
 
 The update to the branch changes no working file, because the branch starts at the tip of `trunk`. The
 update to `trunk` takes the row out of the plan.
+
+Gossil records that `lake` is shared in the SQLite file. `branch new --scope shared` and
+`commit --branch NAME --scope shared` write the row `gossil-branch:NAME` of Fossil's table `config`,
+with the value `shared`, in the same write as the check-in. A dry run writes no row. `trunk` is shared
+with no row. Each other branch that Gossil makes is private unless it has the row.
+
+`gos v verify` and each write refuse a row whose branch holds a private check-in, and name the branch.
+So a shared branch cannot take the name of a closed private branch, and a private branch cannot take
+the name of a closed shared branch that has the row. Such a command writes nothing.
 
 The [command reference](cli.md#make-a-shared-branch) gives every flag and refusal.
 
@@ -774,7 +783,9 @@ $ fossil branch list -a -R ~/demo/team.fossil
 
 The clone holds the shared check-ins of `trunk` and `lake`, the empty check-in of `gos v init`, the
 public tag `summer-1` and the record of the close of `lake`. It holds no private check-in, no private
-branch and no private tag. Its working files are those of `trunk`, and not `notes.txt`.
+branch and no private tag. Its working files are those of `trunk`, and not `notes.txt`. A clone of the
+SQLite file also keeps the rows of Fossil's table `config`, such as `gossil-branch:lake`. Such a row names
+only a shared branch, which the clone holds anyway. A clone over HTTP gets no such row.
 
 Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a `fossil commit` in a checkout of the clone pushes its check-in back into the Gossil
@@ -862,7 +873,9 @@ stock clone with `fossil pull -R`. A stock command on the file, such as `fossil 
 
 - a check-in on `trunk` or on a shared branch, also a merge, a rename or a cherry-pick, except a
   merge that renames a file or uses `--integrate`
-- a new branch from `fossil branch new` or `fossil commit --branch`
+- a new branch from `fossil branch new` or `fossil commit --branch`. Stock Fossil writes no row
+  `gossil-branch:NAME`. A public branch with no row counts as shared, so such a branch blocks no
+  write, even when a private branch has the same name.
 - a tag of a public check-in, the first check-in of the repository too
 - a close or a reopen of a public check-in other than the tip of `trunk`
 - `fossil amend` of the comment or the user of a public check-in other than the first check-in of

@@ -3381,19 +3381,25 @@ impl WriteTransaction<'_> {
     /// `blob`, `tagxref`, `plink`, `cherrypick` and `mlink` with an index, so its cost
     /// grows with the history. A read shows the artifact, unless the check of a checkout
     /// registration refuses.
+    ///
+    /// Last, after the private ledger, the rule checks the config rows
+    /// `gossil-branch:NAME` through [`super::branches::refuse_branch_rows`].
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// Success when no such artifact exists and `g_receive` matches `rcvfrom`.
+    /// Success when no such artifact exists, `g_receive` matches `rcvfrom` and each
+    /// branch row is valid.
     /// # Errors
     /// Refuses a row of `g_receive` with no `rcvfrom` row of the same time, and a
     /// receive record with the user ID 0 that `g_receive` lacks. Refuses the first such
     /// artifact by its hash, with the hash that it names or the public check-in that holds
     /// it, and the recovery. Refuses a row of the private ledger that names no artifact. Refuses a public stock cancel of a private tag name, in a
     /// control artifact or in a check-in, by the artifact and the name. Refuses a T card
-    /// or an event that this build does not read, by its kind. Also returns SQL failures.
+    /// or an event that this build does not read, by its kind. Refuses a branch row with a
+    /// bad value or name, and a branch row whose branch holds a private check-in, by the
+    /// branch. Also returns SQL failures.
     pub(super) async fn refuse_exposed(
         &mut self,
         principal: &Principal,
@@ -3546,7 +3552,9 @@ impl WriteTransaction<'_> {
                 "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP",
             ));
         }
-            return Ok(());
+            // Check the privacy of each branch after the ledger, so that the refusal of a
+            // stock `fossil publish` of a private branch names the artifact that it published.
+            return super::branches::refuse_branch_rows(self, work).await;
         };
         let text = |index: usize| {
             row.get(index)

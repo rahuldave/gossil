@@ -15,10 +15,15 @@
 //! Each subcommand runs the checks that every command runs, in one read snapshot. It
 //! takes no write lock and changes nothing.
 //!
+//! The module also holds the config rows `gossil-branch:NAME`, which record that a
+//! branch other than `trunk` is shared. A commit writes one through
+//! `record_shared_branch`, and the rule of the public artifacts checks them through
+//! `refuse_branch_rows`, in `verify` and in each write.
+//!
 //! ## Recommendations
 //! Read a branch name of the command line through `branch_name`, so that the prefixes
 //! `private:` and `shared:` work as they do for a version name.
-use super::recorded_history::bounded_rows;
+use super::recorded_history::{bounded_rows, charge_retained_text, validate_retained_rows};
 use super::update::{columns, text_value};
 use super::version_name::{self, NameScope};
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError, Value};
@@ -121,6 +126,100 @@ fn order(request: &BranchListRequest<'_>) -> &'static str {
 /// `fossil publish` of the leaf of a private branch, the private check-ins before it
 /// hold no leaf, so the branch is listed once, as Fossil lists it.
 const BRANCHES: &str = "WITH brlist AS (SELECT tagxref.value AS name,max(event.mtime) AS mtime,EXISTS(SELECT 1 FROM tagxref AS tx WHERE tx.rid=tagxref.rid AND tx.tagid=(SELECT tagid FROM tag WHERE tagname='closed') AND tx.tagtype>0) AS isclosed,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid) AS isprivate FROM tagxref,tag,event WHERE tagxref.tagid=tag.tagid AND tagxref.tagtype>0 AND tag.tagname='branch' AND event.objid=tagxref.rid GROUP BY 1,EXISTS(SELECT 1 FROM private WHERE rid=tagxref.rid)) SELECT CAST(name AS BLOB),isprivate FROM brlist WHERE EXISTS(SELECT 1 FROM leaf l JOIN tagxref lx ON lx.rid=l.rid AND lx.tagtype>0 AND lx.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE lx.value=brlist.name AND EXISTS(SELECT 1 FROM private p WHERE p.rid=l.rid)=brlist.isprivate) AND ";
+
+/// The start of the key of the config row that records a shared branch other than
+/// `trunk`, as `gossil-branch:NAME`.
+pub(super) const BRANCH_ROW: &str = "gossil-branch:";
+
+/// The rows `gossil-branch:NAME`, each with its name and whether its value is the text
+/// `shared`, in the order of their keys.
+const BRANCH_ROWS: &str = "SELECT CAST(substr(name,15) AS BLOB),typeof(value)='text' AND value='shared' FROM config WHERE name GLOB 'gossil-branch:*' ORDER BY name";
+
+/// The first row whose branch holds a private check-in, by name, with the hash of the
+/// first such check-in.
+const BRANCH_CONFLICT: &str = "SELECT CAST(x.value AS BLOB),CAST(b.uuid AS BLOB) FROM tagxref x JOIN private p ON p.rid=x.rid JOIN blob b ON b.rid=x.rid WHERE x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') AND x.tagtype>0 AND x.value IN (SELECT substr(name,15) FROM config WHERE name GLOB 'gossil-branch:*') ORDER BY x.value,x.rid LIMIT 1";
+
+/// The recovery of a refusal of a row that Gossil never writes.
+const ROW_RECOVERY: &str = "Only an edit by hand or a stock command writes such a row. Restore the backup that you made before with gos v backup --repository REPO --restore BACKUP";
+
+/// Record that a branch other than `trunk` is shared, in the config row
+/// `gossil-branch:NAME`, as Fossil's `db_set` writes a setting.
+///
+/// The caller writes the first public check-in of the branch in the same transaction.
+/// # Arguments
+/// * `tx` - The write transaction.
+/// * `name` - The name of the branch.
+/// * `work` - The operation ledger.
+/// # Returns
+/// Success after the row is written.
+/// # Errors
+/// Refuses an exhausted ledger and SQL failures.
+pub(super) async fn record_shared_branch(
+    tx: &mut WriteTransaction<'_>,
+    name: &str,
+    work: &mut Budget,
+) -> Result<(), StorageError> {
+    let key = format!("{BRANCH_ROW}{name}");
+    work.charge_decoded(key.len().saturating_add(128))?;
+    tx.execute_bound(
+        "REPLACE INTO config(name,value,mtime) VALUES(?1,'shared',unixepoch())",
+        vec![Value::Text(key)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Refuse a config row `gossil-branch:NAME` that Gossil never writes, and a row whose
+/// branch holds a private check-in.
+///
+/// `trunk` is shared, and every other branch is private unless the row
+/// `gossil-branch:NAME` holds `shared`. A branch of public check-ins with no row, as a
+/// pull or a stock `fossil branch new` brings, is not refused here. A stock `fossil
+/// publish` of a private check-in leaves a row of the private ledger whose artifact is
+/// public, and the rule of the public artifacts refuses that row before it calls this
+/// check. The rule runs in `verify` and in each write.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `work` - The operation ledger.
+/// # Returns
+/// Success when each row is valid and no row names a branch with a private check-in.
+/// # Errors
+/// Refuses a row with a value other than `shared`, a row whose name is not a valid
+/// name of a new branch, and a row whose branch holds a private check-in. Each refusal
+/// names the branch.
+pub(super) async fn refuse_branch_rows(
+    tx: &mut WriteTransaction<'_>,
+    work: &mut Budget,
+) -> Result<(), StorageError> {
+    const SHAPE: &str = "branch row shape";
+    for row in bounded_rows(tx, BRANCH_ROWS, vec![], usize::MAX, usize::MAX, work).await? {
+        let [name, shared] = columns(&row, SHAPE)?;
+        let name = text_value(name, SHAPE)?;
+        let invalid = |problem: String| {
+            StorageError::state(format!(
+                "the config row {BRANCH_ROW}{name} {problem}. Gossil writes such a row only with the value shared, for a branch other than trunk that it makes shared. {ROW_RECOVERY}"
+            ))
+        };
+        if let Err(error) = super::private_branch::new_branch_name(&name) {
+            return Err(invalid(format!("names no valid branch, because {error}")));
+        }
+        if *shared != Value::Integer(1) {
+            return Err(invalid("has a value other than shared".to_owned()));
+        }
+    }
+    work.charge_decoded(BRANCH_CONFLICT.len().saturating_add(640))?;
+    let rows = tx.query_bound(BRANCH_CONFLICT, vec![]).await?;
+    validate_retained_rows(&rows, rows.len(), usize::MAX)?;
+    charge_retained_text(&rows, work)?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let [name, hidden] = columns(row, SHAPE)?;
+    let (name, hidden) = (text_value(name, SHAPE)?, text_value(hidden, SHAPE)?);
+    Err(StorageError::state(format!(
+        "the config row {BRANCH_ROW}{name} says that the branch {name:?} is shared, and the private check-in {hidden} is on that branch. A gos command that makes a branch with this name rolls back on this refusal and writes nothing, so give the new branch another name. Otherwise a private commit on the branch came after the row, as a commit of Gossil 0.59.0 writes it. Nothing private is public. To keep the private branch, delete the row with fossil sql -R REPO \"DELETE FROM config WHERE name='{BRANCH_ROW}{name}'\"; a public branch with no row stays shared"
+    )))
+}
 
 /// Read the branch of one check-in, from its `branch` tag.
 /// # Arguments

@@ -1730,6 +1730,54 @@ check-in of a shared branch other than `trunk`. It proves the `closed` row of
 each check-in that a `+closed` card closes, unless a control artifact set a
 newer row.
 
+### The privacy of a branch
+
+`trunk` is shared. Each other branch that Gossil makes is private unless the SQLite
+file records it as shared. The record is one row of Fossil's table `config`, with the key
+`gossil-branch:NAME` and the value `shared`. Gossil writes the time in Unix seconds
+in its `mtime`, as Fossil's `db_set` writes a setting. The row needs no new catalog.
+
+`write_check_in` of `recording.rs` writes the row in the transaction of the first
+public check-in of a branch other than `trunk`. So `branch new --scope shared` and
+`commit --branch NAME --scope shared` write it, and a dry run rolls it back with the
+check-in. No other command of this build makes a branch shared or public. A later
+commit on the branch, a private branch, a tag and a close write no row.
+
+The rule of the public artifacts runs `refuse_branch_rows` last, so `verify` and
+each write check the rows. It refuses these states, and each refusal names the
+branch:
+
+- a row with a value other than the text `shared`
+- a row whose name the rules of a new branch name refuse, such as `trunk` or a name
+  with a space
+- a row whose branch holds a private check-in
+
+A public branch with no row is shared too, and the check never refuses it. Stock
+Fossil never writes the row, so a branch that a pull or a stock `fossil branch new`
+brings has none. Such a branch blocks no write, even beside a private branch of the
+same name. A SQLite file of Gossil 0.59.0 can hold a shared branch with no row beside
+a closed private branch of its name, and such a branch blocks no write either. Gossil writes no
+row for such a branch.
+
+A stock `fossil publish` of a private check-in leaves a ledger row whose artifact is
+no longer in `private`. The ledger part of the rule refuses that row by its artifact,
+before it checks the branches.
+
+A shared branch with the name of a closed private branch writes a row that the check
+refuses. A private branch with the name of a closed shared branch that has a row
+puts a private check-in on the branch of that row, which the check also refuses. So
+the write that would make such a branch rolls back, and its message names the branch.
+
+A commit of Gossil 0.59.0 on a closed shared branch with a row
+leaves a private check-in beside the row. The refusal then names the repair, a
+delete of the row with `fossil sql`, because a public branch with no row stays
+shared.
+
+Fossil sends a row of `config` over the network only when `aConfig` of
+`configure.c` names it. So a stock clone over HTTP, a pull and a push carry no row.
+`fossil clone FILE` and `fossil clone file://FILE` copy the SQLite file, and keep
+the rows. A stock `fossil rebuild` keeps the table `config` too.
+
 ## Tags
 
 A tag is the tag `sym-NAME` on one check-in. `tag add` and `tag cancel` write one
@@ -1925,6 +1973,10 @@ a row of `rcvfrom` with the same ID and time and the user ID 0, which Gossil
 writes, and each row of `rcvfrom` with the user ID 0 needs a row of `g_receive`.
 Only an edit of the file by hand breaks this match. `g_receive` also serves
 [admission at arrival](#admission-at-arrival).
+
+After the check of `g_receive`, the rule checks the privacy of each branch, in
+`refuse_branch_rows` of `branches.rs`. The section
+[the privacy of a branch](#the-privacy-of-a-branch) gives the check.
 
 A read command runs the rule only when the check of a checkout registration
 refuses. Otherwise a read shows each check-in that the rule would refuse, or

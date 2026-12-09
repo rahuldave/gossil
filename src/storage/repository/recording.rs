@@ -834,6 +834,9 @@ impl LocalOwnerRepository {
 
 impl WriteTransaction<'_> {
     /// Store, parse, project and deltify one check-in of a commit.
+    ///
+    /// The first public check-in of a branch other than `trunk` also writes the config
+    /// row `gossil-branch:NAME`, through [`super::branches::record_shared_branch`].
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `commit` - The check-in.
@@ -923,6 +926,14 @@ impl WriteTransaction<'_> {
                 "recording manifest must own operation receipt",
             ))?;
         recording_boundary(stored)?;
+        // The first public check-in of a branch other than `trunk` makes the branch
+        // shared, so the config row of the branch says so, in the same transaction.
+        if let Some(branch) = commit.parents.branch
+            && branch.start
+            && !commit.parents.private
+        {
+            super::branches::record_shared_branch(self, branch.name, work).await?;
+        }
         self.project_recording(
             commit.parents,
             ProjectionInput {
