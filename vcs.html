@@ -354,9 +354,9 @@ a branch of <code>fossil branch new</code>. A tag names one check-in. A new bran
 <code>--scope shared</code>.</p>
 <section id="list-the-branches" class="level3">
 <h3 class="anchored" data-anchor-id="list-the-branches">List the branches</h3>
-<p><code>gos v branch list</code> lists the branches, as <code>fossil branch list</code> does. A <code>#</code> marks a private branch, and
-a <code>*</code> marks the branch of the working copy. <code>gos v branch current</code> prints the branch of the working
-copy:</p>
+<p><code>gos v branch list</code> lists the branches, as <code>fossil branch list</code> does. A <code>#</code> marks a private branch,
+and a branch with no <code>#</code> is shared. A <code>*</code> marks the branch of the working copy. <code>gos v branch current</code>
+prints the branch of the working copy:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
 #  notes
  * trunk
@@ -470,6 +470,13 @@ R	&quot;README.md&quot;
 R	&quot;plans/summer.txt&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The update to the branch changes no working file, because the branch starts at the tip of <code>trunk</code>. The
 update to <code>trunk</code> takes the row out of the plan.</p>
+<p>Gossil records that <code>lake</code> is shared in the SQLite file. <code>branch new --scope shared</code> and
+<code>commit --branch NAME --scope shared</code> write the row <code>gossil-branch:NAME</code> of Fossil’s table <code>config</code>,
+with the value <code>shared</code>, in the same write as the check-in. A dry run writes no row. <code>trunk</code> is shared
+with no row. Each other branch that Gossil makes is private unless it has the row.</p>
+<p><code>gos v verify</code> and each write refuse a row whose branch holds a private check-in, and name the branch.
+So a shared branch cannot take the name of a closed private branch, and a private branch cannot take
+the name of a closed shared branch that has the row. Such a command writes nothing.</p>
 <p>The <a href="cli.html#make-a-shared-branch">command reference</a> gives every flag and refusal.</p>
 </section>
 <section id="tag-a-version" class="level3">
@@ -627,7 +634,9 @@ $ fossil branch list -a -R ~/demo/team.fossil
    trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The clone holds the shared check-ins of <code>trunk</code> and <code>lake</code>, the empty check-in of <code>gos v init</code>, the
 public tag <code>summer-1</code> and the record of the close of <code>lake</code>. It holds no private check-in, no private
-branch and no private tag. Its working files are those of <code>trunk</code>, and not <code>notes.txt</code>.</p>
+branch and no private tag. Its working files are those of <code>trunk</code>, and not <code>notes.txt</code>. A clone of the
+SQLite file also keeps the rows of Fossil’s table <code>config</code>, such as <code>gossil-branch:lake</code>. Such a row names
+only a shared branch, which the clone holds anyway. A clone over HTTP gets no such row.</p>
 <p>Do not skip step 2. A clone keeps the file that it came from as its remote, and Fossil has autosync on
 by default. So a <code>fossil commit</code> in a checkout of the clone pushes its check-in back into the Gossil
 repository file. Gossil reads such a check-in as a public check-in of your team, and the section
@@ -702,7 +711,9 @@ stock clone with <code>fossil pull -R</code>. A stock command on the file, such 
 <ul>
 <li>a check-in on <code>trunk</code> or on a shared branch, also a merge, a rename or a cherry-pick, except a
 merge that renames a file or uses <code>--integrate</code></li>
-<li>a new branch from <code>fossil branch new</code> or <code>fossil commit --branch</code></li>
+<li>a new branch from <code>fossil branch new</code> or <code>fossil commit --branch</code>. Stock Fossil writes no row
+<code>gossil-branch:NAME</code>. A public branch with no row counts as shared, so such a branch blocks no
+write, even when a private branch has the same name.</li>
 <li>a tag of a public check-in, the first check-in of the repository too</li>
 <li>a close or a reopen of a public check-in other than the tip of <code>trunk</code></li>
 <li><code>fossil amend</code> of the comment or the user of a public check-in other than the first check-in of

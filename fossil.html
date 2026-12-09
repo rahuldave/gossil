@@ -439,7 +439,7 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 <td>the public part</td>
 <td>nothing private</td>
 <td>destroys Gossil tables</td>
-<td>The clone gets the branch.</td>
+<td>The clone gets the branch. Gossil also writes the row <code>gossil-branch:NAME</code> of the table <code>config</code>, which names only the shared branch. A clone over HTTP does not get the row. <code>fossil clone FILE</code> and a rebuild keep it.</td>
 </tr>
 <tr>
 <td>An add of an agentic file, such as <code>.agents/trace.md</code></td>

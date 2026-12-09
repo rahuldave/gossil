@@ -32,7 +32,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.59.0:</p>
+<p>Done in 0.60.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
@@ -102,6 +102,19 @@ records the next public check-in of the branch.
 <code>branch close</code> and <code>reopen</code> of a shared branch write a public control
 artifact, as Fossil does. <code>just branch-oracle</code> checks that Gossil writes the
 same bytes as the pinned Fossil.</li>
+<li><strong>Rows of shared branches.</strong> <code>branch new --scope shared</code> and
+<code>commit --branch NAME --scope shared</code> write the row <code>gossil-branch:NAME</code> of
+Fossil’s table <code>config</code>, with the value <code>shared</code>. They write it in the same
+transaction as the first check-in of the branch. <code>verify</code> and each write refuse
+a row with another value, or a row whose name is not a valid branch name. They
+also refuse a row whose branch holds a private check-in. So Gossil refuses a
+shared branch with the name of a closed private branch. It also refuses a
+private branch with the name of a closed shared branch that keeps its row. A
+public branch with no row counts as shared, and Gossil never refuses it. So a
+pull, a stock <code>fossil branch new</code> and a SQLite file of 0.59.0 block no write.
+A rebuild and <code>fossil clone FILE</code> keep the rows, and a clone over HTTP gets
+none. The section <a href="cli.html#the-privacy-of-a-branch">the privacy of a
+branch</a> gives the rules.</li>
 <li><strong>Tags.</strong> <code>tag add</code>, <code>tag cancel</code>, <code>tag list</code> and <code>tag find</code> add, cancel and
 read tags, and <code>commit --tag</code> tags the new check-in. A tag is private unless
 <code>--scope shared</code> makes it public, and no clone gets a private tag. <code>just branch-oracle</code> checks the shared tags against the pinned Fossil.</li>

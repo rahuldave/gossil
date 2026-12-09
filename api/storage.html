@@ -259,7 +259,7 @@ whatever they say.</p>
 </section>
 <section id="BranchEntry" class="level2">
 <h2 class="anchored" data-anchor-id="BranchEntry">struct BranchEntry</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L55" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L60" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> BranchEntry</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One branch of a list.</p>
 <div class="sd-table">
@@ -294,7 +294,7 @@ whatever they say.</p>
 </section>
 <section id="BranchInfo" class="level2">
 <h2 class="anchored" data-anchor-id="BranchInfo">enum BranchInfo</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L66" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L71" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> BranchInfo</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>branch info</code> found for one name.</p>
 <div class="sd-table">
@@ -321,7 +321,7 @@ whatever they say.</p>
 </section>
 <section id="BranchListRequest" class="level2">
 <h2 class="anchored" data-anchor-id="BranchListRequest">struct BranchListRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L40" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L45" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> BranchListRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>branch list</code>.</p>
 <div class="sd-table">
@@ -541,7 +541,7 @@ whatever they say.</p>
 </section>
 <section id="BranchState" class="level2">
 <h2 class="anchored" data-anchor-id="BranchState">enum BranchState</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L29" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L34" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> BranchState</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Which branches a list holds, by whether they are closed.</p>
 <div class="sd-table">
@@ -724,7 +724,7 @@ of the dates.</p>
 </section>
 <section id="CommitOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CommitOptions">struct CommitOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L1456" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L1467" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CommitOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The options of <code>fossil commit</code> that <a href="storage.html#LocalOwnerRepository.commit_with_options"><code>LocalOwnerRepository::commit_with_options</code></a>
 takes.</p>
@@ -2033,7 +2033,7 @@ cost does not grow with the older history.</p>
 </section>
 <section id="LocalOwnerRepository.branch_list" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.branch_list">LocalOwnerRepository::branch_list</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L241" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L340" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb58"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">branch_list</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2093,7 +2093,7 @@ checks of each command, SQL failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.branch_current" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.branch_current">LocalOwnerRepository::branch_current</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L298" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L397" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb60"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">branch_current</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -2141,7 +2141,7 @@ checks of each command, SQL failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.branch_info" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.branch_info">LocalOwnerRepository::branch_info</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L330" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/branches.rs#L429" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb62"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">branch_info</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
