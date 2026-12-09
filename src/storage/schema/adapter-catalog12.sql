@@ -1,7 +1,9 @@
 -- Catalog12: catalog 11 without the receipts of publication. It drops g_public_receipt and
 -- adds g_private_ledger, the RID of each private artifact that Gossil wrote. The proof
 -- refuses a ledger row whose artifact is no longer in Fossil's table private, which a
--- stock fossil publish or a stock check-in of the bytes of a private file leaves.
+-- stock fossil publish or a stock check-in of the bytes of a private file leaves. It also
+-- adds g_control_card, the tag-check table, a cache of the T cards of each control
+-- artifact.
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
@@ -42,6 +44,15 @@ CREATE TABLE g_checkout(
 -- stock Fossil made public.
 CREATE TABLE g_private_ledger(
  rid INTEGER PRIMARY KEY CHECK(rid>0)
+);
+-- The tag-check table: the parse of each control artifact, keyed by its RID and its hash.
+-- The rule of the public artifacts reads a row in place of a parse when the hash matches
+-- the blob of the RID. Each write stores the row of each control artifact that has none,
+-- and verify requires each row to equal a full parse.
+CREATE TABLE g_control_card(
+ rid INTEGER PRIMARY KEY CHECK(rid>0),
+ uuid TEXT NOT NULL CHECK(typeof(uuid)='text'),
+ cards BLOB NOT NULL CHECK(typeof(cards)='blob')
 );
 -- Each receive record that Gossil wrote, with the time of its rcvfrom row. Stock Fossil
 -- writes each receive record under a new rcvid, so no row of stock Fossil stands in for

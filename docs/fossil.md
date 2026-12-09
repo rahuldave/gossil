@@ -29,8 +29,8 @@ this page differs from what the programs do.
 - **Private data** is a working file of a private branch, the comment or the hash of a private
   check-in, the name of a private branch or tag, or a task.
 - **A Gossil table** is a table of the file whose name starts with `g_`. Gossil keeps the state of each
-  working copy and the private ledger there, a list of the private artifacts that Gossil wrote. Stock Fossil does not read
-  these tables.
+  working copy and the private ledger there, a list of the private artifacts that Gossil wrote. It also keeps
+  the tag-check table there, the parse of each control artifact. Stock Fossil does not read these tables.
 
 ## Lock the Gossil file on a server or an agent host
 

@@ -3961,14 +3961,16 @@ fn a_stock_erase_of_the_newest_artifact() {
     erase_top_checks(&f);
 }
 
-/// The checks after an artifact below the mark is gone. `verify` refuses the file. A
-/// write does not see the change and goes on, which is the limit that docs/vcs.md
-/// states, and `verify` then refuses with the same message. The backup recovers, and
-/// loses the task that the write made.
+/// Check the commands after an artifact below the mark is gone. `verify` refuses the file,
+/// by the row of the tag-check table that the erased control artifact left. A write does
+/// not see the change and goes on, as `docs/vcs.md` states of this limit. `verify` then
+/// refuses with the same message. The backup recovers, and loses the task that the
+/// write made.
 fn erase_below_checks(f: &Fixture) {
     let message = f.verify_refuses();
     assert!(
-        message.contains("recording native projection differs"),
+        message.contains("which is no control artifact of the file")
+            && message.contains("fossil test-content-erase"),
         "{message}"
     );
     ok(

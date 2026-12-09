@@ -64,12 +64,12 @@ pub(super) const NEWEST_CATALOG: i64 = 12;
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
 const CATALOG12_FINGERPRINT: &str =
-    "95593e5e8ac95be01f5aaa2ca98b1cbfa563b9b56e62745f211c37cd314235e7";
+    "9542413bb97613ccfc3e5397adceb18d146844dfa6da0860faceaff3f966a307";
 
 /// The registered fingerprint of catalog 12 with the lock against stock Fossil, which
 /// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG12_FINGERPRINT`].
 const CATALOG12_LOCKED_FINGERPRINT: &str =
-    "920f19018eca42337d7625744ebfa3d8ec91c9940bc10c2d7f9a39ebe58bc46c";
+    "cd86384034aa09a0455b9f1e2bd2140582c75359472efb3a31185de134393981";
 
 /// The fingerprints of catalog 11, of Gossil 0.57.0, without and with the lock against
 /// stock Fossil. Each command refuses them as an older catalog, with exit 78.
@@ -129,8 +129,9 @@ const CATALOG7_FINGERPRINTS: [&str; 2] = [
 /// The proof checks each public check-in by the rules of Fossil, whoever wrote it.
 const CATALOG11_ONLY_NAME: &str = "g_public_receipt";
 
-/// The table that catalog 12 adds to catalog 11, the private ledger.
-const CATALOG12_NAME: &str = "g_private_ledger";
+/// The tables that catalog 12 adds to catalog 11, the private ledger and the tag-check
+/// table.
+const CATALOG12_NAMES: [&str; 2] = ["g_private_ledger", "g_control_card"];
 
 /// The tables of catalog 10 that catalog 11 drops, which held the scope of each path and
 /// the selectors. A working copy has one head, so no command writes them.
@@ -223,10 +224,13 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     let required12: BTreeSet<&str> = include_str!("schema/required-names-catalog12.txt")
         .lines()
         .collect();
-    // Catalog 11 has each name of catalog 12 but the private ledger, and the table of the
-    // receipts of publication, so that its fingerprints name it.
+    // Catalog 11 has each name of catalog 12 except the private ledger and the tag-check
+    // table, and it also has the table of the receipts of publication. The set below
+    // holds these names, so that the fingerprints of catalog 11 name it.
     let mut catalog11 = required12.clone();
-    catalog11.remove(CATALOG12_NAME);
+    for name in CATALOG12_NAMES {
+        catalog11.remove(name);
+    }
     catalog11.insert(CATALOG11_ONLY_NAME);
     // Catalog 10 has each name of catalog 11 and the tables of the scope of each path and
     // of the selectors.
@@ -250,7 +254,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         };
         if !required.contains(name.as_str())
             && !catalog10.contains(name.as_str())
-            && name != CATALOG12_NAME
+            && !CATALOG12_NAMES.contains(&name.as_str())
         {
             let trigger = row.first() == Some(&libsql::Value::Text("trigger".into()));
             let optional = ["fx_", "ticket", "fts", "subscriber", "alert"]

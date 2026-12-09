@@ -13,12 +13,12 @@ use std::{
 
 /// The registered raw schema fingerprint of catalog 12, as `src/storage/schema.rs` holds it.
 const CATALOG12_FINGERPRINT: &str =
-    "95593e5e8ac95be01f5aaa2ca98b1cbfa563b9b56e62745f211c37cd314235e7";
+    "9542413bb97613ccfc3e5397adceb18d146844dfa6da0860faceaff3f966a307";
 
 /// The fingerprint of catalog 12 with the lock against stock Fossil, as
 /// `src/storage/schema.rs` holds it.
 const CATALOG12_LOCKED_FINGERPRINT: &str =
-    "920f19018eca42337d7625744ebfa3d8ec91c9940bc10c2d7f9a39ebe58bc46c";
+    "cd86384034aa09a0455b9f1e2bd2140582c75359472efb3a31185de134393981";
 
 /// The fingerprint of catalog 11, of Gossil 0.57.0, which every command now refuses.
 const CATALOG11_FINGERPRINT: &str =

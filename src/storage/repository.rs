@@ -10,6 +10,8 @@ use std::path::Path;
 mod checkout;
 mod checkout_close;
 pub use checkout_close::CloseRequest;
+/// Keep the parse of each control artifact in the tag-check table.
+mod control_cards;
 /// Compare the native tables with the replay of the history, one check-in at a time.
 mod history_proof;
 /// Read complete authenticated check-in metadata without changing repository state.
@@ -1404,6 +1406,9 @@ impl super::WriteTransaction<'_> {
             }
         }
         self.recording_preflight(limits, work).await?;
+        // The rule reads the tag-check table, which the proof first compares with a full
+        // parse, as the proof of a repository with a checkout does.
+        self.prove_control_cards(principal, work, parse).await?;
         // The one rule of the public artifacts, which each write runs too.
         self.refuse_exposed(principal, work, parse).await?;
         let issues = self.admit_issues(principal, limits, work, parse).await?;

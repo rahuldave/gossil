@@ -139,7 +139,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'g_*' ORDER BY name",
     )
     .await;
-    assert_eq!(names.len(), 71);
+    assert_eq!(names.len(), 72);
     for row in names {
         let Value::Text(table) = &row[0] else {
             panic!("table name");

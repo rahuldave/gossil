@@ -3347,19 +3347,6 @@ impl WriteTransaction<'_> {
             Some(Value::Integer(rid)) => *rid,
             _ => i64::MAX,
         };
-        // `tagxref` keeps only the newest card of a tag, so the rule reads the T cards of
-        // each control artifact up to the first row that SQL found. Each row gives the
-        // hash and whether the artifact is public. The rule checks each public one by the
-        // rules of Fossil, whoever wrote it.
-        let controls = bounded_rows(
-            self,
-            "SELECT CAST(b.uuid AS BLOB),NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=e.objid) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='g' AND e.objid<=?1 ORDER BY e.objid",
-            vec![Value::Integer(first_rid)],
-            usize::MAX,
-            4096,
-            work,
-        )
-        .await?;
         // The names of tags that a private artifact names: each card of a private control
         // artifact, and each `tagxref` row of a private source, such as a T card of a private
         // check-in. A name is public when a public artifact adds it, by a public check-in or
@@ -3387,22 +3374,25 @@ impl WriteTransaction<'_> {
             }
         }
         let mut stock_cards: Vec<(String, String, String)> = Vec::new();
-        // The loops below read many artifacts and write nothing, so they check the
-        // principal once.
+        // `tagxref` keeps only the newest card of a tag, so the rule reads the T cards of
+        // each control artifact up to the first row that SQL found, from the tag-check
+        // table. It parses only a control artifact with no valid row there. The rule checks
+        // each public one by the rules of Fossil, whoever wrote it.
+        let controls = self
+            .control_cards(principal, first_rid, work, parse)
+            .await?;
+        // The loop of the check-ins below reads many artifacts and writes no table that
+        // the check of the principal reads, so it checks the principal once.
         self.validate_recording_principal_budgeted(principal, work)
             .await?;
         for control in &controls {
-            let hash = text_value(control.first().unwrap_or(&Value::Null), EXACT_PARENTS)?;
-            let public = control.get(1) == Some(&Value::Integer(1));
-            let bytes = self
-                .recorded_bytes_of_checked_principal(&hash, work)
-                .await?;
-            let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
-            for tag in artifact.tags() {
-                let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
-                super::private_branch::refuse_unread_card(&hash, &name, public)?;
-                let target = tag
-                    .target()
+            let (hash, public) = (&control.hash, control.public);
+            for card in &control.cards.cards {
+                let name = String::from_utf8_lossy(&card.name).into_owned();
+                super::private_branch::refuse_unread_card(hash, &name, public)?;
+                let target = card
+                    .target
+                    .as_deref()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
                     .unwrap_or_default();
                 if let Some(bare) = name.get(1..).filter(|bare| bare.starts_with("sym-")) {
@@ -3412,7 +3402,7 @@ impl WriteTransaction<'_> {
                         stock_cards.push((
                             bare.to_owned(),
                             hash.clone(),
-                            foreign_subject(&artifact, &hash),
+                            control.cards.subject(hash),
                         ));
                     }
                     if public && !name.starts_with('-') {
@@ -3600,6 +3590,9 @@ impl WriteTransaction<'_> {
     ) -> Result<RecordedHistory, StorageError> {
         self.recording_preflight(limits, work).await?;
         self.prove_content_storage(work).await?;
+        // The rule and the proof of the control artifacts read the tag-check table, so
+        // the proof first compares it with a full parse.
+        self.prove_control_cards(principal, work, parse).await?;
         // The one rule of the public artifacts, which each write runs too.
         self.refuse_exposed(principal, work, parse).await?;
         let width = limits.parser.input_bytes;

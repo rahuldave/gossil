@@ -86,6 +86,7 @@ g_project_binding
 g_project_workspaces
 g_project_workspaces_path
 g_private_ledger
+g_control_card
 g_receive
 g_admitted
 g_source_location

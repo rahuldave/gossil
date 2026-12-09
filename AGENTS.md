@@ -329,14 +329,22 @@ the artifact. A read whose working copy is at a private check-in that a stock
 `fossil publish` made public goes on, and prints the note of `published_head` in
 `src/vcs_open.rs`, from `published_private_head` in `update.rs`.
 
-A second check in one write transaction skips the rule and
-`admit_arrivals` when the transaction wrote no watched table since they passed.
-`watched_writes` counts those writes with temporary triggers on every table
-except the seven of `UNWATCHED_TABLES` in `recording_admission.rs`. Add a table
-to that list only when no write of it can change the verdict of either step, as
-the comment of the list explains.
+Tag-check table: the rule and `admit_controls` read the T cards of each control
+artifact from `g_control_card(rid, uuid, cards)`, through `control_cards` in
+`src/storage/repository/control_cards.rs`. They parse only a control artifact whose
+row is missing, names another hash or holds bytes that do not decode, and a write stores that row in its own
+transaction. A stock command that adds a control artifact adds no row, so the next
+write parses it. The full proof runs `prove_control_cards` first. It refuses, by its
+artifact, a row that differs from a full parse, a row that names no control artifact,
+and a missing row of a control artifact at or below the mark of `g_admitted`.
 
-It refuses a public artifact that names a private one, in `plink`,
+Each check of `check_recording_state` in a write runs the rule and
+`admit_arrivals`, and so does a second check in the same transaction. This build has
+no temporary triggers that let a second check skip them. On bulk commits such triggers
+cost about 50 µs for each working file, more than the second check costs. `docs/capacity.md` has the
+measurements.
+
+The rule refuses a public artifact that names a private one, in `plink`,
 `cherrypick`, `mlink` or a T card of a public control artifact. It refuses a
 public row of `tagxref` for the `tkt-` tag of a private task or project, which
 stock `fossil ticket change` writes. It refuses a public stock cancel, a `-sym-`
@@ -580,7 +588,7 @@ Catalog 11 drops `g_path_scope`, `g_checkin_scope`, `g_pending_path`, the
 keeps the lift of `next_pending` and the `CHECK` of `g_journal` that requires it. The
 lift served the scope step of an add, which is gone, so a later catalog can lower it.
 Catalog 12 drops `g_public_receipt` and adds `g_private_ledger(rid INTEGER PRIMARY
-KEY)`. A later change can still add a catalog.
+KEY)` and the tag-check table `g_control_card`. A later change can still add a catalog.
 
 Each command refuses every catalog 7, 8, 9, 10 or 11 repository,
 by its marker or its schema fingerprint, with exit 78 and a message to create a new

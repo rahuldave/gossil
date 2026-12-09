@@ -820,6 +820,11 @@ impl WriteTransaction<'_> {
     /// tag amendment), a public stock cancel of a tag name that only private artifacts
     /// name, a propagating tag and any other card.
     ///
+    /// It reads the cards of each control artifact from the tag-check table, which the
+    /// full proof compared with a full parse before, and parses only a control artifact
+    /// with no valid row. The canonical bytes of the cards have the hash of the artifact, so
+    /// the method reads no content.
+    ///
     /// The method gives the newest control artifact of each check-in and tag, as
     /// Fossil's `tag_insert` keeps it. The caller compares the rows of `tagxref`
     /// with the rows that those artifacts and the cards of the check-ins give.
@@ -851,18 +856,20 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
+        // The parse of each control artifact, from the tag-check table, which the full
+        // proof compared with a full parse before it calls this method.
+        let parsed = self.control_cards(principal, i64::MAX, work, parse).await?;
+        const SHAPE: &str = "recording control artifact shape";
+        ensure(parsed.len() == rows.len(), SHAPE)?;
         let mut facts = ControlFacts::default();
-        for row in &rows {
-            const SHAPE: &str = "recording control artifact shape";
+        for (row, control) in rows.iter().zip(parsed) {
             let (rid, hash, private, mtime, user, comment, rest) =
                 control_row(row).ok_or(StorageError::state(SHAPE))?;
             let hash = text_value(hash, SHAPE)?;
-            let (stored_rid, receipt, bytes) =
-                self.recorded_content(principal, &hash, work).await?;
-            ensure(stored_rid == *rid, SHAPE)?;
-            let length = bytes.len();
-            let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
-            if artifact.artifact_type() != crate::artifact::ArtifactType::Control {
+            ensure(control.rid == *rid && control.hash == hash, SHAPE)?;
+            let receipt = control.receipt;
+            let artifact = control.cards;
+            if artifact.kind != crate::artifact::ArtifactType::Control {
                 return Err(StorageError::state(DIFFERS));
             }
             // The proof checks each public control artifact by the rules of Fossil,
@@ -875,8 +882,8 @@ impl WriteTransaction<'_> {
             // does for a private check-in. So each tag name and each date takes the rules
             // of stock Fossil.
             let mut cards = Vec::new();
-            for tag in artifact.tags() {
-                let name = String::from_utf8_lossy(&tag.name().bytes).into_owned();
+            for tag in &artifact.cards {
+                let name = String::from_utf8_lossy(&tag.name).into_owned();
                 let bare = name
                     .trim_start_matches(['+', '-', '*'])
                     .trim_start_matches("sym-")
@@ -893,7 +900,8 @@ impl WriteTransaction<'_> {
                     new_tag_name(&bare)?;
                 }
                 let target = tag
-                    .target()
+                    .target
+                    .as_deref()
                     .map(|target| String::from_utf8_lossy(target).into_owned())
                     .ok_or(StorageError::state(DIFFERS))?;
                 // `refuse_exposed` refused a public control artifact whose target is a
@@ -920,8 +928,9 @@ impl WriteTransaction<'_> {
                 // A value that is not UTF-8 changes here, so the canonical bytes below
                 // differ from the stored artifact.
                 let value = tag
-                    .value()
-                    .map(|value| String::from_utf8_lossy(&value.bytes).into_owned());
+                    .value
+                    .as_deref()
+                    .map(|value| String::from_utf8_lossy(value).into_owned());
                 if amend {
                     ensure(value.is_some(), DIFFERS)?;
                 } else if let Some(value) = &value {
@@ -942,20 +951,13 @@ impl WriteTransaction<'_> {
             } else {
                 facts.private_receipts.push(receipt);
             }
-            let date = artifact
-                .date_token()
-                .ok_or(StorageError::state(DIFFERS))?
-                .to_vec();
-            let julian = artifact.date().ok_or(StorageError::state(DIFFERS))?;
-            let actor = artifact
-                .user()
-                .map(|user| user.bytes.clone())
-                .ok_or(StorageError::state(DIFFERS))?;
+            let date = artifact.date.ok_or(StorageError::state(DIFFERS))?;
+            let julian = artifact.julian.ok_or(StorageError::state(DIFFERS))?;
+            let actor = artifact.user.ok_or(StorageError::state(DIFFERS))?;
+            // The canonical bytes have the hash of the artifact, so they are its bytes,
+            // and the cards of the table are its cards.
             let canonical = control_artifact(&cards, &date, &actor)?;
-            ensure(
-                canonical.len() == length && native_name(&canonical, work)? == hash,
-                DIFFERS,
-            )?;
+            ensure(native_name(&canonical, work)? == hash, DIFFERS)?;
             let expected_comment = control_comment(&cards);
             let event = matches!(
                 (mtime, user, comment, rest),

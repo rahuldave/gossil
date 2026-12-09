@@ -4932,3 +4932,107 @@ fn the_date_defaults_to_the_clock_and_refuses_a_far_future() {
     ));
     verified(&c);
 }
+
+#[test]
+/// The tag-check table `g_control_card` holds the parse of each control artifact. A
+/// write stores a row for each control artifact that has none, and a read stores nothing.
+/// `verify` accepts a control artifact above the mark of `g_admitted` with no row. It
+/// refuses, each by its artifact, a row that differs from a full parse, a missing row
+/// under the mark and a row that names no control artifact. When the hash of a row is
+/// not the hash of the blob of its RID, as after a reuse of the RID, a write parses the
+/// artifact again.
+fn the_tag_check_table_follows_a_full_parse() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let head = c.head();
+    let count = || c.value("SELECT count(*) FROM g_control_card");
+    // The check after the write of the tag stores the row of its control artifact.
+    ok(tag_at(&c, &["add", "v1", &head], 3));
+    assert_eq!(count(), "1");
+    ok(tag_at(&c, &["add", "v2", &head], 4));
+    ok(tag_at(&c, &["add", "v3", &head], 5));
+    assert_eq!(count(), "3");
+    verified(&c);
+    let copy = c.home.join("copy.gossil");
+    std::fs::copy(&c.repo, &copy).unwrap();
+    // A control artifact above the mark, as stock Fossil adds one, may have no row. A
+    // read stores none, and the next write stores it.
+    let newest = "(SELECT max(rid) FROM g_control_card)";
+    sql(
+        &c.repo,
+        &format!(
+            "DELETE FROM g_control_card WHERE rid={newest}; UPDATE g_admitted SET rid=(SELECT max(objid) FROM event WHERE type='g')-1"
+        ),
+    );
+    assert_eq!(count(), "2");
+    verified(&c);
+    ok(c.verb("status", &[]));
+    ok(c.run(&["v", "timeline", "--repository", c.repo.to_str().unwrap()]));
+    assert_eq!(count(), "2");
+    ok(tag_at(&c, &["add", "v0", &head], 6));
+    assert_eq!(count(), "4");
+    verified(&c);
+    let first = c.value("SELECT uuid FROM g_control_card ORDER BY rid LIMIT 1");
+    let root = c.value("SELECT uuid FROM blob WHERE rid=1");
+    // A row that decodes but names another tag than its artifact: the encoding of the
+    // first control artifact with the name of its card changed from `v1` to `w1`.
+    let encoded = c.value("SELECT hex(cards) FROM g_control_card ORDER BY rid LIMIT 1");
+    let (from, to) = (hex(b"+sym-v1"), hex(b"+sym-w1"));
+    assert!(encoded.contains(&from), "{encoded}");
+    let renamed = encoded.replace(&from, &to);
+    for (change, words) in [
+        (
+            format!(
+                "UPDATE g_control_card SET cards=X'{renamed}' WHERE rid=(SELECT min(rid) FROM g_control_card)"
+            ),
+            "differs from the T cards of the artifact".to_owned(),
+        ),
+        (
+            "UPDATE g_control_card SET cards=X'00' WHERE rid=(SELECT min(rid) FROM g_control_card)"
+                .to_owned(),
+            format!("for the control artifact {first} (RID "),
+        ),
+        (
+            "DELETE FROM g_control_card WHERE rid=(SELECT min(rid) FROM g_control_card)".to_owned(),
+            format!("has no row for the control artifact {first} (RID "),
+        ),
+        (
+            format!("INSERT INTO g_control_card VALUES(1,'{root}',X'01')"),
+            format!("holds a row for the RID 1 and the artifact {root}"),
+        ),
+    ] {
+        std::fs::copy(&copy, &c.repo).unwrap();
+        sql(&c.repo, &change);
+        let error = refused(
+            c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+            74,
+        );
+        assert!(error.contains(&words), "{change}: {error}");
+        assert!(error.contains("g_control_card"), "{change}: {error}");
+    }
+    // A row whose hash differs from the blob of its RID is refused by verify, and the
+    // next write parses the artifact again and replaces the row.
+    std::fs::copy(&copy, &c.repo).unwrap();
+    sql(
+        &c.repo,
+        &format!("UPDATE g_control_card SET uuid='{root}' WHERE uuid='{first}'"),
+    );
+    let error = refused(
+        c.run(&["v", "verify", "--repository", c.repo.to_str().unwrap()]),
+        74,
+    );
+    assert!(error.contains("which is no control artifact"), "{error}");
+    ok(tag_at(&c, &["add", "v4", &head], 6));
+    assert_eq!(
+        c.value(&format!(
+            "SELECT count(*) FROM g_control_card WHERE uuid='{first}'"
+        )),
+        "1"
+    );
+    ok(tag_at(&c, &["add", "v5", &head], 7));
+    verified(&c);
+}
+
+/// Return the bytes as upper-case hexadecimal digits, as SQLite's `hex` does.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}

@@ -42,7 +42,7 @@ repository without it still works.
 This constructor installs catalog 12 with `checkout_count=0`. Its only nonempty
 `g_*` tables are `g_storage`, `g_local_owner`, `g_receive`, `g_admitted` and
 `g_compartment`, which holds the row `main`. The private ledger `g_private_ledger`
-starts empty.
+and the tag-check table `g_control_card` start empty.
 [Check a repository](#check-a-repository) says what open, each command and
 `gos v verify` check in a catalog 12 repository.
 
@@ -1908,10 +1908,13 @@ sender that held the bytes. The message says to restore the backup with `gos v b
 the working file with a commit on `trunk` if the bytes are meant to be public. The crosslink leaves the empty file out of `unclustered`, and the walk
 accepts it with no row there.
 
-`tagxref` keeps only the newest card of each tag, so the rule parses the T cards
+`tagxref` keeps only the newest card of each tag, so the rule reads the T cards
 of each control artifact. It reads them up to the first artifact that the
 SQL part of the rule finds, and the first refusal by RID wins. For one artifact, a refusal
 that names a private hash comes before the refusal of its row of the private ledger.
+
+The rule reads the T cards from the [tag-check table](#the-tag-check-table), and
+parses only a control artifact that has no valid row there.
 
 Last, the rule checks `g_receive` against `rcvfrom`. `g_receive`, which catalog 9
 adds, holds the ID and the time of each receive record that Gossil writes, in the
@@ -1931,25 +1934,63 @@ Fossil puts each Q card. Each refusal names the artifact and gives the recovery.
 Each write runs the rule in `check_recording_state`, after the checks that open
 also runs, so a commit, an update, a revert, an add, a tag and a task creation all
 refuse such an artifact before they write. Open and the reads run it only when the
-check of a checkout registration refuses, as the paragraph after next says.
+check of a checkout registration refuses, as the last paragraph of this section says.
 
 The cost of the rule grows with the history. It reads each row of the private ledger and
 looks up its artifact in `blob` and `private`. It reads the rows of `plink`,
 `cherrypick` and `mlink` that name a private artifact through their indexes. Up to
 catalog 11 the rule read each row of `blob` and the receipts of publication. On a
 file of 300,000 blobs, half of them public, that rule took about 315 ms, and a revert
-took about 330 ms where `status` took 10 ms. The rule of catalog 12 has not been
-measured.
+took about 330 ms where `status` took 10 ms.
 
-The rule also parses each control artifact, which costs about 0.75 ms each in a
-release build. With 3,000 stock tags, a write such as the former `gos v scope` took
-2.24 s where `status` took 10 ms.
+On such a SQLite file the rule of catalog 12 takes about 105 ms to 210 ms. That SQLite
+file has a row of the private ledger for each of its 150,000 private artifacts, as
+[the capacity page](capacity.md) gives.
+
+The rule reads the T cards from the tag-check table, and a check with 1,000 tags takes
+about 5 ms, as [the capacity page](capacity.md) gives. Up to slice 1 of catalog 12 the
+rule parsed each control artifact, at about 17 µs each in a release build, so the same
+check took about 23 ms.
 
 When the check of a checkout registration refuses, a command runs the rule
 first, a read and open included, so the message names the artifact. `fossil publish` of the private
 check-in that a working copy is at leaves no fault that the check of the registration sees. A read then
 goes on, and prints a note that names that check-in and `gos v verify`. `gos v verify` and each write
 refuse the SQLite file by name.
+
+### The tag-check table
+
+The table `g_control_card`, which catalog 12 adds, holds the parse of each control
+artifact. The parse is the T cards, the U card, the D card and the kind of the artifact.
+The key of the table is the RID, and
+each row also holds the hash of the artifact. An artifact never changes its bytes, so
+a row whose hash matches the blob of its RID holds the parse of those bytes.
+
+`control_cards` in `src/storage/repository/control_cards.rs` gives the cards to the
+rule of the public artifacts and to `admit_controls`. It parses a control artifact
+only when it has no valid row. A row is not valid when it is missing, when it names
+another hash, as after a reuse of the RID, or when its bytes do not decode. A
+write stores the new row in its own transaction, and a read stores nothing. A stock
+command that adds a control artifact adds no row, so the next write parses it.
+
+`admit_controls` builds the canonical bytes of each control artifact from its row,
+and requires their hash to be the hash of the artifact, so it reads no content.
+
+The full proof runs `prove_control_cards` before the rule. It parses each control
+artifact, and refuses, by the RID and the hash:
+
+- a row that differs from the parse of its artifact
+- a row that names no control artifact, or an artifact of another hash
+- a control artifact at or below the mark of `g_admitted` with no row
+
+Each write that moves the mark first runs the rule, which stores the row of each
+control artifact up to the end of the SQLite file. So a control artifact above the mark
+may lack a row, because stock Fossil added it, or because Gossil wrote it after the last
+check of its write. Gossil writes each row from a parse, so only an edit of the SQLite
+file by hand leaves a row that differs. A stock command that removes artifacts, such as
+`fossil purge`, leaves a row that names no control artifact. In both cases, restore a
+backup. A stock `fossil rebuild` drops every `g_` table, and every command already
+refuses the SQLite file after it.
 
 ### Admission at arrival
 
@@ -2026,29 +2067,23 @@ Each write runs these steps in `check_recording_state`, before it writes:
 
 Some writes run `check_recording_state` twice in one transaction, before and after
 they write. An update that moves files runs two transactions, so it runs the check
-four times. A second check in the same transaction skips steps 2 and 3 when the
-transaction wrote no watched table since they passed. Another connection cannot write
-while the transaction holds the write lock. So with no watched write, the two steps
-would read the same rows and give the same verdict.
+four times. Each check runs steps 2 and 3.
 
-The watched tables are all the tables of the SQLite file except seven tables of the
-working copies. Those seven are `g_checkout`, `g_file_undo`, `g_journal`,
-`g_journal_file`, `g_undo_vfile`, `g_vfile` and `g_vvar`. An update, a revert, an undo
-and a redo write only those. The two steps read them only in checks whose verdict
-such a write cannot change. Step 2 counts the rows of `g_checkout`, and the check of
-the checkouts makes the same count again in every check. Step 3 reads them in the full
-proof, which runs only when new rows of `blob` or `rcvfrom` arrive, and both tables are
-watched.
+From 0.56.1 to slice 1 of catalog 12, a second check skipped steps 2 and 3 when the
+transaction had written none of the watched tables since they passed. Temporary
+triggers on each watched table counted the writes. The skip saved one or two checks of
+an update, a revert, an undo or a redo. But on bulk commits the triggers cost about
+50 µs for each working file, and the first check of each write took about 4.5 ms to
+make them.
 
-`watched_writes` in `recording_admission.rs` puts a temporary trigger on each watched
-table. The trigger counts each insert, update and delete, whatever statement makes it.
-A temporary trigger lives on the connection, and the file never holds it. After a
-change of the schema, `watched_writes` makes the triggers again.
+With the tag-check table, a check costs about 3 ms to 12 ms after a bulk commit or with
+1,000 tags. In a SQLite file of 300,000 blobs it costs about 105 ms. So the triggers cost
+more than the skip saved, and this build drops them. [The capacity page](capacity.md)
+gives the measurements.
 
-The test `a_second_check_runs_the_public_rule_again_after_a_watched_write` in
-`recording.rs` checks that a write of a tag, a `tagxref` row or a `private` row moves the count. It
-also checks that a second check refuses a row that exposes a private check-in, when
-the same transaction wrote that row after the first check.
+The test `a_second_check_runs_the_public_rule_again` in `recording.rs` checks that a
+second check refuses a row that exposes a private check-in, when the same transaction
+wrote that row after the first check.
 
 A refused write leaves the mark where it was. The mark moves only after a write
 finds nothing new, or after the full proof admits the file. Each artifact that
@@ -2133,10 +2168,12 @@ of the four columns `old_shared`, `old_combined`, `new_shared` and `new_combined
 the column `undo_head` of `g_checkout_compartment`. It keeps every other table of
 catalog 10.
 
-Catalog 12 is catalog 11 with the private ledger. It drops the table
-`g_public_receipt`, the receipts of publication, and adds
+Catalog 12 is catalog 11 with the private ledger and the tag-check table. It drops
+the table `g_public_receipt`, the receipts of publication. It adds
 `g_private_ledger(rid INTEGER PRIMARY KEY)`, as the section
-[the private ledger](#the-private-ledger) says. It keeps every other table of
+[the private ledger](#the-private-ledger) says, and
+`g_control_card(rid INTEGER PRIMARY KEY, uuid TEXT, cards BLOB)`, as the section
+[the tag-check table](#the-tag-check-table) says. It keeps every other table of
 catalog 11.
 
 Initialization writes the `g_compartment` row `main`, and `issue init` the row `issues`.
