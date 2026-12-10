@@ -1129,7 +1129,9 @@ pub(in crate::storage::repository) struct WalkRules<'a> {
     /// also leaves out.
     pub(in crate::storage::repository) clean: crate::glob::Glob,
     /// The paths that the compartments claim, or `None` for no claim. The walk leaves
-    /// out each claimed path, and reports it with [`Found::Claimed`].
+    /// out each path that only a default pattern claims, and reports it with
+    /// [`Found::Claimed`]. It enters a folder and gives a working file that a native
+    /// compartment claims as it gives any other, and add tracks it for that compartment.
     pub(in crate::storage::repository) claims: Option<&'a crate::compartment_paths::Claims>,
 }
 
@@ -1140,7 +1142,8 @@ impl WalkRules<'_> {
     /// * `directory` - Whether the entry is a folder, which is also tried with a final `/`.
     /// # Returns
     /// The compartment, or `None` for a default pattern that no compartment holds, and
-    /// the pattern; or `None` when no pattern claims the entry.
+    /// the pattern; or `None` when no pattern claims the entry, or when a native
+    /// compartment with a known ID claims it, which add tracks.
     /// # Errors
     /// Refuses a path over the candidate ceiling of the patterns.
     fn claimed(
@@ -1154,7 +1157,7 @@ impl WalkRules<'_> {
         claims
             .entry(path, directory)
             .map(|found| {
-                found.map(|claim| {
+                found.filter(|claim| claim.id.is_none()).map(|claim| {
                     (
                         claim.compartment.map(str::to_owned),
                         claim.pattern.to_owned(),

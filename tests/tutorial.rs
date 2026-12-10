@@ -144,17 +144,20 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.starts_with("fossil ls ")
                 && step.output.contains("agent-notes/plan.md"))
     );
-    // Add refuses a working file that the compartment agent claims, and a later stock
-    // clone does not hold it. `add .` on trunk holds back a new top-level folder and
-    // exits 3.
+    // A commit records a working file that the compartment agent claims on the branch of
+    // the compartment, and a later stock clone does not hold it. `add .` on trunk holds
+    // back a new top-level folder and exits 3.
     let trace = steps
         .iter()
         .position(|step| {
-            step.command.starts_with("gos v add --path .agents/")
-                && step.status == 1
-                && step.output.contains("the compartment agent claims it")
+            step.command
+                .starts_with("gos v commit --comment \"Log the session\"")
+                && step.status == 0
+                && step
+                    .output
+                    .starts_with("Recorded private check-in of the compartment agent: ")
         })
-        .expect("the tutorial shows no refused working file of a compartment");
+        .expect("the tutorial records no working file of a compartment");
     assert!(steps.iter().any(|step| {
         step.command == "gos v add --path ."
             && step.status == 3

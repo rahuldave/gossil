@@ -205,7 +205,8 @@ impl Fixture {
     async fn commit(&mut self, second: u32) -> String {
         match self.commit_with(second, tracking()).await.unwrap() {
             PrivateRecordingOutcome::Recorded { native_name, .. } => native_name,
-            PrivateRecordingOutcome::NoChange { .. } => panic!("expected a check-in"),
+            PrivateRecordingOutcome::NoChange { .. }
+            | PrivateRecordingOutcome::Compartments { .. } => panic!("expected a check-in"),
         }
     }
 
@@ -361,7 +362,9 @@ async fn commit_with_only_a_removal() {
     f.remove(&["d/c"]).await.unwrap();
     match f.commit_with(2, tracking()).await.unwrap() {
         PrivateRecordingOutcome::Recorded { changed, .. } => assert!(changed.is_empty()),
-        PrivateRecordingOutcome::NoChange { .. } => panic!("a removal is a change"),
+        PrivateRecordingOutcome::NoChange { .. } | PrivateRecordingOutcome::Compartments { .. } => {
+            panic!("a removal is a change")
+        }
     }
     f.reopen_and_verify().await;
 }
@@ -604,7 +607,7 @@ async fn verify_refuses_forged_removals() {
             "recording unsupported tracked state",
         ),
         (
-            "INSERT INTO g_vfile SELECT checkout_id,4,vid,0,1,0,0,0,0,mtime,'e',NULL,NULL,NULL,NULL FROM g_vfile WHERE pathname='b'",
+            "INSERT INTO g_vfile SELECT checkout_id,4,vid,0,1,0,0,0,0,mtime,'e',NULL,NULL,NULL,NULL,NULL FROM g_vfile WHERE pathname='b'",
             "recording tracked/manifest mismatch",
         ),
     ] {

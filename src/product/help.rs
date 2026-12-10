@@ -25,16 +25,18 @@ struct VcsCommand {
 
 /// Gives the help text of the rules of compartments in `add`.
 const ADD_RULES: &str = "\nCompartments:
-  - A path that a pattern of a compartment claims goes on no code branch. A walk skips
-    each new such path, and add refuses a named one, with status 1, until the private
-    branch of a compartment comes in a later release. The four agent patterns .agents/*,
-    .claude/*, .jlog/* and .agent/* claim their paths until a compartment holds them;
-    gos i init makes the compartment agent with them.
+  - Add tracks a path that a pattern of a private compartment claims for that
+    compartment, and commit records it on the private branch gossil-compartment/ID of
+    the compartment. The four agent patterns .agents/*, .claude/*, .jlog/* and .agent/*
+    claim their paths until a compartment holds them; until then a walk skips such a
+    path and add refuses a named one, with status 1. gos i init makes the compartment
+    agent with them.
   - On a shared branch, add of . adds new working files only below the top-level
     folders that the working copy tracks. It prints each other new top-level folder or
     working file, adds the rest, and exits with status 3. When the head holds no
     file and no path is marked by rm, it adds every new working file.
-  - When the root of the working copy holds .git, add refuses every path, with status 1.
+  - When the root of the working copy holds .git, add tracks only the paths of the
+    private compartments, and refuses each other path, with status 1.
 ";
 
 /// Lists each command of the `vcs` group that the product entry dispatches, in help order.
@@ -84,7 +86,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["commit"],
         usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
-        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one",
+        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID",
         own_help: false,
     },
     VcsCommand {

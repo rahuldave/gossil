@@ -286,6 +286,7 @@ pub(crate) const HELD_STATUS: u8 = 3;
 fn claimed_line(path: &crate::storage::ClaimedPath) -> String {
     let claim = crate::compartment_paths::Claim {
         compartment: path.compartment.as_deref(),
+        id: None,
         pattern: &path.pattern,
     };
     format!(

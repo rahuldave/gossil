@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 15 boundary.
+//! Admit this family only together with the immutable catalog 16 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -48,6 +48,13 @@ pub(super) struct RecordedCommit {
     /// that a new branch starts from. A merge of stock Fossil names a second.
     pub(super) parents: Vec<String>,
 }
+
+/// The refusal of a branch that starts from a check-in C of a compartment, or of a first
+/// C that does not follow the shared root.
+const COMPARTMENT_START: &str = "recording compartment branch start: the first check-in of the branch gossil-compartment/ID follows the shared root, and no other branch starts from a check-in of it";
+
+/// The refusal of a branch `gossil-compartment/ID` whose ID names no private compartment.
+const COMPARTMENT_NAME: &str = "recording compartment branch name: the branch gossil-compartment/ID names no private compartment";
 
 /// Retain the authenticated history that the full proof read.
 pub(super) struct RecordedHistory {
@@ -2263,7 +2270,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 15 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 16 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -2647,6 +2654,18 @@ impl WriteTransaction<'_> {
                     && !name.starts_with("gossil-private/")
                     && name != "trunk";
                 ensure(named, SHAPE)?;
+                // The first C of the branch of a compartment follows the shared root, and
+                // its name holds the ID of a private compartment. No other branch starts
+                // from a C.
+                if let Some(id) = name.strip_prefix(super::compartment_branch::PREFIX) {
+                    ensure(parent.hash == root.hash, COMPARTMENT_START)?;
+                    ensure(self.native_compartment(id, work).await?, COMPARTMENT_NAME)?;
+                } else {
+                    ensure(
+                        !super::compartment_branch::reserved(&old),
+                        COMPARTMENT_START,
+                    )?;
+                }
                 Some(old)
             }
             // A later W follows a W of its branch.
@@ -2714,6 +2733,8 @@ impl WriteTransaction<'_> {
                     && cards.name != old
                     && cancelled
                     && !name.starts_with("gossil-private/")
+                    && !super::compartment_branch::reserved(name)
+                    && !super::compartment_branch::reserved(&old)
                     && name != "trunk";
                 ensure(named, SHAPE)?;
                 extra = cards
@@ -2733,6 +2754,8 @@ impl WriteTransaction<'_> {
     }
 
     /// Say whether a hash names a check-in W of a private branch.
+    ///
+    /// A check-in C of the branch of a compartment is such a W.
     /// # Arguments
     /// * `hash` - The full hash.
     /// * `work` - The operation ledger.
@@ -3640,7 +3663,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 15 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 16 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3977,6 +4000,10 @@ impl WriteTransaction<'_> {
         }
         self.validate_recorded_tracking(checkout_id, selected, generation, pending, limits, work)
             .await?;
+        // The working files of each private compartment hold the tree of the check-in C
+        // of that compartment that the working copy shows.
+        self.validate_compartment_rows(principal, checkout_id, limits, work, parse)
+            .await?;
         self.check_journal_state(checkout_id, width, work).await?;
         self.check_undo_state(checkout_id, width, work).await?;
         Ok(())
@@ -4031,13 +4058,16 @@ impl WriteTransaction<'_> {
                 "recording checkout heads differ from the selected version",
             ));
         }
-        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR vid<>?2 OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL)))",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
+        // A row of the code has the version of the head. A row of a compartment has the
+        // version of the check-in of that compartment that the working copy shows, or 0
+        // before its first, and `validate_compartment_rows` checks it against that tree.
+        let bad=bounded_scalar(self,"SELECT EXISTS(SELECT 1 FROM g_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR (compartment IS NULL AND vid<>?2) OR (compartment IS NOT NULL AND vid<>coalesce((SELECT b.rid FROM g_checkout_compartment c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=g_vfile.checkout_id AND c.compartment_id=g_vfile.compartment),0)) OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL)))",vec![Value::Text(checkout.into()),Value::Integer(selected.rid)],work).await?;
         if bad != 0 {
             return Err(StorageError::state("recording unsupported tracked state"));
         }
         let rows = bounded_rows(
             self,
-            "SELECT id,pathname,rid,isexe,deleted FROM g_vfile WHERE checkout_id=?1 ORDER BY id",
+            "SELECT id,pathname,rid,isexe,deleted,compartment IS NOT NULL FROM g_vfile WHERE checkout_id=?1 ORDER BY id",
             vec![Value::Text(checkout.into())],
             limits.parser.entries,
             limits.parser.input_bytes,
@@ -4060,13 +4090,14 @@ impl WriteTransaction<'_> {
             .collect();
         let mut any_removed = false;
         for (index, row) in rows.iter().enumerate() {
+            let owned = matches!(row.get(5), Some(Value::Integer(1)));
             let TrackedFacts {
                 id,
                 path,
                 rid,
                 mode,
                 removed,
-            } = tracked_facts(row)?;
+            } = tracked_facts(row.get(..5).unwrap_or_default())?;
             if *id != index as i64 + 1 {
                 return Err(StorageError::state("recording tracked row identity"));
             }
@@ -4079,6 +4110,12 @@ impl WriteTransaction<'_> {
                     return Err(StorageError::state("recording tracked alias"));
                 }
                 names.insert(folded);
+            }
+            // A working file of a compartment is checked against the check-in of its
+            // compartment, by `validate_compartment_rows`.
+            if owned {
+                any_removed |= *removed != 0;
+                continue;
             }
             let prior = by_path.get(path.as_str());
             // A row that `rm` marked names a file of the current check-in. An added

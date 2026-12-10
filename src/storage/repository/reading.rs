@@ -544,7 +544,8 @@ mod tests {
     fn require_recorded(outcome: PrivateRecordingOutcome) -> crate::storage::CheckoutView {
         match outcome {
             PrivateRecordingOutcome::Recorded { view, .. } => view,
-            PrivateRecordingOutcome::NoChange { .. } => panic!("changed recording required"),
+            PrivateRecordingOutcome::NoChange { .. }
+            | PrivateRecordingOutcome::Compartments { .. } => panic!("changed recording required"),
         }
     }
 

@@ -554,3 +554,215 @@ fn stock_fossil_clones_hold_no_private_compartment() {
         assert_eq!(config, "gossil-compartment:main\n");
     }
 }
+
+/// Say whether a SQLite file holds a run of bytes anywhere: in its raw pages, which
+/// hold the names, tags and comments as text, or in the decompressed content of an
+/// artifact, which stock Fossil reads with its SQL function `content`.
+/// # Arguments
+/// * `home` - The fixture home.
+/// * `path` - The SQLite file.
+/// * `secret` - The bytes.
+/// # Returns
+/// True when the file holds them.
+fn holds(home: &Path, path: &Path, secret: &str) -> bool {
+    let raw = std::fs::read(path)
+        .unwrap()
+        .windows(secret.len())
+        .any(|window| window == secret.as_bytes());
+    let found = fossil(
+        home,
+        home,
+        &[
+            "sql",
+            "-R",
+            path.to_str().unwrap(),
+            &format!(
+                "SELECT count(*) FROM blob WHERE size>=0 AND instr(CAST(content(uuid) AS BLOB),CAST('{secret}' AS BLOB))>0"
+            ),
+        ],
+    );
+    raw || found != "0\n"
+}
+
+/// Stock Fossil reads the check-ins C of a compartment branch, which a commit of the code
+/// and of a compartment writes in one transaction. Its integrity check passes, a rebuild of
+/// a copy keeps each C private and readable, and an open of a copy at a C gives its
+/// working files. A clone in both forms, `FILE` and `file://`, and a push to a stock clone
+/// hold no byte, path, branch name, hash or comment of a compartment.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    // A stock clone before the first commit, for the push.
+    let pushed = home.join("pushed");
+    fossil(
+        &home,
+        &home,
+        &["clone", repo.to_str().unwrap(), pushed.to_str().unwrap()],
+    );
+    let listed = gos(&home, &["v", "compartment", "list"]);
+    let agent = listed
+        .lines()
+        .find_map(|line| line.strip_prefix("agent\tagentic\tnative\tprivate\t"))
+        .unwrap()
+        .to_owned();
+    let branch = format!("gossil-compartment/{agent}");
+    let (path, bytes, comment) = (
+        ".agents/zqsecretpathxv.md",
+        "zqsecretbytesxv\n",
+        "zqsecretcommentxv",
+    );
+    put(&home, "a.txt", "code\n");
+    put(&home, path, bytes);
+    gos(&home, &["v", "add", "--path", "a.txt", "--path", path]);
+    let both = gos(&home, &["v", "commit", "-m", "both kinds"]);
+    let first = both
+        .lines()
+        .nth(1)
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_owned();
+    put(&home, path, "zqsecretbytesxv two\n");
+    let only = gos(&home, &["v", "commit", "-m", comment]);
+    let second = only
+        .lines()
+        .next()
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_owned();
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    let secrets = [
+        path,
+        "zqsecretbytesxv",
+        comment,
+        branch.as_str(),
+        first.as_str(),
+        second.as_str(),
+    ];
+    let integrity = home.join("integrity");
+    std::fs::copy(&repo, &integrity).unwrap();
+    let checked = fossil(
+        &home,
+        &home,
+        &["test-integrity", "-R", integrity.to_str().unwrap()],
+    );
+    assert!(checked.contains("0 errors"), "{checked}");
+    let rebuilt = home.join("rebuilt");
+    std::fs::copy(&repo, &rebuilt).unwrap();
+    fossil(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
+    let private = fossil(
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            rebuilt.to_str().unwrap(),
+            &format!(
+                "SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid IN ('{first}','{second}')"
+            ),
+        ],
+    );
+    assert_eq!(private, "2\n");
+    let artifact = fossil(
+        &home,
+        &home,
+        &["artifact", &second, "-R", rebuilt.to_str().unwrap()],
+    );
+    assert!(artifact.contains(&format!("P {first}\n")), "{artifact}");
+    let opened = home.join("opened");
+    std::fs::create_dir(&opened).unwrap();
+    fossil(
+        &home,
+        &opened,
+        &["open", rebuilt.to_str().unwrap(), &second, "--force"],
+    );
+    assert_eq!(
+        std::fs::read_to_string(opened.join(path)).unwrap(),
+        "zqsecretbytesxv two\n"
+    );
+    assert!(!opened.join("a.txt").exists());
+    let url = format!("file://{}", repo.display());
+    for (source, clone) in [
+        (repo.to_str().unwrap(), "clone-file"),
+        (url.as_str(), "clone-url"),
+    ] {
+        let clone = home.join(clone);
+        fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
+        for secret in secrets {
+            assert!(
+                !holds(&home, &clone, secret),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        // The check sees the bytes of a public working file, so it would see a leak.
+        assert!(holds(&home, &clone, "code"), "{}", clone.display());
+    }
+    fossil(
+        &home,
+        &home,
+        &[
+            "push",
+            pushed.to_str().unwrap(),
+            "-R",
+            repo.to_str().unwrap(),
+        ],
+    );
+    for secret in secrets {
+        assert!(
+            !holds(&home, &pushed, secret),
+            "the pushed clone holds {secret}"
+        );
+    }
+    assert!(holds(&home, &pushed, "code"));
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    // A stock private branch that starts from a C breaks the proof of the compartment
+    // branch, and verify names the rule.
+    let forked = home.join("forked");
+    std::fs::copy(&repo, &forked).unwrap();
+    let work = home.join("forked-work");
+    std::fs::create_dir(&work).unwrap();
+    fossil(
+        &home,
+        &work,
+        &["open", forked.to_str().unwrap(), &second, "--force"],
+    );
+    std::fs::write(work.join(path), "fork\n").unwrap();
+    fossil(
+        &home,
+        &work,
+        &[
+            "commit",
+            "--private",
+            "--branch",
+            "fork",
+            "-m",
+            "fork",
+            "--no-warnings",
+        ],
+    );
+    fossil(&home, &work, &["close", "--force"]);
+    let out = gos_with(
+        &home,
+        &home,
+        &["v", "verify", "--repository", forked.to_str().unwrap()],
+        b"",
+    );
+    assert!(!out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("no other branch starts from a check-in of it"),
+        "{text}"
+    );
+}

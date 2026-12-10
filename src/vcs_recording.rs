@@ -487,6 +487,35 @@ fn dry_run_report(
     Ok(report)
 }
 
+/// Give one line for each check-in C of a compartment that a commit recorded, or that a
+/// dry run would record.
+/// # Arguments
+/// * `compartments` - The check-ins, in the order of the registry ID.
+/// * `dry_run` - Whether the commit was a dry run, which recorded nothing.
+/// # Returns
+/// The lines, which name the compartment and the hash of each C.
+fn compartment_lines(
+    compartments: &[crate::storage::CompartmentCheckIn],
+    dry_run: bool,
+) -> Vec<String> {
+    compartments
+        .iter()
+        .map(|checkin| {
+            if dry_run {
+                format!(
+                    "Dry run, nothing recorded: the commit would record the private check-in {} of the compartment {}",
+                    checkin.native_name, checkin.name
+                )
+            } else {
+                format!(
+                    "Recorded private check-in of the compartment {}: {}",
+                    checkin.name, checkin.native_name
+                )
+            }
+        })
+        .collect()
+}
+
 /// The refusal of a commit that has nothing to record, which exits 1.
 const NO_CHANGE: &str =
     "No changes: no tracked file of the commit has changed, so it records nothing";
@@ -599,30 +628,37 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     .await?
             };
             let (mut message, warnings) = match outcome {
+                PrivateRecordingOutcome::Compartments { compartments, .. } => (
+                    compartment_lines(&compartments, options.dry_run).join("\n"),
+                    Vec::new(),
+                ),
                 PrivateRecordingOutcome::Recorded {
                     native_name,
                     private,
                     changed,
+                    compartments,
                     ..
                 } => {
+                    let mut lines = compartment_lines(&compartments, options.dry_run);
                     if options.dry_run {
                         let comment = options.comment.as_deref().map_or("", String::as_str);
-                        (
+                        lines.insert(
+                            0,
                             dry_run_report(
                                 (!private, options.branch.as_deref(), &options.tags),
                                 &native_name,
                                 &changed,
                                 comment,
                             )?,
-                            Vec::new(),
-                        )
+                        );
+                        (lines.join("\n"), Vec::new())
                     } else {
                         // Warn only for the files that this check-in stored, as Fossil does.
                         let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
                         let kind = if private { "private" } else { "shared" };
-                        let message = format!("Recorded {kind} check-in: {native_name}");
+                        lines.insert(0, format!("Recorded {kind} check-in: {native_name}"));
                         (
-                            message,
+                            lines.join("\n"),
                             crate::vcs_open::large_file_warnings(&view.registered_root, &changed),
                         )
                     }

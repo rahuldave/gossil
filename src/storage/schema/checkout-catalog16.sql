@@ -1,6 +1,9 @@
--- Catalog12 checkout namespace, the same as that of catalog 11: the catalog1 checkout tables, and the inode and the change
--- time (ctime, in nanoseconds) of each working file in g_vfile and g_undo_vfile. Catalogs 7
--- to 10 also kept a scope in g_undo_vfile, which catalog 11 drops.
+-- Catalog 16 checkout namespace: the checkout tables of catalog 12, and the compartment of each
+-- working file in g_vfile and g_undo_vfile. The column is NULL for a working file of the code,
+-- and holds the ID of its native compartment for a working file of a compartment branch.
+-- Catalog 12 had the catalog1 checkout tables, and the inode and the change time (ctime, in
+-- nanoseconds) of each working file in g_vfile and g_undo_vfile. Catalogs 7 to 10 also kept a
+-- scope in g_undo_vfile, which catalog 11 drops.
 -- Native fields retain spelling, affinity, defaults and nullable behavior.
 -- Explicit differences: checkout FK; composite scoped row IDs and uniques;
 -- native documentary REFERENCES omitted; vmerge sentinel IDs preserved.
@@ -15,7 +18,7 @@ CREATE TABLE g_vfile(
  id INTEGER NOT NULL, vid INTEGER, chnged INT DEFAULT 0,
  deleted BOOLEAN DEFAULT 0, isexe BOOLEAN, islink BOOLEAN,
  rid INTEGER, mrid INTEGER, mtime INTEGER, pathname TEXT, origname TEXT, mhash TEXT,
- inode INTEGER, ctime INTEGER,
+ inode INTEGER, ctime INTEGER, compartment TEXT CHECK(compartment IS NULL OR (typeof(compartment)='text' AND length(compartment)=32 AND compartment NOT GLOB '*[^k-z]*')),
  PRIMARY KEY(checkout_id,id), UNIQUE(checkout_id,pathname,vid)
 ) WITHOUT ROWID;
 CREATE INDEX g_vfile_nocase ON g_vfile(checkout_id,pathname COLLATE nocase);
@@ -52,7 +55,7 @@ CREATE TABLE g_undo_vfile(
  checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
  id INT, vid INT, chnged INT, deleted NUM, isexe NUM, islink NUM,
  rid INT, mrid INT, mtime INT, pathname TEXT, origname TEXT, mhash TEXT,
- inode INT, ctime INT
+ inode INT, ctime INT, compartment TEXT
 );
 CREATE INDEX g_undo_vfile_checkout ON g_undo_vfile(checkout_id);
 CREATE TABLE g_undo_vmerge(

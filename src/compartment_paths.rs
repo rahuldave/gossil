@@ -368,6 +368,10 @@ pub struct Claim<'a> {
     /// The compartment that holds the pattern, or `None` for a pattern of
     /// [`DEFAULT_PATTERNS`] that no compartment holds yet (point u).
     pub compartment: Option<&'a str>,
+    /// The registry ID of that compartment, 32 letters from `k` to `z`, when the claims
+    /// were built with [`Claims::with_ids`]. Add stores it in the column `compartment` of
+    /// the row of the working file.
+    pub id: Option<&'a str>,
     /// The pattern, as stored.
     pub pattern: &'a str,
 }
@@ -377,6 +381,8 @@ pub struct Claim<'a> {
 struct ClaimList {
     /// The compartment, or `None` for the default patterns that no compartment holds.
     compartment: Option<String>,
+    /// The registry ID of the compartment, when it is known.
+    id: Option<String>,
     /// The patterns, in order.
     patterns: Vec<String>,
     /// The matcher of the patterns as stored.
@@ -389,17 +395,23 @@ impl ClaimList {
     /// Build the matchers of one list.
     /// # Arguments
     /// * `compartment` - The compartment, or `None`.
+    /// * `id` - The registry ID of the compartment, or `None` when it is not known.
     /// * `patterns` - Its patterns, at least one.
     /// # Returns
     /// The list.
     /// # Errors
     /// Refuses a list over the ceilings of [`PathMatcher::new`].
-    fn new(compartment: Option<String>, patterns: Vec<String>) -> Result<Self, String> {
+    fn new(
+        compartment: Option<String>,
+        id: Option<String>,
+        patterns: Vec<String>,
+    ) -> Result<Self, String> {
         let lower: Vec<String> = patterns.iter().map(|p| p.to_ascii_lowercase()).collect();
         Ok(Self {
             exact: PathMatcher::new(&patterns)?,
             folded: PathMatcher::new(&lower)?,
             compartment,
+            id,
             patterns,
         })
     }
@@ -413,9 +425,9 @@ impl ClaimList {
 /// folded to lower case, on every system, because a file system such as the default
 /// one of macOS ignores case, and there `.Claude/a` names the working file `.claude/a`.
 ///
-/// A slice of the build order that writes the branch of a compartment records its paths
-/// there. Until then add leaves each claimed path out of every branch, and commit
-/// refuses a pending add of one.
+/// Add tracks a path that a native compartment claims for that compartment, and commit
+/// records it on the private branch `gossil-compartment/ID` of the compartment. A path
+/// that only a default pattern claims stays out of every branch.
 pub struct Claims(Vec<ClaimList>);
 
 impl Claims {
@@ -436,10 +448,56 @@ impl Claims {
     /// assert!(claims.claim("src/a.rs").unwrap().is_none());
     /// ```
     pub fn new(compartments: &[(String, Vec<String>)]) -> Result<Self, String> {
+        let named: Vec<(Option<String>, String, Vec<String>)> = compartments
+            .iter()
+            .map(|(name, patterns)| (None, name.clone(), patterns.clone()))
+            .collect();
+        Self::build(&named)
+    }
+
+    /// Build the claims of the compartments, with the registry ID of each, which
+    /// [`Claim::id`] then gives.
+    /// # Arguments
+    /// * `compartments` - The ID, the name and the patterns of each native compartment,
+    ///   in the order of its registry ID.
+    /// # Returns
+    /// The claims, with the default patterns that no compartment holds last.
+    /// # Errors
+    /// Refuses a list over the ceilings of [`PathMatcher::new`].
+    /// # Examples
+    /// ```
+    /// use gossil::compartment_paths::Claims;
+    /// let id = "k".repeat(32);
+    /// let claims =
+    ///     Claims::with_ids(&[(id.clone(), "notes".to_owned(), vec!["notes/*".to_owned()])])
+    ///         .unwrap();
+    /// assert_eq!(claims.claim("notes/a.md").unwrap().unwrap().id, Some(id.as_str()));
+    /// ```
+    pub fn with_ids(compartments: &[(String, String, Vec<String>)]) -> Result<Self, String> {
+        let named: Vec<(Option<String>, String, Vec<String>)> = compartments
+            .iter()
+            .map(|(id, name, patterns)| (Some(id.clone()), name.clone(), patterns.clone()))
+            .collect();
+        Self::build(&named)
+    }
+
+    /// Build the claims from the optional ID, the name and the patterns of each
+    /// compartment.
+    /// # Arguments
+    /// * `compartments` - Each compartment, in the order of its registry ID.
+    /// # Returns
+    /// The claims, with the default patterns that no compartment holds last.
+    /// # Errors
+    /// Refuses a list over the ceilings of [`PathMatcher::new`].
+    fn build(compartments: &[(Option<String>, String, Vec<String>)]) -> Result<Self, String> {
         let mut lists = Vec::new();
-        for (name, patterns) in compartments {
+        for (id, name, patterns) in compartments {
             if !patterns.is_empty() {
-                lists.push(ClaimList::new(Some(name.clone()), patterns.clone())?);
+                lists.push(ClaimList::new(
+                    Some(name.clone()),
+                    id.clone(),
+                    patterns.clone(),
+                )?);
             }
         }
         let unclaimed: Vec<String> = DEFAULT_PATTERNS
@@ -447,12 +505,12 @@ impl Claims {
             .filter(|pattern| {
                 !compartments
                     .iter()
-                    .any(|(_, list)| list.iter().any(|held| held == *pattern))
+                    .any(|(_, _, list)| list.iter().any(|held| held == *pattern))
             })
             .map(|pattern| (*pattern).to_owned())
             .collect();
         if !unclaimed.is_empty() {
-            lists.push(ClaimList::new(None, unclaimed)?);
+            lists.push(ClaimList::new(None, None, unclaimed)?);
         }
         Ok(Self(lists))
     }
@@ -474,6 +532,7 @@ impl Claims {
             if let Some(index) = index {
                 return Ok(Some(Claim {
                     compartment: list.compartment.as_deref(),
+                    id: list.id.as_deref(),
                     pattern: &list.patterns[index],
                 }));
             }

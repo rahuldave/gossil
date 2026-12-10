@@ -1,8 +1,8 @@
 //! Check `gos v add` of a directory through fresh processes: the walk, its options,
-//! the warnings for skipped symlinks and the rows of a removed path. Two rules hold
-//! until the private branch of a compartment comes: `add .` on a shared branch adds new
-//! working files only below the top-level folders that the working copy tracks, and add
-//! refuses every path over a Git worktree.
+//! the warnings for skipped symlinks and the rows of a removed path. Two rules of the
+//! compartments hold: `add .` on a shared branch adds new working files only below the
+//! top-level folders that the working copy tracks, and over a Git worktree add refuses
+//! every path that no private compartment claims.
 //!
 //! The ignored test `stock_fossil_adds_the_same_tree` adds the same tree with
 //! `fossil add DIR` and `gos v add --path DIR`, and compares the tracked set, the
@@ -498,18 +498,18 @@ fn add_of_dot_on_a_shared_branch_holds_new_top_level_paths() {
         );
         // A named folder other than `.` adds every new working file below it.
         ok(c.verb("add", &["--path", "scratch"]));
-        // A pattern of a compartment keeps the working file out, and the walk says so.
+        // A pattern of a compartment takes the working file, so the walk tracks it for the
+        // compartment and holds back nothing.
         ok(c.run(&["i", "init"]));
         ok(c.run(&[group, "compartment", "new", "notes", "--path", "notes.txt"]));
         let output = c.verb("add", &["--path", "."]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(String::from_utf8(output.stderr).unwrap().starts_with(
-            "add skipped \"notes.txt\": the compartment notes claims it with the pattern \"notes.txt\""
-        ));
+        assert!(output.stderr.is_empty(), "{output:?}");
         assert_eq!(
             c.states(),
             pairs(&[
                 ("R", "README"),
+                ("A", "notes.txt"),
                 ("A", "scratch/deep/t"),
                 ("A", "scratch/s"),
                 ("R", "src/a"),
@@ -598,9 +598,10 @@ fn a_removal_of_every_tracked_file_is_no_first_import() {
 }
 
 /// The pattern that the held line gives for a folder whose name holds glob characters
-/// matches that folder, so with it `add .` passes and keeps the folder out.
+/// matches that folder, so with it `add .` passes and tracks the folder for the
+/// compartment.
 /// # Panics
-/// Panics if the pattern does not keep the folder out.
+/// Panics if the pattern does not take the folder.
 #[test]
 fn the_suggested_pattern_keeps_out_a_folder_with_glob_characters() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
@@ -628,10 +629,16 @@ fn the_suggested_pattern_keeps_out_a_folder_with_glob_characters() {
     ]));
     let output = c.verb("add", &["--path", "."]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.starts_with("add skipped \"x1\""), "{stderr}");
-    assert!(stderr.contains("add skipped \"x[1]\""), "{stderr}");
-    assert_eq!(c.states(), pairs(&[("R", "README")]));
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        c.states(),
+        pairs(&[("R", "README"), ("A", "x1/g"), ("A", "x[1]/f")])
+    );
+    let committed = ok(c.verb("commit", &["-m", "scratch"]));
+    assert!(
+        committed.starts_with("Recorded private check-in of the compartment scratch: "),
+        "{committed}"
+    );
 }
 
 /// From a subfolder, the held line names the share command from the current folder,
@@ -745,7 +752,7 @@ fn add_over_a_git_worktree_refuses_every_path() {
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),
                 format!(
-                    "add refuses {shown}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the compartments here, and records them on the private branch of a compartment, which comes in the next step of compartments\n"
+                    "add refuses {shown}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the private compartments here, and records them on the private branch of each compartment\n"
                 ),
                 "{git}"
             );

@@ -1,3 +1,9 @@
+-- Catalog 16: catalog 15 with catalog 16 in the check of the marker of g_storage, and the
+-- column compartment of g_vfile and g_undo_vfile in the checkout tables. Gossil 0.64.0 records
+-- the working files of a native compartment on its private branch gossil-compartment/ID, and
+-- g_checkout_compartment holds the check-in of each compartment that a working copy shows.
+-- Gossil 0.63.0 would read such a working file as a working file of the code, so each refuses
+-- the SQLite file of the other by its marker.
 -- Catalog 15: catalog 14 with catalog 15 in the check of the marker of g_storage, and no
 -- other change. Gossil 0.63.0 takes the agentic paths from the compartments, and 0.62.0
 -- took them from the config row gossil-agentic-glob, so each refuses the SQLite file of
@@ -17,7 +23,7 @@
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start at catalog 15,
+-- and names the one head of a working copy `head`. New repositories start at catalog 16,
 -- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
@@ -30,7 +36,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=15),
+ storage_version INTEGER NOT NULL CHECK(storage_version=16),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -183,8 +189,9 @@ CREATE TABLE g_current_change(
  change_ticket TEXT NOT NULL,
  PRIMARY KEY(owner_id,location_id)
 ) WITHOUT ROWID;
--- The line and head of each native compartment in each checkout, and the agentic
--- compartment of the checkout (agentic=1 on at most one row). Local durable.
+-- The check-in of each native compartment that each checkout shows, in head. Catalog 16
+-- writes no line_id and no agentic compartment: line_id stays NULL and agentic 0 (point w of
+-- the compartment addressing amendment). Local durable.
 CREATE TABLE g_checkout_compartment(
  checkout_id TEXT NOT NULL REFERENCES g_checkout(checkout_id),
  compartment_id TEXT NOT NULL,

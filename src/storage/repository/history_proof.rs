@@ -114,7 +114,8 @@ pub(super) struct OwnTag {
     pub(super) tagname: String,
     /// The order key of the new `tag` row within the receipt. It is the RID for a public
     /// check-in of any writer, which Fossil's rules check, and whose tags may take their
-    /// IDs in any order within the receipt. It is 0 for a private check-in of Gossil.
+    /// IDs in any order within the receipt. It is minus the RID for a private check-in of
+    /// Gossil, whose tags take their IDs in RID order.
     pub(super) order: i64,
 }
 
@@ -751,7 +752,11 @@ impl WriteTransaction<'_> {
                 receipt: commit.receipt,
                 julian: commit.julian,
                 tagname,
-                order: if walked.fossil_rules { commit.rid } else { 0 },
+                order: if walked.fossil_rules {
+                    commit.rid
+                } else {
+                    -commit.rid
+                },
             });
         }
         let mut named = BTreeSet::new();
@@ -1044,7 +1049,7 @@ impl WriteTransaction<'_> {
         let expected = if branch.start {
             replay
                 .branch_names
-                .push((receipt, if stock { rid } else { 0 }, sym));
+                .push((receipt, if stock { rid } else { -rid }, sym));
             let row = |tag: i64, kind: i64, value: Value| {
                 vec![
                     Value::Integer(tag),

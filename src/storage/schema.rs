@@ -1,4 +1,4 @@
-//! Install six accepted DDL inputs for catalog1 or empty catalog 15 inside the borrowed writer.
+//! Install six accepted DDL inputs for catalog1 or empty catalog 16 inside the borrowed writer.
 //!
 //! ## Recommendations
 //! Install only as part of complete repository initialization; validate before admission.
@@ -6,8 +6,7 @@ use super::{StorageError, WriteTransaction, content::Budget, metered_query::SqlW
 
 /// The exact schema inputs of catalog1.
 ///
-/// At installation, catalog 15 substitutes its adapter and the checkout tables of
-/// catalog 12.
+/// At installation, catalog 16 substitutes its adapter and its checkout tables.
 const DDL: [&str; 6] = [
     include_str!("schema/native-repository.sql"),
     include_str!("schema/adapter-v4.sql"),
@@ -59,19 +58,32 @@ fn encode_catalog_value(value: libsql::Value, bytes: &mut Vec<u8>) -> Result<(),
 /// The catalog that this build creates and that new routes admit (CAT-04).
 ///
 /// Older routes still admit catalog 1. A metered route admits only this catalog.
-pub(super) const NEWEST_CATALOG: i64 = 15;
+pub(super) const NEWEST_CATALOG: i64 = 16;
 
-/// The registered raw schema fingerprint of catalog 15 (CAT-04), which CAT-T02 compares.
+/// The registered raw schema fingerprint of catalog 16 (CAT-04), which CAT-T02 compares.
 ///
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
-const CATALOG15_FINGERPRINT: &str =
-    "ab2b9c08ba9d758df94248eb445ade686f0bbdb1abcea570e2560bf9aed80c72";
+const CATALOG16_FINGERPRINT: &str =
+    "c635131639a63cf40678667acce174cb162e7a793ec2ef1376f99e2c8db29d2e";
 
-/// The registered fingerprint of catalog 15 with the lock against stock Fossil, which
-/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG15_FINGERPRINT`].
-const CATALOG15_LOCKED_FINGERPRINT: &str =
-    "7d64c880b0fd0fa16b79850a55b3c117669fcac5e160f9128c61c46d8537c383";
+/// The registered fingerprint of catalog 16 with the lock against stock Fossil, which
+/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG16_FINGERPRINT`].
+const CATALOG16_LOCKED_FINGERPRINT: &str =
+    "64fcba8919521a07469dc6b324a3668cb17055e2ac33a99dfb070b11ebf62627";
+
+/// Each command refuses these fingerprints of catalog 15, of Gossil 0.63.0, as an older
+/// catalog, with exit 78.
+///
+/// They are the fingerprints without and with the lock against stock Fossil. Catalog 15
+/// has the tables of catalog 16, but its `g_vfile` and `g_undo_vfile` have no column
+/// `compartment`, and the check of its marker names catalog 15. Gossil 0.63.0 would read
+/// a working file of a compartment as a working file of the code, so a later build refuses
+/// its SQLite file, and 0.63.0 refuses a catalog 16 SQLite file by its marker.
+const CATALOG15_FINGERPRINTS: [&str; 2] = [
+    "ab2b9c08ba9d758df94248eb445ade686f0bbdb1abcea570e2560bf9aed80c72",
+    "7d64c880b0fd0fa16b79850a55b3c117669fcac5e160f9128c61c46d8537c383",
+];
 
 /// Each command refuses these fingerprints of catalog 14, of Gossil 0.62.0, as an older
 /// catalog, with exit 78.
@@ -80,7 +92,7 @@ const CATALOG15_LOCKED_FINGERPRINT: &str =
 /// has the tables and columns of catalog 15, but the check of its marker in `g_storage`
 /// names catalog 14. Gossil 0.62.0 read the agentic paths from the config row
 /// `gossil-agentic-glob`, and not from the compartments, so a later build refuses its
-/// SQLite file, and 0.62.0 refuses a catalog 15 SQLite file by its marker.
+/// SQLite file, and 0.62.0 refuses a catalog 16 SQLite file by its marker.
 const CATALOG14_FINGERPRINTS: [&str; 2] = [
     "3e017df1498d610f4fa1ff6ba0104f82efcf519a79abc33fbc7cb2eee314069b",
     "a3a03a941fea01a2f5dfefa2fd6e2bb6cd4039545be9f68e4665ff01cb102957",
@@ -261,7 +273,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     let required12: BTreeSet<&str> = include_str!("schema/required-names-catalog12.txt")
         .lines()
         .collect();
-    // Catalogs 12, 13 and 14 have the same names, which the fingerprint tells apart.
+    // Catalogs 12 to 16 have the same names, which the fingerprint tells apart.
     // Catalog 11 has each name of catalog 12 except the private ledger and the tag-check
     // table, and it also has the table of the receipts of publication. The set below
     // holds these names, so that the fingerprints of catalog 11 name it.
@@ -328,7 +340,8 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG15_FINGERPRINT | CATALOG15_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG16_FINGERPRINT | CATALOG16_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        hash if CATALOG15_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(15)),
         hash if CATALOG14_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(14)),
         hash if CATALOG13_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(13)),
         hash if CATALOG12_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(12)),
@@ -440,7 +453,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn install_schema(&mut self) -> Result<(), StorageError> {
         self.install_schema_catalog(false).await
     }
-    /// Install the exact catalog 15 adapter and the checkout tables of catalog 12 with the
+    /// Install the exact catalog 16 adapter and the checkout tables of catalog 16 with the
     /// four unchanged base DDL inputs.
     /// # Returns
     /// Success after all schema inputs execute inside the owned writer.
@@ -463,8 +476,8 @@ impl WriteTransaction<'_> {
         let result = async {
             for (index, sql) in DDL.into_iter().enumerate() {
                 let sql = match (newest, index) {
-                    (true, 1) => include_str!("schema/adapter-catalog15.sql"),
-                    (true, 2) => include_str!("schema/checkout-catalog12.sql"),
+                    (true, 1) => include_str!("schema/adapter-catalog16.sql"),
+                    (true, 2) => include_str!("schema/checkout-catalog16.sql"),
                     _ => sql,
                 };
                 self.connection().execute_batch(sql).await?;

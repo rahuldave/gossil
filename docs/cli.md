@@ -1146,8 +1146,8 @@ The walk leaves out these entries without a line on stderr, as Fossil does:
 
 `gos v init` writes the setting `ignore-glob` as `.git,*/.git,.git/*,*/.git/*`.
 So a walk with `--dotfiles` leaves out a `.git` directory or file below the root,
-such as that of a Git submodule. When the root itself holds `.git`, add refuses every path,
-as the section [Rules of add for compartments](#rules-of-add-for-compartments)
+such as that of a Git submodule. When the root itself holds `.git`, add takes only the paths of
+the private compartments, as the section [Rules of add for compartments](#rules-of-add-for-compartments)
 says. The patterns use the grammar of the
 [glob module](glob.md). A pattern list has at most 1 MiB and 65,536 patterns.
 
@@ -1251,41 +1251,40 @@ check-in, with and without `--dotfiles`.
 ### Rules of add for compartments
 
 A compartment is a named set of path patterns, as the section [Make a compartment](#make-a-compartment)
-says. Three rules of `gos v add` follow from the patterns of the compartments. In this release Gossil
-records no working file of a compartment. A later step of compartments records such working files on
-the private branch of their compartment. Until then, add keeps them out of every branch, so no new path that
-a pattern of a private compartment matches reaches a public check-in.
+says. Three rules of `gos v add` follow from the patterns of the compartments. Add tracks a path that
+a pattern of a private compartment claims for that compartment, and `gos v commit` records it on the
+private branch of that compartment, as the section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says. So no
+new path that a pattern of a private compartment matches reaches a public check-in.
 
 **The guard of the compartments.** Each pattern of a private compartment claims the paths that it
 matches. `gos i init` makes the compartment `agent` with the four default patterns `.agents/*`,
 `.claude/*`, `.jlog/*` and `.agent/*`. Before a compartment holds a default pattern, that pattern
-claims its paths too, so the guard holds before the first `gos i init`.
+claims its paths too, so the guard holds before the first `gos i init`. Such a path goes on no
+branch until a compartment holds its pattern.
 
 A pattern claims a path when it matches the path exactly or with the ASCII letter case folded. So
 `.claude/*` claims `.Claude/a.json` on every system, as on the file system of macOS, which ignores case.
 The guard works in these ways:
 
-- A walk skips each new path that a pattern claims. The walk tries a folder as it is and with a
-  final `/`, so the pattern `scratch` or `scratch/*` leaves out the folder `scratch`. The walk does
-  not enter such a folder. It prints one line for each, for example:
+- A walk tracks each new working file that a pattern of a private compartment claims, for that
+  compartment. `gos v status` lists it with the other working files.
+- A walk skips each new path that only a default pattern claims. The walk tries a folder as it is and
+  with a final `/`, so the pattern `.claude` or `.claude/*` leaves out the folder `.claude`. The walk
+  does not enter such a folder. It prints one line for each, for example:
 
   ```text
   add skipped ".claude": it matches the agent pattern ".claude/*", which no compartment holds yet. Gossil keeps such working files out of every branch until a compartment holds the pattern: gos i init makes the compartment agent with the four agent patterns, and gos v compartment new NAME --path PATTERN makes another
   ```
 
-- Add refuses a named path that a pattern claims, or whose folder a pattern claims, before any
-  write, unless the path is a tracked working file. A named folder is never a tracked working file.
-  So add refuses a named folder that a pattern claims, even when the folder holds tracked working
-  files. Name each tracked working file instead. Add exits 1, as for each other refused path:
-
-  ```text
-  add refuses ".claude/a.json": the compartment agent claims it with the pattern ".claude/*". Gossil records the working files of a compartment on the private branch of that compartment, which comes in the next step of compartments, so until then add leaves such working files out of every branch
-  ```
+- Add tracks a named path that a pattern of a private compartment claims, or whose folder such a
+  pattern claims, for that compartment. An add of a named folder tracks each new working file in it.
+- Add refuses a named path that only a default pattern claims, before any write, unless the path is
+  a tracked working file. Add exits 1, as for each other refused path.
 
 - A tracked path stays tracked when a later pattern matches it, as a tracked working file stays
   tracked when Fossil's `ignore-glob` changes. Its add changes nothing, and a commit records its edits
-  on the branch that records it. A walk prints a matched folder even when it holds tracked working
-  files, because the walk skips each new working file in it.
+  on the branch that records it. A walk tracks each new working file beside it for the compartment.
 
 - A commit refuses a pending add that a pattern claims, or whose folder a pattern claims, by the rule
   of add, because the commit would record the path on the branch of the working copy. Such an add dates
@@ -1294,6 +1293,8 @@ The guard works in these ways:
 
 The patterns of `--ignore`, `--clean`, `ignore-glob` and `clean-glob` come first, and a path that one
 of them matches gets no line.
+
+A working file of a compartment never counts as a held top-level name of the rule below.
 
 **`add .` on a shared branch.** On a shared branch, such as `trunk`, the head of the working copy is a
 public check-in. There a walk of the root `.` adds new working files only below the top-level folders
@@ -1330,19 +1331,20 @@ The walk holds back nothing in these cases:
   `add --path notes.txt` adds that working file. The guard of the compartments still applies. The walk
   of `.` never holds back a path that a named path or a named folder of the same command takes.
 
-**Over a Git worktree.** When the root of the working copy holds `.git`, add refuses every path before
-any write, and exits 1. The entry `.git` can be a folder, or a file as in a linked Git worktree. Git
-holds the code of such a working copy, and Gossil tracks only the paths of the compartments there. Add
-refuses those paths too, until the private branch of a compartment comes:
+**Over a Git worktree.** When the root of the working copy holds `.git`, add tracks only the paths
+that a pattern of a private compartment claims. It refuses each other path before any write, and
+exits 1. The entry `.git` can be a folder, or a file as in a linked Git worktree. Git holds the code of
+such a working copy:
 
 ```text
-add refuses "src/a.rs": the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the compartments here, and records them on the private branch of a compartment, which comes in the next step of compartments
+add refuses "src/a.rs": the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the private compartments here, and records them on the private branch of each compartment
 ```
 
-For a path that a pattern claims, the refusal names the compartment and its pattern in place of the
-words about Git. When the command names more paths, the message names the first and counts the others,
-as in `add refuses "src/a.rs" and 2 other paths`. Gossil looks up the entry `.git` at the root, through
-the root folder that add holds open, and reads no Git data. A `.git` below the root changes nothing.
+When the command names more paths, the message names the first and counts the others, as in
+`add refuses "src/a.rs" and 2 other paths`. A commit there records the working files of the
+compartments. It refuses a change of a working file of the code that Gossil tracked before the root
+held `.git`. Gossil looks up the entry `.git` at the root, through the root folder that add holds open, and
+reads no Git data. A `.git` below the root changes nothing.
 
 ## Stop tracking files
 
@@ -2410,11 +2412,10 @@ tracked working file on that branch, with the head as its one parent:
 | Any check-in, with `--branch NAME` | The first private check-in of the branch NAME | `fossil commit --private --branch NAME` |
 | A public check-in, with `--branch NAME --scope shared` | The first public check-in of the branch NAME | `fossil commit --branch NAME` |
 
-A working file has no scope of its own. A later step records the working files of a
-compartment on its private branch, beside shared ones. Until then, add keeps out each path
-that a compartment claims, as the section [Rules of add for
-compartments](#rules-of-add-for-compartments) says. Work on other working files that must stay
-private in a working copy on a private branch.
+A working file has no scope of its own. A commit records the working files of each private
+compartment on the private branch of that compartment, beside the code, as the section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says.
+Work on other working files that must stay private in a working copy on a private branch.
 
 ### Record a check-in
 
@@ -2831,6 +2832,61 @@ is refused as `FILE`.
 `timeline`, `log`, `info`, `cat`, `diff`, `verify`, `update`, `checkout`, `revert`, `undo` and
 `redo` work across the check-ins of every branch. The `private` field of a timeline
 entry is `false` for each public check-in.
+
+### Commit the working files of a compartment
+
+Each private compartment has one private branch, `gossil-compartment/ID`, where `ID` is the registry
+ID of the compartment that `gos v compartment list` prints. Every working copy shares that branch. A
+check-in on it is called a C. A commit records the tracked working files of the code on the branch of
+the head, as the table above says. It records the tracked working files of each compartment that
+changed in one new C, in the same transaction:
+
+```text
+$ gos v commit -m "plan and code"
+Recorded shared check-in: 7be1…
+Recorded private check-in of the compartment agent: 3c0a…
+```
+
+- A commit writes the check-in of the code first, then one C for each changed compartment, in the
+  order of the registry ID. Each C has the comment and the user of the commit. The first check-in
+  that a commit writes takes the date of the commit, and each later one a date one millisecond after
+  the newest check-in.
+- A commit with changes of one kind writes only that check-in. A commit of the compartments alone
+  keeps the head of the working copy where it is. It refuses `--branch`, `--tag` and `--close`,
+  which name the check-in of the code.
+- The first C of a compartment follows the shared root, and has the T cards of
+  `fossil commit --private --branch gossil-compartment/ID`. Each later C follows the C before it and
+  has no T card. Each C holds only the working files of its compartment.
+- A C is private content, as each check-in of a private branch is. No clone, push or public check-in
+  takes its bytes, its paths or its branch name. A commit that also writes a public check-in gives
+  that check-in the same comment, so the comment of such a commit is public.
+- `--dry-run` prints `Dry run, nothing recorded: the commit would record the private check-in HASH of
+  the compartment NAME` for each C, and records nothing.
+
+`gos v timeline` shows each C as a private check-in with its branch. `update`, `cat` and `tag` refuse a C
+as a version, and no command takes a name that starts with `gossil-compartment/` for a branch or a
+tag. `update VERSION` moves the code only. It keeps each working file of a compartment as it is, edits
+included, and refuses a version that records the path of a working file of a compartment. `diff`,
+`revert`, `undo` and `redo` take the working files of the compartments beside the code.
+
+**A second working copy.** This build does not yet take into a working copy a C that another working
+copy recorded. `open` writes no working file of a compartment. A commit refuses the changes of a
+compartment when the working copy does not show the newest C of its branch, and records nothing:
+
+```text
+commit refuses the changes of the compartment agent: the working copy shows no check-in of it, and the branch of the compartment is at 3c0a…. Another working copy recorded a later check-in of this compartment. This build does not take that check-in into a working copy yet, so it records no change of the compartment here: keep a copy of each changed working file of the compartment, and record it from the working copy that recorded the later check-in
+```
+
+To record only the code there, run `gos v rm --path PATH` for each new working file of the
+compartment. It keeps the working file.
+
+So `gos v close` refuses the last working copy that shows the newest C of a compartment, and names
+the compartment. With `--force` it closes that working copy, and then no working copy can record a
+change of that compartment until a later release.
+
+`gos v verify` proves each C. The first C must follow the shared root and name a private compartment
+of the registry, and no other branch may start from a C. Each tracked row of a compartment must name a
+path that the patterns of the compartment claim, and must match the C that the working copy shows.
 
 ### Grammar, limits and failures
 
@@ -3282,9 +3338,10 @@ gos v compartment show NAME [--paths] [--repository REPO]
 A compartment is a named set of path patterns, such as `.claude/*`, for the working files that an
 agent writes. Each pattern is a Fossil glob, as in `ignore-glob`, so `*` also matches `/`. A pattern
 matches the whole path from the root of the checkout. `gos i init` makes the compartment `agent`,
-with the four patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. `gos v add` keeps out each
-path that a pattern claims, as the section [Rules of add for compartments](#rules-of-add-for-compartments)
-says. A later step records the working files of a compartment on its private branch.
+with the four patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. `gos v add` tracks each
+path that a pattern claims for its compartment, as the section
+[Rules of add for compartments](#rules-of-add-for-compartments) says, and `gos v commit` records it on
+the private branch of the compartment.
 
 `compartment new` writes a private Gest artifact of the project of the checkout, with the role
 `agentic`. Its ticket holds the patterns. So the command needs a checkout that `gos i init`
