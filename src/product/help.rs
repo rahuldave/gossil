@@ -86,13 +86,13 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["commit"],
         usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]",
-        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID",
+        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID, after the commit takes in the check-ins that other working copies recorded there",
         own_help: false,
     },
     VcsCommand {
         names: &["update"],
         usage: "Usage: gossil vcs update [VERSION] [--repository REPO] [--checkout ID] [-n|--dry-run] [-v|--verbose] [--latest] [--nosync]",
-        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files",
+        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files; with no version, also take each private compartment to the newest check-in of its branch",
         own_help: false,
     },
     VcsCommand {

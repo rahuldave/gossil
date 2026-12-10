@@ -184,6 +184,23 @@ pub(crate) fn update_text(outcome: &UpdateOutcome, verbose: bool) -> String {
             if outcome.modified > 1 { "s" } else { "" }
         ));
     }
+    // Each compartment that the move brought to the tip of its branch, or that stays.
+    for taken in &outcome.taken {
+        match &taken.held {
+            None => out.push_str(&format!(
+                "{:<13} {} at {}\n",
+                "compartment:",
+                taken.name,
+                short(&taken.to)
+            )),
+            Some(reason) => out.push_str(&format!(
+                "{:<13} {} stays at {}: {reason}\n",
+                "compartment:",
+                taken.name,
+                taken.from.as_deref().map_or("no check-in", short)
+            )),
+        }
+    }
     out
 }
 
@@ -468,6 +485,7 @@ mod tests {
             tree: vec!["a".into(), "b".into()],
             wrote: true,
             undo: UndoNote::Saved,
+            taken: Vec::new(),
             view,
         };
         let text = update_text(&outcome, false);
@@ -500,5 +518,18 @@ mod tests {
         )));
         outcome.to = stamp('a');
         assert_eq!(checkout_text(&outcome), "");
+        // Each compartment that the move took in gets one line after the summary.
+        outcome.taken.push(crate::storage::TakenIn {
+            compartment: "k".repeat(32),
+            name: "agent".into(),
+            from: None,
+            to: "c".repeat(64),
+            changes: Vec::new(),
+            held: None,
+        });
+        assert!(update_text(&outcome, false).ends_with(&format!(
+            "None. Already up-to-date.\ncompartment:  agent at {}\n",
+            "c".repeat(40)
+        )));
     }
 }

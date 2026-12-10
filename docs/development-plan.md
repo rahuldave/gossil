@@ -42,12 +42,15 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.64.0:
+Done in 0.65.0:
 
 - **Compartments.** `gos v compartment new NAME` makes a private compartment with its path patterns,
   and `list` and `show` read them. Add tracks a working file that a pattern claims for its
   compartment, and a commit records it in a private check-in on the branch `gossil-compartment/ID`.
-  A new repository is at catalog 16, and its table `ticket` holds the column `gossil_paths`. The
+  `open` of a new working copy and a plain `update` write the working files of each compartment at the
+  newest check-in of its branch. A commit first takes in each check-in that another working copy
+  recorded there, which means that it writes the working files of that check-in. A new repository is
+  at catalog 16, and its table `ticket` holds the column `gossil_paths`. The
   [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers

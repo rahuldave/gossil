@@ -62,9 +62,9 @@ pub use repository::{
     PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
     PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry, RecordReference, RecordedCheckin,
     RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView, SkippedPath, SourceEntry,
-    SourceLocation, TagEntry, TagOutcome, TagRequest, TrackedChange, TrackedState, TrackingLimits,
-    UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome,
-    UpdateRequest, UserSource, VerifySummary, VersionStamp,
+    SourceLocation, TagEntry, TagOutcome, TagRequest, TakenIn, TrackedChange, TrackedState,
+    TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest,
+    UpdateOutcome, UpdateRequest, UserSource, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]

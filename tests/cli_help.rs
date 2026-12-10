@@ -133,7 +133,7 @@ fn vcs_group_help_for_every_alias() {
         assert!(!help.contains("issue"));
         // The summary of commit names the branch of the working copy, and no command
         // chooses the scope of a working file.
-        let line = "  commit              Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID\n";
+        let line = "  commit              Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID, after the commit takes in the check-ins that other working copies recorded there\n";
         assert!(help.contains(line), "{line}");
         assert!(!help.contains("  scope "), "{help}");
     }

@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.64.0
+gossil 0.65.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -1369,9 +1369,10 @@ The features below are planned, and this build does not have them. Look for them
 - **Merge.** Gossil makes, closes and reopens private and shared branches, and adds and cancels tags.
   It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
-- **A compartment in several working copies.** A commit records the working files of a compartment on
-  its private branch, beside the code. A second working copy does not yet get the check-ins of a
-  compartment that another one recorded, so a commit there refuses the changes of that compartment.
+- **Two edits of one working file of a compartment.** Each working copy takes in the check-ins of a
+  compartment that another one recorded, which means that it writes their working files. When both
+  working copies changed one working file, Gossil cannot merge the two edits. The commit or the update
+  then refuses and names the working file.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
   cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot

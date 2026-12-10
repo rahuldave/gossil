@@ -53,6 +53,8 @@ mod recording_manifest;
 /// Decide from size, modification time, inode and change time whether a tracked file needs a read.
 mod signature;
 pub use edits::{TrackedChange, TrackedState};
+/// Take the later check-ins of each compartment into a working copy.
+mod take_in;
 mod tracking;
 /// Drop edits with revert, and take back a revert or an update with undo and redo.
 mod undo;
@@ -64,6 +66,7 @@ pub use recording::{
     ClockDate, CommitOptions, CompartmentCheckIn, PrivateRecordingOutcome, PrivateRecordingRequest,
 };
 pub use stock_artifacts::OtherLeaf;
+pub use take_in::TakenIn;
 pub use tracking::{
     AddOptions, AddOutcome, CHECKOUT_ROOT, ClaimedPath, HeldPath, PendingAdd, SkippedPath,
     TrackingLimits,

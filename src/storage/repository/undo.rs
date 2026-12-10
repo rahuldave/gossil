@@ -25,7 +25,9 @@
 //! ## Recommendations
 //! Save the old state of every path in the transaction that stores the plan, before the
 //! first write to the file.
-use super::recorded_history::{RecordedCommit, RecordedFile, bounded_rows, native_name};
+use super::recorded_history::{
+    RecordedCommit, RecordedFile, bounded_rows, bounded_scalar, native_name,
+};
 use super::tracking::capture::write::{LeafKind, OnDisk};
 use super::tracking::{TrackingLimits, capture};
 use super::update::{
@@ -44,6 +46,15 @@ const AVAILABLE: &str = "undo_available";
 const VERSION: &str = "undo_checkout";
 /// The key of `g_vvar` that holds the command line that the saved state takes back.
 const COMMAND: &str = "undo_cmdline";
+/// The key of `g_vvar` that names the check-in C that the saved state shows of each
+/// compartment that an update moved.
+///
+/// It holds each compartment that the saved state shows at another check-in, with the C
+/// that it shows there. Only an update that takes a compartment to its tip writes it. Its
+/// value is one `ID:HASH` for each such compartment, in the order of the ID, with one
+/// space between. An empty HASH marks a compartment that the saved state shows no
+/// check-in of.
+const SHOWN: &str = "undo_compartments";
 /// Save the tracked rows of the checkout as the saved state of undo, as Fossil's
 /// `undo_save` of `vfile` does.
 const SAVE_ROWS: &str = "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT v.checkout_id,v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,v.compartment FROM g_vfile v WHERE v.checkout_id=?1";
@@ -230,7 +241,7 @@ enum Saved {
 pub(super) fn without_undo_keys(vars: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     vars.into_iter()
         .filter(|row| {
-            !matches!(row.first(), Some(Value::Text(name)) if [AVAILABLE, VERSION, COMMAND].contains(&name.as_str()))
+            !matches!(row.first(), Some(Value::Text(name)) if [AVAILABLE, VERSION, COMMAND, SHOWN].contains(&name.as_str()))
         })
         .collect()
 }
@@ -496,7 +507,7 @@ impl LocalOwnerRepository {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("revert:{}", generation + 1);
-                write_journal(&mut tx, checkout, &before, &current.hash, &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before.head, &current.hash, &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
@@ -726,6 +737,9 @@ impl LocalOwnerRepository {
             ] {
                 tx.recording_execute(sql, id(), &mut work).await?;
             }
+            // Each compartment that the saved state shows at another C goes back to it, and
+            // the saved state takes the C that the working copy shows now.
+            tx.swap_shown_heads(checkout, width, &mut work).await?;
             tx.set_undo_keys(checkout, 3 - keys.available, current.rid, &mut work).await?;
             if moved {
                 tx.set_checkout_version(checkout, &target, width, &mut work).await?;
@@ -735,7 +749,7 @@ impl LocalOwnerRepository {
                 (generation, tx.advance_pending(checkout, &before, &mut work).await?)
             } else {
                 let operation = format!("{}:{}", request.direction.name(), generation + 1);
-                write_journal(&mut tx, checkout, &before, &target.hash, &steps, &operation, (generation, pending), &mut work).await?;
+                write_journal(&mut tx, checkout, &before.head, &target.hash, &steps, &operation, (generation, pending), &mut work).await?;
                 tx.store_racy_stamp(checkout, began, &mut work).await?;
                 (generation + 1, pending + 1)
             };
@@ -810,7 +824,7 @@ impl WriteTransaction<'_> {
         for sql in [
             "DELETE FROM g_file_undo WHERE checkout_id=?1",
             "DELETE FROM g_undo_vfile WHERE checkout_id=?1",
-            "DELETE FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline')",
+            "DELETE FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline','undo_compartments')",
         ] {
             self.recording_execute(sql, vec![Value::Text(checkout.into())], work)
                 .await?;
@@ -953,6 +967,8 @@ impl WriteTransaction<'_> {
     /// * `version` - The RID of the version that the checkout is at.
     /// * `command` - The command line.
     /// * `saves` - Each path that the update changes, with its state before and after.
+    /// * `heads` - Each compartment that the update takes to its tip, with the C that
+    ///   the working copy shows before, or `None`.
     /// * `largest` - The most bytes of one row, of which `undo_payload` gives the
     ///   part left for a file.
     /// * `work` - The operation ledger.
@@ -971,6 +987,7 @@ impl WriteTransaction<'_> {
         version: i64,
         command: &str,
         saves: &[(&str, &State, &State)],
+        heads: &[(String, Option<String>)],
         largest: u64,
         work: &mut Budget,
     ) -> Result<UndoNote, StorageError> {
@@ -988,6 +1005,18 @@ impl WriteTransaction<'_> {
             }
         }
         self.begin_undo(checkout, version, command, work).await?;
+        if !heads.is_empty() {
+            self.recording_execute(
+                "INSERT INTO g_vvar(checkout_id,name,value) VALUES(?1,?2,?3)",
+                vec![
+                    Value::Text(checkout.into()),
+                    Value::Text(SHOWN.into()),
+                    Value::Text(encode_heads(heads)),
+                ],
+                work,
+            )
+            .await?;
+        }
         for (path, state, _) in saves {
             let file = match state {
                 State::Regular(hash, mode) => Some((
@@ -1301,9 +1330,9 @@ impl WriteTransaction<'_> {
         const STATE: &str = "the saved undo state does not match the checkout";
         let keys = bounded_rows(
             self,
-            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline') ORDER BY name",
+            "SELECT name,value FROM g_vvar WHERE checkout_id=?1 AND name IN('undo_available','undo_checkout','undo_cmdline','undo_compartments') ORDER BY name",
             vec![Value::Text(checkout.into())],
-            3,
+            4,
             width,
             budget,
         )
@@ -1317,31 +1346,211 @@ impl WriteTransaction<'_> {
                     .all(|(name, key)| matches!(name, Value::Text(name) if name == key))
         };
         ensure(
-            names.is_empty() || named(&[AVAILABLE, VERSION, COMMAND]),
+            names.is_empty()
+                || named(&[AVAILABLE, VERSION, COMMAND])
+                || named(&[AVAILABLE, VERSION, COMMAND, SHOWN]),
             STATE,
         )?;
         let values: Vec<&Value> = keys.iter().filter_map(|row| row.get(1)).collect();
+        let mut heads = Vec::new();
         let (bad, args) = match values.as_slice() {
             [] => (
                 "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id=?1) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1)",
                 vec![Value::Text(checkout.into())],
             ),
-            [Value::Text(available), Value::Text(version), Value::Text(_)]
-                if (available == "1" || available == "2")
-                    && version
-                        .parse::<i64>()
-                        .is_ok_and(|rid| rid > 0 && rid.to_string() == *version) =>
+            [
+                Value::Text(available),
+                Value::Text(version),
+                Value::Text(_),
+                rest @ ..,
+            ] if (available == "1" || available == "2")
+                && version
+                    .parse::<i64>()
+                    .is_ok_and(|rid| rid > 0 && rid.to_string() == *version) =>
             {
+                // The names above allow at most one more value, the key of the
+                // compartments.
+                heads = match rest.first() {
+                    None => Vec::new(),
+                    Some(token) => decode_heads(&text_value(token, STATE)?)
+                        .ok_or(StorageError::state(STATE))?,
+                };
+                // A saved row of a compartment that the saved state shows at another C
+                // names that C, which the checks below prove. Each other saved row of a
+                // compartment names the C that the working copy shows.
+                let named = format!(
+                    "[{}]",
+                    heads
+                        .iter()
+                        .map(|(id, _)| format!("\"{id}\""))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
                 (
-                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id=?1 AND (typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob'))) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR (compartment IS NULL AND vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout')) OR (compartment IS NOT NULL AND vid<>coalesce((SELECT b.rid FROM g_checkout_compartment c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1 AND c.compartment_id=g_undo_vfile.compartment),0)) OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL))) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
-                    vec![Value::Text(checkout.into())],
+                    "SELECT EXISTS(SELECT 1 FROM g_file_undo WHERE checkout_id=?1 AND (typeof(pathname)<>'text' OR typeof(redoflag)<>'integer' OR redoflag<>(SELECT CAST(value AS INTEGER)-1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available') OR typeof(existsflag)<>'integer' OR existsflag NOT IN(0,1) OR typeof(isExe)<>'integer' OR isExe NOT IN(0,1) OR typeof(isLink)<>'integer' OR isLink<>0 OR typeof(content) NOT IN('null','blob') OR (existsflag=1 AND typeof(content)<>'blob'))) OR EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1 AND (typeof(id)<>'integer' OR id<=0 OR typeof(vid)<>'integer' OR (compartment IS NULL AND vid<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout')) OR (compartment IS NOT NULL AND compartment NOT IN(SELECT value FROM json_each(?2)) AND vid<>coalesce((SELECT b.rid FROM g_checkout_compartment c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1 AND c.compartment_id=g_undo_vfile.compartment),0)) OR typeof(chnged)<>'integer' OR chnged<>0 OR typeof(deleted)<>'integer' OR deleted NOT IN(0,1) OR typeof(isexe)<>'integer' OR isexe NOT IN(0,1) OR typeof(islink)<>'integer' OR islink<>0 OR typeof(rid)<>'integer' OR rid<0 OR typeof(mrid)<>'integer' OR mrid<>rid OR typeof(mtime)<>'integer' OR typeof(pathname)<>'text' OR origname IS NOT NULL OR mhash IS NOT NULL OR typeof(inode) NOT IN('integer','null') OR typeof(ctime) NOT IN('integer','null') OR (inode IS NULL)<>(ctime IS NULL))) OR NOT EXISTS(SELECT 1 FROM event WHERE type='ci' AND objid=(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='undo_checkout'))",
+                    vec![Value::Text(checkout.into()), Value::Text(named)],
                 )
             }
             _ => return Err(StorageError::state(STATE)),
         };
         let found = bounded_rows(self, bad, args, 1, 64, budget).await?;
-        ensure(found == vec![vec![Value::Integer(0)]], STATE)
+        ensure(found == vec![vec![Value::Integer(0)]], STATE)?;
+        for (id, hash) in &heads {
+            ensure(self.native_compartment(id, budget).await?, STATE)?;
+            let rid = match hash {
+                None => 0,
+                Some(hash) => {
+                    let rid = bounded_scalar(
+                        self,
+                        "SELECT coalesce((SELECT b.rid FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=?1 AND EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=?2)),0)",
+                        vec![
+                            Value::Text(hash.clone()),
+                            Value::Text(super::compartment_branch::branch_name(id)),
+                        ],
+                        budget,
+                    )
+                    .await?;
+                    ensure(rid > 0, STATE)?;
+                    rid
+                }
+            };
+            let other = bounded_scalar(
+                self,
+                "SELECT EXISTS(SELECT 1 FROM g_undo_vfile WHERE checkout_id=?1 AND compartment=?2 AND vid<>?3)",
+                vec![
+                    Value::Text(checkout.into()),
+                    Value::Text(id.clone()),
+                    Value::Integer(rid),
+                ],
+                budget,
+            )
+            .await?;
+            ensure(other == 0, STATE)?;
+        }
+        Ok(())
     }
+
+    /// Swap the C that the working copy shows of each compartment that the saved state
+    /// names, with the C that the saved state names.
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success. A saved state with no such compartment changes nothing.
+    /// # Errors
+    /// Refuses a malformed key and SQL failures.
+    async fn swap_shown_heads(
+        &mut self,
+        checkout: &str,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        const KEY: &str = "malformed undo key of the compartments";
+        let rows = bounded_rows(
+            self,
+            "SELECT value FROM g_vvar WHERE checkout_id=?1 AND name=?2",
+            vec![Value::Text(checkout.into()), Value::Text(SHOWN.into())],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        let Some(row) = at_most_one(&rows, KEY)? else {
+            return Ok(());
+        };
+        let [value] = columns(row, KEY)?;
+        let saved = decode_heads(&text_value(value, KEY)?).ok_or(StorageError::state(KEY))?;
+        let mut now = Vec::with_capacity(saved.len());
+        for (id, hash) in saved {
+            let shown = bounded_rows(
+                self,
+                "SELECT head FROM g_checkout_compartment WHERE checkout_id=?1 AND compartment_id=?2",
+                vec![Value::Text(checkout.into()), Value::Text(id.clone())],
+                1,
+                width,
+                work,
+            )
+            .await?;
+            let shown = match at_most_one(&shown, KEY)? {
+                Some(row) => {
+                    let [head] = columns(row, KEY)?;
+                    Some(text_value(head, KEY)?)
+                }
+                None => None,
+            };
+            match &hash {
+                Some(hash) => {
+                    self.recording_execute(
+                        "INSERT INTO g_checkout_compartment(checkout_id,compartment_id,line_id,head,agentic) VALUES(?1,?2,NULL,?3,0) ON CONFLICT(checkout_id,compartment_id) DO UPDATE SET head=excluded.head",
+                        vec![Value::Text(checkout.into()), Value::Text(id.clone()), Value::Text(hash.clone())],
+                        work,
+                    )
+                    .await?;
+                }
+                None => {
+                    self.recording_execute(
+                        "DELETE FROM g_checkout_compartment WHERE checkout_id=?1 AND compartment_id=?2",
+                        vec![Value::Text(checkout.into()), Value::Text(id.clone())],
+                        work,
+                    )
+                    .await?;
+                }
+            }
+            now.push((id, shown));
+        }
+        let count = self
+            .recording_execute(
+                "UPDATE g_vvar SET value=?3 WHERE checkout_id=?1 AND name=?2",
+                vec![
+                    Value::Text(checkout.into()),
+                    Value::Text(SHOWN.into()),
+                    Value::Text(encode_heads(&now)),
+                ],
+                work,
+            )
+            .await?;
+        ensure(count == 1, KEY)
+    }
+}
+
+/// Give the value of the key [`SHOWN`].
+/// # Arguments
+/// * `heads` - Each compartment, in the order of its ID, with the C that the saved state
+///   shows, or `None`.
+/// # Returns
+/// The value.
+fn encode_heads(heads: &[(String, Option<String>)]) -> String {
+    heads
+        .iter()
+        .map(|(id, hash)| format!("{id}:{}", hash.as_deref().unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Read the value of the key [`SHOWN`], as [`encode_heads`] writes it.
+/// # Arguments
+/// * `value` - The value.
+/// # Returns
+/// Each compartment with its C, or `None` for any other value: an ID that is not 32
+/// letters from `k` to `z`, a hash that is not 40 or 64 digits of lowercase hex, IDs out
+/// of order or twice, and an empty list.
+fn decode_heads(value: &str) -> Option<Vec<(String, Option<String>)>> {
+    let mut heads: Vec<(String, Option<String>)> = Vec::new();
+    for entry in value.split(' ') {
+        let (id, hash) = entry.split_once(':')?;
+        let id_ok = id.len() == 32 && id.bytes().all(|byte| (b'k'..=b'z').contains(&byte));
+        let hash_ok = hash.is_empty()
+            || ((hash.len() == 40 || hash.len() == 64)
+                && hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        if !id_ok || !hash_ok || heads.last().is_some_and(|(last, _)| last.as_str() >= id) {
+            return None;
+        }
+        heads.push((id.to_owned(), (!hash.is_empty()).then(|| hash.to_owned())));
+    }
+    Some(heads)
 }
 
 /// The margin of a saved row for its other columns and its record header.
@@ -1361,4 +1570,34 @@ const ROW_MARGIN: u64 = 1024;
 pub(super) fn undo_payload(largest: u64, checkout: &str, path: &str) -> u64 {
     let other = (checkout.len() as u64).saturating_add(path.len() as u64);
     largest.saturating_sub(ROW_MARGIN.saturating_add(other))
+}
+
+#[cfg(test)]
+mod heads_tests {
+    use super::*;
+
+    /// The key holds each compartment once, in the order of its ID, and reads back as it
+    /// was written. Any other value is refused.
+    #[test]
+    fn the_key_of_the_compartments_reads_back_and_refuses_other_values() {
+        let a = "k".repeat(32);
+        let b = "z".repeat(32);
+        let hash = "0123456789abcdef0123456789abcdef01234567".to_owned();
+        let heads = vec![(a.clone(), Some(hash.clone())), (b.clone(), None)];
+        let value = encode_heads(&heads);
+        assert_eq!(value, format!("{a}:{hash} {b}:"));
+        assert_eq!(decode_heads(&value), Some(heads));
+        for bad in [
+            String::new(),
+            format!("{b}: {a}:"),
+            format!("{a}: {a}:"),
+            a.clone(),
+            format!("{a}:ABC"),
+            format!("{}:", "j".repeat(32)),
+            format!("{a}:{}", &hash[..39]),
+            format!("{a}:  {b}:"),
+        ] {
+            assert_eq!(decode_heads(&bad), None, "{bad}");
+        }
+    }
 }

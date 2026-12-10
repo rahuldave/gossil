@@ -397,9 +397,11 @@ gos v commit -m "Log the session"
 
 The commit writes a private check-in on the branch `gossil-compartment/ID`, where `ID` is the registry
 ID of the compartment. When the code changed too, it first writes the check-in of the code, in the same
-transaction. Every working copy shares the branch of a compartment. This build does not yet bring a
-check-in of a compartment into another working copy, so a commit there refuses the changes of the
-compartment. The [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
+transaction. Every working copy shares the branch of a compartment. `gos v open` of a new working copy
+and a plain `gos v update` write the working files of each compartment at the newest check-in of its
+branch. A commit first takes in each check-in that another working copy recorded there, which means
+that it writes the working files of that check-in. The
+[command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
 
 Three rules of `gos v add` come from the patterns:
 
@@ -1075,8 +1077,10 @@ Fossil writes. It cannot sync, so it cannot send check-ins to another repository
 
 Each check-in is public or private as a whole, by its branch. A private working file beside the shared
 ones goes in a compartment. A commit records it on the private branch of the compartment, beside the
-check-in of the code, as the section [keep the files of agents private](#keep-the-files-of-agents-private) says. This build does not
-yet bring a check-in of a compartment into another working copy.
+check-in of the code, as the section [keep the files of agents private](#keep-the-files-of-agents-private) says. Each working copy
+takes in the check-ins of a compartment that another working copy recorded. This build cannot merge two
+edits of one working file of a compartment, so it refuses to take in a check-in that would need such a
+merge.
 
 An update cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 [command reference](cli.md) gives every flag of each command, and [issues](issues.md) shows how to

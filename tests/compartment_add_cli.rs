@@ -828,57 +828,6 @@ fn a_dry_run_names_the_check_in_of_the_compartment() {
     );
 }
 
-/// All working copies share the branch of a compartment. A second working copy that does
-/// not show its tip records no change of the compartment, and names the way out; its code
-/// commits as before.
-#[test]
-fn a_second_working_copy_that_is_behind_records_no_change_of_the_compartment() {
-    let f = Fixture::new();
-    ok(f.here(&["i", "init"]));
-    f.write(".agents/notes.md", "secret\n");
-    ok(f.here(&["v", "add", "--path", ".agents/notes.md"]));
-    ok(f.here(&["v", "commit", "-m", "first"]));
-    let second = f.home.join("second");
-    std::fs::create_dir(&second).unwrap();
-    let repo = f.repo_text();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &repo,
-            "--checkout",
-            "two",
-            "--root",
-            second.to_str().unwrap(),
-        ],
-    ));
-    // The second working copy shows no working file of the compartment.
-    assert!(!second.join(".agents").exists());
-    std::fs::create_dir(second.join(".agents")).unwrap();
-    std::fs::write(second.join(".agents/other.md"), "other\n").unwrap();
-    std::fs::write(second.join("b.txt"), "b\n").unwrap();
-    ok(f.run(
-        &second,
-        &["v", "add", "--path", ".agents/other.md", "--path", "b.txt"],
-    ));
-    let refusal = refused(f.run(&second, &["v", "commit", "-m", "two"]));
-    assert!(
-        refusal.starts_with("commit refuses the changes of the compartment agent: the working copy shows no check-in of it"),
-        "{refusal}"
-    );
-    assert!(
-        refusal.contains("keep a copy of each changed working file"),
-        "{refusal}"
-    );
-    ok(f.run(&second, &["v", "rm", "--path", ".agents/other.md"]));
-    let out = ok(f.run(&second, &["v", "commit", "-m", "code"]));
-    assert!(out.starts_with("Recorded shared check-in: "), "{out}");
-    assert!(second.join(".agents/other.md").exists());
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-}
-
 /// Update, revert, undo and redo keep the working files of a compartment correct: an
 /// update of the code keeps an edit of one, a version that holds the path of one is
 /// refused, and revert takes one back to its C.
@@ -1050,70 +999,6 @@ fn a_working_copy_off_the_leaf_records_only_the_compartment() {
     );
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
-}
-
-/// Close refuses the last working copy that shows the newest C of a compartment, since no
-/// other working copy could record the compartment then. It closes a working copy that
-/// shows no C, and the last one that shows the C with `--force`.
-#[test]
-fn close_keeps_the_last_working_copy_of_a_compartment() {
-    let f = Fixture::new();
-    ok(f.here(&["i", "init"]));
-    f.write(".agents/notes.md", "secret\n");
-    ok(f.here(&["v", "add", "--path", ".agents/notes.md"]));
-    ok(f.here(&["v", "commit", "-m", "first"]));
-    let second = f.home.join("second");
-    std::fs::create_dir(&second).unwrap();
-    let repo = f.repo_text();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &repo,
-            "--checkout",
-            "two",
-            "--root",
-            second.to_str().unwrap(),
-        ],
-    ));
-    let refusal = refused(f.here(&["v", "close"]));
-    assert!(
-        refusal.contains(
-            "it is the only working copy that shows the newest check-in of the compartment agent"
-        ),
-        "{refusal}"
-    );
-    // The working copy without a C of the compartment closes.
-    ok(f.run(&second, &["v", "close"]));
-    ok(f.here(&["v", "verify", "--repository", &repo]));
-    // With --force, close takes the last working copy that shows the C, after a new one
-    // is open, since the last checkout of a history stays.
-    let third = f.home.join("third");
-    std::fs::create_dir(&third).unwrap();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &repo,
-            "--checkout",
-            "three",
-            "--root",
-            third.to_str().unwrap(),
-        ],
-    ));
-    ok(f.here(&["v", "close", "--force"]));
-    assert_eq!(
-        rows(
-            &f.repo,
-            "SELECT CAST(count(*) AS TEXT) FROM g_checkout_compartment"
-        ),
-        ["0"]
-    );
-    ok(f.run(&third, &["v", "verify", "--repository", &repo]));
 }
 
 /// One commit that starts several branches from the shared root, the first C of two
