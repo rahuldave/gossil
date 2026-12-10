@@ -32,7 +32,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.60.0:</p>
+<p>Done in 0.60.1:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
@@ -110,7 +110,7 @@ a row with another value, or a row whose name is not a valid branch name. They
 also refuse a row whose branch holds a private check-in. So Gossil refuses a
 shared branch with the name of a closed private branch. It also refuses a
 private branch with the name of a closed shared branch that keeps its row. A
-public branch with no row counts as shared, and Gossil never refuses it. So a
+public branch with no row counts as shared, and blocks no write. So a
 pull, a stock <code>fossil branch new</code> and a SQLite file of 0.59.0 block no write.
 A rebuild and <code>fossil clone FILE</code> keep the rows, and a clone over HTTP gets
 none. The section <a href="cli.html#the-privacy-of-a-branch">the privacy of a

@@ -2712,10 +2712,13 @@ row for it. <code>branch list</code> then lists the name once for each scope.</p
 <p>A gos command that would make such a state rolls back and writes nothing. But a commit
 of Gossil 0.59.0 on a closed shared branch with a row leaves a
 private check-in beside the row. In that state nothing private is public, and the message
-of the refusal names the repair, which deletes the row:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">fossil sql -R REPO <span class="st">&quot;DELETE FROM config WHERE name=&#x27;gossil-branch:NAME&#x27;&quot;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The shared branch then has no row, and stays shared. The refusal of a row with a bad
-value or name names the recovery <code>gos v backup --repository REPO --restore BACKUP</code>. The
+of the refusal names the repair, which deletes the row with <code>sqlite3</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">sqlite3 REPO <span class="st">&#x27;DELETE FROM config WHERE name=&#x27;</span><span class="sc">\&#x27;</span><span class="st">&#x27;gossil-branch:NAME&#x27;</span><span class="sc">\&#x27;</span><span class="st">&#x27;&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The repair runs <code>sqlite3</code>, because stock Fossil refuses a SQLite file that <code>gos v lock</code>
+locked. The SQL doubles each <code>&#x27;</code> of NAME. The shell takes the statement as one
+single-quoted word, so it expands no <code>$</code> or backtick of NAME. The shared branch then has
+no row, and stays shared.</p>
+<p>The refusal of a row with a bad value or name names the recovery <code>gos v backup --repository REPO --restore BACKUP</code>. The
 check of the private ledger refuses a stock <code>fossil publish</code> of a private check-in, as
 <a href="vcs.html#public-artifacts-that-stock-fossil-adds">public artifacts that stock Fossil adds</a>
 says.</p>
