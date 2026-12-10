@@ -3561,7 +3561,8 @@ or check-in.
 After a purge, the proof admits each version that `g_purged` names, by the rules of
 [how the proof admits a purge](#how-the-proof-admits-a-purge). When the wipe of a purge is
 unfinished, the command prints the note that names `gos v purge --finish` and exits with 1, after
-the rest of the proof passed. The proof of one issue does not check the wipe.
+the rest of the proof passed. With `--issue`, the command prints the note too, and the wipe does not
+change its exit status.
 
 `--issue ID` takes a Gest ID or a prefix of one. Unlike `issue task show`, it does not prefer open
 tasks. The prefix must match exactly one task or project in the `combined` scope, whatever its status.
@@ -3596,8 +3597,8 @@ The command then exits with 74, the status of a database value that is not valid
 exits with 64. A prefix that names no issue, or more than one, exits with 66, with
 the messages of `issue task show`.
 
-A usage error, a failed write to stdout or an unfinished wipe of a purge exits with 1. A repository
-at an older Gossil catalog exits with 78.
+A usage error, a failed write to stdout or, without `--issue`, an unfinished wipe of a purge exits
+with 1. A repository at an older Gossil catalog exits with 78.
 
 The proof bounds each artifact and each row by the limits of the CLI. No
 command sets a bound on the whole history. The time of the full proof grows with the
@@ -3713,24 +3714,38 @@ which writes each page of the SQLite file again, and then `PRAGMA wal_checkpoint
 empties the write-ahead log. The `VACUUM` needs free disk space of about the size of the SQLite file.
 
 A read of another process, such as `gos v timeline`, blocks the checkpoint. The purge then waits for the
-busy timeout of 15,000 ms. When the write-ahead log still holds frames, the purge has still removed
-the bytes from the live rows. It prints this line on stderr and exits with 1:
+busy timeout of 15,000 ms. When the write-ahead log still holds frames, the purge has removed the
+bytes from the live rows, but it prints this line on stderr and exits with 1:
 
 ```text
 purged, but the WAL still holds old pages; close the other gos processes and run gos v purge --finish
 ```
 
-It also leaves the row `gossil-purge-unwiped` in Fossil's table `config`. While the row is there:
+It also leaves the row `gossil-purge-unwiped` in Fossil's table `config`. While the row is there,
+each command that opens the SQLite file follows these rules:
 
-- Most commands, such as `status` and `purge list`, print a note on stderr that names
-  `gos v purge --finish`. Many write commands also try the wipe again, without waiting.
+- Each write command, such as `commit`, `lock`, `roles set`, `close` or `issue task create`, first
+  tries the wipe again. The checkpoint and the `VACUUM` of that retry do not wait for another
+  process. When the wipe completes, the command deletes the row and prints nothing about it. The
+  delete of the row waits for the write lock, as each write does.
+- Each command that only reads changes nothing. It prints a note on stderr that names
+  `gos v purge --finish`, and goes on. Such commands are `status`, `purge list`, `backup` and
+  `verify --issue`, for example. Each dry run or plan, such as `commit -n` or a purge without `--yes`,
+  does the same.
+- `gos v user default` opens the SQLite file for writes, even without a name, so it counts as a
+  write here.
+- When another process still blocks the retry of a write, the write prints the same note, and goes on.
+  A retry that fails on an error of the disk, such as a `VACUUM` on a full disk, prints its cause.
 - `gos v verify`, without `--issue`, prints the note and exits with 1, after the rest of the proof
   passed.
-- The row stays until a wipe completes. `gos v purge --finish` completes it, and so can the retry
-  of a write command or the wipe of a later purge.
+- A restore with `gos v backup --restore` keeps the row of the SQLite file that it replaces,
+  because the write-ahead log of that SQLite file can still hold purged bytes. A backup made during
+  an unfinished wipe holds the row too, and the restore keeps it. When the restored SQLite file
+  holds the row, the restore then tries the wipe, as each write does.
+- The row stays until a wipe completes. `gos v purge --finish` completes it, and so do the retry
+  of a write command and the wipe of a later purge.
 
-This build does not give the note or the retry in every command. A later change gives both in each
-command that opens the SQLite file.
+`init` and the `test-` commands open no existing SQLite file, so these rules do not apply to them.
 
 Close the other processes, then run `gos v purge --finish`. It prints
 `the wipe of the purge is finished; the WAL is empty`, deletes the row and exits with 0. When a reader

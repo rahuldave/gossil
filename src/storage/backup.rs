@@ -22,6 +22,7 @@
 //! hold open.
 use super::{
     AdmissionLimits, LocalOwnerRepository, StorageError,
+    repository::UNWIPED,
     schema::{FOSSIL_LOCK, FOSSIL_LOCKED, FOSSIL_UNLOCK},
 };
 use libsql_ffi as ffi;
@@ -67,6 +68,9 @@ pub struct RestoreSummary {
     /// The folder of a checkout of the restored repository that holds the repository
     /// file, so that the copy from before the restore lies in that checkout too.
     pub inside_checkout: Option<PathBuf>,
+    /// Whether the restored SQLite file holds the row of an unfinished wipe of a purge,
+    /// from the backup or from the SQLite file that the restore replaced.
+    pub unwiped: bool,
 }
 
 /// One connection of the vendored SQLite engine, closed on drop.
@@ -716,15 +720,21 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// [`remove_stale_copies`] proves. When the repository file lies in the folder of a
 /// checkout of the restored repository, the summary names that folder, so that the
 /// command can warn that the copy from before the restore lies there too.
+///
+/// The restored SQLite file keeps the config row `gossil-purge-unwiped` of an
+/// unfinished wipe of a purge, from the backup or from the SQLite file that the restore
+/// replaces. The write-ahead log of that SQLite file can still hold purged bytes. The
+/// summary says whether the row is there, so that the command can try the wipe.
 /// # Arguments
 /// * `source` - The backup file.
 /// * `repository` - The repository file.
 /// * `limits` - The admission limits of the open checks.
 /// # Returns
-/// The project code, the checkouts that the backup lacks, the copy from before the
-/// restore, the lock against stock Fossil of the backup and of the restored
-/// repository, the stale copies that it removed and the checkout folder that holds
-/// the repository file.
+/// The project code, the checkouts that the backup lacks and the copy from before the
+/// restore. It also gives the lock against stock Fossil of the backup and of the
+/// restored repository, the stale copies that it removed and the checkout folder that
+/// holds the repository file. It also says whether the restored SQLite file holds the row of
+/// an unfinished wipe.
 /// # Errors
 /// Refuses a backup that fails the open checks, a backup of another repository, a
 /// repository file that the process may only read, a `-wal`, `-shm` or `-journal`
@@ -759,6 +769,8 @@ struct Prepared {
     backup_locked: bool,
     /// The copies of earlier restores that stopped, which the restore removed.
     removed: Vec<PathBuf>,
+    /// Whether the copy holds the row of an unfinished wipe of a purge.
+    unwiped: bool,
 }
 
 impl Prepared {
@@ -785,6 +797,7 @@ impl Prepared {
         let kept = backup.checkouts();
         let roots = backup.roots();
         let backup_locked = backup.locked()?;
+        let unwiped = !backup.rows(UNWIPED_ROW, &[UNWIPED])?.is_empty();
         drop(backup);
         Ok(Self {
             scratch,
@@ -793,6 +806,7 @@ impl Prepared {
             roots,
             backup_locked,
             removed,
+            unwiped,
         })
     }
 }
@@ -820,6 +834,7 @@ async fn finish(
         roots,
         backup_locked,
         removed,
+        mut unwiped,
     } = prepared;
     let missing = match std::fs::symlink_metadata(repository) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
@@ -903,12 +918,21 @@ async fn finish(
         })?;
         // The copy from before the restore was made under the write lock, so its lock
         // state is that of the repository at the restore.
-        locked = Raw::open(&before, ffi::SQLITE_OPEN_READONLY)?.locked()?;
+        let old = Raw::open(&before, ffi::SQLITE_OPEN_READONLY)?;
+        locked = old.locked()?;
+        // The WAL of a purge whose wipe is unfinished can still hold purged bytes after
+        // the restore, so the restored SQLite file keeps the row, and the next write wipes.
+        let old_unwiped = !old.rows(UNWIPED_ROW, &[UNWIPED])?.is_empty();
+        drop(old);
         keep = Some(before);
         if locked != backup_locked {
             // A step releases the lock of the source before it returns, and a change
             // of the source through the connection of the copy updates the copy.
             backup.rows(if locked { FOSSIL_LOCK } else { FOSSIL_UNLOCK }, &[])?;
+        }
+        if old_unwiped && !unwiped {
+            backup.rows(KEEP_UNWIPED, &[UNWIPED])?;
+            unwiped = true;
         }
     }
     pages.copy()?;
@@ -927,8 +951,15 @@ async fn finish(
         backup_locked,
         removed,
         inside_checkout,
+        unwiped,
     })
 }
+
+/// Find the config row of an unfinished wipe of a purge.
+const UNWIPED_ROW: &str = "SELECT name FROM config WHERE name=?1";
+
+/// Write the config row of an unfinished wipe of a purge, as the purge writes it.
+const KEEP_UNWIPED: &str = "INSERT OR REPLACE INTO config(name,value,mtime) VALUES(?1,strftime('%Y-%m-%d %H:%M:%S','now'),unixepoch())";
 
 /// Copy the repository file as it is before a restore, beside it.
 ///

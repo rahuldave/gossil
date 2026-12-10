@@ -768,12 +768,18 @@ impl LocalStore {
     /// `gos v purge` runs it after its write, so no free page keeps an old version of
     /// a removed artifact. `VACUUM` keeps each `INTEGER PRIMARY KEY`, such as the RID of
     /// `blob`.
+    ///
+    /// The `VACUUM` waits for the busy timeout of 15,000 ms when `wait` is true, and not
+    /// at all otherwise, as [`LocalStore::checkpoint`] does.
+    /// # Arguments
+    /// * `wait` - Wait for the busy timeout, or give up at once.
     /// # Returns
-    /// Success after the `VACUUM`.
+    /// True after the `VACUUM`, false when a lock of another process blocked it and
+    /// `wait` is false.
     /// # Errors
     /// Refuses a poisoned store, a store that holds a read snapshot, and engine
     /// failures, such as a full disk.
-    pub(crate) async fn vacuum(&mut self) -> Result<(), StorageError> {
+    pub(crate) async fn vacuum(&mut self, wait: bool) -> Result<bool, StorageError> {
         if self.snapshot {
             return Err(StorageError::state(READ_ONLY));
         }
@@ -781,8 +787,22 @@ impl LocalStore {
             .connection
             .as_ref()
             .ok_or_else(|| StorageError::state("store poisoned"))?;
-        connection.execute("VACUUM", ()).await?;
-        Ok(())
+        if !wait {
+            connection.busy_timeout(Duration::ZERO)?;
+        }
+        let result = connection.execute("VACUUM", ()).await;
+        if !wait {
+            connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        }
+        let result = result.map_err(StorageError::from);
+        if let Err(error) = &result
+            && !wait
+            && busy(error)
+        {
+            return Ok(false);
+        }
+        result?;
+        Ok(true)
     }
 
     /// Copy the WAL into the SQLite file and empty it, with
@@ -2230,17 +2250,17 @@ mod tests {
         let path = temp.path().join("db");
         drop(LocalStore::open(&path).await.unwrap());
         let mut store = reader(&path).await;
-        assert_eq!(store.vacuum().await.unwrap_err().operation, READ_ONLY);
+        assert_eq!(store.vacuum(true).await.unwrap_err().operation, READ_ONLY);
         assert_eq!(
             store.checkpoint(true).await.unwrap_err().operation,
             READ_ONLY
         );
         let mut store = LocalStore::open(&path).await.unwrap();
         assert!(store.checkpoint(false).await.unwrap());
-        store.vacuum().await.unwrap();
+        store.vacuum(true).await.unwrap();
         drop(store.connection.take());
         assert_eq!(
-            store.vacuum().await.unwrap_err().operation,
+            store.vacuum(true).await.unwrap_err().operation,
             "store poisoned"
         );
         assert_eq!(
@@ -2261,6 +2281,31 @@ mod tests {
             ]])
             .unwrap()
         );
+    }
+
+    /// A `VACUUM` that does not wait gives up at once on the write lock of another
+    /// connection, and keeps the busy timeout for the next statement.
+    /// # Panics
+    /// Panics if the `VACUUM` waits, fails or runs beside the lock.
+    #[tokio::test]
+    async fn a_vacuum_that_does_not_wait_gives_up_on_a_held_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("db");
+        let mut store = LocalStore::open(&path).await.unwrap();
+        let mut other = LocalStore::open(&path).await.unwrap();
+        let held = other.begin_write().await.unwrap();
+        let start = std::time::Instant::now();
+        assert!(!store.vacuum(false).await.unwrap());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            materialize(store.connection.as_ref().unwrap(), "PRAGMA busy_timeout")
+                .await
+                .unwrap(),
+            vec![vec![Value::Integer(15_000)]]
+        );
+        held.rollback().await.unwrap();
+        assert!(store.vacuum(false).await.unwrap());
+        assert!(store.vacuum(true).await.unwrap());
     }
 
     /// A read inside the snapshot that finds the snapshot ended refuses and poisons the

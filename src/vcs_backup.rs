@@ -198,6 +198,15 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             let summary = block_on(|| {
                 let (repository, target) = (repository.clone(), target.clone());
                 async move {
+                    // The note of an unfinished wipe. A backup copies no free page.
+                    drop(
+                        crate::vcs_open::open_owner(
+                            &repository,
+                            crate::vcs_open::limits(),
+                            crate::vcs_open::Access::Read,
+                        )
+                        .await?,
+                    );
                     crate::storage::backup(
                         &repository,
                         &target,
@@ -216,12 +225,32 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     crate::storage::restore(&backup, &repository, crate::vcs_open::limits()).await
                 }
             })?;
+            // The restore keeps the row of an unfinished wipe of the old SQLite file, whose
+            // WAL can still hold purged bytes, so the wipe runs again now, as in each write.
+            // The retry runs outside `retry_locked`, so that a lock timeout here never runs
+            // the restore twice.
+            let wiped = if summary.unwiped {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()?
+                    .block_on(crate::vcs_open::open_owner(
+                        &repository,
+                        crate::vcs_open::limits(),
+                        crate::vcs_open::Access::Write,
+                    ))
+                    .map(drop)
+            } else {
+                Ok(())
+            };
             // Each line names full paths, so that a command that it gives runs in the
             // folder of any checkout.
             let full = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or(path.clone());
             let mut summary = summary;
             summary.kept = summary.kept.as_ref().map(full);
-            restored(&summary, &full(&repository), &full(&backup))
+            // The restore is done, so its lines come first, then a failed open.
+            let text = restored(&summary, &full(&repository), &full(&backup));
+            std::io::stdout().lock().write_all(text.as_bytes())?;
+            wiped?;
+            String::new()
         }
     };
     std::io::stdout().lock().write_all(text.as_bytes())?;
@@ -321,6 +350,7 @@ mod tests {
                     backup_locked,
                     removed: Vec::new(),
                     inside_checkout: None,
+                    unwiped: false,
                 },
                 std::path::Path::new("r.gossil"),
                 std::path::Path::new("b.gossil"),
@@ -376,6 +406,7 @@ mod tests {
                 backup_locked: false,
                 removed: vec!["/w/.restore-12-34".into()],
                 inside_checkout: Some("/w".into()),
+                unwiped: false,
             },
             std::path::Path::new("/w/r.gossil"),
             std::path::Path::new("b.gossil"),

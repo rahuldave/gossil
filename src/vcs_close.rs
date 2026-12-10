@@ -7,7 +7,7 @@
 //!
 //! From any other folder, close removes a checkout whose folder is gone, moved or
 //! made again, and needs `--force`, because it cannot check the files.
-use crate::storage::{CloseRequest, LocalOwnerRepository, TrackedState};
+use crate::storage::{CloseRequest, TrackedState};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -137,7 +137,12 @@ async fn close_here(options: Options) -> Result<PathBuf, Error> {
 /// Gives every failure of the admission and of the close.
 async fn close_elsewhere(options: Options) -> Result<PathBuf, Error> {
     let repository = std::fs::canonicalize(&options.repository)?;
-    let mut owner = LocalOwnerRepository::open(&repository, crate::vcs_open::limits()).await?;
+    let mut owner = crate::vcs_open::open_owner(
+        &repository,
+        crate::vcs_open::limits(),
+        crate::vcs_open::Access::Write,
+    )
+    .await?;
     let request = CloseRequest {
         expected: None,
         force: options.force,

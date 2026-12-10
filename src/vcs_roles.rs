@@ -15,7 +15,7 @@
 //! ## Recommendations
 //! Keep the usage in step with the help table and with the section "Choose the
 //! agentic paths" of `docs/cli.md`.
-use crate::storage::LocalOwnerRepository;
+use crate::vcs_open::Access;
 use std::{ffi::OsString, io::Write, path::PathBuf};
 
 /// A boxed error of a command.
@@ -141,13 +141,14 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             let limits = crate::vcs_open::limits();
             Ok::<_, Error>(match patterns {
                 Some(patterns) => {
-                    let mut owner = LocalOwnerRepository::open(&repository, limits).await?;
+                    let mut owner =
+                        crate::vcs_open::open_owner(&repository, limits, Access::Write).await?;
                     let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
                     owner.set_agentic_roles(&patterns, limits).await?
                 }
                 None => {
                     let mut owner =
-                        LocalOwnerRepository::open_read_only(&repository, limits).await?;
+                        crate::vcs_open::open_owner(&repository, limits, Access::Read).await?;
                     owner.agentic_roles(limits).await?
                 }
             })

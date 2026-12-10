@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The config row that a purge writes in its transaction, and deletes when the wipe of
 /// the free pages and of the WAL succeeds.
-pub(super) const UNWIPED: &str = "gossil-purge-unwiped";
+pub(crate) const UNWIPED: &str = "gossil-purge-unwiped";
 
 /// The comment of each `shun` row that a purge writes. It names no path, because a
 /// stock clone copies the row and a path name can itself be the secret. The path stays
@@ -945,10 +945,8 @@ impl LocalOwnerRepository {
         }
         // Empty the WAL, rewrite the free pages, then empty the WAL of the rewrite.
         for vacuum in [false, true] {
-            if vacuum {
-                self.store.vacuum().await?;
-            }
-            if !self.store.checkpoint(wait).await? {
+            let vacuumed = !vacuum || self.store.vacuum(wait).await?;
+            if !vacuumed || !self.store.checkpoint(wait).await? {
                 return Ok(Some(false));
             }
         }

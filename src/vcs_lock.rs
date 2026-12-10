@@ -12,7 +12,8 @@
 //! server or an agent host" of `docs/fossil.md`, and with the transcript of the
 //! section "Lock the repository against stock Fossil" of `docs/tutorial.md`. Keep the
 //! exit statuses those of `verify`.
-use crate::storage::{FossilLock, LocalOwnerRepository, StorageError};
+use crate::storage::{FossilLock, StorageError};
+use crate::vcs_open::Access;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
 /// The text after a lock, which says what stops working and what the lock does not stop.
@@ -183,7 +184,7 @@ impl From<StorageError> for Failure {
 /// Gives 74 for a refused open or write, and 78 for an older catalog or lost tables.
 async fn set(repository: PathBuf, state: FossilLock) -> Result<String, Failure> {
     let limits = crate::vcs_open::limits();
-    let mut owner = LocalOwnerRepository::open(&repository, limits).await?;
+    let mut owner = crate::vcs_open::open_owner(&repository, limits, Access::Write).await?;
     let changed = owner.set_fossil_lock(state, limits).await?;
     let name = repository.display();
     Ok(match (state, changed) {
@@ -206,7 +207,7 @@ async fn set(repository: PathBuf, state: FossilLock) -> Result<String, Failure> 
 /// Gives 74 for a refused open, and 78 for an older catalog or lost tables.
 async fn status(repository: PathBuf) -> Result<String, Failure> {
     let limits = crate::vcs_open::limits();
-    let mut owner = LocalOwnerRepository::open_read_only(&repository, limits).await?;
+    let mut owner = crate::vcs_open::open_owner(&repository, limits, Access::Read).await?;
     let state = owner.fossil_lock(limits).await?;
     // A string always serializes, and the parser took only a UTF-8 path.
     let shown = serde_json::to_string(&repository.to_string_lossy()).unwrap_or_default();

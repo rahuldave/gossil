@@ -636,8 +636,19 @@ and `pid` of the `mlink` rows of the path to 0. It writes one `shun` row and one
 for each hash, under `secure_delete`. `finish_purge` then runs `VACUUM` and a WAL checkpoint, and
 deletes the config row `gossil-purge-unwiped` when the checkpoint passes.
 
-While that row exists, `admit` in `src/vcs_open.rs` prints a note on each read, a write tries the
-wipe again without waiting, and `verify` exits 1. `prove_purges` holds the rules on `g_purged`,
+While that row exists, each command that opens the SQLite file calls `unwiped` in
+`src/vcs_open.rs`, through `open_owner`, through `admit` or, in `verify --issue`, at once. The
+exceptions are plain `verify`, which exits 1, and `purge --finish`, which is the wipe. A read and a
+dry run print a note, and a write tries the wipe again. The checkpoint and the `VACUUM` of that
+retry do not wait. A retry that fails with `SQLITE_IOERR` or `SQLITE_FULL` (`disk_failure`) prints
+its cause, and the write goes on while the store stays usable. Each other failure stops the write.
+
+A restore keeps the row of the SQLite file that it replaces, or of the backup, and then tries the
+wipe with `open_owner`. `tests/purge_unwiped_sweep.rs` runs each command of the help table with the
+row. It checks only the first name of each line of `gos v --help`, so a new command or a new
+sub-form needs a case there by hand.
+
+`prove_purges` holds the rules on `g_purged`,
 `shun` and the state of each working copy, and each write and the full proof run it. Admission
 accepts a `shun` row only when `g_purged` names its hash. The walk of `recorded_history.rs` and
 `expected_links` of `history_proof.rs` admit a missing blob of an F card only when `g_purged`
@@ -944,7 +955,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.60.2. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.61.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

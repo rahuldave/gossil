@@ -133,6 +133,8 @@ async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Fa
             summary.checkins, summary.issues, summary.tables
         ));
     };
+    // The proof of one issue passes beside an unfinished wipe, and says so.
+    crate::vcs_open::unwiped(&mut owner, crate::vcs_open::Access::Read).await?;
     Id::validate_prefix(&prefix).map_err(|message| fail(64, format!("gossil: {message}")))?;
     let id = match owner.find_issue(&prefix, limits).await? {
         IssueMatch::One(id) => id,
