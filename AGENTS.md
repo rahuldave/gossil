@@ -636,6 +636,10 @@ and `pid` of the `mlink` rows of the path to 0. It writes one `shun` row and one
 for each hash, under `secure_delete`. `finish_purge` then runs `VACUUM` and a WAL checkpoint, and
 deletes the config row `gossil-purge-unwiped` when the checkpoint passes.
 
+Each write of that row (`MARK_UNWIPED`) gives it a new value. A wipe deletes the row only when
+the row still holds the value that the wipe read before it started, so a purge that commits during
+a wipe keeps its row.
+
 While that row exists, each command that opens the SQLite file calls `unwiped` in
 `src/vcs_open.rs`, through `open_owner`, through `admit` or, in `verify --issue`, at once. The
 exceptions are plain `verify`, which exits 1, and `purge --finish`, which is the wipe. A read and a
@@ -955,7 +959,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.61.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.61.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

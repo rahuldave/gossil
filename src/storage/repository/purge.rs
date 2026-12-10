@@ -31,6 +31,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// the free pages and of the WAL succeeds.
 pub(crate) const UNWIPED: &str = "gossil-purge-unwiped";
 
+/// Write the row [`UNWIPED`], with its name as `?1`.
+///
+/// The value is the time and 16 random bytes in hex, so each write of the row gives it
+/// a new value. A wipe deletes the row only when the row still holds the value that it
+/// read before the wipe, so it never deletes the row of a purge that committed during
+/// the wipe.
+pub(crate) const MARK_UNWIPED: &str = "INSERT OR REPLACE INTO config(name,value,mtime) VALUES(?1,strftime('%Y-%m-%d %H:%M:%S','now')||' '||lower(hex(randomblob(16))),unixepoch())";
+
 /// The comment of each `shun` row that a purge writes. It names no path, because a
 /// stock clone copies the row and a path name can itself be the secret. The path stays
 /// only in `g_purged`.
@@ -842,11 +850,8 @@ impl WriteTransaction<'_> {
             vec![],
         )
         .await?;
-        self.execute_bound(
-            "INSERT OR REPLACE INTO config(name,value,mtime) VALUES(?1,strftime('%Y-%m-%d %H:%M:%S','now'),unixepoch())",
-            vec![Value::Text(UNWIPED.into())],
-        )
-        .await?;
+        self.execute_bound(MARK_UNWIPED, vec![Value::Text(UNWIPED.into())])
+            .await?;
         Ok(())
     }
 }
@@ -927,22 +932,46 @@ impl LocalOwnerRepository {
     /// Finish the wipe of a purge with `VACUUM`, then empty the WAL, then delete the row
     /// `gossil-purge-unwiped`.
     ///
-    /// The method first empties the WAL, so the frames of the purge and of the writes
-    /// before it go. It then rewrites every page with `VACUUM`, and empties the WAL
-    /// again, so no free page keeps an old version. Only then does it delete the row,
-    /// and it empties the WAL a last time, which may fail without harm.
+    /// The method first reads the value of the row. It then empties the WAL, so the
+    /// frames of the purge and of the writes before it go. It then rewrites every page
+    /// with `VACUUM`, and empties the WAL again, so no free page keeps an old version.
+    /// Only then does it delete the row, and only when the row still holds the value that
+    /// it read. A purge that committed after that read wrote a new value, and its bytes
+    /// can be in the WAL after the wipe, so its row stays. The method then empties the
+    /// WAL a last time, which may fail without harm.
     /// # Arguments
     /// * `wait` - Wait for the busy timeout of 15,000 ms, or give up at once.
     /// # Returns
-    /// `None` when no wipe is unfinished, `Some(true)` after the wipe, and
-    /// `Some(false)` when a reader or a writer of another process blocked it.
+    /// `None` when no wipe is unfinished, and `Some(true)` after the wipe, also when
+    /// another wipe deleted the row first. `Some(false)` when a reader or a writer of
+    /// another process blocked it, or when a purge committed during the wipe and its row
+    /// stays.
     /// # Errors
     /// Refuses a store that holds a read snapshot, a failed `VACUUM`, such as for a full
     /// disk, and SQL failures.
     pub async fn finish_purge(&mut self, wait: bool) -> Result<Option<bool>, StorageError> {
-        if !self.purge_unwiped().await? {
+        self.finish_purge_between(wait, async |_| Ok(())).await
+    }
+
+    /// Finish the wipe as [`Self::finish_purge`] does, and run `between` after the wipe
+    /// and before the delete of the row.
+    ///
+    /// A test passes a `between` that commits another purge there.
+    /// # Arguments
+    /// * `wait` - Wait for the busy timeout of 15,000 ms, or give up at once.
+    /// * `between` - The step between the wipe and the delete.
+    /// # Returns
+    /// As [`Self::finish_purge`].
+    /// # Errors
+    /// As [`Self::finish_purge`], and the failure of `between`.
+    async fn finish_purge_between(
+        &mut self,
+        wait: bool,
+        between: impl AsyncFnOnce(&mut Self) -> Result<(), StorageError>,
+    ) -> Result<Option<bool>, StorageError> {
+        let Some(token) = self.unwiped_value().await? else {
             return Ok(None);
-        }
+        };
         // Empty the WAL, rewrite the free pages, then empty the WAL of the rewrite.
         for vacuum in [false, true] {
             let vacuumed = !vacuum || self.store.vacuum(wait).await?;
@@ -950,16 +979,33 @@ impl LocalOwnerRepository {
                 return Ok(Some(false));
             }
         }
+        between(self).await?;
         let mut tx = self.store.begin_write().await?;
-        let result = tx
-            .execute_bound(
-                "DELETE FROM config WHERE name=?1",
-                vec![Value::Text(UNWIPED.into())],
-            )
-            .await;
+        let result = async {
+            let deleted = tx
+                .execute_bound(
+                    "DELETE FROM config WHERE name=?1 AND value IS ?2",
+                    vec![Value::Text(UNWIPED.into()), token],
+                )
+                .await?;
+            // A miss with no row means that another wipe deleted the same value first.
+            // A miss with a row means that a purge committed during the wipe, and its
+            // own wipe or a later one deletes the row.
+            Ok(deleted != 0
+                || tx
+                    .query_bound(
+                        "SELECT count(*) FROM config WHERE name=?1",
+                        vec![Value::Text(UNWIPED.into())],
+                    )
+                    .await?
+                    == vec![vec![Value::Integer(0)]])
+        }
+        .await;
         let result = tx.record(result);
         tx.commit().await?;
-        result?;
+        if !result? {
+            return Ok(Some(false));
+        }
         // The WAL now holds only the delete of the row, so a blocked checkpoint leaves no
         // purged byte.
         self.store.checkpoint(wait).await?;
@@ -972,16 +1018,28 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Refuses SQL failures.
     pub async fn purge_unwiped(&mut self) -> Result<bool, StorageError> {
+        Ok(self.unwiped_value().await?.is_some())
+    }
+
+    /// Read the value of the config row `gossil-purge-unwiped`.
+    /// # Returns
+    /// The value, or `None` when the row is missing.
+    /// # Errors
+    /// Refuses SQL failures.
+    async fn unwiped_value(&mut self) -> Result<Option<Value>, StorageError> {
         let mut tx = self.store.begin_read().await?;
         let result = tx
             .query_bound(
-                "SELECT count(*) FROM config WHERE name=?1",
+                "SELECT value FROM config WHERE name=?1",
                 vec![Value::Text(UNWIPED.into())],
             )
             .await;
         let result = tx.record(result);
         tx.rollback().await?;
-        Ok(result? != vec![vec![Value::Integer(0)]])
+        Ok(result?
+            .into_iter()
+            .next()
+            .and_then(|row| row.into_iter().next()))
     }
 
     /// List the record of the purges, as `fossil purge list` lists its graveyard.
@@ -1106,6 +1164,85 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.operation, "a.md, b.md: purged on 2026-12-09 00:00:00");
         let _ = tx.rollback().await;
+    }
+
+    /// A purge that commits after a wipe read the row, and before the wipe deletes it,
+    /// keeps its row, and the next wipe deletes it.
+    #[tokio::test]
+    async fn a_wipe_keeps_the_row_of_a_purge_that_commits_during_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner = fixture(temp.path()).await;
+        assert_eq!(owner.finish_purge(true).await.unwrap(), None);
+        mark(&mut owner).await.unwrap();
+        let first = owner.unwiped_value().await.unwrap().unwrap();
+        let finished = owner
+            .finish_purge_between(true, async |owner| mark(owner).await)
+            .await
+            .unwrap();
+        assert_eq!(finished, Some(false));
+        let second = owner.unwiped_value().await.unwrap().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(owner.finish_purge(true).await.unwrap(), Some(true));
+        assert!(!owner.purge_unwiped().await.unwrap());
+    }
+
+    /// A wipe whose row another wipe deleted first, after the same read of the row,
+    /// reports a finished wipe.
+    #[tokio::test]
+    async fn a_wipe_that_another_wipe_finished_first_is_finished() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner = fixture(temp.path()).await;
+        mark(&mut owner).await.unwrap();
+        let finished = owner
+            .finish_purge_between(true, async |owner| {
+                assert_eq!(owner.finish_purge(true).await?, Some(true));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(finished, Some(true));
+        assert!(!owner.purge_unwiped().await.unwrap());
+    }
+
+    /// Write the row of an unfinished wipe, as the transaction of a purge does.
+    async fn mark(owner: &mut LocalOwnerRepository) -> Result<(), StorageError> {
+        let mut tx = owner.store.begin_write().await?;
+        let result = tx
+            .execute_bound(MARK_UNWIPED, vec![Value::Text(UNWIPED.into())])
+            .await;
+        let result = tx.record(result);
+        tx.commit().await?;
+        result.map(drop)
+    }
+
+    /// A new SQLite file with no history.
+    async fn fixture(folder: &std::path::Path) -> LocalOwnerRepository {
+        let limits = crate::storage::Limits {
+            max_stored_bytes: 1 << 20,
+            max_output_bytes: 1 << 20,
+            max_total_stored_bytes: 1 << 20,
+            max_total_decoded_bytes: 1 << 20,
+        };
+        LocalOwnerRepository::initialize(
+            &folder.join("repository"),
+            super::super::InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-12-09 00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: limits,
+                parse_limits: crate::artifact::ParseLimits {
+                    input_bytes: 1 << 20,
+                    cards: 32,
+                    owned_bytes: 1 << 22,
+                    entries: 32,
+                },
+            },
+        )
+        .await
+        .unwrap()
     }
 
     /// The decoders of the rows refuse a row of another shape, and a cell that is not

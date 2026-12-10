@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.61.0:
+Done in 0.61.1:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
