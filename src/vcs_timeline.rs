@@ -18,7 +18,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 /// Preserve original grammar, UTF-8, storage, allocation, serialization and I/O causes.
 type Error = Box<dyn std::error::Error>;
 /// Exact supported grammar, shared by standalone help and option failures.
-const USAGE: &str = "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text]";
+const USAGE: &str = "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME]";
 /// The entries of a page when no limit is given, as `fossil timeline` prints 20 lines.
 const DEFAULT_LIMIT: usize = 20;
 /// The refusal of a limit that is not a decimal integer.
@@ -43,6 +43,8 @@ enum Request {
         limit: usize,
         /// Print text for a person, and not NDJSON.
         text: bool,
+        /// The value of `--compartment`, or `None` for every part.
+        compartment: Option<String>,
     },
 }
 
@@ -80,11 +82,12 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         return Ok(Request::Help);
     }
-    if args.len() > 10 {
+    if args.len() > 12 {
         return Err(USAGE.into());
     }
     let (mut repository, mut checkout, mut offset, mut limit) = (None, None, None, None);
     let mut text_format = None;
+    let mut compartment = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let Some(name) = arg.to_str().filter(|name| {
@@ -95,11 +98,22 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
                 "--limit",
                 "--offset",
                 "--format",
+                "--compartment",
             ]
             .contains(name)
         }) else {
             return Err(USAGE.into());
         };
+        if name == "--compartment" {
+            if compartment.is_some() {
+                return Err(USAGE.into());
+            }
+            compartment = Some(crate::vcs_open::compartment_name(
+                "timeline",
+                args.next().map(OsString::as_os_str),
+            )?);
+            continue;
+        }
         let value = args.next().ok_or("timeline option requires a value")?;
         let text = value.to_str().ok_or("timeline selector must be UTF-8")?;
         if name == "--repository" || name == "--checkout" {
@@ -137,6 +151,7 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
         offset: offset.unwrap_or(0),
         limit: limit.unwrap_or(DEFAULT_LIMIT),
         text: text_format.unwrap_or(false),
+        compartment,
     })
 }
 
@@ -144,7 +159,8 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
 ///
 /// A line that starts `===` gives the day, and each check-in has one line: the time,
 /// the first 10 letters of the hash, `*PRIVATE*` for a private check-in, the comment on
-/// one line, and the user and the tags. Unlike the NDJSON, the text may change.
+/// one line, and the user and the tags. A check-in C of a compartment also names its
+/// compartment. Unlike the NDJSON, the text may change.
 /// # Arguments
 /// * `rows` - The page, newest first.
 /// # Returns
@@ -173,6 +189,9 @@ pub(crate) fn text_page(rows: &[RecordedCheckin]) -> Result<Vec<u8>, Error> {
         if !row.tags.is_empty() {
             output.push_str(&format!(" tags: {}", row.tags.join(", ")));
         }
+        if row.compartment != MAIN {
+            output.push_str(&format!(" compartment: {}", row.compartment));
+        }
         output.push_str(")\n");
     }
     Ok(output.into_bytes())
@@ -195,7 +214,12 @@ struct JsonRow<'a> {
     branch: Option<&'a str>,
     /// The name of each `sym-` tag of the check-in, sorted by bytes.
     tags: &'a [String],
+    /// The name of the compartment of the check-in, `main` for the code.
+    compartment: &'a str,
 }
+
+/// The name of the compartment of the code.
+const MAIN: &str = "main";
 impl<'a> JsonRow<'a> {
     /// Borrow exact native bytes after strict UTF-8 conversion of every byte field.
     /// # Arguments
@@ -213,6 +237,7 @@ impl<'a> JsonRow<'a> {
             private: row.private,
             branch: row.branch.as_deref(),
             tags: &row.tags,
+            compartment: row.compartment.as_deref().unwrap_or(MAIN),
         })
     }
 }
@@ -220,8 +245,8 @@ impl<'a> JsonRow<'a> {
 /// Accumulate one checked worst-case row bound including exact fixed JSON syntax.
 /// # Arguments
 /// * `previous` - Complete bound already required by preceding rows.
-/// * `source` - Summed hash/date/actor/comment/branch/tag UTF-8 source bytes, each
-///   counted once.
+/// * `source` - Summed hash/date/actor/comment/branch/tag/compartment UTF-8 source
+///   bytes, each counted once.
 /// * `private` - Selects true (four bytes) or false (five bytes).
 /// * `tags` - The count of tags, each with two quotes and at most one comma.
 /// # Returns
@@ -229,8 +254,9 @@ impl<'a> JsonRow<'a> {
 /// # Errors
 /// Refuses multiplication/addition overflow or a capacity exceeding `isize::MAX`.
 fn row_bound(previous: usize, source: usize, private: bool, tags: usize) -> Result<usize, Error> {
-    // `,"branch":` and `null` or two quotes, then `,"tags":[` and `]`.
-    let fixed = if private { 61 } else { 62 } + 10 + 4 + 10;
+    // `,"branch":` and `null` or two quotes, then `,"tags":[` and `]`, then
+    // `,"compartment":` and two quotes.
+    let fixed = if private { 61 } else { 62 } + 10 + 4 + 10 + 17;
     previous
         .checked_add(source.checked_mul(6).ok_or("timeline JSON size overflow")?)
         .and_then(|value| value.checked_add(fixed))
@@ -260,6 +286,7 @@ fn output_bound(rows: &[RecordedCheckin], limit: usize) -> Result<usize, Error> 
             row.actor.len(),
             row.comment.len(),
             row.branch.map_or(0, str::len),
+            row.compartment.len(),
         ]
         .into_iter()
         .chain(row.tags.iter().map(String::len))
@@ -327,6 +354,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         offset,
         limit,
         text,
+        compartment,
     } = request(args)?
     else {
         return write_output(std::io::stdout().lock(), format!("{USAGE}\n").as_bytes());
@@ -336,12 +364,14 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         .block_on(crate::vcs_open::retry_locked(
             || {
                 let (repository, checkout) = (repository.clone(), checkout.clone());
+                let compartment = compartment.clone();
                 async move {
                     let (mut owner, view) =
                         crate::vcs_open::admit_existing_read(repository, checkout).await?;
                     owner
-                        .recorded_timeline_page(
+                        .recorded_timeline_part(
                             &view.checkout_id,
+                            compartment.as_deref(),
                             offset,
                             limit,
                             crate::vcs_open::limits(),
@@ -380,6 +410,7 @@ mod tests {
                 private,
                 branch: None,
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                compartment: None,
             };
         let rows = [
             checkin(
@@ -449,6 +480,7 @@ mod tests {
             private,
             branch: None,
             tags: Vec::new(),
+            compartment: None,
         }
     }
 
@@ -477,7 +509,7 @@ mod tests {
             vec!["--checkout", "work", "--repository", "../repo"],
         ] {
             assert!(
-                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false } if repository == std::path::Path::new("../repo") && checkout == "work")
+                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false, compartment: None } if repository == std::path::Path::new("../repo") && checkout == "work")
             );
         }
         // Outside a checkout, a missing flag is taken from no locator, so it is refused.
@@ -653,27 +685,28 @@ mod tests {
     /// # Panics
     /// Panics on a wrong fixed overhead, double-counted hash, reset ledger or permissive cap.
     fn independent_fixed_overhead_exact_one_under_per_row_and_zero() {
-        let true_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":true,\"branch\":null,\"tags\":[]}\n";
-        let false_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":false,\"branch\":null,\"tags\":[]}\n";
-        assert_eq!(true_skeleton.len(), 85);
-        assert_eq!(false_skeleton.len(), 86);
+        let true_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":true,\"branch\":null,\"tags\":[],\"compartment\":\"\"}\n";
+        let false_skeleton = b"{\"hash\":\"\",\"date\":\"\",\"actor\":\"\",\"comment\":\"\",\"private\":false,\"branch\":null,\"tags\":[],\"compartment\":\"\"}\n";
+        assert_eq!(true_skeleton.len(), 102);
+        assert_eq!(false_skeleton.len(), 103);
         let rows = [row(true), row(false)];
-        // Four one-byte source values per row: 6*(1+1+1+1) + literal syntax.
-        let expected = 2 * 6 * 4 + true_skeleton.len() + false_skeleton.len();
-        assert_eq!(output_bound(&rows, expected).unwrap(), 219);
+        // Four one-byte source values and the compartment `main` per row:
+        // 6*(1+1+1+1+4) + literal syntax.
+        let expected = 2 * 6 * 8 + true_skeleton.len() + false_skeleton.len();
+        assert_eq!(output_bound(&rows, expected).unwrap(), 301);
         // The cap bounds each row, and the page bounds the count of rows.
-        assert_eq!(output_bound(&rows, 110).unwrap(), 219);
-        assert!(output_bound(&rows, 109).is_err());
-        assert!(output_bound(&[row(true)], 109).is_ok());
+        assert_eq!(output_bound(&rows, 151).unwrap(), 301);
+        assert!(output_bound(&rows, 150).is_err());
+        assert!(output_bound(&[row(true)], 150).is_ok());
         let output = serialize(&rows, expected).unwrap();
-        assert_eq!(output, b"{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":true,\"branch\":null,\"tags\":[]}\n{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":false,\"branch\":null,\"tags\":[]}\n");
+        assert_eq!(output, b"{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":true,\"branch\":null,\"tags\":[],\"compartment\":\"main\"}\n{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"U\",\"comment\":\"C\",\"private\":false,\"branch\":null,\"tags\":[],\"compartment\":\"main\"}\n");
         assert_eq!(
             output.capacity(),
             expected,
             "serialization must fit its single reservation"
         );
-        assert_eq!(serialize(&rows, 110).unwrap(), output);
-        assert!(serialize(&rows, 109).is_err());
+        assert_eq!(serialize(&rows, 151).unwrap(), output);
+        assert!(serialize(&rows, 150).is_err());
         assert_eq!(output_bound(&[], 0).unwrap(), 0);
         assert!(serialize(&[], 0).unwrap().is_empty());
         // A branch and tags count their bytes six times and three bytes of syntax for
@@ -682,12 +715,12 @@ mod tests {
         named.branch = Some("trunk".into());
         named.tags = vec!["trunk".into(), "v1".into()];
         let bound = output_bound(std::slice::from_ref(&named), usize::MAX).unwrap();
-        assert_eq!(bound, 6 * (4 + 5 + 5 + 2) + 86 + 6);
+        assert_eq!(bound, 6 * (4 + 5 + 5 + 2 + 4) + 103 + 6);
         let output = serialize(std::slice::from_ref(&named), bound).unwrap();
         assert!(output.len() <= bound);
         assert!(
             output.ends_with(
-                b",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\",\"v1\"]}\n"
+                b",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\",\"v1\"],\"compartment\":\"main\"}\n"
             )
         );
         assert!(row_bound(0, usize::MAX, false, 0).is_err());
@@ -706,14 +739,14 @@ mod tests {
         row.comment = "é雪\"\\".as_bytes().to_vec();
         let actor_pointer = row.actor.as_ptr();
         let comment_pointer = row.comment.as_ptr();
-        // h1 + D1 + nine control bytes + é2/雪3/quote1/backslash1 =18.
-        let expected_bound = 6 * 18 + 85;
+        // h1 + D1 + nine control bytes + é2/雪3/quote1/backslash1 + main4 =22.
+        let expected_bound = 6 * 22 + 102;
         assert_eq!(
             output_bound(std::slice::from_ref(&row), expected_bound).unwrap(),
-            193
+            234
         );
         let output = serialize(std::slice::from_ref(&row), expected_bound).unwrap();
-        assert_eq!(output, "{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\",\"comment\":\"é雪\\\"\\\\\",\"private\":true,\"branch\":null,\"tags\":[]}\n".as_bytes());
+        assert_eq!(output, "{\"hash\":\"h\",\"date\":\"D\",\"actor\":\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\",\"comment\":\"é雪\\\"\\\\\",\"private\":true,\"branch\":null,\"tags\":[],\"compartment\":\"main\"}\n".as_bytes());
         assert_eq!(row.actor.as_ptr(), actor_pointer);
         assert_eq!(row.comment.as_ptr(), comment_pointer);
         assert_eq!(output.capacity(), expected_bound);

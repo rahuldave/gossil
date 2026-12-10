@@ -204,9 +204,9 @@ such a check-in `*PRIVATE*`. `gos v info` prints the check-in of the working cop
 
 ```text
 $ gos v timeline
-{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"]}
-{"hash":"c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"plans","tags":["plans"]}
-{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
+{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"],"compartment":"main"}
+{"hash":"c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6","date":"2026-12-01T09:01:00","actor":"me","comment":"Plan the greeting script","private":true,"branch":"plans","tags":["plans"],"compartment":"main"}
+{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"],"compartment":"main"}
 $ gos v timeline --format text
 === 2026-12-01 ===
 09:02:00 [775d7f9704] *PRIVATE* Plan the argument (user: me tags: plans)
@@ -366,9 +366,9 @@ lines:
 
 ```text
 $ gos v log --limit 3
-{"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false,"branch":"trunk","tags":["trunk"]}
-{"hash":"51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"plans","tags":["plans"]}
-{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"]}
+{"hash":"c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45","date":"2026-12-01T09:04:00.000","actor":"me","comment":"Add the greeting script","private":false,"branch":"trunk","tags":["trunk"],"compartment":"main"}
+{"hash":"51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270","date":"2026-12-01T09:03:00","actor":"me","comment":"Answer the questions","private":true,"branch":"plans","tags":["plans"],"compartment":"main"}
+{"hash":"775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801","date":"2026-12-01T09:02:00","actor":"me","comment":"Plan the argument","private":true,"branch":"plans","tags":["plans"],"compartment":"main"}
 ```
 
 `gos v branch list` lists the branches, with `#` before a private branch and `*` before the branch of
@@ -691,7 +691,7 @@ trunk
 try-next
 v0.1=first release
 $ gos v tag find v0.1
-{"hash":"5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"]}
+{"hash":"5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"],"compartment":"main"}
 ```
 
 `v0.1` now works as a version name in every command, such as `gos v update v0.1`. `gos v commit --tag
@@ -774,6 +774,26 @@ $ gos v commit --comment "Log the session" --date-override 2026-12-01T09:14:30
 Recorded private check-in of the compartment agent: 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d
 User: me (from USER)
 ```
+
+`gos v status` lists the code first, then the working files of each compartment under a heading that
+names the check-in of the compartment. `gos v log --compartment agent` lists the check-ins of that
+compartment only, and `--compartment main` would list those of the code:
+
+```text
+$ gos v status
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+Compartment agent at check-in 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d:
+R	".agents/session.log"
+$ gos v log --compartment agent --format text
+=== 2026-12-01 ===
+09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk compartment: agent)
+```
+
+`gos v diff` and `gos v cat` read the compartments too. The
+[command reference](cli.md#read-the-code-and-the-compartments) gives the rules.
 
 A stock clone gets no working file of the agent, because each check-in of the compartment is private:
 

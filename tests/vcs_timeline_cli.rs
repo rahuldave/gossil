@@ -362,7 +362,7 @@ fn initial_timeline_reports_root_and_preserves_state() {
         .as_bytes(),
     );
     assert_eq!(native, expected_native);
-    let expected = format!("{{\"hash\":\"{hash}\",\"date\":\"2026-11-20T00:00:00.000\",\"actor\":\"Timeline Owner\",\"comment\":\"initial empty check-in\",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}}\n").into_bytes();
+    let expected = format!("{{\"hash\":\"{hash}\",\"date\":\"2026-11-20T00:00:00.000\",\"actor\":\"Timeline Owner\",\"comment\":\"initial empty check-in\",\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"],\"compartment\":\"main\"}}\n").into_bytes();
     let before = sql(snapshot(&repo));
     let files = tree(&root);
     assert!(root.join(".gossil/checkout.json").is_file());
@@ -521,7 +521,7 @@ fn ndjson(
     branch: &str,
 ) -> String {
     format!(
-        "{{\"hash\":{},\"date\":{},\"actor\":{},\"comment\":{},\"private\":{private},\"branch\":{},\"tags\":[{}]}}\n",
+        "{{\"hash\":{},\"date\":{},\"actor\":{},\"comment\":{},\"private\":{private},\"branch\":{},\"tags\":[{}],\"compartment\":\"main\"}}\n",
         serde_json::to_string(hash).unwrap(),
         serde_json::to_string(date).unwrap(),
         serde_json::to_string(actor).unwrap(),

@@ -47,6 +47,9 @@ struct Options {
     walk: crate::storage::AddOptions,
     /// Read and hash every file, which only `status` takes, as `fossil status --hash`.
     hash: bool,
+    /// The value of `--compartment`, which only `status` takes, or `None` for the code
+    /// and every compartment.
+    compartment: Option<String>,
 }
 /// Parse exact long options; reject unsupported status paths and ambiguous selections.
 /// # Arguments
@@ -65,11 +68,19 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
     let mut walk = crate::storage::AddOptions::default();
     let mut dotfiles = false;
     let mut hash = false;
+    let mut compartment = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         // `--hash` alone takes no value, as in `fossil status`.
         if arg == "--hash" && verb == Verb::Status && !hash {
             hash = true;
+            continue;
+        }
+        if arg == "--compartment" && verb == Verb::Status && compartment.is_none() {
+            compartment = Some(crate::vcs_open::compartment_name(
+                "status",
+                args.next().map(OsString::as_os_str),
+            )?);
             continue;
         }
         // `--dotfiles` alone takes no value, as in `fossil add`.
@@ -138,6 +149,7 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
         paths: crate::vcs_open::tree_paths(paths)?,
         walk,
         hash,
+        compartment,
     })
 }
 /// Give the usage line of a command.
@@ -153,7 +165,9 @@ fn usage(verb: Verb) -> &'static str {
         Verb::Remove => {
             "Usage: gos v rm [--repository REPO] [--checkout ID] --path PATH [--path PATH ...]"
         }
-        Verb::Status => "Usage: gos v status [--repository REPO] [--checkout ID] [--hash]",
+        Verb::Status => {
+            "Usage: gos v status [--repository REPO] [--checkout ID] [--hash] [--compartment NAME]"
+        }
     }
 }
 
@@ -481,16 +495,35 @@ where
             }
             // Status reads a file only when its size, time, inode and change time do not
             // show that it is unchanged, or with --hash. Add and rm list after their write without a read.
-            let changes = owner
-                .checkout_changes(
-                    &view.checkout_id,
-                    options.hash,
-                    crate::vcs_open::limits(),
-                    limits(),
-                )
-                .await?;
-            // Status names each other open leaf of the branch of the working copy.
-            let stock = if verb == Verb::Status {
+            let changes = if verb == Verb::Status {
+                owner
+                    .checkout_status(
+                        &view.checkout_id,
+                        options.hash,
+                        options.compartment.as_deref(),
+                        crate::vcs_open::limits(),
+                        limits(),
+                    )
+                    .await?
+            } else {
+                crate::storage::CheckoutStatus {
+                    code: Some(
+                        owner
+                            .checkout_changes(
+                                &view.checkout_id,
+                                false,
+                                crate::vcs_open::limits(),
+                                limits(),
+                            )
+                            .await?,
+                    ),
+                    compartments: Vec::new(),
+                    note: None,
+                }
+            };
+            // Status names each other open leaf of the branch of the working copy, when
+            // it covers the code.
+            let stock = if verb == Verb::Status && changes.code.is_some() {
                 owner
                     .other_leaves(&view.checkout_id, crate::vcs_open::limits())
                     .await?
@@ -509,6 +542,9 @@ where
     for warning in warnings {
         eprintln!("{warning}");
     }
+    if let Some(note) = &changes.note {
+        eprintln!("{note}");
+    }
     use std::io::Write;
     let mut output = std::io::stdout().lock();
     writeln!(output, "{HEADING}")?;
@@ -519,13 +555,30 @@ where
     } else {
         Vec::new()
     };
-    for change in changes {
+    for change in changes.code.iter().flatten() {
         let shown = crate::vcs_open::from_here(&change.path, &below);
         let state = letter(change.state);
         writeln!(output, "{state}\t{shown:?}")?;
     }
     for leaf in stock {
         writeln!(output, "{}", leaf_line(&leaf))?;
+    }
+    // Each compartment that the working copy shows, as a group with its heading, when it
+    // has a working file or a note, or when --compartment names it.
+    let named = changes.code.is_none();
+    for part in &changes.compartments {
+        let note = compartment_note(part);
+        if part.changes.is_empty() && note.is_none() && !named {
+            continue;
+        }
+        writeln!(output, "{}", compartment_heading(part))?;
+        for change in &part.changes {
+            let shown = crate::vcs_open::from_here(&change.path, &below);
+            writeln!(output, "{}\t{shown:?}", letter(change.state))?;
+        }
+        if let Some(note) = note {
+            writeln!(output, "{note}")?;
+        }
     }
     Ok(if held {
         std::process::ExitCode::from(HELD_STATUS)
@@ -553,6 +606,43 @@ fn letter(state: crate::storage::TrackedState) -> &'static str {
         TrackedState::Removed => "D",
         TrackedState::Missing => "!",
     }
+}
+
+/// Give the heading of the group of a compartment in `status`.
+/// # Arguments
+/// * `part` - The compartment.
+/// # Returns
+/// The heading, which names the compartment and the check-in C that the working copy
+/// shows.
+fn compartment_heading(part: &crate::storage::CompartmentStatus) -> String {
+    match &part.shown {
+        Some(hash) => format!("Compartment {} at check-in {hash}:", part.name),
+        None => format!("Compartment {}, with no check-in yet:", part.name),
+    }
+}
+
+/// Give the note of `status` for a compartment that is behind the tip of its branch.
+/// # Arguments
+/// * `part` - The compartment.
+/// # Returns
+/// A `NOTE` that the compartment stays at its C, with the reason, when the working copy
+/// cannot take the tip in. A `NOTE` that names the tip and `gos v update` when it can.
+/// `None` when the working copy shows the tip.
+fn compartment_note(part: &crate::storage::CompartmentStatus) -> Option<String> {
+    let tip = part
+        .tip
+        .as_ref()
+        .filter(|tip| part.shown.as_ref() != Some(*tip))?;
+    Some(match &part.held {
+        Some(reason) => format!(
+            "NOTE: the compartment {} stays behind the tip of its branch, {tip}: {reason}.",
+            part.name
+        ),
+        None => format!(
+            "NOTE: the compartment {} is behind the tip of its branch, {tip}. Run gos v update, or commit, to take it in.",
+            part.name
+        ),
+    })
 }
 
 /// Give the line of `status` for another open leaf of the branch of the working copy.
@@ -816,7 +906,7 @@ mod tests {
         extra.extend(["--path", "a"]);
         assert_eq!(
             options(&args(&extra), false).err().unwrap().to_string(),
-            "status does not know the option --path\nUsage: gos v status [--repository REPO] [--checkout ID] [--hash]"
+            "status does not know the option --path\nUsage: gos v status [--repository REPO] [--checkout ID] [--hash] [--compartment NAME]"
         );
         // A positional file of status, add and rm names what the command takes.
         let mut file = base.to_vec();

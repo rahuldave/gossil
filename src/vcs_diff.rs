@@ -18,7 +18,7 @@ type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
 const USAGE: &str = "Usage: gos v diff [--repository REPO] [--checkout ID] [--path PATH ...] \
-[-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose]";
+[-r|--from VERSION [--to VERSION]] [--compartment NAME] [-c|--context N] [--brief] [-v|--verbose]";
 
 /// The flags of `fossil diff` that this build refuses with status 69.
 const REFUSED: &[&str] = &[
@@ -85,11 +85,13 @@ struct Options {
     brief: bool,
     /// Whether `-v`/`--verbose` asks for the whole text of an added, removed or missing file.
     verbose: bool,
+    /// The value of `--compartment`, or `None` for the code and every compartment.
+    compartment: Option<String>,
 }
 
 /// The options of `diff` that take a value, which Fossil's `find_option` also takes as
 /// `--NAME=VALUE`.
-const VALUED: &[&str] = &["--path", "--from", "--to", "--context"];
+const VALUED: &[&str] = &["--path", "--from", "--to", "--context", "--compartment"];
 
 /// Take the UTF-8 value of an option.
 /// # Arguments
@@ -125,6 +127,7 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
     // Fossil's `diff_options` takes one of `-v`, `--verbose`, `-N` and `--new-file`, and
     // refuses a second.
     let mut verbose = false;
+    let mut compartment = None;
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -171,6 +174,12 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
             "-c" | "--context" if context.is_none() => {
                 context = Some(value(next().as_ref(), text, "N")?);
             }
+            "--compartment" if compartment.is_none() => {
+                compartment = Some(crate::vcs_open::compartment_name(
+                    "diff",
+                    next().as_deref(),
+                )?);
+            }
             "--brief" if !brief => brief = true,
             "-v" | "--verbose" | "-N" | "--new-file" if !verbose => verbose = true,
             // Gossil has no external diff program, so the internal diff is the only one.
@@ -197,6 +206,7 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
         context: crate::diff::unified::context_lines(context.as_deref()),
         brief,
         verbose,
+        compartment,
     })
 }
 
@@ -263,6 +273,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                         brief: options.brief,
                         verbose: options.verbose,
                         context: options.context,
+                        compartment: options.compartment.as_deref(),
                     },
                     crate::vcs_open::limits(),
                     tracking,
@@ -271,7 +282,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 .await;
             // The text before a refusal goes out before the refusal, as in Fossil.
             stdout.flush()?;
-            result?;
+            if let Some(note) = result? {
+                eprintln!("{note}");
+            }
             Ok::<(), Error>(())
         }
     };
@@ -314,6 +327,7 @@ mod tests {
                 context: 5,
                 brief: false,
                 verbose: false,
+                compartment: None,
             }
         );
         let full = options(

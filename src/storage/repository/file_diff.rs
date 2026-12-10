@@ -11,6 +11,9 @@
 //! ## Recommendations
 //! Give the output to a buffered writer, as it comes. The diff holds in memory only the
 //! two versions of one file at a time.
+use super::compartment_read::{
+    ReadParts, ReadVersion, ReadWork, part_at, read_parts, read_version,
+};
 use super::recorded_history::RecordedFile;
 use super::tracking::{TrackingLimits, capture};
 use super::update::Line;
@@ -32,6 +35,9 @@ pub struct DiffRequest<'a> {
     pub verbose: bool,
     /// The lines of context, from [`crate::diff::unified::context_lines`].
     pub context: i32,
+    /// The value of `--compartment`: `main` for the code, the name of one compartment,
+    /// or `None` for the code and every compartment.
+    pub compartment: Option<&'a str>,
 }
 
 /// The limits of the line diff of one pair of files.
@@ -128,10 +134,12 @@ struct Printer<'o> {
     brief: bool,
     /// The lines of context.
     context: i32,
+    /// The line of the part, which the next write prints first.
+    header: Option<String>,
 }
 
 impl Printer<'_> {
-    /// Write bytes.
+    /// Write bytes, after the line of the part when it is still to print.
     /// # Arguments
     /// * `bytes` - The bytes.
     /// # Returns
@@ -139,6 +147,9 @@ impl Printer<'_> {
     /// # Errors
     /// Refuses a failed write.
     fn put(&mut self, bytes: &[u8]) -> Result<(), StorageError> {
+        if let Some(header) = self.header.take() {
+            put(self.out, header.as_bytes())?;
+        }
         put(self.out, bytes)
     }
 
@@ -369,36 +380,6 @@ fn work_rows<'a>(
     rows
 }
 
-/// Read the files of a version that a name selects, in path order.
-/// # Arguments
-/// * `tx` - The read transaction.
-/// * `principal` - The owner.
-/// * `line` - The branches of the history and the version of the checkout.
-/// * `name` - The version name, or `None` for the version of the checkout.
-/// * `limits` - The ceilings of one artifact and one row.
-/// * `work` - The operation ledger.
-/// * `parse` - The parser ledger.
-/// # Returns
-/// The files.
-/// # Errors
-/// Refuses an unknown or ambiguous name and a version that does not parse.
-async fn files_of(
-    tx: &mut crate::storage::WriteTransaction<'_>,
-    principal: &crate::storage::policy::Principal,
-    line: &Line,
-    name: Option<&str>,
-    limits: AdmissionLimits,
-    work: &mut crate::storage::content::Budget,
-    parse: &mut super::ParseWork,
-) -> Result<Vec<RecordedFile>, StorageError> {
-    let mut files = line
-        .named_tree(tx, principal, name, limits, work, parse)
-        .await?
-        .files;
-    files.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-    Ok(files)
-}
-
 /// Read the bytes of a file of a version through the chain reader.
 /// # Arguments
 /// * `tx` - The read transaction.
@@ -433,6 +414,46 @@ async fn read_file(
     }
 }
 
+/// What one part of a diff compares: the code, or one compartment.
+struct Part {
+    /// The line that names the commits of the part, printed before its first output.
+    /// The code has none, unless a version of a compartment chose its commit.
+    header: Option<String>,
+    /// The registry ID of the compartment, or `None` for the code.
+    owner: Option<String>,
+    /// The files of the old side: the version of `--from`, or the version that the
+    /// working copy shows of the part, in byte order of path.
+    old: Vec<RecordedFile>,
+    /// The files of the version of `--to`, when there is one.
+    new: Option<Vec<RecordedFile>>,
+    /// The files of the version that the working copy shows of the part, for a diff
+    /// with the working files.
+    current: Vec<RecordedFile>,
+}
+
+/// Name a commit of a part in the line of the part.
+/// # Arguments
+/// * `commit` - The commit, or `None` when the part has none.
+/// # Returns
+/// `check-in HASH`, or `no check-in`.
+fn commit_words(commit: Option<&super::recorded_history::RecordedCommit>) -> String {
+    commit.map_or_else(
+        || "no check-in".to_owned(),
+        |commit| format!("check-in {}", commit.hash),
+    )
+}
+
+/// Give the files of a commit in byte order of path, or none.
+/// # Arguments
+/// * `commit` - The commit, or `None`.
+/// # Returns
+/// The files.
+fn sorted_files(commit: Option<super::recorded_history::RecordedCommit>) -> Vec<RecordedFile> {
+    let mut files = commit.map_or_else(Vec::new, |commit| commit.files);
+    files.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    files
+}
+
 impl LocalOwnerRepository {
     /// Show the changes of files between two versions, or between a version and the
     /// working files, and give the text to `out` as it comes.
@@ -446,6 +467,13 @@ impl LocalOwnerRepository {
     /// through the checkout root. It reads each version of a file through the chain
     /// reader.
     ///
+    /// It shows the code first, then each compartment that the working copy shows, in
+    /// the order of its registry ID, or only the part that `compartment` names (D1 of the
+    /// compartment addressing amendment). Each compartment starts with a line
+    /// `COMPARTMENT NAME: from OLD to NEW` before its first change. A version names a
+    /// check-in of one part, and each other part takes its commit at the date of that
+    /// version. So the code has that line too when a version names a check-in C.
+    ///
     /// When a named path matched no file to show, and nothing is at that path under
     /// the root, the method refuses the path. Like Fossil, it gives the refusal
     /// `not found: 'PATH'` after the output. It does not refuse a named file that
@@ -457,13 +485,15 @@ impl LocalOwnerRepository {
     /// * `tracking` - The path ceilings.
     /// * `out` - Takes the text.
     /// # Returns
-    /// Success after `out` took the text.
+    /// A note when the read shows the code only, because the proof refuses the state of
+    /// the compartments, after `out` took the text.
     /// # Errors
     /// Refuses `--to` without `--from`, an invalid path, an unknown or ambiguous
-    /// version name, a named path that matched nothing, a file over the ceiling of one
-    /// artifact and corrupt content. It also refuses a working file that changes while
-    /// the method reads it, the checks of each command and filesystem failures. A
-    /// failure of `out` stops the diff with that failure as its cause.
+    /// version name, an unknown compartment, a named path that matched nothing, a file
+    /// over the ceiling of one artifact and corrupt content. It also refuses a working
+    /// file that changes while the method reads it, the checks of each command and
+    /// filesystem failures. A failure of `out` stops the diff with that failure as its
+    /// cause.
     /// # Examples
     /// ```no_run
     /// async fn changes(owner: &mut gossil::storage::LocalOwnerRepository,
@@ -471,6 +501,7 @@ impl LocalOwnerRepository {
     ///     let mut text = Vec::new();
     ///     let request = gossil::storage::DiffRequest {
     ///         from: None, to: None, paths: &[], brief: false, verbose: false, context: 5,
+    ///         compartment: None,
     ///     };
     ///     owner.diff_files("work", request, limits, tracking, &mut |chunk| {
     ///         text.extend_from_slice(chunk);
@@ -478,6 +509,10 @@ impl LocalOwnerRepository {
     ///     }).await.unwrap();
     /// }
     /// ```
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one read transaction selects the parts and shows each as fossil diff does"
+    )]
     pub async fn diff_files(
         &mut self,
         checkout: &str,
@@ -485,7 +520,7 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
         out: Out<'_>,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Option<String>, StorageError> {
         if request.to.is_some() && request.from.is_none() {
             return Err(StorageError::state("must use --from if --to is present"));
         }
@@ -502,6 +537,7 @@ impl LocalOwnerRepository {
             out,
             brief: request.brief,
             context: request.context,
+            header: None,
         };
         let mut tx = self.store.begin_read().await?;
         let result = async {
@@ -513,6 +549,18 @@ impl LocalOwnerRepository {
             let view = tx
                 .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
+            let scope = tx
+                .read_scope("diff", request.compartment, &mut work)
+                .await?;
+            let ReadParts { shown, scope, note } = read_parts(
+                &mut tx,
+                &self.principal,
+                checkout,
+                scope,
+                limits,
+                (&mut work, &mut parse),
+            )
+            .await?;
             let line = Line::read(
                 &mut tx,
                 &self.principal,
@@ -523,93 +571,134 @@ impl LocalOwnerRepository {
             )
             .await?;
             let principal = &self.principal;
-            let from = files_of(
-                &mut tx,
-                principal,
-                &line,
-                request.from,
-                limits,
-                &mut work,
-                &mut parse,
-            )
-            .await?;
-            if let Some(to) = request.to {
-                let to = files_of(
-                    &mut tx,
+            // The commits of each part that the command covers: the code first, then
+            // each compartment in the order of its registry ID.
+            let mut parts = Vec::new();
+            {
+                let mut read = ReadWork {
                     principal,
-                    &line,
-                    Some(to),
                     limits,
-                    &mut work,
-                    &mut parse,
-                )
-                .await?;
-                let (mut i, mut j) = (0, 0);
-                while i < from.len() || j < to.len() {
-                    let order = match (from.get(i), to.get(j)) {
-                        (Some(a), Some(b)) => a.path.as_bytes().cmp(b.path.as_bytes()),
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        _ => std::cmp::Ordering::Greater,
+                    work: &mut work,
+                    parse: &mut parse,
+                };
+                let mut version = async |name: Option<&str>| match name {
+                    Some(name) => read_version(&mut tx, &line, name, &mut read)
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                };
+                let from = version(request.from).await?;
+                let to = version(request.to).await?;
+                let dated = |version: &Option<ReadVersion>| {
+                    version
+                        .as_ref()
+                        .is_some_and(|version| version.owner.is_some())
+                };
+                let code_header = dated(&from) || dated(&to);
+                let mut read = ReadWork {
+                    principal,
+                    limits,
+                    work: &mut work,
+                    parse: &mut parse,
+                };
+                let all = std::iter::once(None).chain(shown.iter().map(Some));
+                for part in all.filter(|part| scope.covers(part.map(|c| c.id.as_str()))) {
+                    let current = part_at(&mut tx, &line, part, None, &mut read).await?;
+                    let old = match &from {
+                        Some(from) => part_at(&mut tx, &line, part, Some(from), &mut read).await?,
+                        None => current.clone(),
                     };
-                    let (old, new, side) = match order {
-                        std::cmp::Ordering::Less => {
-                            i += 1;
-                            (Some(&from[i - 1]), None, Side::Deleted)
-                        }
-                        std::cmp::Ordering::Greater => {
-                            j += 1;
-                            (None, Some(&to[j - 1]), Side::Added)
-                        }
-                        std::cmp::Ordering::Equal => {
-                            i += 1;
-                            j += 1;
-                            (Some(&from[i - 1]), Some(&to[j - 1]), Side::Both)
-                        }
+                    let new = match &to {
+                        Some(to) => Some(part_at(&mut tx, &line, part, Some(to), &mut read).await?),
+                        None => None,
                     };
-                    let path = old.or(new).map_or("", |file| file.path.as_str());
-                    if !filter.matches(path) {
-                        continue;
-                    }
-                    match side {
-                        Side::Deleted => printer.put(format!("DELETED {path}\n").as_bytes())?,
-                        Side::Added => printer.put(format!("ADDED   {path}\n").as_bytes())?,
-                        Side::Both if old.map(|f| &f.hash) == new.map(|f| &f.hash) => continue,
-                        Side::Both if request.brief => {
-                            printer.put(format!("CHANGED {path}\n").as_bytes())?;
-                            continue;
-                        }
-                        Side::Both => {}
-                    }
-                    if request.brief || (side != Side::Both && !request.verbose) {
-                        continue;
-                    }
-                    printer.index(path)?;
-                    let old = read_file(&mut tx, principal, old, &mut work).await?;
-                    let new = read_file(&mut tx, principal, new, &mut work).await?;
-                    printer.versions(&old, &new, path, side)?;
+                    let name = part.map_or("main", |c| c.name.as_str());
+                    let header = (part.is_some() || code_header).then(|| {
+                        format!(
+                            "COMPARTMENT {name}: from {} to {}\n",
+                            commit_words(old.as_ref()),
+                            new.as_ref().map_or_else(
+                                || "the working files".to_owned(),
+                                |new| commit_words(new.as_ref())
+                            )
+                        )
+                    });
+                    parts.push(Part {
+                        header,
+                        owner: part.map(|c| c.id.clone()),
+                        old: sorted_files(old),
+                        new: new.map(sorted_files),
+                        current: sorted_files(current),
+                    });
                 }
             }
-            let changes = if request.to.is_none() {
-                tx.classify_tracked(
+            if request.to.is_some() {
+                for part in &parts {
+                    printer.header = part.header.clone();
+                    let (from, to) = (&part.old, part.new.as_deref().unwrap_or_default());
+                    let (mut i, mut j) = (0, 0);
+                    while i < from.len() || j < to.len() {
+                        let order = match (from.get(i), to.get(j)) {
+                            (Some(a), Some(b)) => a.path.as_bytes().cmp(b.path.as_bytes()),
+                            (Some(_), None) => std::cmp::Ordering::Less,
+                            _ => std::cmp::Ordering::Greater,
+                        };
+                        let (old, new, side) = match order {
+                            std::cmp::Ordering::Less => {
+                                i += 1;
+                                (Some(&from[i - 1]), None, Side::Deleted)
+                            }
+                            std::cmp::Ordering::Greater => {
+                                j += 1;
+                                (None, Some(&to[j - 1]), Side::Added)
+                            }
+                            std::cmp::Ordering::Equal => {
+                                i += 1;
+                                j += 1;
+                                (Some(&from[i - 1]), Some(&to[j - 1]), Side::Both)
+                            }
+                        };
+                        let path = old.or(new).map_or("", |file| file.path.as_str());
+                        if !filter.matches(path) {
+                            continue;
+                        }
+                        match side {
+                            Side::Deleted => printer.put(format!("DELETED {path}\n").as_bytes())?,
+                            Side::Added => printer.put(format!("ADDED   {path}\n").as_bytes())?,
+                            Side::Both if old.map(|f| &f.hash) == new.map(|f| &f.hash) => continue,
+                            Side::Both if request.brief => {
+                                printer.put(format!("CHANGED {path}\n").as_bytes())?;
+                                continue;
+                            }
+                            Side::Both => {}
+                        }
+                        if request.brief || (side != Side::Both && !request.verbose) {
+                            continue;
+                        }
+                        printer.index(path)?;
+                        let old = read_file(&mut tx, principal, old, &mut work).await?;
+                        let new = read_file(&mut tx, principal, new, &mut work).await?;
+                        printer.versions(&old, &new, path, side)?;
+                    }
+                }
+            }
+            let classified = if request.to.is_none() {
+                tx.classify_scoped(
                     checkout,
                     &view.registered_root,
-                    false,
-                    largest,
+                    (false, largest),
                     tracking,
                     &mut work,
-                )
-                .await?
-                .changes
-            } else {
-                Vec::new()
-            };
-            let current = if request.to.is_none() && request.from.is_some() {
-                files_of(
-                    &mut tx, principal, &line, None, limits, &mut work, &mut parse,
+                    &|owner| scope.covers(owner),
                 )
                 .await?
             } else {
-                Vec::new()
+                super::edits::Classified {
+                    changes: Vec::new(),
+                    owners: Vec::new(),
+                    unreadable: None,
+                    denied: None,
+                }
             };
             let root = tx
                 .open_tracking_root(checkout, &view.registered_root, &mut work)
@@ -622,7 +711,11 @@ impl LocalOwnerRepository {
             // that is no longer an ordinary file, before any output and whatever the
             // named paths.
             let mut odd = String::new();
-            for change in changes.iter().filter(|c| c.state == TrackedState::Edited) {
+            for change in classified
+                .changes
+                .iter()
+                .filter(|c| c.state == TrackedState::Edited)
+            {
                 if !pass.ordinary(&change.path)? {
                     let full = pass.full_name(&change.path);
                     odd.push_str(&format!("not an ordinary file: {full}\n"));
@@ -633,21 +726,20 @@ impl LocalOwnerRepository {
                     "{odd}abort due to prior errors"
                 )));
             }
-            // Without a version, each working file of a compartment is compared with the
-            // version that its row holds, of the check-in C that the working copy shows.
-            let mut owned = Vec::new();
-            if request.to.is_none() && request.from.is_none() {
-                owned = from.clone();
-                owned.extend(tx.owned_files(checkout, limits, &mut work).await?);
-                owned.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-            }
-            if request.to.is_none() {
-                let (current, from) = if request.from.is_some() {
-                    (current.as_slice(), Some(from.as_slice()))
-                } else {
-                    (owned.as_slice(), None)
-                };
-                for row in work_rows(&changes, current, from) {
+            for part in parts.iter().filter(|_| request.to.is_none()) {
+                printer.header = part.header.clone();
+                // The tracked paths of the part, in path order.
+                let changes: Vec<super::TrackedChange> = classified
+                    .changes
+                    .iter()
+                    .zip(&classified.owners)
+                    .filter(|(_, owner)| *owner == &part.owner)
+                    .map(|(change, _)| change.clone())
+                    .collect();
+                // Without a version, each working file is compared with the version that
+                // its part shows: the head of the code, or the C of its compartment.
+                let from = request.from.is_some().then_some(part.old.as_slice());
+                for row in work_rows(&changes, &part.current, from) {
                     if !filter.matches(row.path) {
                         continue;
                     }
@@ -735,7 +827,7 @@ impl LocalOwnerRepository {
                 }
             }
             pass.finish()?;
-            Ok(())
+            Ok(note)
         }
         .await;
         let result = tx.record(result);

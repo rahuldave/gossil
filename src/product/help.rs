@@ -79,8 +79,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["status"],
-        usage: "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash]",
-        summary: "List the tracked files and their state, such as edited, removed or missing",
+        usage: "Usage: gossil vcs status [--repository REPO] [--checkout ID] [--hash] [--compartment NAME]",
+        summary: "List the tracked files and their state, such as edited, removed or missing: the code first, then a group for each compartment, which says when the compartment is behind the tip of its branch; --compartment NAME lists one part, and main names the code",
         own_help: false,
     },
     VcsCommand {
@@ -115,20 +115,20 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["timeline", "log"],
-        usage: "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text]",
-        summary: "Print recorded check-ins as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise",
+        usage: "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME]",
+        summary: "Print recorded check-ins of the code and of each compartment as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise; --compartment NAME lists one part, and main names the code",
         own_help: true,
     },
     VcsCommand {
         names: &["cat"],
-        usage: "Usage: gossil vcs cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r|--revision VERSION]",
-        summary: "Print recorded files of a version, the version of the checkout by default, as fossil cat does",
+        usage: "Usage: gossil vcs cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r|--revision VERSION] [--compartment NAME]",
+        summary: "Print recorded files of a version, the version of the checkout by default, as fossil cat does; a path of a compartment comes from its check-in at that version",
         own_help: false,
     },
     VcsCommand {
         names: &["diff"],
-        usage: "Usage: gossil vcs diff [--repository REPO] [--checkout ID] [--path PATH ...] [-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose]",
-        summary: "Show the changes of the working files, or between two versions, as fossil diff does",
+        usage: "Usage: gossil vcs diff [--repository REPO] [--checkout ID] [--path PATH ...] [-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose] [--compartment NAME]",
+        summary: "Show the changes of the working files, or between two versions, as fossil diff does: the code first, then each compartment under a line that names its check-ins",
         own_help: false,
     },
     VcsCommand {

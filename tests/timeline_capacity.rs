@@ -339,9 +339,9 @@ async fn a_long_history_prints_pages() {
         );
         assert!(line.contains(&comment), "{line}");
     }
-    assert!(
-        all[CHECKINS].ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}\n")
-    );
+    assert!(all[CHECKINS].ends_with(
+        "\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"],\"compartment\":\"main\"}\n"
+    ));
     // The default page is the newest 20 entries, the same through each form and verb.
     let newest = all[..20].concat();
     for form in forms() {
@@ -630,7 +630,7 @@ fn a_bad_limit_or_offset_exits_1() {
             // Before the first check-in the root is the only entry.
             let root = ok(page(home, form, verb, &["-n", "1"]));
             assert!(
-                root.ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}\n")
+                root.ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"],\"compartment\":\"main\"}\n")
             );
             assert_eq!(root.lines().count(), 1);
             assert_eq!(ok(page(home, form, verb, &["--offset", "1"])), "");

@@ -271,6 +271,20 @@ pub(super) struct Walk {
     /// True when the walk reached the shared root on each branch, so it read every
     /// check-in.
     pub(super) complete: bool,
+    /// The lines that the walk reads.
+    pub(super) lines: Lines,
+}
+
+/// The lines that a walk reads: all of them, or the part that a read command covers
+/// (D1 of the compartment addressing amendment).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Lines {
+    /// Every line, for the proof, a commit, an update and a whole timeline.
+    All,
+    /// Every line but the branch of each compartment, which is the code.
+    Code,
+    /// Only the branch of this name, the branch of one compartment, with no side line.
+    Branch(String),
 }
 
 impl Walk {
@@ -2302,6 +2316,52 @@ impl WriteTransaction<'_> {
         reach: Reach,
         selected: Option<&str>,
     ) -> Result<Walk, StorageError> {
+        self.walk_recorded_lines(
+            principal,
+            shared_hash,
+            limits,
+            (work, parse),
+            reach,
+            selected,
+            Lines::All,
+        )
+        .await
+    }
+
+    /// Walk the lines of the history that `lines` selects, as
+    /// [`Self::walk_recorded_history`] walks them all.
+    ///
+    /// [`Lines::Code`] leaves out the branch of each compartment. [`Lines::Branch`] reads
+    /// only one branch, with no side line, and does not check that the head of the working
+    /// copy is on it, since a C is never a head. Both skip the check that a complete walk
+    /// read a check-in, since a part of the history can be empty.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `shared_hash` - The shared root.
+    /// * `limits` - Content/parser ceilings.
+    /// * `ledgers` - The operation and parser ledgers.
+    /// * `reach` - How much of the history to read.
+    /// * `selected` - The checkout of the command, or `None` for the full proof.
+    /// * `lines` - The lines to read.
+    /// # Returns
+    /// The walk, as [`Self::walk_recorded_history`] gives it.
+    /// # Errors
+    /// The refusals of [`Self::walk_recorded_history`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the walk takes the checkout of the command and its lines beside the ledgers"
+    )]
+    pub(super) async fn walk_recorded_lines(
+        &mut self,
+        principal: &Principal,
+        shared_hash: &str,
+        limits: AdmissionLimits,
+        ledgers: (&mut Budget, &mut ParseWork),
+        reach: Reach,
+        selected: Option<&str>,
+        lines: Lines,
+    ) -> Result<Walk, StorageError> {
+        let (work, parse) = ledgers;
         let width = limits.parser.input_bytes;
         let (srid, sreceipt, sbytes) = self.recorded_content(principal, shared_hash, work).await?;
         charge_manifest_retention(&sbytes, work)?;
@@ -2373,7 +2433,21 @@ impl WriteTransaction<'_> {
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
         self.lenient = !self.writes() && reach != Reach::Proof;
-        let tips = self.line_tips(srid, limits, work).await?;
+        let mut tips = self.line_tips(srid, limits, work).await?;
+        let mut currents = currents;
+        match &lines {
+            Lines::All => {}
+            Lines::Code => tips
+                .branches
+                .retain(|tip| !super::compartment_branch::reserved(&tip.name)),
+            Lines::Branch(name) => {
+                tips.shared = None;
+                tips.forks.clear();
+                tips.branches.retain(|tip| tip.name == *name);
+                // A C is never the head of a working copy.
+                currents.clear();
+            }
+        }
         let mut walk = Walk {
             shared,
             shared_cards,
@@ -2389,6 +2463,7 @@ impl WriteTransaction<'_> {
             replay: None,
             skipped: 0,
             complete: false,
+            lines,
         };
         if reach == Reach::Parent {
             self.walk_tips(principal, &mut walk, tips, limits, work, parse)
@@ -2397,8 +2472,10 @@ impl WriteTransaction<'_> {
             self.walk_lines(principal, &mut walk, tips, reach, limits, work, parse)
                 .await?;
         }
+        // A part of the history can be empty, so only a walk of every line must read a
+        // check-in.
         walk_fits_counters(
-            (walk.complete, walk.read),
+            (walk.complete && walk.lines == Lines::All, walk.read),
             (bound, pending, generation),
             reach != Reach::Parent,
         )?;
@@ -2860,15 +2937,19 @@ impl WriteTransaction<'_> {
             }
             lines.push(line);
         }
-        // Each side line of stock Fossil: a fork of `trunk`, or the side of a merge.
+        // Each side line of stock Fossil: a fork of `trunk`, or the side of a merge. The
+        // branch of one compartment has none.
         let ends: Vec<String> = lines
             .iter()
             .filter_map(|line| line.cursor.clone())
             .collect();
-        for (head, stop, leaf) in self
-            .side_lines(&ends, &tips.forks, &root, limits, work)
-            .await?
-        {
+        let sides = if matches!(walk.lines, Lines::Branch(_)) {
+            Vec::new()
+        } else {
+            self.side_lines(&ends, &tips.forks, &root, limits, work)
+                .await?
+        };
+        for (head, stop, leaf) in sides {
             // A side line of a shared branch other than `trunk` takes the tag rows of
             // that branch, as its other line does.
             let rid = bounded_scalar(

@@ -143,7 +143,9 @@ impl Checkout {
     fn states(&self) -> Vec<(String, String)> {
         let text = ok(self.verb("status", &[]));
         let body = text.strip_prefix(HEADING).expect("the heading of status");
+        // The heading of the group of a compartment names no path.
         body.lines()
+            .filter(|line| !line.starts_with("Compartment "))
             .map(|line| {
                 let mut parts = line.split('\t');
                 let state = parts.next().unwrap().to_owned();
@@ -505,16 +507,17 @@ fn add_of_dot_on_a_shared_branch_holds_new_top_level_paths() {
         let output = c.verb("add", &["--path", "."]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
+        // Status lists the code first, then the group of the compartment `notes`.
         assert_eq!(
             c.states(),
             pairs(&[
                 ("R", "README"),
-                ("A", "notes.txt"),
                 ("A", "scratch/deep/t"),
                 ("A", "scratch/s"),
                 ("R", "src/a"),
                 ("A", "src/b"),
                 ("A", "src/new/c"),
+                ("A", "notes.txt"),
             ])
         );
     }

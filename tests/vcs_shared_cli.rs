@@ -435,7 +435,7 @@ fn shared_commits_move_trunk_through_every_alias() {
         for (entry, hash) in entries.iter().zip(hashes.iter().rev().chain([&root])) {
             assert!(entry.contains(&format!("\"hash\":\"{hash}\"")), "{entry}");
             assert!(
-                entry.ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"]}"),
+                entry.ends_with("\"private\":false,\"branch\":\"trunk\",\"tags\":[\"trunk\"],\"compartment\":\"main\"}"),
                 "{entry}"
             );
         }

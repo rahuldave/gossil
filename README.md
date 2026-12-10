@@ -187,6 +187,9 @@ The source CLI offers [add and status](docs/cli.md#add-explicit-paths-and-inspec
 Status marks each path as a pending addition, a recorded path, an edited file, a
 pending removal or a missing file. [`rm`](docs/cli.md#stop-tracking-files),
 or `forget`, stops tracking a file at the next commit and leaves it on disk.
+Status, `diff`, `cat`, `timeline` and `log` read the code and each compartment. Each of
+them takes `--compartment NAME` to read only the code or one compartment, as
+[the section on reads of the compartments](docs/cli.md#read-the-code-and-the-compartments) says.
 
 Use [`vcs commit`](docs/cli.md#commit-the-working-files) in a working copy. It
 records the tracked working files on the branch of the working copy. On `trunk` or a

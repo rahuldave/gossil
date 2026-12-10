@@ -209,6 +209,29 @@ const SQLITE_BUSY: i32 = 5;
 /// The primary result code `SQLITE_PROTOCOL`.
 const SQLITE_PROTOCOL: i32 = 15;
 
+/// Read the value of `--compartment` of a read command: `main` for the code, or the name
+/// of one compartment. Storage resolves the name.
+/// # Arguments
+/// * `command` - The command, for the refusal.
+/// * `value` - The value, or `None` when the arguments ended.
+/// # Returns
+/// The name.
+/// # Errors
+/// Refuses a missing value, one that is not UTF-8, an empty one, one with NUL and one
+/// over 255 bytes, the most bytes of the name of a compartment.
+pub(crate) fn compartment_name(command: &str, value: Option<&OsStr>) -> Result<String, Error> {
+    let value = value.ok_or(format!("{command} --compartment requires NAME"))?;
+    let name = value
+        .to_str()
+        .ok_or(format!("{command} --compartment NAME must be UTF-8"))?;
+    if name.is_empty() || name.contains('\0') || name.len() > 255 {
+        return Err(
+            format!("{command} --compartment NAME must have 1 to 255 bytes and no NUL").into(),
+        );
+    }
+    Ok(name.to_owned())
+}
+
 /// Give the name of a flag that a command refuses, in its plain form or in Fossil's
 /// `--name=value` form.
 ///
