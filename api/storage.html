@@ -3910,7 +3910,7 @@ SQL failures. A refusal changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.purge_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_files">LocalOwnerRepository::purge_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L872" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L877" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb106"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PurgeRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -3965,14 +3965,17 @@ of each write, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.finish_purge" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.finish_purge">LocalOwnerRepository::finish_purge</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L942" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L952" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb107"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">finish_purge</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, wait: <span class="dt">bool</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Finish the wipe of a purge with <code>VACUUM</code>, then empty the WAL, then delete the row
 <code>gossil-purge-unwiped</code>.</p>
-<p>The method first empties the WAL, so the frames of the purge and of the writes
-before it go. It then rewrites every page with <code>VACUUM</code>, and empties the WAL
-again, so no free page keeps an old version. Only then does it delete the row,
-and it empties the WAL a last time, which may fail without harm.</p>
+<p>The method first reads the value of the row. It then empties the WAL, so the
+frames of the purge and of the writes before it go. It then rewrites every page
+with <code>VACUUM</code>, and empties the WAL again, so no free page keeps an old version.
+Only then does it delete the row, and only when the row still holds the value that
+it read. A purge that committed after that read wrote a new value, and its bytes
+can be in the WAL after the wipe, so its row stays. The method then empties the
+WAL a last time, which may fail without harm.</p>
 <section id="errors-44" class="level5">
 <h5 class="anchored" data-anchor-id="errors-44">Errors</h5>
 <p>Refuses a store that holds a read snapshot, a failed <code>VACUUM</code>, such as for a full
@@ -3995,7 +3998,7 @@ disk, and SQL failures.</p>
 <tr>
 <td>returns</td>
 <td>Result&lt;Option&lt;bool&gt;, StorageError&gt;</td>
-<td><code>None</code> when no wipe is unfinished, <code>Some(true)</code> after the wipe, and <code>Some(false)</code> when a reader or a writer of another process blocked it.</td>
+<td><code>None</code> when no wipe is unfinished, and <code>Some(true)</code> after the wipe, also when another wipe deleted the row first. <code>Some(false)</code> when a reader or a writer of another process blocked it, or when a purge committed during the wipe and its row stays.</td>
 </tr>
 </tbody>
 </table>
@@ -4004,7 +4007,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_unwiped" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_unwiped">LocalOwnerRepository::purge_unwiped</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L974" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1020" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb108"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_unwiped</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="dt">bool</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the wipe of a purge is unfinished.</p>
 <section id="errors-45" class="level5">
@@ -4032,7 +4035,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_list" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_list">LocalOwnerRepository::purge_list</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L994" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1052" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb109"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_list</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: AdmissionLimits,
@@ -5512,7 +5515,7 @@ the repository, with no project bound to it yet.</p>
 </section>
 <section id="PurgeOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="PurgeOutcome">struct PurgeOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L70" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L78" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb160"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PurgeOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What a purge did, or would do.</p>
 <div class="sd-table">
@@ -5537,7 +5540,7 @@ the repository, with no project bound to it yet.</p>
 </section>
 <section id="PurgePlan" class="level2">
 <h2 class="anchored" data-anchor-id="PurgePlan">struct PurgePlan</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L55" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L63" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb161"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PurgePlan</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What a purge of one path removes, or would remove.</p>
 <div class="sd-table">
@@ -5577,7 +5580,7 @@ the repository, with no project bound to it yet.</p>
 </section>
 <section id="PurgeRequest" class="level2">
 <h2 class="anchored" data-anchor-id="PurgeRequest">struct PurgeRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L44" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L52" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb162"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PurgeRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The selection of one purge.</p>
 <div class="sd-table">
@@ -5612,7 +5615,7 @@ the repository, with no project bound to it yet.</p>
 </section>
 <section id="PurgedEntry" class="level2">
 <h2 class="anchored" data-anchor-id="PurgedEntry">struct PurgedEntry</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L90" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L98" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb163"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PurgedEntry</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One row of the record of the purges.</p>
 <div class="sd-table">

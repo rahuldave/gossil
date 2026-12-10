@@ -4264,15 +4264,20 @@ passed.</li>
 <li>A restore with <code>gos v backup --restore</code> keeps the row of the SQLite file that it replaces,
 because the write-ahead log of that SQLite file can still hold purged bytes. A backup made during
 an unfinished wipe holds the row too, and the restore keeps it. When the restored SQLite file
-holds the row, the restore then tries the wipe, as each write does.</li>
+holds the row, the restore then tries the wipe, as each write does. A restore over an existing
+SQLite file gives the row a new value, so a wipe that read the row before the restore does not
+delete it.</li>
 <li>The row stays until a wipe completes. <code>gos v purge --finish</code> completes it, and so do the retry
 of a write command and the wipe of a later purge.</li>
+<li>Each purge gives the row a new value. A wipe reads the value before it starts, and deletes the
+row only when the row still holds that value. A purge that commits during the wipe can leave its
+bytes in the WAL, so the row stays. The command that ran the wipe then reports a blocked wipe.</li>
 </ul>
 <p><code>init</code> and the <code>test-</code> commands open no existing SQLite file, so these rules do not apply to them.</p>
 <p>Close the other processes, then run <code>gos v purge --finish</code>. It prints
 <code>the wipe of the purge is finished; the WAL is empty</code>, deletes the row and exits with 0. When a reader
-still blocks it, it says so and exits with 1. With no unfinished wipe, it prints
-<code>no wipe of a purge is unfinished</code> and exits with 0.</p>
+still blocks the wipe, or a purge commits during the wipe, it says so and exits with 1. With no
+unfinished wipe, it prints <code>no wipe of a purge is unfinished</code> and exits with 0.</p>
 </section>
 <section id="what-a-purge-cannot-reach" class="level3">
 <h3 class="anchored" data-anchor-id="what-a-purge-cannot-reach">What a purge cannot reach</h3>
