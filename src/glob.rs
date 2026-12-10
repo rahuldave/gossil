@@ -189,6 +189,59 @@ pub fn glob_create(list: Option<&[u8]>, limits: Limits) -> Result<Glob, GlobErro
     }
     Ok(Glob { patterns, limits })
 }
+/// Build a reusable list from patterns that are already split, with no list syntax.
+///
+/// A pattern may hold a comma, a space or a quote, which [`glob_create`] would read as a
+/// delimiter. Each pattern ends at its first NUL, as every input does.
+/// # Examples
+/// ```
+/// use gossil::glob::{glob_from_patterns, Limits};
+/// let limits = Limits { list_bytes: 64, candidate_bytes: 64,
+///                       patterns: 8, expression_bytes: 256 };
+/// let glob = glob_from_patterns(&["a b/*", "*.md"], limits)?;
+/// assert_eq!(glob.glob_match(b"a b/c")?, 1);
+/// assert_eq!(glob.glob_match(b"x.md")?, 2);
+/// assert_eq!(glob.glob_match(b"a")?, 0);
+/// assert!(glob_from_patterns(&["a"; 9], limits).is_err());
+/// assert!(glob_from_patterns(&["a".repeat(65)], limits).is_err());
+/// # Ok::<(), gossil::glob::GlobError>(())
+/// ```
+/// # Errors
+/// Returns [`GlobError::Limit`] when the bytes of all patterns exceed `list_bytes` or
+/// their count exceeds `patterns`, [`GlobError::Overflow`] for capacity arithmetic, or
+/// [`GlobError::Allocation`] when reservation fails.
+/// # Arguments
+/// * `patterns` - The patterns, in order.
+/// * `limits` - Finite input, pattern and output budgets.
+/// # Returns
+/// Owned patterns and the retained candidate budget.
+pub fn glob_from_patterns<P: AsRef<[u8]>>(
+    patterns: &[P],
+    limits: Limits,
+) -> Result<Glob, GlobError> {
+    if patterns.len() > limits.patterns {
+        return Err(GlobError::Limit("patterns"));
+    }
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(patterns.len())
+        .map_err(GlobError::Allocation)?;
+    let mut total = 0usize;
+    for pattern in patterns {
+        let pattern = cbytes(pattern.as_ref());
+        total = total
+            .checked_add(pattern.len())
+            .ok_or(GlobError::Overflow)?;
+        if total > limits.list_bytes {
+            return Err(GlobError::Limit("list"));
+        }
+        owned.push(terminated(pattern)?);
+    }
+    Ok(Glob {
+        patterns: owned,
+        limits,
+    })
+}
 impl Glob {
     /// Returns parsed patterns without their native terminators.
     /// # Returns

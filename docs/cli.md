@@ -2998,15 +2998,15 @@ the command name also returns status 2, with two lines on stderr.
 top-level path. That status is temporary, as the section [Temporary rules of add until
 compartments](#temporary-rules-of-add-until-compartments) says.
 
-The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11 and 12. When the catalog
+The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 13. When the catalog
 marker of a repository names one of them, the command returns status 78 before any
 effect. The three lines on stderr name the repository, the catalog found and catalog
-13, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
+14, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message.
 
-Gossil 0.56.0 to 0.56.3 wrote catalog 10, Gossil 0.57.0 wrote catalog 11 and Gossil
-0.58.0 wrote catalog 12. A repository at one of these catalogs gives the same message,
+Gossil 0.56.0 to 0.56.3 wrote catalog 10, Gossil 0.57.0 wrote catalog 11, Gossil
+0.58.0 wrote catalog 12 and Gossil 0.59.0 to 0.61.1 wrote catalog 13. A repository at one of these catalogs gives the same message,
 with or without the lock of `gos v lock`. The check uses the fingerprint of its schema.
 
 The CAT-07 message of the specification also names `gos i init`.
@@ -3285,7 +3285,8 @@ compartment. It checks the rows of `g_source_location` and `g_git_checkout` as `
 does. It refuses a row that differs, with status 74. It does not check the attachment or the
 `g_change_record` row of an entry, which only `gos v verify` checks.
 
-`source list` then prints one line for each entry. The fields are the registry ID, the label, the
+`source list` then prints one line for each Git entry. A compartment of `gos v compartment new` is
+also an entry of the registry, and [`gos v compartment list`](#make-a-compartment) lists it. The fields are the registry ID, the label, the
 backend, the object format and the root of each location, with a tab between each two:
 
 ```text
@@ -3312,6 +3313,91 @@ writes the same native rows again, and drops the Gossil tables, as for every rep
 `gos v verify` replays each entry and compares every row. `just record-oracle` checks these facts
 with the pinned Fossil.
 
+## Make a compartment
+
+```sh
+gos v compartment new NAME [--role agentic] [--path PATTERN]... [--paths-from FILE] [--repository REPO]
+gos v compartment list [--repository REPO]
+gos v compartment show NAME [--paths] [--repository REPO]
+```
+
+A compartment is a named set of path patterns, such as `.claude/*`, for the working files that an
+agent writes. Each pattern is a Fossil glob, as in `ignore-glob`, so `*` also matches `/`. This build
+makes, lists and shows compartments, and no other command reads their patterns yet. `gos v add` still
+follows [`gos v roles`](#choose-the-agentic-paths).
+
+`compartment new` writes a private Gest artifact of the project of the checkout, with the role
+`agentic`. Its ticket holds the patterns. So the command needs a checkout that `gos i init`
+bound. The artifact is private, so a clone holds none of it. The patterns come from these options:
+
+- `--path PATTERN`, once for each pattern, in the order given.
+- `--paths-from FILE`, or `-` for standard input. The working file holds one pattern on each line, as
+  `.gitignore` does. A blank line and a line that starts with `#` are skipped. A line that starts with
+  `!` is refused by its line number, because a compartment has no exceptions.
+- With neither option, the patterns are `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, less each
+  pattern that another compartment holds. A `NOTE:` line names each pattern left out.
+
+Two compartments may not claim one path. So `new` refuses a pattern that another compartment holds.
+It also refuses a pattern that matches a known path when a pattern of another compartment matches that
+path too. The known paths are the tracked paths of each working copy and the working files of the
+current working copy. A tracked working file that a new pattern matches stays on the branch that records it, and `new`
+prints a `NOTE:` line for it:
+
+```text
+$ gos v compartment new notes --path 'notes/*'
+made the compartment notes: id vrkurmopwklxvykyqvpmsluktoounlku, role agentic, store native, private
+path patterns: 1
+  notes/*
+NOTE: the tracked working file notes/plan.md matches a pattern of notes, and stays on the branch that records it
+$ gos v compartment new md --path '*.md'
+gossil: the path notes/plan.md matches the pattern "notes/*" of the compartment notes and the pattern "*.md" of the compartment md; two compartments may not claim one path
+```
+
+`compartment list` prints one line for each compartment. The fields are the name, the role, the store,
+the privacy and the ID, separated by tabs. `main` holds the code and is shared. `issues`
+holds the tasks of the project, and each compartment of `new` is private:
+
+```text
+$ gos v compartment list
+main	code	native	shared	52883d72613735005f160d675378f042cb9dc045
+issues	issues	gest	private	pvqykxssznzmvovzoolpxvtwnlutmrut
+agent	agentic	native	private	sxkxttuwvqoqpmwwsxzwvsqxvwmmsnnz
+notes	agentic	native	private	vrkurmopwklxvykyqvpmsluktoounlku
+```
+
+`compartment show NAME` prints each field on its own line, then the patterns. With `--paths` it prints
+only the patterns, one on each line, so `--paths-from` reads the output back:
+
+```text
+$ gos v compartment show agent --paths
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+```
+
+`list` and `show` first check the registry as `source list` does, and refuse a row that differs, with
+status 74. Without `--repository`, each command reads the repository from the locator of the current
+checkout.
+
+`compartment new` refuses each case of this table with its status, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error. A name that is empty, starts with `-`, holds a control character, or is `main` or `issues`. A role other than `agentic`. A pattern that is empty, starts or ends with `/` or a space, starts with `#` or `!`, holds a control character or a `.` or `..` part, names the folder `.gossil`, or is given twice. A `--paths-from` text that is not UTF-8 or is longer than 4 MiB, or a line that starts with `!`. |
+| 74 | A `--paths-from` working file that cannot be read, or another failure to read or write. |
+| 78 | A checkout with no project, with a message to run `gos i init`. A name that a compartment or a Git entry already has. A pattern that another compartment holds, or a known path that two compartments would claim. |
+
+`show --paths` of `main`, `issues` or a Git entry exits 69, because only a compartment of `new` has a
+list of patterns. `show` of an unknown name exits 78.
+
+Only a shared compartment, `main` in this build, has a row `gossil-compartment:NAME` in the table
+`config`. Stock `fossil clone` of the SQLite file, in both forms `FILE` and `file://`, keeps every row
+of `config`, so a private compartment has no such row. `gos v verify` refuses a row of a private
+compartment, a row that differs from the registry, and two compartments that hold one pattern.
+`just tutorial-fossil` checks with the pinned Fossil that no clone of the SQLite file holds the name,
+the ID, the ticket or a pattern of a private compartment.
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
@@ -3321,7 +3407,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock, unlock, roles, source and purge. Rename, sync, the binding of a Git commit to a task
+verify, backup, lock, unlock, roles, source, compartment and purge. Rename, sync, the binding of a Git commit to a task
 and Gest record associations remain unsupported.
 
 ## Read recorded ancestry

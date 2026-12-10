@@ -136,7 +136,7 @@ selects no files and publishes no checkout locator. See the
 [native storage guide](docs/native-storage.md#register-one-existing-directory).
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
-supports bounded private content operations. Catalog 13 starts at an empty shared
+supports bounded private content operations. Catalog 14 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a working copy

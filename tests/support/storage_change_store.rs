@@ -138,6 +138,44 @@ fn entity(k: &str, letter: &str, declared: Option<&str>) -> Vec<u8> {
 /// # Returns
 /// The creation bytes.
 fn entity_titled(k: &str, letter: &str, declared: Option<&str>, title: &str) -> Vec<u8> {
+    entity_with(k, letter, declared, title, None)
+}
+
+/// Emit the creation of a native compartment, which holds its path patterns.
+/// # Arguments
+/// * `k` - The K.
+/// * `letter` - The letter of its Gest ID.
+/// * `declared` - The payload hash of its declaration.
+/// * `paths` - Its path patterns.
+/// # Returns
+/// The creation bytes.
+fn native_entity(k: &str, letter: &str, declared: &str, paths: &[&str]) -> Vec<u8> {
+    let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+    entity_with(
+        k,
+        letter,
+        Some(declared),
+        &format!("proj-{letter}"),
+        Some(&paths),
+    )
+}
+
+/// Emit the creation of a fixture entity.
+/// # Arguments
+/// * `k` - The K.
+/// * `letter` - The letter of its Gest ID.
+/// * `declared` - The payload hash of its declaration, or `None` for a plain artifact.
+/// * `title` - The title, which is the label of a registry entry.
+/// * `paths` - The path patterns of a native compartment, or `None`.
+/// # Returns
+/// The creation bytes.
+fn entity_with(
+    k: &str,
+    letter: &str,
+    declared: Option<&str>,
+    title: &str,
+    paths: Option<&[String]>,
+) -> Vec<u8> {
     use serde_json::json;
     let artifact = crate::gest_artifact_values::artifact_from_values(
         crate::gest_artifact_values::ArtifactValueInputs {
@@ -152,8 +190,17 @@ fn entity_titled(k: &str, letter: &str, declared: Option<&str>, title: &str) -> 
         },
     )
     .unwrap();
-    match declared {
-        Some(hash) => crate::gest_ticket::registry_creation_bytes(
+    match (declared, paths) {
+        (Some(hash), Some(paths)) => crate::gest_ticket::compartment_creation_bytes(
+            &artifact,
+            hash,
+            paths,
+            k.as_bytes(),
+            b"agent",
+            date(),
+            65_536,
+        ),
+        (Some(hash), None) => crate::gest_ticket::registry_creation_bytes(
             &artifact,
             hash,
             k.as_bytes(),
@@ -161,7 +208,7 @@ fn entity_titled(k: &str, letter: &str, declared: Option<&str>, title: &str) -> 
             date(),
             65_536,
         ),
-        None => crate::gest_ticket::artifact_creation_bytes(
+        (None, _) => crate::gest_ticket::artifact_creation_bytes(
             &artifact,
             k.as_bytes(),
             b"agent",
@@ -1144,7 +1191,7 @@ async fn a_native_entry_and_a_git_entry_are_admitted() {
         object_format: None,
         anchor_commits: vec![],
     });
-    let creation = entity(K, "m", Some(&hash_of(&native)));
+    let creation = native_entity(K, "m", &hash_of(&native), &[".claude/*"]);
     write(&mut owner, &[creation], &[native], &[], &[])
         .await
         .unwrap();
@@ -1188,4 +1235,288 @@ async fn the_write_refuses_an_entity_with_invalid_values() {
         );
         assert_eq!(snapshot(&mut owner).await, before, "{case}");
     }
+}
+
+/// Give the declaration of a native compartment with the role `agentic`.
+/// # Arguments
+/// * `k` - The K of its entity.
+/// * `letter` - The letter of its Gest ID.
+/// # Returns
+/// The record.
+fn native(k: &str, letter: &str) -> Record {
+    Record::Compartment(CompartmentDeclaration {
+        registry: EntityId {
+            key: letter.repeat(32),
+            repository_id: HOST.into(),
+            ticket_uuid: k.into(),
+        },
+        backend: Backend::Native,
+        role: Role::Agentic,
+        object_format: None,
+        anchor_commits: vec![],
+    })
+}
+
+/// The write refuses a native compartment without path patterns and a Git entry with
+/// them, and changes nothing.
+#[tokio::test]
+async fn the_path_patterns_fit_the_backend() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let before = snapshot(&mut owner).await;
+    let record = native(K, "m");
+    let bare = entity(K, "m", Some(&hash_of(&record)));
+    let refused = write(&mut owner, &[bare], &[record], &[], &[])
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("has no field gossil_paths"),
+        "{refused}"
+    );
+    let record = declaration(K, "m", ANCHOR);
+    let with = native_entity(K, "m", &hash_of(&record), &["x/*"]);
+    let refused = write(&mut owner, &[with], &[record], &[], &[])
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("only a native compartment has"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+}
+
+/// Only `main` has a config row, and the list reads the privacy of each compartment from
+/// the registry. The full proof and the list refuse a row of `main` that differs, a
+/// missing row of `main`, a row of a private compartment and a row of no compartment.
+#[tokio::test]
+async fn only_a_shared_compartment_has_a_config_row() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let record = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&record), &[".claude/*", "notes/*"]);
+    write(&mut owner, &[creation], &[record], &[], &[])
+        .await
+        .unwrap();
+    add(&mut owner, OTHER_K, "n", ANCHOR).await.unwrap();
+    owner.verify(limits().admission).await.unwrap();
+    let all = owner.compartments(limits().admission).await.unwrap();
+    let facts: Vec<(&str, &str, Option<usize>)> = all
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str(),
+                entry.privacy.as_str(),
+                entry.paths.as_ref().map(Vec::len),
+            )
+        })
+        .collect();
+    assert!(facts.contains(&("main", "shared", None)), "{facts:?}");
+    assert!(facts.contains(&("proj-m", "private", Some(2))), "{facts:?}");
+    assert!(facts.contains(&("proj-n", "private", None)), "{facts:?}");
+    let mut tx = owner.store.begin_write().await.unwrap();
+    let rows = tx
+        .query("SELECT name,value FROM config WHERE name GLOB 'gossil-compartment:*'")
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let value = format!(
+        "{{\"id\":\"{HOST}\",\"privacy\":\"shared\",\"role\":\"code\",\"store\":\"native\"}}"
+    );
+    assert_eq!(
+        rows,
+        vec![vec![
+            Value::Text("gossil-compartment:main".into()),
+            Value::Text(value)
+        ]]
+    );
+    let cases = [
+        (
+            "UPDATE config SET value=replace(value,'shared','private') WHERE name='gossil-compartment:main'",
+            "does not hold",
+        ),
+        (
+            "UPDATE config SET value=CAST(value AS BLOB) WHERE name='gossil-compartment:main'",
+            "does not hold",
+        ),
+        (
+            "DELETE FROM config WHERE name='gossil-compartment:main'",
+            "has no config row gossil-compartment:main",
+        ),
+        (
+            "UPDATE config SET value=NULL WHERE name='gossil-compartment:main'",
+            "does not hold",
+        ),
+        (
+            "INSERT INTO config(name,value,mtime) VALUES('gossil-compartment:proj-m','{}',0)",
+            "gossil-compartment:proj-m names a private compartment",
+        ),
+        (
+            "INSERT INTO config(name,value,mtime) VALUES('gossil-compartment:ghost','{}',0)",
+            "gossil-compartment:ghost names no compartment",
+        ),
+    ];
+    for (sql, expected) in cases {
+        let copy = tempfile::tempdir().unwrap();
+        let mut held = repository(&copy.path().join("repo")).await;
+        let record = native(K, "m");
+        let creation = native_entity(K, "m", &hash_of(&record), &[".claude/*"]);
+        write(&mut held, &[creation], &[record], &[], &[])
+            .await
+            .unwrap();
+        tamper(&mut held, sql).await;
+        let refused = held.verify(limits().admission).await.unwrap_err();
+        assert!(refused.to_string().contains(expected), "{sql}: {refused}");
+        let listed = held.compartments(limits().admission).await.unwrap_err();
+        assert!(listed.to_string().contains(expected), "{sql}: {listed}");
+    }
+}
+
+/// The write refuses a native compartment that holds a pattern of another one, and the
+/// full proof refuses two stored compartments that hold one pattern.
+#[tokio::test]
+async fn two_compartments_may_not_hold_one_pattern() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let first = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&first), &["a/*", "b/*"]);
+    write(&mut owner, &[creation], &[first], &[], &[])
+        .await
+        .unwrap();
+    let before = snapshot(&mut owner).await;
+    let second = native(OTHER_K, "n");
+    let creation = native_entity(OTHER_K, "n", &hash_of(&second), &["b/*"]);
+    let refused = write(&mut owner, &[creation], &[second], &[], &[])
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("both hold the pattern"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    // Give the first compartment another pattern for the write, then restore it.
+    tamper(
+        &mut owner,
+        &format!("UPDATE ticket SET gossil_paths='[\"c/*\"]' WHERE tkt_uuid='{K}'"),
+    )
+    .await;
+    let second = native(OTHER_K, "n");
+    let creation = native_entity(OTHER_K, "n", &hash_of(&second), &["b/*"]);
+    write(&mut owner, &[creation], &[second], &[], &[])
+        .await
+        .unwrap();
+    tamper(
+        &mut owner,
+        &format!("UPDATE ticket SET gossil_paths='[\"a/*\",\"b/*\"]' WHERE tkt_uuid='{K}'"),
+    )
+    .await;
+    let refused = owner.verify(limits().admission).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("both hold the pattern \"b/*\""),
+        "{refused}"
+    );
+}
+
+/// The write of a native compartment refuses a stored compartment whose ticket row holds
+/// no valid list of patterns, and changes nothing.
+#[tokio::test]
+async fn the_write_refuses_a_stored_list_that_does_not_decode() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let first = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&first), &["a/*"]);
+    write(&mut owner, &[creation], &[first], &[], &[])
+        .await
+        .unwrap();
+    for value in ["NULL", "'[1]'"] {
+        tamper(
+            &mut owner,
+            &format!("UPDATE ticket SET gossil_paths={value} WHERE tkt_uuid='{K}'"),
+        )
+        .await;
+        let before = snapshot(&mut owner).await;
+        let second = native(OTHER_K, "n");
+        let creation = native_entity(OTHER_K, "n", &hash_of(&second), &["b/*"]);
+        let refused = write(&mut owner, &[creation], &[second], &[], &[])
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("holds no valid list"),
+            "{value}: {refused}"
+        );
+        assert_eq!(snapshot(&mut owner).await, before);
+    }
+}
+
+/// A column that is not a blob gives no text.
+#[test]
+fn only_a_blob_column_gives_text() {
+    assert_eq!(
+        blob_text(Some(&Value::Blob(b"a".to_vec()))).as_deref(),
+        Some("a")
+    );
+    assert_eq!(blob_text(Some(&Value::Null)), None);
+    assert_eq!(blob_text(None), None);
+}
+
+/// The write refuses a native compartment with a pattern that matches a tracked path
+/// that a pattern of another compartment matches, and changes nothing.
+///
+/// A second `compartment new` beside the first meets this case.
+#[tokio::test]
+async fn the_write_refuses_a_tracked_path_that_two_compartments_claim() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let root = temp.path().join("root");
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    std::fs::write(root.join("notes/plan.md"), b"plan\n").unwrap();
+    let root = root.canonicalize().unwrap();
+    let view = owner
+        .register_checkout("work", &root, limits().admission)
+        .await
+        .unwrap();
+    owner
+        .add_paths(
+            "work",
+            &["notes/plan.md"],
+            &crate::storage::AddOptions::default(),
+            &view,
+            limits().admission,
+            crate::storage::TrackingLimits {
+                paths: 16,
+                path_bytes: 4096,
+                components: 16,
+                retained_bytes: 1 << 20,
+                io_buffer_bytes: 1024,
+            },
+        )
+        .await
+        .unwrap();
+    let first = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&first), &["notes/*"]);
+    write(&mut owner, &[creation], &[first], &[], &[])
+        .await
+        .unwrap();
+    let before = snapshot(&mut owner).await;
+    let second = native(OTHER_K, "n");
+    let creation = native_entity(OTHER_K, "n", &hash_of(&second), &["*.md"]);
+    let refused = write(&mut owner, &[creation], &[second], &[], &[])
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains(
+            "the path notes/plan.md matches the pattern \"notes/*\" of the compartment proj-m and the pattern \"*.md\" of the compartment proj-n"
+        ),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    // A pattern that meets no tracked path of the first compartment is written.
+    let second = native(OTHER_K, "n");
+    let creation = native_entity(OTHER_K, "n", &hash_of(&second), &["*.txt"]);
+    write(&mut owner, &[creation], &[second], &[], &[])
+        .await
+        .unwrap();
 }

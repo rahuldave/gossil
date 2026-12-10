@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 13 repository.
+//! Store and replay private Gest task and project tickets in a catalog 14 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -359,6 +359,15 @@ impl Creation {
         self.field("gossil_declaration")
             .and_then(|raw| serde_json::from_str::<String>(raw).ok())
     }
+    /// Return the path patterns that the J card `gossil_paths` holds, for a registry entry
+    /// that is a native compartment.
+    /// # Returns
+    /// The patterns, or `None` when the creation has no such card. Only a creation that
+    /// re-emits to its own bytes reaches this method, so the value is a valid list.
+    pub(super) fn paths(&self) -> Option<Vec<String>> {
+        self.field("gossil_paths")
+            .and_then(crate::compartment_paths::from_json)
+    }
     /// Return the `comment` and `brief` of the native event, as Fossil `manifest_ticket_event` writes them for a new ticket.
     /// # Returns
     /// The comment with the HTML-escaped `title` column, which is empty for a project, and the brief.
@@ -574,26 +583,48 @@ pub(super) async fn derive_creation(
             })
             .map_err(|_| StorageError::state(UNSUPPORTED))?;
             // Only an entity of the source registry holds `gossil_declaration`, and its
-            // value is the JSON string of a payload hash (GEST-01, SRC-04).
-            let emitted = match raw_field(&parsed, "gossil_declaration") {
-                None => crate::gest_ticket::artifact_creation_bytes(
+            // value is the JSON string of a payload hash (GEST-01, SRC-04). Only a native
+            // compartment among them holds `gossil_paths`, the JSON array of its path
+            // patterns (point t of the compartment addressing amendment).
+            // A value of `gossil_paths` that does not decode to a valid list is `Some(None)`,
+            // which no arm below emits.
+            let paths = raw_field(&parsed, "gossil_paths").map(|raw| {
+                std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(crate::compartment_paths::from_json)
+            });
+            let declared =
+                raw_field(&parsed, "gossil_declaration").map(|_| json("gossil_declaration"));
+            let emitted = match (declared, paths) {
+                (None, None) => crate::gest_ticket::artifact_creation_bytes(
                     &artifact,
                     &ticket_id,
                     &actor,
                     date,
                     bytes.len(),
                 ),
-                Some(_) => match json("gossil_declaration") {
-                    serde_json::Value::String(hash) => crate::gest_ticket::registry_creation_bytes(
+                (Some(serde_json::Value::String(hash)), None) => {
+                    crate::gest_ticket::registry_creation_bytes(
                         &artifact,
                         &hash,
                         &ticket_id,
                         &actor,
                         date,
                         bytes.len(),
-                    ),
-                    _ => return Err(StorageError::state(UNSUPPORTED)),
-                },
+                    )
+                }
+                (Some(serde_json::Value::String(hash)), Some(Some(paths))) => {
+                    crate::gest_ticket::compartment_creation_bytes(
+                        &artifact,
+                        &hash,
+                        &paths,
+                        &ticket_id,
+                        &actor,
+                        date,
+                        bytes.len(),
+                    )
+                }
+                _ => return Err(StorageError::state(UNSUPPORTED)),
             };
             (&ARTIFACT, IssueRecord::Artifact(artifact), emitted)
         }
@@ -703,6 +734,14 @@ pub(super) struct IssueFact {
     pub(super) artifact: bool,
 }
 
+/// The fields of the source registry that the creation of an artifact entity holds.
+pub(super) struct RegistryFields {
+    /// The payload hash that the J card `gossil_declaration` names, or `None`.
+    pub(super) declaration: Option<String>,
+    /// The path patterns that the J card `gossil_paths` holds, or `None`.
+    pub(super) paths: Option<Vec<String>>,
+}
+
 /// The facts of one admitted artifact entity, which the carriers of its records target.
 pub(super) struct ArtifactEntity {
     /// The RID of the creation artifact. A carrier on the entity follows it in RID order.
@@ -713,6 +752,8 @@ pub(super) struct ArtifactEntity {
     pub(super) title: String,
     /// The payload hash that the J card `gossil_declaration` names, for a registry entry.
     pub(super) declaration: Option<String>,
+    /// The path patterns that the J card `gossil_paths` holds, for a native compartment.
+    pub(super) paths: Option<Vec<String>>,
 }
 
 /// The facts of the issues that the full proof keeps.
@@ -1116,6 +1157,7 @@ impl WriteTransaction<'_> {
                             gest_id: artifact.gest_id.to_string(),
                             title: artifact.title.clone(),
                             declaration: creation.declaration(),
+                            paths: creation.paths(),
                         };
                         entities.insert(creation.ticket_id.clone(), entity);
                     }
@@ -1253,7 +1295,10 @@ impl WriteTransaction<'_> {
                 .iter()
                 .filter_map(|row| row.get(2).and_then(Value::as_text))
                 .map(String::as_str),
-        )
+        )?;
+        // D3 and point s: the config row of each compartment, and one owner of each pattern.
+        self.check_compartment_config(&expected, work).await?;
+        self.refuse_equal_patterns(work).await
     }
 
     /// Say whether the `ticket`, `ticketchng` and typed rows of one issue are the rows
@@ -1424,8 +1469,7 @@ impl WriteTransaction<'_> {
     /// * `work` - The operation's content ledger.
     /// * `parse` - The operation's parser ledger.
     /// # Returns
-    /// The issue, and the payload hash of its `gossil_declaration`, or `None` when the
-    /// creation holds no declaration.
+    /// The issue, and the fields of the source registry that its creation holds.
     /// # Errors
     /// Gives the refusals of [`Self::prove_issue`].
     pub(super) async fn prove_creation(
@@ -1435,7 +1479,7 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
-    ) -> Result<(IssueTicket, Option<String>), StorageError> {
+    ) -> Result<(IssueTicket, RegistryFields), StorageError> {
         self.require_recording_empty_tables().await?;
         let differs = || StorageError::state(DIFFERS);
         let row_bytes = limits
@@ -1592,7 +1636,13 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state(NO_PROJECT));
             }
         }
-        Ok((issue.ticket, creation.declaration()))
+        Ok((
+            issue.ticket,
+            RegistryFields {
+                declaration: creation.declaration(),
+                paths: creation.paths(),
+            },
+        ))
     }
 }
 

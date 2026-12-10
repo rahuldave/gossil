@@ -171,7 +171,7 @@ The [issue ticket writer](issue-ticket.md) and the record store in
 `src/storage/change_store.rs` are the two production callers of the metered put.
 The record store puts the payload of each record of the
 [source registry](cli.md#register-a-git-repository), and its carrier, the attachment that carries
-the payload. The full proof of catalog 13
+the payload. The full proof of catalog 14
 accepts a `private` row only for a check-in, a file of a check-in, an issue
 artifact, or the payload or carrier of a record. So a put that no issue or record
 owns leaves a repository that `gos v verify` refuses. The unit tests of
@@ -204,9 +204,9 @@ baseline is missing, keeps its scope when full bytes replace it. The unmetered m
 catalog 1 keep bytes public when a row of `g_public_receipt` names them.
 
 The constant `NEWEST_CATALOG` in `schema.rs` names the newest catalog, which is
-catalog 13 in this build. The metered methods admit only that catalog. They refuse a
+catalog 14 in this build. The metered methods admit only that catalog. They refuse a
 repository at catalog 1 with the message `repository catalog 1 is not the
-newest catalog 13`. The older unmetered methods still admit catalog 1.
+newest catalog 14`. The older unmetered methods still admit catalog 1.
 
 Each failure of these methods latches in the transaction, so an earlier write in
 the same transaction does not survive the rollback. The issue ticket writer
@@ -219,7 +219,7 @@ The tests live in `tests/support/storage_command_codec.rs`,
 `tests/support/storage_metered_query.rs` and
 `tests/support/storage_content_metered.rs`. They run as unit tests of the
 storage module. The metered query and metered content tests use a real libSQL
-file, and the content fixtures come from the product initializer at catalog 13.
+file, and the content fixtures come from the product initializer at catalog 14.
 The content tests follow the cases CONTENT-01 to CONTENT-08 of the content
 boundary contract of the specification. All the tests check each limit at the
 last value that it accepts and at the next value, which it refuses.

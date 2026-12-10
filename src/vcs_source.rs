@@ -515,7 +515,12 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 || list(repository.clone()),
                 locked,
             ))?;
-            Ok(entries.iter().map(line).collect())
+            // `gos v compartment list` lists the native compartments of the registry.
+            Ok(entries
+                .iter()
+                .filter(|entry| entry.backend == "git")
+                .map(line)
+                .collect())
         }
         Request::Add {
             repository,
@@ -697,6 +702,8 @@ mod tests {
             registry_id: "k".repeat(32),
             label: "proj".into(),
             backend: "git".into(),
+            role: "code".into(),
+            paths: None,
             object_format: None,
             ticket: String::new(),
             declaration: String::new(),

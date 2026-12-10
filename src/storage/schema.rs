@@ -1,4 +1,4 @@
-//! Install six accepted DDL inputs for catalog1 or empty catalog 13 inside the borrowed writer.
+//! Install six accepted DDL inputs for catalog1 or empty catalog 14 inside the borrowed writer.
 //!
 //! ## Recommendations
 //! Install only as part of complete repository initialization; validate before admission.
@@ -6,7 +6,7 @@ use super::{StorageError, WriteTransaction, content::Budget, metered_query::SqlW
 
 /// The exact schema inputs of catalog1.
 ///
-/// At installation, catalog 13 substitutes its adapter and the checkout tables of
+/// At installation, catalog 14 substitutes its adapter and the checkout tables of
 /// catalog 12.
 const DDL: [&str; 6] = [
     include_str!("schema/native-repository.sql"),
@@ -59,19 +59,30 @@ fn encode_catalog_value(value: libsql::Value, bytes: &mut Vec<u8>) -> Result<(),
 /// The catalog that this build creates and that new routes admit (CAT-04).
 ///
 /// Older routes still admit catalog 1. A metered route admits only this catalog.
-pub(super) const NEWEST_CATALOG: i64 = 13;
+pub(super) const NEWEST_CATALOG: i64 = 14;
 
-/// The registered raw schema fingerprint of catalog 13 (CAT-04), which CAT-T02 compares.
+/// The registered raw schema fingerprint of catalog 14 (CAT-04), which CAT-T02 compares.
 ///
 /// It covers every row of [`CATALOG_ROWS`] of a fresh repository. No fingerprint of
 /// catalog 4, 5 or 6 is registered, because the marker check refuses those repositories.
-const CATALOG13_FINGERPRINT: &str =
-    "f3209910419a51333767f8f22d4e1c426a14dd72925ff873c038143cb449b056";
+const CATALOG14_FINGERPRINT: &str =
+    "3e017df1498d610f4fa1ff6ba0104f82efcf519a79abc33fbc7cb2eee314069b";
 
-/// The registered fingerprint of catalog 13 with the lock against stock Fossil, which
-/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG13_FINGERPRINT`].
-const CATALOG13_LOCKED_FINGERPRINT: &str =
-    "9f3fe98bf2d134a5a04766478124c3c84418f3bf0d2c855cbd6c7a7a92934c31";
+/// The registered fingerprint of catalog 14 with the lock against stock Fossil, which
+/// [`FOSSIL_LOCK`] adds to the rows of [`CATALOG14_FINGERPRINT`].
+const CATALOG14_LOCKED_FINGERPRINT: &str =
+    "a3a03a941fea01a2f5dfefa2fd6e2bb6cd4039545be9f68e4665ff01cb102957";
+
+/// Each command refuses these fingerprints of catalog 13, of Gossil 0.59.0 to 0.61.1, as
+/// an older catalog, with exit 78.
+///
+/// They are the fingerprints without and with the lock against stock Fossil. Catalog 13
+/// has the tables of catalog 14, but its tables `ticket` and `ticketchng` have no column
+/// `gossil_paths`.
+const CATALOG13_FINGERPRINTS: [&str; 2] = [
+    "f3209910419a51333767f8f22d4e1c426a14dd72925ff873c038143cb449b056",
+    "9f3fe98bf2d134a5a04766478124c3c84418f3bf0d2c855cbd6c7a7a92934c31",
+];
 
 /// Each command refuses these fingerprints of catalog 12, of Gossil 0.58.0, as an older
 /// catalog, with exit 78.
@@ -237,7 +248,7 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
     let required12: BTreeSet<&str> = include_str!("schema/required-names-catalog12.txt")
         .lines()
         .collect();
-    // Catalogs 12 and 13 have the same names, which the fingerprint tells apart.
+    // Catalogs 12, 13 and 14 have the same names, which the fingerprint tells apart.
     // Catalog 11 has each name of catalog 12 except the private ledger and the tag-check
     // table, and it also has the table of the receipts of publication. The set below
     // holds these names, so that the fingerprints of catalog 11 name it.
@@ -304,7 +315,8 @@ fn catalog_version(rows: Vec<Vec<libsql::Value>>) -> Result<i64, StorageError> {
         .ok_or_else(|| StorageError::state("catalog fingerprint unavailable"))?;
     match crate::content_hash::hex(&digest).as_str() {
         "35862e3d85100f9415d63bbb04e6a8e9540e2a53595de25bc44a7ddf478c3e1e" => Ok(1),
-        CATALOG13_FINGERPRINT | CATALOG13_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        CATALOG14_FINGERPRINT | CATALOG14_LOCKED_FINGERPRINT => Ok(NEWEST_CATALOG),
+        hash if CATALOG13_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(13)),
         hash if CATALOG12_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(12)),
         hash if CATALOG11_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(11)),
         hash if CATALOG10_FINGERPRINTS.contains(&hash) => Err(StorageError::older_catalog(10)),
@@ -414,7 +426,7 @@ impl WriteTransaction<'_> {
     pub(super) async fn install_schema(&mut self) -> Result<(), StorageError> {
         self.install_schema_catalog(false).await
     }
-    /// Install the exact catalog 13 adapter and the checkout tables of catalog 12 with the
+    /// Install the exact catalog 14 adapter and the checkout tables of catalog 12 with the
     /// four unchanged base DDL inputs.
     /// # Returns
     /// Success after all schema inputs execute inside the owned writer.
@@ -437,7 +449,7 @@ impl WriteTransaction<'_> {
         let result = async {
             for (index, sql) in DDL.into_iter().enumerate() {
                 let sql = match (newest, index) {
-                    (true, 1) => include_str!("schema/adapter-catalog13.sql"),
+                    (true, 1) => include_str!("schema/adapter-catalog14.sql"),
                     (true, 2) => include_str!("schema/checkout-catalog12.sql"),
                     _ => sql,
                 };

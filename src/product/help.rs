@@ -176,6 +176,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["compartment"],
+        usage: crate::vcs_compartment::USAGE,
+        summary: "Make, list or show a compartment, a private set of path patterns",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["lock"],
         usage: "Usage: gossil vcs lock [--status] --repository REPO",
         summary: "Make stock Fossil refuse the repository file, for a server or an agent host",

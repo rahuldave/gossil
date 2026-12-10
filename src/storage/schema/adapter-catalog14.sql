@@ -1,4 +1,7 @@
--- Catalog13: catalog 12 with a check on g_purged, which gos v purge writes: each
+-- Catalog 14: catalog 13 with the Gest field gossil_paths of a source-registry entry, the
+-- ordered path patterns of a native compartment (point t of the compartment addressing
+-- amendment), as a column of ticket and ticketchng.
+-- Catalog 13: catalog 12 with a check on g_purged, which gos v purge writes: each
 -- purged hash is the full lowercase SHA1 or SHA3-256 name of an artifact, and its key
 -- is the hash and the path, so one hash can name several paths.
 -- Catalog 12 is catalog 11 without the receipts of publication. It drops g_public_receipt and
@@ -10,7 +13,7 @@
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start at catalog 13,
+-- and names the one head of a working copy `head`. New repositories start at catalog 14,
 -- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
@@ -23,7 +26,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=13),
+ storage_version INTEGER NOT NULL CHECK(storage_version=14),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -356,3 +359,6 @@ CREATE TABLE g_change_landing(
 -- The Gest field of a source-registry entry (SRC-04), a creation field of the ticket.
 ALTER TABLE ticket ADD COLUMN "gossil_declaration" TEXT;
 ALTER TABLE ticketchng ADD COLUMN "gossil_declaration" TEXT;
+-- The Gest field of a native compartment (point t): the JSON array of its path patterns.
+ALTER TABLE ticket ADD COLUMN "gossil_paths" TEXT;
+ALTER TABLE ticketchng ADD COLUMN "gossil_paths" TEXT;

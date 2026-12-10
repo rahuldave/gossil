@@ -196,6 +196,77 @@ pub fn registry_creation_bytes(
     creation_bytes(b"artifact", &fields, ticket_id, actor, date, max_output)
 }
 
+/// Emit the creation artifact of a registry entry that is a native compartment.
+///
+/// The artifact holds every card of [`registry_creation_bytes`] and one more J card,
+/// `gossil_paths`, whose value is the JSON array of the path patterns of the compartment,
+/// in order and with no space (point t of the compartment addressing amendment). The
+/// card takes its place in the sorted J cards.
+/// # Arguments
+/// * `artifact` - A record validated by [`crate::gest_artifact_values::artifact_from_values`].
+/// * `declaration` - The SHA3-256 payload hash of the declaration, 64 lowercase hex characters.
+/// * `paths` - The patterns, which [`crate::compartment_paths::check_list`] accepts.
+/// * `ticket_id` - The 40-character lowercase hexadecimal K card.
+/// * `actor` - The raw U card bytes.
+/// * `date` - The D card.
+/// * `max_output` - The largest artifact, in bytes.
+/// # Returns
+/// Complete uncompressed creation artifact bytes.
+/// # Errors
+/// Returns [`TicketError::TicketId`] for a declaration that is not 64 lowercase hex
+/// characters, [`TicketError::Size`] for a list that `check_list` refuses, and every
+/// error of [`artifact_creation_bytes`].
+/// # Examples
+/// ```
+/// use gossil::gest_artifact_values::{ArtifactValueInputs, artifact_from_values};
+/// use gossil::gest_ticket::compartment_creation_bytes;
+/// use gossil::native_date::NativeDate;
+/// use serde_json::json;
+///
+/// let artifact = artifact_from_values(ArtifactValueInputs {
+///     gest_id: json!("zyxwvutsrqponmlkzyxwvutsrqponmlk"),
+///     project_id: json!("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"),
+///     title: json!("agent"),
+///     body: json!(""),
+///     metadata: json!({}),
+///     archived_at: json!(null),
+///     created_at: json!("2026-12-09T12:00:00Z"),
+///     updated_at: json!("2026-12-09T12:00:00Z"),
+/// })
+/// .unwrap();
+/// let date = NativeDate::parse(b"2026-12-09T12:00:00Z").unwrap();
+/// let k = b"0123456789abcdef0123456789abcdef01234567";
+/// let bytes = compartment_creation_bytes(&artifact, &"0".repeat(64),
+///     &[".claude/*".to_owned()], k, b"actor", date, 65_536).unwrap();
+/// assert!(bytes.windows(28).any(|w| w == b"J gossil_paths [\".claude/*\"]"));
+/// assert!(compartment_creation_bytes(&artifact, &"0".repeat(64),
+///     &["/a".to_owned()], k, b"actor", date, 65_536).is_err());
+/// ```
+pub fn compartment_creation_bytes(
+    artifact: &ArtifactValues,
+    declaration: &str,
+    paths: &[String],
+    ticket_id: &[u8],
+    actor: &[u8],
+    date: NativeDate,
+    max_output: usize,
+) -> Result<Vec<u8>, TicketError> {
+    if !crate::change_record::is_hex(declaration, &[64]) {
+        return Err(TicketError::TicketId);
+    }
+    if crate::compartment_paths::check_list(paths).is_err() {
+        return Err(TicketError::Size);
+    }
+    let list = crate::compartment_paths::to_json(paths);
+    let mut fields: Vec<_> = canonical_artifact_fields(artifact).into_iter().collect();
+    fields.push((
+        "gossil_declaration",
+        CanonicalValue::Bounded(Some(declaration.to_owned())),
+    ));
+    fields.push(("gossil_paths", CanonicalValue::Json(&list)));
+    creation_bytes(b"artifact", &fields, ticket_id, actor, date, max_output)
+}
+
 /// Emit complete uncompressed Fossil ticket artifact bytes for a validated project creation.
 ///
 /// The four model fields are `archived_at`, `created_at`, `gest_id` and
@@ -608,6 +679,20 @@ mod tests {
         }
         assert!(
             registry_creation_bytes(&artifact, &"0".repeat(64), k, b"actor", date, 65_536).is_ok()
+        );
+        let paths = vec!["a/*".to_owned()];
+        assert!(matches!(
+            compartment_creation_bytes(&artifact, "x", &paths, k, b"actor", date, 65_536),
+            Err(TicketError::TicketId)
+        ));
+        let twice = vec!["a/*".to_owned(), "a/*".to_owned()];
+        let hash = "0".repeat(64);
+        assert!(matches!(
+            compartment_creation_bytes(&artifact, &hash, &twice, k, b"actor", date, 65_536),
+            Err(TicketError::Size)
+        ));
+        assert!(
+            compartment_creation_bytes(&artifact, &hash, &paths, k, b"actor", date, 65_536).is_ok()
         );
     }
 }

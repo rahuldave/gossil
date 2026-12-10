@@ -81,12 +81,146 @@ const COMPARTMENT_ROW: &str = "SELECT scope_key,compartment_id,name,role,store,b
 /// of its entry, which the full proof also gives.
 const COMPARTMENT_DIFFERS: &str = "stored compartment rows differ from the repository";
 
+/// Read every row of `g_compartment`, in column order and key order.
+const ALL_COMPARTMENTS: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment ORDER BY scope_key,compartment_id";
+
+/// Read the name and the column `gossil_paths` of the ticket of each native compartment.
+const NATIVE_PATTERNS: &str = "SELECT c.name,k.gossil_paths FROM g_compartment c LEFT JOIN ticket k ON k.tkt_uuid=c.registry_ticket WHERE c.backend='native' AND c.declaration_payload IS NOT NULL ORDER BY c.compartment_id";
+
 /// Read the label of each registry entry.
 const LABELS: &str = "SELECT name FROM g_compartment WHERE declaration_payload IS NOT NULL ORDER BY scope_key,compartment_id";
 
 /// The fixed names of the compartments that have no registry entry, which are those of
 /// the repository and of the tasks of its project. No label takes one.
 pub(crate) const FIXED_COMPARTMENT_NAMES: [&str; 2] = ["main", "issues"];
+
+/// The start of the key of the config row of each compartment, `gossil-compartment:NAME`
+/// (D3 of the compartment addressing amendment).
+pub(crate) const COMPARTMENT_KEY: &str = "gossil-compartment:";
+
+/// Read the config rows of the compartments, with the type of each value, in key order.
+const COMPARTMENT_CONFIG: &str = "SELECT CAST(name AS BLOB),typeof(value),CAST(value AS BLOB) FROM config WHERE name GLOB 'gossil-compartment:*' ORDER BY name";
+
+/// The recovery of a config row of a compartment that differs from the registry.
+const CONFIG_RECOVERY: &str = "No gos command writes such a row. Restore the backup that you made before with gos v backup --repository REPO --restore BACKUP";
+
+/// Give the text of a column that a query cast to a blob.
+/// # Arguments
+/// * `value` - The column, or `None`.
+/// # Returns
+/// The bytes as text, with each invalid sequence replaced, or `None` for a column that
+/// is not a blob, such as `NULL`.
+fn blob_text(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::Blob(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        _ => None,
+    }
+}
+
+/// Give the canonical JSON of a string, as the value of a config row holds it.
+/// # Arguments
+/// * `text` - The string.
+/// # Returns
+/// The JSON string, with only the escapes that JSON requires.
+fn json_string(text: &str) -> String {
+    serde_json::Value::String(text.to_owned()).to_string()
+}
+
+/// Give the privacy of one `g_compartment` row (D2).
+///
+/// Only `main` is shared. `issues` and every registry entry are private.
+/// # Arguments
+/// * `row` - A row of `g_compartment`, in column order.
+/// # Returns
+/// `shared` or `private`.
+fn privacy_of(row: &[Value]) -> &'static str {
+    let name = row.get(2).and_then(Value::as_text).map(String::as_str);
+    if name == Some("main")
+        && row.get(3) == Some(&Value::Text("code".into()))
+        && row.get(8) == Some(&Value::Null)
+    {
+        "shared"
+    } else {
+        "private"
+    }
+}
+
+/// Give the expected config row of one `g_compartment` row (D3, as changed on 2026-12-09).
+///
+/// Only a shared compartment has a row. A stock clone of the SQLite file keeps every
+/// config row, so a row of a private compartment would put its name and ID into the
+/// clone. The value is the canonical JSON object of the ID, the privacy, the role and
+/// the store of the compartment, with its keys in byte order and no space.
+/// # Arguments
+/// * `row` - A row of `g_compartment`, in column order.
+/// # Returns
+/// The key and the value, or `None` for a private compartment.
+fn config_row(row: &[Value]) -> Option<(String, String)> {
+    let field = |at: usize| row.get(at).and_then(Value::as_text);
+    let (id, name, role, store) = (field(1)?, field(2)?, field(3)?, field(4)?);
+    let privacy = privacy_of(row);
+    if privacy != "shared" {
+        return None;
+    }
+    Some((
+        format!("{COMPARTMENT_KEY}{name}"),
+        format!(
+            "{{\"id\":{},\"privacy\":{},\"role\":{},\"store\":{}}}",
+            json_string(id),
+            json_string(privacy),
+            json_string(role),
+            json_string(store)
+        ),
+    ))
+}
+
+/// Give the config row of the implicit compartment `main`, which `gos v init` writes.
+/// # Arguments
+/// * `id` - The project code of the host.
+/// # Returns
+/// The key and the value.
+pub(super) fn main_config(id: &str) -> (String, String) {
+    let row = [
+        Value::Text("combined".into()),
+        Value::Text(id.into()),
+        Value::Text("main".into()),
+        Value::Text("code".into()),
+        Value::Text("native".into()),
+        Value::Text("native".into()),
+        Value::Null,
+        Value::Null,
+        Value::Null,
+    ];
+    // The row has every column of `g_compartment`, so `config_row` gives a value.
+    config_row(&row).unwrap_or_default()
+}
+
+/// Refuse a registry entry whose ticket does not follow the rule of its backend for the
+/// path patterns. A native compartment holds the field `gossil_paths`, and a Git entry
+/// holds none.
+/// # Arguments
+/// * `declaration` - The declaration of the entry.
+/// * `paths` - The patterns of its ticket, or `None`.
+/// * `key` - The registry ID, for the refusal.
+/// # Returns
+/// Success when the field fits the backend.
+/// # Errors
+/// Refuses the other two cases by the registry ID.
+fn check_paths_for(
+    declaration: &CompartmentDeclaration,
+    paths: Option<&[String]>,
+    key: &str,
+) -> Result<(), StorageError> {
+    match (declaration.backend, paths) {
+        (Backend::Native, Some(_)) | (Backend::Git, None) => Ok(()),
+        (Backend::Native, None) => Err(StorageError::state(format!(
+            "the native compartment {key} has no field gossil_paths on its ticket"
+        ))),
+        (Backend::Git, Some(_)) => Err(StorageError::state(format!(
+            "the Git registry entry {key} holds the field gossil_paths, which only a native compartment has"
+        ))),
+    }
+}
 
 /// Refuse labels of registry entries that do not each name one compartment.
 ///
@@ -194,8 +328,12 @@ pub struct SourceEntry {
     pub registry_id: String,
     /// The label, the title of the entity.
     pub label: String,
-    /// The backend of the declaration, such as `git`.
+    /// The backend of the declaration, `git` or `native`.
     pub backend: String,
+    /// The role of the compartment, `code` for `git` and `agentic` for `native`.
+    pub role: String,
+    /// The path patterns of a native compartment, in order, or `None` for a Git entry.
+    pub paths: Option<Vec<String>>,
     /// The object format of a Git entry, such as `sha1`.
     pub object_format: Option<String>,
     /// The K of the entity.
@@ -206,6 +344,26 @@ pub struct SourceEntry {
     pub anchors: Vec<String>,
     /// Each location of the entry on this machine, in the order of its ID.
     pub locations: Vec<SourceLocation>,
+}
+
+/// One compartment, as `gos v compartment list` and `show` print it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompartmentEntry {
+    /// The name: `main`, `issues` or the label of a registry entry.
+    pub name: String,
+    /// The ID: the project code for `main`, the Gest ID of the project for `issues`, and
+    /// the registry ID of a registry entry.
+    pub id: String,
+    /// The role, such as `code`, `agentic` or `issues`.
+    pub role: String,
+    /// The store, `native`, `git` or `gest`.
+    pub store: String,
+    /// The privacy, `shared` or `private` (D2). Only `main` is shared in this build.
+    pub privacy: String,
+    /// The K of the registry ticket, or `None` for `main` and `issues`.
+    pub ticket: Option<String>,
+    /// The path patterns of a native compartment, or `None` for every other compartment.
+    pub paths: Option<Vec<String>>,
 }
 
 /// The facts of one admitted record carrier that the full proof keeps.
@@ -415,6 +573,175 @@ fn path_hex(value: &Value) -> bool {
 }
 
 impl WriteTransaction<'_> {
+    /// Refuse config rows of the compartments that differ from the rows of `g_compartment`
+    /// (D3 of the compartment addressing amendment, as changed on 2026-12-09).
+    ///
+    /// Each shared compartment has exactly one row `gossil-compartment:NAME`, whose text
+    /// value [`config_row`] gives, and no other row has a key of that form. A private
+    /// compartment has no row. The full
+    /// proof calls it with the rows that the replay gives, and a read or a write of the
+    /// registry with the stored rows, which the full proof checks against the tickets.
+    /// # Arguments
+    /// * `compartments` - The rows of `g_compartment`, in column order.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when the config rows are exactly the expected rows.
+    /// # Errors
+    /// Refuses a row that names no compartment, a row with another value, and a missing
+    /// row, each by its key, exhausted ceilings and SQL failures.
+    pub(super) async fn check_compartment_config(
+        &mut self,
+        compartments: &[Vec<Value>],
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let mut expected: BTreeMap<String, String> = compartments
+            .iter()
+            .filter_map(|row| config_row(row))
+            .collect();
+        let held =
+            bounded_rows(self, COMPARTMENT_CONFIG, vec![], usize::MAX, 1 << 16, work).await?;
+        for row in &held {
+            let bytes = |at: usize| blob_text(row.get(at)).unwrap_or_default();
+            let key = bytes(0);
+            let Some(value) = expected.remove(&key) else {
+                let private = compartments.iter().any(|row| {
+                    row.get(2)
+                        .and_then(Value::as_text)
+                        .map(|name| format!("{COMPARTMENT_KEY}{name}"))
+                        == Some(key.clone())
+                });
+                let what = if private {
+                    "names a private compartment, which has no config row, because a stock clone of the SQLite file keeps every config row"
+                } else {
+                    "names no compartment of the registry"
+                };
+                return Err(StorageError::state(format!(
+                    "the config row {key} {what}. {CONFIG_RECOVERY}"
+                )));
+            };
+            if row.get(1) != Some(&Value::Text("text".into())) || bytes(2) != value {
+                return Err(StorageError::state(format!(
+                    "the config row {key} does not hold {value}, the ID, privacy, role and store of its compartment. {CONFIG_RECOVERY}"
+                )));
+            }
+        }
+        if let Some(key) = expected.into_keys().next() {
+            return Err(StorageError::state(format!(
+                "the compartment {} has no config row {key}. {CONFIG_RECOVERY}",
+                &key[COMPARTMENT_KEY.len()..]
+            )));
+        }
+        Ok(())
+    }
+
+    /// Give the name and the path patterns of each native compartment, from the column
+    /// `gossil_paths` of its ticket row.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Each name and list, in the order of the registry ID.
+    /// # Errors
+    /// Refuses a native compartment whose ticket row holds no valid list, exhausted
+    /// ceilings and SQL failures.
+    pub(super) async fn native_patterns(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<Vec<(String, Vec<String>)>, StorageError> {
+        let rows =
+            bounded_rows(self, NATIVE_PATTERNS, vec![], usize::MAX, usize::MAX, work).await?;
+        rows.iter()
+            .map(|row| {
+                let name = text(row.first())?;
+                let paths = match row.get(1) {
+                    Some(Value::Text(value)) => crate::compartment_paths::from_json(value),
+                    _ => None,
+                };
+                let paths = paths.ok_or_else(|| {
+                    StorageError::state(format!(
+                        "the ticket row of the native compartment {name} holds no valid list of path patterns"
+                    ))
+                })?;
+                Ok((name, paths))
+            })
+            .collect()
+    }
+
+    /// Refuse a new native compartment that claims a pattern or a tracked path of a working
+    /// copy that another native compartment claims (point s of the compartment addressing
+    /// amendment).
+    ///
+    /// Only a pair with a new compartment is checked against the tracked paths. A later
+    /// `add` may track a path that two older compartments match, and that path stays on
+    /// its code branch (decision 4), so it never stops a later write or `verify`.
+    /// # Arguments
+    /// * `fresh` - The names of the native compartments that this write adds.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when no new compartment shares a pattern or a tracked path.
+    /// # Errors
+    /// Refuses the first overlap, with both compartments and both patterns, and the
+    /// refusals of [`Self::native_patterns`].
+    pub(super) async fn refuse_overlaps(
+        &mut self,
+        fresh: &[String],
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        let lists = self.native_patterns(work).await?;
+        let paths = self.tracked_paths(work).await?;
+        for new in lists.iter().filter(|(name, _)| fresh.contains(name)) {
+            for other in lists.iter().filter(|(name, _)| name != &new.0) {
+                let pair = [other.clone(), new.clone()];
+                let found =
+                    crate::compartment_paths::find_overlap(&pair, paths.iter().map(String::as_str));
+                if let Some(overlap) = found.map_err(StorageError::state)? {
+                    return Err(StorageError::state(overlap.to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse two native compartments that hold one pattern, for the full proof.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when each pattern belongs to at most one compartment.
+    /// # Errors
+    /// Refuses the first pattern that two compartments hold, and the refusals of
+    /// [`Self::native_patterns`].
+    pub(super) async fn refuse_equal_patterns(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let lists = self.native_patterns(work).await?;
+        let found = crate::compartment_paths::find_overlap(&lists, std::iter::empty());
+        match found.map_err(StorageError::state)? {
+            None => Ok(()),
+            Some(overlap) => Err(StorageError::state(overlap.to_string())),
+        }
+    }
+
+    /// Give every tracked path of every working copy, once each, in byte order.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The paths.
+    /// # Errors
+    /// Refuses exhausted ceilings and SQL failures.
+    pub(super) async fn tracked_paths(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<Vec<String>, StorageError> {
+        let rows = bounded_rows(self, "SELECT DISTINCT CAST(pathname AS BLOB) FROM g_vfile WHERE pathname IS NOT NULL ORDER BY 1", vec![], usize::MAX, 1 << 16, work).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| blob_text(row.first()))
+            .collect())
+    }
+
     /// Admit every attachment as the carrier of one valid record, with each row it gives.
     ///
     /// The attachments are read in pages of 256, in RID order. Each must be a private
@@ -711,6 +1038,7 @@ impl WriteTransaction<'_> {
                 carrier.payload_hash, carrier.target, entity.gest_id
             )));
         }
+        check_paths_for(&declaration, entity.paths.as_deref(), &entity.gest_id)?;
         Ok(CarrierReplay {
             rid,
             receipt,
@@ -995,6 +1323,7 @@ impl LocalOwnerRepository {
                 if declaration.registry.key != key || declaration.registry.repository_id != host || creation.declaration().as_deref() != Some(hash.as_str()) {
                     return Err(StorageError::state(format!("the declaration {hash} is not the one that the entity {key} names")));
                 }
+                check_paths_for(declaration, creation.paths().as_deref(), &key)?;
                 for anchor in &declaration.anchor_commits {
                     if let Some(owner) = anchors.insert(anchor.clone(), key.clone()) {
                         return Err(StorageError::state(format!("the registry entry {owner} already holds the anchor commit {anchor}")));
@@ -1035,6 +1364,7 @@ impl LocalOwnerRepository {
                 latest.insert(k.clone(), creation.date);
             }
             let mut carriers = Vec::new();
+            let mut fresh = Vec::new();
             for plan in &planned {
                 let k = plan.record.target_k().to_owned();
                 // Each planned record targets a new entity of this write, whose date
@@ -1060,6 +1390,11 @@ impl LocalOwnerRepository {
                 tx.execute_bound(CHANGE_RECORD, vec![Value::Text(plan.hash.clone()), Value::Text(kind.as_str().into()), Value::Text(k.clone()), Value::Text(carrier_name.clone()), Value::Text(plan.key.clone())]).await?;
                 // Each planned record is a declaration, which always gives its row.
                 let row = derived_rows(&plan.record, &plan.title, &plan.hash).unwrap_or_default();
+                // D3: a registry entry is private, so it gets no config row. A stale row of
+                // its name makes the check below refuse the write.
+                if row.get(5) == Some(&Value::Text("native".into())) {
+                    fresh.extend(row.get(2).and_then(Value::as_text).cloned());
+                }
                 tx.execute_bound(COMPARTMENT, row.into_iter().skip(1).collect()).await?;
                 carriers.push(carrier_name);
             }
@@ -1076,6 +1411,9 @@ impl LocalOwnerRepository {
                 }
             }
             tx.admit_locations(&self.principal, &git, super::issue_ticket::proof_row_bytes(limits.admission), &mut budget).await?;
+            let rows = bounded_rows(&mut tx, ALL_COMPARTMENTS, vec![], usize::MAX, proof_row_bytes(limits.admission), &mut budget).await?;
+            tx.check_compartment_config(&rows, &mut budget).await?;
+            tx.refuse_overlaps(&fresh, &mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
             Ok(slots.into_iter().map(|slot| slot.unwrap_or_else(|index| RecordReference { carrier: carriers[index].clone(), payload: planned[index].hash.clone() })).collect())
         }
@@ -1091,7 +1429,8 @@ impl LocalOwnerRepository {
     /// checks each entry that it gives against what it parses. It proves the ticket of each
     /// entry as `gos v verify --issue` does. It refuses a `g_compartment` row that differs
     /// from the row that the declaration and the title of the ticket give. It runs the
-    /// checks of `WriteTransaction::admit_locations` on the local rows. It changes nothing.
+    /// checks of `WriteTransaction::admit_locations` on the local rows, and the check of
+    /// the config rows of the compartments. It changes nothing.
     /// # Arguments
     /// * `limits` - Finite content and parser ceilings for the whole call.
     /// # Returns
@@ -1100,7 +1439,8 @@ impl LocalOwnerRepository {
     /// Fails with the refusals of the checks of each command, a declaration that is not
     /// a valid record, and a ticket that its proof refuses. Refuses a `g_compartment` row
     /// that differs, with the message `stored compartment rows differ from the repository`.
-    /// Also refuses a local row that breaks a rule, exhausted ceilings and SQL failures.
+    /// Also refuses a local row or a config row that breaks a rule, exhausted ceilings and
+    /// SQL failures.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, SourceEntry, StorageError};
@@ -1113,6 +1453,84 @@ impl LocalOwnerRepository {
         &mut self,
         limits: AdmissionLimits,
     ) -> Result<Vec<SourceEntry>, StorageError> {
+        self.registry_read(limits).await.map(|(entries, _)| entries)
+    }
+
+    /// List every compartment: `main`, `issues` when a project exists, and each registry
+    /// entry, with the privacy of its config row and the patterns of a native compartment.
+    ///
+    /// The call makes the checks of [`Self::source_entries`], and changes nothing.
+    /// # Arguments
+    /// * `limits` - Finite content and parser ceilings for the whole call.
+    /// # Returns
+    /// Each compartment, in the order of its ID.
+    /// # Errors
+    /// Gives the refusals of [`Self::source_entries`].
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, CompartmentEntry, LocalOwnerRepository, StorageError};
+    /// async fn list(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    ///     -> Result<Vec<CompartmentEntry>, StorageError> {
+    ///     owner.compartments(limits).await
+    /// }
+    /// ```
+    pub async fn compartments(
+        &mut self,
+        limits: AdmissionLimits,
+    ) -> Result<Vec<CompartmentEntry>, StorageError> {
+        self.registry_read(limits).await.map(|(_, all)| all)
+    }
+
+    /// Give every tracked path of every working copy, once each, in byte order.
+    ///
+    /// The call runs the checks of each command, and changes nothing. `gos v compartment
+    /// new` reads the paths for the check of point s of the compartment addressing
+    /// amendment.
+    /// # Arguments
+    /// * `limits` - Finite content and parser ceilings for the whole call.
+    /// # Returns
+    /// The paths.
+    /// # Errors
+    /// Gives the refusals of the checks of each command, exhausted ceilings and SQL
+    /// failures.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError};
+    /// async fn paths(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    ///     -> Result<Vec<String>, StorageError> {
+    ///     owner.known_paths(limits).await
+    /// }
+    /// ```
+    pub async fn known_paths(
+        &mut self,
+        limits: AdmissionLimits,
+    ) -> Result<Vec<String>, StorageError> {
+        let (_, mut budget, _) = super::verification::proof_ledgers(limits)?;
+        let mut tx = self.store.begin_read().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
+                .await?;
+            tx.tracked_paths(&mut budget).await
+        }
+        .await;
+        let result = tx.record(result);
+        tx.rollback().await?;
+        result
+    }
+
+    /// Read and check the registry, for [`Self::source_entries`] and [`Self::compartments`].
+    /// # Arguments
+    /// * `limits` - Finite content and parser ceilings for the whole call.
+    /// # Returns
+    /// The registry entries, and every compartment.
+    /// # Errors
+    /// Gives the refusals of [`Self::source_entries`].
+    async fn registry_read(
+        &mut self,
+        limits: AdmissionLimits,
+    ) -> Result<(Vec<SourceEntry>, Vec<CompartmentEntry>), StorageError> {
         let (_, mut budget, mut parse) = super::verification::proof_ledgers(limits)?;
         let row_bytes = proof_row_bytes(limits);
         let mut tx = self.store.begin_read().await?;
@@ -1127,20 +1545,22 @@ impl LocalOwnerRepository {
                 let payload = text(row.get(5))?;
                 // The printed label is the title of the ticket, and the other printed
                 // fields come from the declaration that the ticket names.
-                let (issue, named) = tx.prove_creation(&self.principal, &ticket, limits, &mut budget, &mut parse).await?;
+                let (issue, fields) = tx.prove_creation(&self.principal, &ticket, limits, &mut budget, &mut parse).await?;
                 let differs = || StorageError::state(COMPARTMENT_DIFFERS);
                 let IssueRecord::Artifact(artifact) = &issue.record else {
                     return Err(differs());
                 };
                 let expected = derived_rows(&Record::Compartment(declaration.clone()), &artifact.title, &payload);
                 let held = bounded_rows(&mut tx, COMPARTMENT_ROW, vec![Value::Text(registry_id.clone())], 2, row_bytes, &mut budget).await?;
-                if named.as_deref() != Some(payload.as_str()) || artifact.gest_id.to_string() != registry_id || expected.map(|row| vec![row]) != Some(held) {
+                if fields.declaration.as_deref() != Some(payload.as_str()) || artifact.gest_id.to_string() != registry_id || expected.as_ref().map(|row| vec![row.clone()]) != Some(held) {
                     return Err(differs());
                 }
+                check_paths_for(&declaration, fields.paths.as_deref(), &registry_id)?;
                 let backend = text(row.get(2))?;
                 if backend == "git" {
                     git.insert(registry_id.clone());
                 }
+                let role = expected.as_ref().and_then(|row| row.get(3)).and_then(Value::as_text).cloned().unwrap_or_default();
                 let locations = bounded_rows(&mut tx, "SELECT location_id,registry_id,root_path_hex,common_dir_hex,device,inode FROM g_source_location WHERE owner_id=?1 AND registry_id=?2 ORDER BY location_id", vec![Value::Text(self.principal.owner.clone()), Value::Text(registry_id.clone())], usize::MAX, 1 << 16, &mut budget).await?;
                 let locations = locations.iter().map(|row| Ok(SourceLocation {
                     location_id: text(row.first())?,
@@ -1154,6 +1574,8 @@ impl LocalOwnerRepository {
                     registry_id,
                     label: artifact.title.clone(),
                     backend,
+                    role,
+                    paths: fields.paths,
                     object_format: row.get(3).and_then(Value::as_text).cloned(),
                     ticket,
                     declaration: payload,
@@ -1163,7 +1585,26 @@ impl LocalOwnerRepository {
             }
             check_labels(entries.iter().map(|entry| entry.label.as_str()))?;
             tx.admit_locations(&self.principal, &git, row_bytes, &mut budget).await?;
-            Ok(entries)
+            let rows = bounded_rows(&mut tx, ALL_COMPARTMENTS, vec![], usize::MAX, row_bytes, &mut budget).await?;
+            tx.check_compartment_config(&rows, &mut budget).await?;
+            let mut all = Vec::new();
+            for row in &rows {
+                let field = |at: usize| row.get(at).and_then(Value::as_text).cloned();
+                let id = field(1).unwrap_or_default();
+                let entry = entries.iter().find(|entry| entry.registry_id == id);
+                all.push(CompartmentEntry {
+                    name: field(2).unwrap_or_default(),
+                    role: field(3).unwrap_or_default(),
+                    store: field(4).unwrap_or_default(),
+                    // D2: the privacy of the registry, which the config row of a shared
+                    // compartment repeats, as the check above proved.
+                    privacy: privacy_of(row).to_owned(),
+                    ticket: entry.map(|entry| entry.ticket.clone()),
+                    paths: entry.and_then(|entry| entry.paths.clone()),
+                    id,
+                });
+            }
+            Ok((entries, all))
         }
         .await;
         let result = tx.record(result);

@@ -33,7 +33,7 @@ use crate::storage::{WriteTransaction, content::Budget};
 pub(super) const AGENTIC_GLOB: &str = "gossil-agentic-glob";
 
 /// The list that `gos v init` writes, in its order.
-pub const DEFAULT_AGENTIC_GLOB: [&str; 4] = [".agents/*", ".claude/*", ".jlog/*", ".agent/*"];
+pub const DEFAULT_AGENTIC_GLOB: [&str; 4] = crate::compartment_paths::DEFAULT_PATTERNS;
 
 /// The largest stored list, in bytes. It is the ceiling of `ignore-glob` in an add.
 const LIST_BYTES: usize = 1 << 20;
@@ -41,45 +41,15 @@ const LIST_BYTES: usize = 1 << 20;
 /// The most patterns of one list. It is the ceiling of `ignore-glob` in an add.
 const PATTERNS: usize = 65_536;
 
-/// The largest pattern, in bytes.
-const PATTERN_BYTES: usize = 4096;
-
-/// Check one pattern of the list.
-///
-/// A pattern is not empty, and has no control character, no leading or final `/`, and
-/// no `.`, `..` or empty part, because no tracked path has one. It is at most 4096 bytes
-/// long, the ceiling of a tracked path.
+/// Check one pattern of the list, by the one grammar of a path pattern.
 /// # Arguments
 /// * `pattern` - The pattern as the person typed it.
 /// # Returns
 /// Success for a valid pattern.
 /// # Errors
-/// Gives the reason, with the pattern, for each other pattern.
+/// Gives the reason of [`crate::compartment_paths::check_pattern`].
 pub(super) fn check_pattern(pattern: &str) -> Result<(), String> {
-    let reason = if pattern.is_empty() {
-        "is empty"
-    } else if pattern.len() > PATTERN_BYTES {
-        "is longer than 4096 bytes"
-    } else if pattern.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        // This also refuses NUL, and the whitespace that the list format splits on
-        // other than the space, so show can print one pattern on each line.
-        "holds a control character, such as NUL, a tab or a newline"
-    } else if pattern.starts_with('/') {
-        "starts with /, but a pattern matches a path from the root of the checkout, which never starts with /"
-    } else if pattern.split('/').any(|part| part == "..") {
-        "has a .. part, which no tracked path has"
-    } else if pattern.ends_with('/') {
-        // A tracked path is a file, so a pattern that ends with `/` matches nothing,
-        // and the files of the folder would stay code paths.
-        "ends with /, so it matches no file; write .agents/* to match each file of a folder"
-    } else if pattern.split('/').any(|part| part == ".") {
-        "has a . part, which no tracked path has; start the pattern at the root of the checkout"
-    } else if pattern.split('/').any(str::is_empty) {
-        "has an empty part, as in a//b, which no tracked path has"
-    } else {
-        return Ok(());
-    };
-    Err(format!("the path pattern {pattern:?} {reason}"))
+    crate::compartment_paths::check_pattern(pattern)
 }
 
 /// Encode a list in the Fossil glob list format, as one config value.
@@ -381,6 +351,7 @@ impl LocalOwnerRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compartment_paths::PATTERN_BYTES;
 
     /// A list longer than the ceiling is refused, and a path longer than the ceiling of a
     /// candidate is refused by the match, not taken as a code path.
