@@ -249,6 +249,23 @@ pub(crate) fn is_locked(error: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
+/// Say whether an error, or any error that caused it, is a failure of the disk.
+///
+/// The test reads the result code of the SQLite failure in the chain. A failure of the
+/// disk has `SQLITE_IOERR` (10) or `SQLITE_FULL` (13), with each of their extended codes.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True for a failure of the disk.
+pub(crate) fn disk_failure(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source()).any(|error| {
+        matches!(
+            error.downcast_ref::<libsql::Error>(),
+            Some(libsql::Error::SqliteFailure(code, _)) if matches!(code & 0xff, 10 | 13)
+        )
+    })
+}
+
 /// Say whether a read command that prints as it reads may run again after a failure.
 ///
 /// `cat` and `diff` write each file as they read it. A second attempt after some
@@ -763,20 +780,14 @@ async fn admit(
     if read && owner.published_private_head(&view.head).await? {
         eprintln!("{}", published_head(&view.head));
     }
-    // A purge whose wipe another process blocked: a read says so, and a write tries the
-    // wipe again before its own write, without waiting, and goes on with the note when
-    // it is still blocked.
-    if owner.purge_unwiped().await? {
-        // A dry run writes nothing, so only a write that finishes updates tries it.
-        let finished = if read || !finish {
-            None
-        } else {
-            owner.finish_purge(false).await?
-        };
-        if finished != Some(true) {
-            eprintln!("{}", crate::vcs_purge::UNWIPED_NOTE);
-        }
-    }
+    // When another process blocked the wipe of a purge, a read and a dry run say so, and
+    // a write tries the wipe again before its own write.
+    let access = match (read, finish) {
+        (true, _) => Access::Read,
+        (false, false) => Access::Dry,
+        (false, true) => Access::Write,
+    };
+    unwiped(&mut owner, access).await?;
     // An update that a crash or a conflict interrupted is finished by the next
     // command that writes the checkout. A read only says so.
     if owner.unfinished_update(&view.checkout_id).await?.is_some() {
@@ -791,6 +802,89 @@ async fn admit(
         }
     }
     Ok((owner, view))
+}
+
+/// How a command opens the SQLite file, for the rule of an unfinished wipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// A command that only reads, in one read snapshot.
+    Read,
+    /// A dry run or a plan of a write, which opens for writes and changes nothing.
+    Dry,
+    /// A command that writes.
+    Write,
+}
+
+/// Open an existing SQLite file for one command, and apply the rule of an unfinished
+/// wipe of a purge.
+///
+/// Every command that opens an existing SQLite file opens it here, or through
+/// [`admit_existing`] and its siblings, which call [`unwiped`]. While the config row
+/// `gossil-purge-unwiped` exists, a write tries the wipe again without waiting, and each
+/// command prints the note of an unfinished wipe when the wipe stays unfinished.
+/// # Arguments
+/// * `repository` - The SQLite file.
+/// * `limits` - The admission limits of the open checks.
+/// * `access` - Whether the command reads, runs dry or writes.
+/// # Returns
+/// The admitted owner, read-only for [`Access::Read`].
+/// # Errors
+/// Gives the refusals of the open, and a failed wipe, such as a `VACUUM` on a full disk.
+pub(crate) async fn open_owner(
+    repository: &Path,
+    limits: AdmissionLimits,
+    access: Access,
+) -> Result<LocalOwnerRepository, crate::storage::StorageError> {
+    let mut owner = if access == Access::Read {
+        LocalOwnerRepository::open_read_only(repository, limits).await?
+    } else {
+        LocalOwnerRepository::open(repository, limits).await?
+    };
+    unwiped(&mut owner, access).await?;
+    Ok(owner)
+}
+
+/// Apply the rule of an unfinished wipe of a purge to an open owner.
+///
+/// While the config row `gossil-purge-unwiped` exists, a write tries the wipe again
+/// without waiting for another process. A read and a dry run, which change nothing,
+/// do not. The command prints the note on standard error when the wipe stays
+/// unfinished, and goes on. A retry that fails on an error of the disk, which
+/// [`disk_failure`] names, prints its cause, and the command goes on while the store
+/// stays usable. Each other failure stops the command.
+/// # Arguments
+/// * `owner` - The owner that the command opened.
+/// * `access` - Whether the command reads, runs dry or writes.
+/// # Returns
+/// Success after the note or the wipe.
+/// # Errors
+/// Gives the SQL failure of the read of the row, and each failure of the retry that
+/// [`disk_failure`] does not name.
+pub(crate) async fn unwiped(
+    owner: &mut LocalOwnerRepository,
+    access: Access,
+) -> Result<(), crate::storage::StorageError> {
+    if owner.purge_unwiped().await? {
+        let finished = if access == Access::Write {
+            match owner.finish_purge(false).await {
+                Ok(finished) => finished,
+                Err(error) if !disk_failure(&error) => return Err(error),
+                Err(error) => {
+                    eprintln!("gossil: the retry of the wipe of a purge failed: {error}");
+                    // The last checkpoint may fail after the row is gone. A store that the
+                    // failure poisoned gives the failure itself.
+                    let row = owner.purge_unwiped().await.or(Err(error))?;
+                    (!row).then_some(true)
+                }
+            }
+        } else {
+            None
+        };
+        if finished != Some(true) {
+            eprintln!("{}", crate::vcs_purge::UNWIPED_NOTE);
+        }
+    }
+    Ok(())
 }
 
 /// The note of a read whose working copy is at a private check-in that stock Fossil made
@@ -843,7 +937,7 @@ async fn open(options: Options) -> Result<Opened, Error> {
         found,
         moved_repository,
     } = selection(&options)?;
-    let mut owner = LocalOwnerRepository::open(&repository, limits()).await?;
+    let mut owner = open_owner(&repository, limits(), Access::Write).await?;
     let marker = selected_root.join(".gossil");
     if registration_requested && found.is_none() {
         let id = &options.checkout;
@@ -1224,6 +1318,26 @@ mod tests {
         let other =
             crate::storage::StorageError::from(libsql::Error::SqliteFailure(1, LOCKED.into()));
         assert!(!is_locked(&other));
+    }
+
+    /// Only a failure of the disk lets a write go on after a failed retry of a wipe. A
+    /// lock timeout, `SQLITE_CORRUPT`, `SQLITE_NOTADB` and any other failure stop it.
+    /// # Panics
+    /// Panics if a code is taken for the wrong kind.
+    #[test]
+    fn only_a_failure_of_the_disk_lets_a_write_go_on() {
+        let sqlite = |code| {
+            std::io::Error::other(crate::storage::StorageError::from(
+                libsql::Error::SqliteFailure(code, "any text".into()),
+            ))
+        };
+        for code in [10, 13, 266, 778] {
+            assert!(disk_failure(&sqlite(code)), "{code}");
+        }
+        for code in [5, 11, 15, 26, 517] {
+            assert!(!disk_failure(&sqlite(code)), "{code}");
+        }
+        assert!(!disk_failure(&std::io::Error::other("store poisoned")));
     }
 
     /// `cat` and `diff` run again after a lock only while they have printed nothing.

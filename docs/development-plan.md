@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.60.2:
+Done in 0.61.0:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -214,8 +214,10 @@ Done in 0.60.2:
   path from the private commits, and keeps each commit and its hash. It writes a
   `shun` row and a `g_purged` row for each removed version, then wipes the free
   pages and the write-ahead log. `purge list` prints the record, and `purge
-  --finish` ends a wipe that a reader blocked. `just purge-oracle` checks a purged
-  SQLite file with the pinned Fossil.
+  --finish` ends a wipe that a reader blocked. Until the wipe ends, each write
+  tries the wipe again, and each other command that opens the SQLite file prints a
+  note.
+  `just purge-oracle` checks a purged SQLite file with the pinned Fossil.
 - **Lock against stock Fossil.** For a server or an agent host, `lock` adds a
   trigger that makes each stock command that opens the file as a repository
   refuse it. `unlock` drops the trigger, and `info` and `lock --status` print the

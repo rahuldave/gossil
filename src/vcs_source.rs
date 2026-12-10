@@ -465,7 +465,7 @@ async fn add(
 /// Gives the refusals of the checks.
 async fn list(repository: PathBuf) -> Result<Vec<SourceEntry>, IssueFailure> {
     let limits = crate::vcs_open::limits();
-    let mut owner = crate::storage::LocalOwnerRepository::open_read_only(&repository, limits)
+    let mut owner = crate::vcs_open::open_owner(&repository, limits, crate::vcs_open::Access::Read)
         .await
         .map_err(failure_of)?;
     owner.source_entries(limits).await.map_err(failure_of)

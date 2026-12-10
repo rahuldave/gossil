@@ -14,6 +14,7 @@
 //! with a walk in `docs/vcs.md` and `docs/tutorial.md`. Change a message here together
 //! with those pages and their tests, and keep the usage in step with the help table.
 use crate::storage::{LocalOwnerRepository, PurgeOutcome, PurgeRequest};
+use crate::vcs_open::Access;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
 /// A boxed error of a command.
@@ -229,10 +230,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
                     let repository = repository.clone();
                     async move {
                         let mut owner =
-                            LocalOwnerRepository::open_read_only(&repository, limits).await?;
-                        if owner.purge_unwiped().await? {
-                            eprintln!("{UNWIPED_NOTE}");
-                        }
+                            crate::vcs_open::open_owner(&repository, limits, Access::Read).await?;
                         Ok::<_, Error>(owner.purge_list(limits).await?)
                     }
                 },
@@ -290,11 +288,11 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
                     let (repository, paths, branch) =
                         (repository.clone(), paths.clone(), branch.clone());
                     async move {
-                        let mut owner = if apply {
-                            LocalOwnerRepository::open(&repository, limits).await?
-                        } else {
-                            LocalOwnerRepository::open_read_only(&repository, limits).await?
-                        };
+                        // A plan only reads. A purge tries an unfinished wipe first, as each
+                        // write does, and runs its own wipe after its write.
+                        let access = if apply { Access::Write } else { Access::Read };
+                        let mut owner =
+                            crate::vcs_open::open_owner(&repository, limits, access).await?;
                         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
                         let request = PurgeRequest {
                             paths: &paths,
