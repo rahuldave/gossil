@@ -14,7 +14,7 @@ Use LocalOwnerRepository for admitted native content and explicit finite limits.
 </section>
 <section id="BackupSummary" class="level2">
 <h2 class="anchored" data-anchor-id="BackupSummary">struct BackupSummary</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/backup.rs#L37" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/backup.rs#L38" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> BackupSummary</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What a backup wrote.</p>
 <div class="sd-table">
@@ -49,7 +49,7 @@ Use LocalOwnerRepository for admitted native content and explicit finite limits.
 </section>
 <section id="RestoreSummary" class="level2">
 <h2 class="anchored" data-anchor-id="RestoreSummary">struct RestoreSummary</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/backup.rs#L48" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/backup.rs#L49" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> RestoreSummary</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What a restore wrote.</p>
 <div class="sd-table">
@@ -96,6 +96,11 @@ Use LocalOwnerRepository for admitted native content and explicit finite limits.
 <td><code>inside_checkout</code></td>
 <td>Option&lt;PathBuf&gt;</td>
 <td>The folder of a checkout of the restored repository that holds the repository file, so that the copy from before the restore lies in that checkout too.</td>
+</tr>
+<tr>
+<td><code>unwiped</code></td>
+<td>bool</td>
+<td>Whether the restored SQLite file holds the row of an unfinished wipe of a purge, from the backup or from the SQLite file that the restore replaced.</td>
 </tr>
 </tbody>
 </table>
@@ -229,7 +234,7 @@ whatever they say.</p>
 </section>
 <section id="AdmissionLimits" class="level2">
 <h2 class="anchored" data-anchor-id="AdmissionLimits">struct AdmissionLimits</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L145" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L146" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> AdmissionLimits</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Finite content and parser bounds for complete supported repository admission.</p>
 <div class="sd-table">
@@ -770,7 +775,7 @@ takes.</p>
 </section>
 <section id="CreateOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CreateOptions">struct CreateOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L186" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L187" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CreateOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Explicit local identities and bounds for a new catalog1 repository with a checkout.
 Owner identity is bound to this new local file; it is not an authentication credential.</p>
@@ -1277,7 +1282,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LocalOwnerRepository" class="level2">
 <h2 class="anchored" data-anchor-id="LocalOwnerRepository">struct LocalOwnerRepository</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L210" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L211" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LocalOwnerRepository</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A sealed local-owner handle bound to the identities read from its own database.</p>
 <p>Opening the local file uses operating-system file permissions. A server must
@@ -3999,7 +4004,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_unwiped" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_unwiped">LocalOwnerRepository::purge_unwiped</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L976" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L974" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb108"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_unwiped</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="dt">bool</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the wipe of a purge is unfinished.</p>
 <section id="errors-45" class="level5">
@@ -4027,7 +4032,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_list" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_list">LocalOwnerRepository::purge_list</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L996" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L994" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb109"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_list</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: AdmissionLimits,
@@ -4855,7 +4860,7 @@ exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.shared_view" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.shared_view">LocalOwnerRepository::shared_view</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L377" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L378" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb138"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">shared_view</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; SharedView<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Select a restricted local shared view without minting a remote principal.</p>
 <section id="examples-39" class="level5">
@@ -4885,7 +4890,7 @@ exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.create" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create">LocalOwnerRepository::create</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L398" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L399" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb140"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     options: CreateOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -4936,7 +4941,7 @@ prevent concurrent pathname changes; callers must retain a stable local namespac
 </section>
 <section id="LocalOwnerRepository.initialize" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.initialize">LocalOwnerRepository::initialize</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L431" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L432" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb142"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">initialize</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     options: InitializeOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -4986,7 +4991,7 @@ retains any possibly opened engine file and reports that uncertainty separately.
 </section>
 <section id="LocalOwnerRepository.open" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.open">LocalOwnerRepository::open</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L669" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L670" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb144"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">open</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     admission_limits: AdmissionLimits,
@@ -5041,7 +5046,7 @@ and says that the command writes to it.</p>
 </section>
 <section id="LocalOwnerRepository.open_read_only" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.open_read_only">LocalOwnerRepository::open_read_only</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L710" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L711" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb146"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">open_read_only</span>(
     path: impl <span class="bu">AsRef</span><span class="op">&lt;</span>Path<span class="op">&gt;</span>,
     admission_limits: AdmissionLimits,
@@ -5107,7 +5112,7 @@ to make its log or the index of the log.</p>
 </section>
 <section id="LocalOwnerRepository.put_private_file_content" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.put_private_file_content">LocalOwnerRepository::put_private_file_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L851" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L852" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb148"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">put_private_file_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5162,7 +5167,7 @@ Private writes are unsupported for the empty-root catalog 13 scope.</p>
 </section>
 <section id="LocalOwnerRepository.read_content" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_content">LocalOwnerRepository::read_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L906" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L907" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb150"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5890,13 +5895,13 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 </section>
 <section id="SharedView" class="level2">
 <h2 class="anchored" data-anchor-id="SharedView">struct SharedView</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L220" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L221" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb171"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> SharedView<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A restricted shared view selected by a trusted local caller.
 This conveys no network authentication and has no route back to owner scope.</p>
 <section id="SharedView.read_content" class="level3">
 <h3 class="anchored" data-anchor-id="SharedView.read_content">SharedView::read_content</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L244" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository.rs#L245" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb172"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_content</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     native_name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -7006,7 +7011,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction" class="level2">
 <h2 class="anchored" data-anchor-id="WriteTransaction">struct WriteTransaction</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L897" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L917" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb205"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> WriteTransaction<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Own an exclusive write boundary without exposing a connection, statement or lazy result.</p>
 <section id="examples-49" class="level4">
@@ -7022,7 +7027,7 @@ A store that holds a read snapshot refuses every write, and stays usable.</p>
 </section>
 <section id="WriteTransaction.commit_checked" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit_checked">WriteTransaction::commit_checked</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1192" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1212" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb208"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_checked</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), CommitFailure<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes while preserving independent operation and cleanup causes.
 A read owner ends its read instead. It rolls back, so it keeps no change.</p>
@@ -7071,7 +7076,7 @@ and the store poisoned.</p>
 </section>
 <section id="WriteTransaction.commit" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.commit">WriteTransaction::commit</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1213" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1233" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb210"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Commit all changes, or reject a rollback-only owner with its original error.
 Use <a href="storage.html#WriteTransaction.commit_checked"><code>Self::commit_checked</code></a> to retain an independently typed cleanup cause.</p>
@@ -7101,7 +7106,7 @@ are discarded. The original operation source remains available.</p>
 </section>
 <section id="WriteTransaction.rollback" class="level3">
 <h3 class="anchored" data-anchor-id="WriteTransaction.rollback">WriteTransaction::rollback</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1227" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage.rs#L1247" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb211"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">rollback</span>(<span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span>(), StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Explicitly roll back and restore the connection only after checked cleanup.</p>
 <section id="errors-73" class="level5">

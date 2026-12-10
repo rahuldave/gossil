@@ -32,7 +32,7 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.60.2:</p>
+<p>Done in 0.61.0:</p>
 <ul>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
@@ -200,8 +200,10 @@ the pinned Fossil.</li>
 <li><strong>Purge.</strong> <code>purge files PATH --yes</code> removes the bytes of each version of a
 path from the private commits, and keeps each commit and its hash. It writes a
 <code>shun</code> row and a <code>g_purged</code> row for each removed version, then wipes the free
-pages and the write-ahead log. <code>purge list</code> prints the record, and <code>purge --finish</code> ends a wipe that a reader blocked. <code>just purge-oracle</code> checks a purged
-SQLite file with the pinned Fossil.</li>
+pages and the write-ahead log. <code>purge list</code> prints the record, and <code>purge --finish</code> ends a wipe that a reader blocked. Until the wipe ends, each write
+tries the wipe again, and each other command that opens the SQLite file prints a
+note.
+<code>just purge-oracle</code> checks a purged SQLite file with the pinned Fossil.</li>
 <li><strong>Lock against stock Fossil.</strong> For a server or an agent host, <code>lock</code> adds a
 trigger that makes each stock command that opens the file as a repository
 refuse it. <code>unlock</code> drops the trigger, and <code>info</code> and <code>lock --status</code> print the
