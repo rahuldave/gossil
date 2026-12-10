@@ -22,7 +22,7 @@
 //! hold open.
 use super::{
     AdmissionLimits, LocalOwnerRepository, StorageError,
-    repository::UNWIPED,
+    repository::{MARK_UNWIPED, UNWIPED},
     schema::{FOSSIL_LOCK, FOSSIL_LOCKED, FOSSIL_UNLOCK},
 };
 use libsql_ffi as ffi;
@@ -723,8 +723,10 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 ///
 /// The restored SQLite file keeps the config row `gossil-purge-unwiped` of an
 /// unfinished wipe of a purge, from the backup or from the SQLite file that the restore
-/// replaces. The write-ahead log of that SQLite file can still hold purged bytes. The
-/// summary says whether the row is there, so that the command can try the wipe.
+/// replaces. The write-ahead log of that SQLite file can still hold purged bytes. A
+/// restore over an existing SQLite file gives the row a new value, so a wipe that read
+/// the row before the restore does not delete it. The summary says whether the row is
+/// there, so that the command can try the wipe.
 /// # Arguments
 /// * `source` - The backup file.
 /// * `repository` - The repository file.
@@ -930,8 +932,10 @@ async fn finish(
             // of the source through the connection of the copy updates the copy.
             backup.rows(if locked { FOSSIL_LOCK } else { FOSSIL_UNLOCK }, &[])?;
         }
-        if old_unwiped && !unwiped {
-            backup.rows(KEEP_UNWIPED, &[UNWIPED])?;
+        if old_unwiped || unwiped {
+            // A new value, so a wipe that read the row before the restore does not
+            // delete the row after it.
+            backup.rows(MARK_UNWIPED, &[UNWIPED])?;
             unwiped = true;
         }
     }
@@ -957,9 +961,6 @@ async fn finish(
 
 /// Find the config row of an unfinished wipe of a purge.
 const UNWIPED_ROW: &str = "SELECT name FROM config WHERE name=?1";
-
-/// Write the config row of an unfinished wipe of a purge, as the purge writes it.
-const KEEP_UNWIPED: &str = "INSERT OR REPLACE INTO config(name,value,mtime) VALUES(?1,strftime('%Y-%m-%d %H:%M:%S','now'),unixepoch())";
 
 /// Copy the repository file as it is before a restore, beside it.
 ///

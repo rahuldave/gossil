@@ -3741,16 +3741,21 @@ each command that opens the SQLite file follows these rules:
 - A restore with `gos v backup --restore` keeps the row of the SQLite file that it replaces,
   because the write-ahead log of that SQLite file can still hold purged bytes. A backup made during
   an unfinished wipe holds the row too, and the restore keeps it. When the restored SQLite file
-  holds the row, the restore then tries the wipe, as each write does.
+  holds the row, the restore then tries the wipe, as each write does. A restore over an existing
+  SQLite file gives the row a new value, so a wipe that read the row before the restore does not
+  delete it.
 - The row stays until a wipe completes. `gos v purge --finish` completes it, and so do the retry
   of a write command and the wipe of a later purge.
+- Each purge gives the row a new value. A wipe reads the value before it starts, and deletes the
+  row only when the row still holds that value. A purge that commits during the wipe can leave its
+  bytes in the WAL, so the row stays. The command that ran the wipe then reports a blocked wipe.
 
 `init` and the `test-` commands open no existing SQLite file, so these rules do not apply to them.
 
 Close the other processes, then run `gos v purge --finish`. It prints
 `the wipe of the purge is finished; the WAL is empty`, deletes the row and exits with 0. When a reader
-still blocks it, it says so and exits with 1. With no unfinished wipe, it prints
-`no wipe of a purge is unfinished` and exits with 0.
+still blocks the wipe, or a purge commits during the wipe, it says so and exits with 1. With no
+unfinished wipe, it prints `no wipe of a purge is unfinished` and exits with 0.
 
 ### What a purge cannot reach
 

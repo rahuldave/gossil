@@ -106,7 +106,7 @@ pub(crate) use change_store::{FIXED_COMPARTMENT_NAMES, to_hex};
 mod issue_rows;
 /// Run the full proof of the repository, or of one issue, on demand.
 mod verification;
-pub(crate) use purge::UNWIPED;
+pub(crate) use purge::{MARK_UNWIPED, UNWIPED};
 pub(crate) use recording::EVENT_ROW_BYTES;
 pub(crate) use verification::UNMETERED;
 pub use verification::{IssueMatch, VerifySummary};
