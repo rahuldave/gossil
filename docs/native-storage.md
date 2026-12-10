@@ -465,8 +465,8 @@ parent:
   any head. With `branch` and `shared`, it records the first S of a new shared branch
   from a public head.
 
-A working file has no scope of its own. A later step brings compartments, which keep
-a private working file beside shared ones.
+A working file has no scope of its own. A private compartment keeps a private working
+file beside shared ones, on the private branch of the compartment.
 
 The library checkpoint has passed its recorded checks; the CLI checkpoint still
 needs final qualification. The examples describe source contracts and establish
@@ -1631,6 +1631,11 @@ the tip, because the check-in would fork the line.
 - The `g_vvar` key `undo_available` is 1 when undo is available and 2 when
   redo is. `undo_checkout` names the version to go back to, and
   `undo_cmdline` holds the command line.
+- The `g_vvar` key `undo_compartments` is Gossil's own. Only an update that takes a
+  private compartment to the newest check-in of its branch writes it. For each such
+  compartment, it names the check-in that the working copy showed before. Each entry
+  is `ID:HASH`, in the order of the ID, with one space between entries. An empty HASH
+  means that the working copy showed no check-in of the compartment.
 
 A revert saves the bytes that it reads from each file in the plan
 transaction. An update saves the bytes of the current version, which the
@@ -1666,9 +1671,13 @@ A revert that changes no file and no row keeps the saved state.
 `undo_reset` does.
 
 Admission accepts either no undo keys and empty tables, or the three keys of
-Fossil with rows of the shape that undo writes. `undo_checkout` must name a check-in, and
-each row of `g_undo_vfile` must name it. `g_undo_vmerge` stays empty. Undo
-checks the saved version against the history before it swaps.
+Fossil with rows of the shape that undo writes, with or without `undo_compartments`.
+`undo_checkout` must name a check-in, and each row of `g_undo_vfile` of the code must
+name it. A row of a compartment that `undo_compartments` names must name the check-in
+of that key, which must be a private check-in on the branch of that compartment. Each
+other row of a compartment must name the check-in that the working copy shows.
+`g_undo_vmerge` stays empty. Undo checks the saved version against the history before
+it swaps.
 
 ## Private branches
 

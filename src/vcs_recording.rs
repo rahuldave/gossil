@@ -516,6 +516,60 @@ fn compartment_lines(
         .collect()
 }
 
+/// Give the lines of each compartment whose later check-ins a commit took in first, or
+/// that a dry run would take in.
+/// # Arguments
+/// * `taken` - The take-in of each compartment, in the order of the registry ID.
+/// * `dry_run` - Whether the commit was a dry run, which wrote nothing.
+/// # Returns
+/// For each compartment, one line that names it and its tip, then one line for each
+/// working file, as update prints it.
+fn taken_lines(taken: &[crate::storage::TakenIn], dry_run: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    for take in taken {
+        if let Some(reason) = &take.held {
+            lines.push(format!(
+                "Kept the compartment {} at {}: {reason}",
+                take.name,
+                take.from
+                    .as_deref()
+                    .map_or("no check-in".to_owned(), |hash| format!(
+                        "its check-in {hash}"
+                    ))
+            ));
+            continue;
+        }
+        lines.push(if dry_run {
+            format!(
+                "Dry run: the commit would first take in the check-in {} of the compartment {}",
+                take.to, take.name
+            )
+        } else {
+            format!(
+                "Took in the check-in {} of the compartment {}",
+                take.to, take.name
+            )
+        });
+        lines.extend(
+            take.changes
+                .iter()
+                .map(|change| format!("  {} {}", change.action.word(), change.path)),
+        );
+    }
+    lines
+}
+
+/// The warning of a commit whose writes of the working files that it took in stopped.
+/// # Arguments
+/// * `reason` - Why the writes stopped.
+/// # Returns
+/// The warning.
+fn stopped_warning(reason: &str) -> String {
+    format!(
+        "gossil: the commit is recorded, but the writes of the working files that it took in stopped: {reason}\ngossil: run any write command, such as gos v update, to finish them"
+    )
+}
+
 /// The refusal of a commit that has nothing to record, which exits 1.
 const NO_CHANGE: &str =
     "No changes: no tracked file of the commit has changed, so it records nothing";
@@ -628,18 +682,39 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     .await?
             };
             let (mut message, warnings) = match outcome {
-                PrivateRecordingOutcome::Compartments { compartments, .. } => (
-                    compartment_lines(&compartments, options.dry_run).join("\n"),
-                    Vec::new(),
-                ),
+                PrivateRecordingOutcome::Compartments {
+                    compartments,
+                    taken,
+                    stopped,
+                    ..
+                } => {
+                    let mut lines = compartment_lines(&compartments, options.dry_run);
+                    lines.extend(taken_lines(&taken, options.dry_run));
+                    (
+                        lines.join("\n"),
+                        stopped
+                            .as_deref()
+                            .map(stopped_warning)
+                            .into_iter()
+                            .collect(),
+                    )
+                }
                 PrivateRecordingOutcome::Recorded {
                     native_name,
                     private,
                     changed,
                     compartments,
+                    taken,
+                    stopped,
                     ..
                 } => {
                     let mut lines = compartment_lines(&compartments, options.dry_run);
+                    lines.extend(taken_lines(&taken, options.dry_run));
+                    let stopped: Vec<String> = stopped
+                        .as_deref()
+                        .map(stopped_warning)
+                        .into_iter()
+                        .collect();
                     if options.dry_run {
                         let comment = options.comment.as_deref().map_or("", String::as_str);
                         lines.insert(
@@ -657,10 +732,10 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                         let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
                         let kind = if private { "private" } else { "shared" };
                         lines.insert(0, format!("Recorded {kind} check-in: {native_name}"));
-                        (
-                            lines.join("\n"),
-                            crate::vcs_open::large_file_warnings(&view.registered_root, &changed),
-                        )
+                        let mut warnings =
+                            crate::vcs_open::large_file_warnings(&view.registered_root, &changed);
+                        warnings.extend(stopped);
+                        (lines.join("\n"), warnings)
                     }
                 }
                 // As `fossil commit` with no change, a commit that records nothing

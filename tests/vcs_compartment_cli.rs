@@ -766,3 +766,193 @@ fn stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one() {
         "{text}"
     );
 }
+
+/// Run `gos` in a folder and require success.
+/// # Returns
+/// Standard output.
+fn gos_in(home: &Path, cwd: &Path, args: &[&str]) -> String {
+    let output = gos_with(home, cwd, args, b"");
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A take-in writes no public artifact. A second working copy opens at the tip of the
+/// compartment, and its commit takes in a later C of the first working copy and records
+/// its own C on that tip. Stock Fossil then passes its integrity check, a rebuild of a copy
+/// keeps each C private with the tip as the parent of the new C, an open of a copy at the
+/// new C gives the working files of both working copies, and a clone in both forms and a
+/// push hold no byte, path, branch name, hash or comment of the compartment.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn stock_fossil_reads_a_take_in_and_no_clone_holds_one() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let pushed = home.join("pushed");
+    fossil(
+        &home,
+        &home,
+        &["clone", repo.to_str().unwrap(), pushed.to_str().unwrap()],
+    );
+    let listed = gos(&home, &["v", "compartment", "list"]);
+    let agent = listed
+        .lines()
+        .find_map(|line| line.strip_prefix("agent\tagentic\tnative\tprivate\t"))
+        .unwrap()
+        .to_owned();
+    let branch = format!("gossil-compartment/{agent}");
+    let (one_path, two_path) = (".agents/zqoneTakexv.md", ".agents/zqtwoTakexv.md");
+    put(&home, "a.txt", "code\n");
+    put(&home, one_path, "zqonebytesxv\n");
+    gos(&home, &["v", "add", "--path", "a.txt", "--path", one_path]);
+    let first = gos(&home, &["v", "commit", "-m", "zqfirstcommentxv"]);
+    let c_of = |out: &str| {
+        out.lines()
+            .find(|line| line.starts_with("Recorded private check-in of the compartment agent: "))
+            .unwrap()
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let first = c_of(&first);
+    let two = home.join("two");
+    std::fs::create_dir(&two).unwrap();
+    gos_in(
+        &home,
+        &home,
+        &[
+            "v",
+            "open",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--checkout",
+            "two",
+            "--root",
+            two.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(two.join(one_path)).unwrap(),
+        "zqonebytesxv\n"
+    );
+    put(&home, one_path, "zqonebytesxv two\n");
+    let second = c_of(&gos(&home, &["v", "commit", "-m", "zqsecondcommentxv"]));
+    std::fs::write(two.join("a.txt"), "code two\n").unwrap();
+    std::fs::write(two.join(two_path), "zqtwobytesxv\n").unwrap();
+    gos_in(&home, &two, &["v", "add", "--path", two_path]);
+    let out = gos_in(&home, &two, &["v", "commit", "-m", "zqthirdcommentxv"]);
+    assert!(
+        out.contains(&format!(
+            "Took in the check-in {second} of the compartment agent"
+        )),
+        "{out}"
+    );
+    let third = c_of(&out);
+    gos(&home, &["v", "update"]);
+    assert_eq!(
+        std::fs::read_to_string(home.join("root").join(two_path)).unwrap(),
+        "zqtwobytesxv\n"
+    );
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    let integrity = home.join("integrity");
+    std::fs::copy(&repo, &integrity).unwrap();
+    let checked = fossil(
+        &home,
+        &home,
+        &["test-integrity", "-R", integrity.to_str().unwrap()],
+    );
+    assert!(checked.contains("0 errors"), "{checked}");
+    let rebuilt = home.join("rebuilt");
+    std::fs::copy(&repo, &rebuilt).unwrap();
+    fossil(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
+    let private = fossil(
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            rebuilt.to_str().unwrap(),
+            &format!(
+                "SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid IN ('{first}','{second}','{third}')"
+            ),
+        ],
+    );
+    assert_eq!(private, "3\n");
+    let artifact = fossil(
+        &home,
+        &home,
+        &["artifact", &third, "-R", rebuilt.to_str().unwrap()],
+    );
+    assert!(artifact.contains(&format!("P {second}\n")), "{artifact}");
+    let opened = home.join("opened");
+    std::fs::create_dir(&opened).unwrap();
+    fossil(
+        &home,
+        &opened,
+        &["open", rebuilt.to_str().unwrap(), &third, "--force"],
+    );
+    assert_eq!(
+        std::fs::read_to_string(opened.join(one_path)).unwrap(),
+        "zqonebytesxv two\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(opened.join(two_path)).unwrap(),
+        "zqtwobytesxv\n"
+    );
+    let secrets = [
+        one_path,
+        two_path,
+        "zqonebytesxv",
+        "zqtwobytesxv",
+        // The comments of the first and third commits are on their public check-ins too.
+        "zqsecondcommentxv",
+        branch.as_str(),
+        first.as_str(),
+        second.as_str(),
+        third.as_str(),
+    ];
+    let url = format!("file://{}", repo.display());
+    for (source, clone) in [
+        (repo.to_str().unwrap(), "clone-file"),
+        (url.as_str(), "clone-url"),
+    ] {
+        let clone = home.join(clone);
+        fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
+        for secret in secrets {
+            assert!(
+                !holds(&home, &clone, secret),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        assert!(holds(&home, &clone, "code two"), "{}", clone.display());
+    }
+    fossil(
+        &home,
+        &home,
+        &[
+            "push",
+            pushed.to_str().unwrap(),
+            "-R",
+            repo.to_str().unwrap(),
+        ],
+    );
+    for secret in secrets {
+        assert!(
+            !holds(&home, &pushed, secret),
+            "the pushed clone holds {secret}"
+        );
+    }
+    assert!(holds(&home, &pushed, "code two"));
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+}

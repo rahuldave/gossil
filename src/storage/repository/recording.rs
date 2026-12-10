@@ -113,6 +113,11 @@ pub enum PrivateRecordingOutcome {
         /// The check-in C of each private compartment whose working files changed, which
         /// the same transaction recorded after the code check-in.
         compartments: Vec<CompartmentCheckIn>,
+        /// Each compartment whose later check-ins the commit took in first.
+        taken: Vec<super::take_in::TakenIn>,
+        /// Why the writes of the working files that the commit took in stopped, after
+        /// the commit was recorded. The next write command finishes them.
+        stopped: Option<String>,
     },
     /// The check-in C of each private compartment whose working files changed, when the
     /// working files of the code did not change. The head of the working copy stays.
@@ -121,7 +126,42 @@ pub enum PrivateRecordingOutcome {
         view: CheckoutView,
         /// Each new check-in C, in the order of the registry ID of its compartment.
         compartments: Vec<CompartmentCheckIn>,
+        /// Each compartment whose later check-ins the commit took in first.
+        taken: Vec<super::take_in::TakenIn>,
+        /// Why the writes of the working files that the commit took in stopped, after
+        /// the commit was recorded. The next write command finishes them.
+        stopped: Option<String>,
     },
+}
+
+impl PrivateRecordingOutcome {
+    /// Note how the take-in of a commit that recorded a check-in ended its writes. Only
+    /// such a commit writes the journal of a take-in, so a commit with nothing to record
+    /// keeps its outcome.
+    /// # Arguments
+    /// * `stop` - Why the writes stopped, or `None`.
+    /// * `view` - The view after the writes, or `None` when the commit could not read it.
+    ///   The outcome then keeps the view of the commit.
+    fn note_take_in(&mut self, stop: Option<String>, view: Option<CheckoutView>) {
+        match self {
+            Self::Recorded {
+                view: shown,
+                stopped,
+                ..
+            }
+            | Self::Compartments {
+                view: shown,
+                stopped,
+                ..
+            } => {
+                *stopped = stop;
+                if let Some(view) = view {
+                    *shown = view;
+                }
+            }
+            Self::NoChange { .. } => (),
+        }
+    }
 }
 
 /// One private check-in C on the branch `gossil-compartment/ID` of a native compartment,
@@ -405,6 +445,9 @@ impl LocalOwnerRepository {
             // changed after that read. The commit then runs once more without the
             // preparation, as it did before the preparation existed.
             let mut stale = false;
+            // The facts of each untracked working file that a take-in adopted, when the
+            // commit wrote the journal of a take-in.
+            let mut journal: Option<super::update::Hints> = None;
             let mut tx = self.store.begin_write().await?;
             let result = async {
             // A commit dated by the clock takes its date under the write lock, after the
@@ -796,25 +839,64 @@ impl LocalOwnerRepository {
                 None => true,
             });
             let changed = files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
-            // Each compartment whose tree differs from the C that the working copy shows,
-            // in the order of the registry ID.
+            // The paths of each compartment that `rm` marked.
+            let mut owned_marked: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+            for path in &removed {
+                if let Some(id) = owners.get(path) { owned_marked.entry(id.as_str()).or_default().push(path.as_str()); }
+            }
+            // All working copies share the branch of a compartment, so the commit first
+            // takes in each later C that another working copy recorded (point 6 of the
+            // compartment addressing amendment). It refuses only a working file that both
+            // changed, and records each other change of this working copy on the tip.
+            // A commit with nothing to record takes nothing in, so it skips the reads of
+            // the take-in.
+            let own_change = |id: &str| {
+                let read = owned_files.get(id).map_or(&[][..], Vec::as_slice);
+                let before = shown.iter().find(|c| c.id == id).and_then(|c| c.shown.as_ref()).map_or(&[][..], |commit| commit.files.as_slice());
+                read.len()!=before.len() || read.iter().zip(before).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode)
+            };
+            let behind = if changed || shown.iter().any(|c| own_change(&c.id)) {
+                tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse).await?
+            } else {
+                Vec::new()
+            };
+            let mut takes = Vec::new();
+            // A compartment whose tip the working copy cannot show stays at its C, unless
+            // the commit has a change of it, which plan_take_in then refuses.
+            let mut held = Vec::new();
+            if !behind.is_empty() {
+                let code: BTreeSet<String> = rows.keys().filter(|path| !owners.contains_key(*path)).cloned().collect();
+                let pass = capture::Pass::guarded(&root, &protected, &guard)?;
+                for (compartment, tip) in behind {
+                    if !own_change(&compartment.id) && let Some(stays) = super::take_in::held_back(compartment, &tip, &code) {
+                        held.push(stays);
+                        continue;
+                    }
+                    let read = owned_files.get(&compartment.id).map_or(&[][..], Vec::as_slice);
+                    let added: BTreeSet<&str> = read.iter().filter(|file| rows.get(&file.path).is_some_and(|row| row.rid == 0)).map(|file| file.path.as_str()).collect();
+                    let marked = owned_marked.get(compartment.id.as_str()).map_or(&[][..], Vec::as_slice);
+                    let before = compartment.shown.as_ref().map_or(&[][..], |commit| commit.files.as_slice());
+                    let states = super::take_in::read_states(before, read, &added, marked);
+                    takes.push(super::take_in::plan_take_in(&pass, compartment, tip, &states, &code, "commit", tracking)?);
+                }
+                super::take_in::refuse_reserved(&pass, takes.iter().flat_map(|take| take.steps.iter()), &|path| format!("commit refuses: a later check-in of a compartment holds {path:?}, which is a reserved name of the repository database; nothing was changed"))?;
+                pass.finish()?;
+            }
+            // Each compartment whose tree differs from the C that it follows: the tip of its
+            // branch, in the order of the registry ID.
             let mut owned_changes = Vec::new();
             for compartment in &shown {
-                let tree = owned_files.remove(&compartment.id).unwrap_or_default();
-                let before: &[RecordedFile] = compartment.shown.as_ref().map_or(&[], |commit| commit.files.as_slice());
+                let read = owned_files.remove(&compartment.id).unwrap_or_default();
+                let (tree, before): (Vec<RecordedFile>, &[RecordedFile]) = match takes.iter().find(|take| take.id == compartment.id) {
+                    Some(take) => (super::take_in::tree_on_tip(take, &read, owned_marked.get(compartment.id.as_str()).map_or(&[][..], Vec::as_slice)), take.tip.files.as_slice()),
+                    None => (read, compartment.shown.as_ref().map_or(&[], |commit| commit.files.as_slice())),
+                };
                 let differs = tree.len()!=before.len() || tree.iter().zip(before).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
                 if differs {
                     owned_changes.push((compartment, tree));
                 }
             }
             if !owned_files.is_empty() { return Err(StorageError::state("recording compartment rows differ")); }
-            // All working copies share the branch of a compartment, so a new C follows its
-            // tip, which the working copy must show.
-            for (compartment, _) in &owned_changes {
-                if compartment.shown.as_ref().map(|commit| &commit.hash) != compartment.tip.as_ref() {
-                    return Err(StorageError::state(format!("commit refuses the changes of the compartment {}: the working copy shows {}, and the branch of the compartment is at {}. {}", compartment.name, compartment.shown.as_ref().map_or("no check-in of it", |commit| commit.hash.as_str()), compartment.tip.as_deref().unwrap_or("no check-in"), super::compartment_branch::BEHIND)));
-                }
-            }
             // Over a Git worktree a commit records only the working files of the
             // compartments, so a change of the code there stops it.
             if changed && git {
@@ -915,14 +997,20 @@ impl LocalOwnerRepository {
                 code_name = Some((rid, name));
             }
             let mut compartments = Vec::new();
+            // The C that the commit recorded on the tip of each compartment that it takes
+            // in.
+            let mut recorded_on_tip: std::collections::BTreeMap<String, (i64, String)> = std::collections::BTreeMap::new();
             for (compartment, tree) in &owned_changes {
                 let branch = super::compartment_branch::branch_name(&compartment.id);
                 // The first C follows the shared root and cancels `trunk`, as the first W
                 // of `fossil commit --private --branch` from the root does. A later C
-                // follows the C that the working copy shows.
-                let (first, cancel) = match &compartment.shown {
-                    Some(commit) => (commit.clone(), None),
-                    None => (shared_root.clone(), Some("trunk")),
+                // follows the tip of the branch, which the working copy shows, or takes
+                // in first.
+                let take = takes.iter().find(|take| take.id == compartment.id);
+                let (first, cancel) = match (take, &compartment.shown) {
+                    (Some(take), _) => (take.tip.clone(), None),
+                    (None, Some(commit)) => (commit.clone(), None),
+                    (None, None) => (shared_root.clone(), Some("trunk")),
                 };
                 let date = if written == 0 {
                     String::from_utf8(request.date.to_vec()).map_err(|e| StorageError::caused("recording date UTF-8", e))?
@@ -942,6 +1030,13 @@ impl LocalOwnerRepository {
                 let plan = owned_plans.remove(&compartment.id).unwrap_or_default();
                 let (rid, name, _) = tx.write_check_in(&self.principal, commit, None, plan, limits, &mut work, &mut parse, PHASES).await?;
                 written += 1;
+                // The rows of a compartment that the commit takes in change with the take-in,
+                // below.
+                if take.is_some() {
+                    recorded_on_tip.insert(compartment.id.clone(), (rid, name.clone()));
+                    compartments.push(CompartmentCheckIn { compartment: compartment.id.clone(), name: compartment.name.clone(), native_name: name, changed: owned_stored.remove(&compartment.id).unwrap_or_default() });
+                    continue;
+                }
                 // Each row of the compartment has the version of its new C.
                 let count = counts.get(&compartment.id).copied().unwrap_or_default();
                 if tx.recording_execute("UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2 AND compartment=?3",vec![Value::Integer(rid),Value::Text(checkout.into()),Value::Text(compartment.id.clone())],&mut work).await? != count { return Err(StorageError::state("recording tracked row changed")); }
@@ -969,7 +1064,13 @@ impl LocalOwnerRepository {
             for path in &removed {
                 if tx.recording_execute("DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND deleted=1",vec![Value::Text(checkout.into()),Value::Text(path.clone())],&mut work).await?!=1 { return Err(StorageError::state("recording tracked row changed")); }
             }
-            if !removed.is_empty() { tx.compact_tracking_ids(checkout).await?; }
+            // Each compartment that the commit takes in shows its tip, or the C that the
+            // commit recorded on it.
+            for take in &takes {
+                let (vid, head) = recorded_on_tip.get(&take.id).cloned().unwrap_or_else(|| (take.tip.rid, take.tip.hash.clone()));
+                tx.take_in_rows(checkout, take, vid, &head, &mut work).await?;
+            }
+            if !removed.is_empty() || !takes.is_empty() { tx.compact_tracking_ids(checkout).await?; }
             recording_boundary(RecordingPhase::Inventory)?;
             // The new code check-in is the one head of the working copy. A commit of the
             // compartments alone keeps the head.
@@ -992,6 +1093,16 @@ impl LocalOwnerRepository {
             tx.store_racy_stamp(checkout, began_second, &mut work).await?;
             // Fossil's commit clears the undo stack.
             tx.reset_undo(checkout, &mut work).await?;
+            // The journal writes the working files that the commit took in, after the
+            // transaction, as an update does, so the next write command finishes a take-in
+            // that stopped.
+            let mut steps: Vec<super::update::Step> = takes.iter().flat_map(|take| take.steps.iter().cloned()).collect();
+            if !steps.is_empty() {
+                steps.sort_by(|a, b| a.path.cmp(&b.path));
+                let head = code_name.as_ref().map_or_else(|| before.head.clone(), |(_, name)| name.clone());
+                super::update::write_journal(&mut tx, checkout, &head, &head, &steps, &format!("take-in:{}", generation + 1), (generation, pending), &mut work).await?;
+                journal = Some(takes.iter().flat_map(|take| take.hints.clone()).collect());
+            }
             recording_boundary(RecordingPhase::Fingerprint)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for ((path,(_,seen,_)),prepared) in paths.iter().zip(&observed).zip(&from_preparation) {
@@ -1003,9 +1114,12 @@ impl LocalOwnerRepository {
             recording_boundary(RecordingPhase::Poststate)?;
             // A dry run rolls back, so its view is the view before the commit.
             let view = if dry_run { request.expected.clone() } else { tx.read_checkout_view_budgeted(&self.principal,checkout,&mut work).await? };
+            let mut taken: Vec<super::take_in::TakenIn> = takes.iter().map(super::take_in::TakeIn::report).collect();
+            taken.extend(held);
+            taken.sort_by(|a, b| a.compartment.cmp(&b.compartment));
             Ok(match code_name {
-                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments},
-                None => PrivateRecordingOutcome::Compartments{view,compartments},
+                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments,taken,stopped:None},
+                None => PrivateRecordingOutcome::Compartments{view,compartments,taken,stopped:None},
             })
         }.await;
             let result = tx.record(result);
@@ -1020,7 +1134,19 @@ impl LocalOwnerRepository {
                 continue;
             }
             ended?;
-            return result;
+            let mut outcome = result?;
+            // The commit is recorded. A stop of the writes of the take-in leaves the journal,
+            // which the next write command finishes, so the outcome says why and stands.
+            if let Some(hints) = journal.filter(|_| !dry_run) {
+                let stop = self
+                    .finish_journal(checkout, Some(&hints), limits, tracking)
+                    .await
+                    .err()
+                    .map(|error| error.to_string());
+                let view = self.read_view(checkout, limits).await;
+                outcome.note_take_in(stop, view.ok());
+            }
+            return Ok(outcome);
         }
     }
 }
@@ -4673,5 +4799,42 @@ mod julian_text_tests {
     fn a_julian_day_gives_its_time() {
         assert_eq!(julian_text(2_440_587.5), "1970-01-01 00:00:00.000");
         assert_eq!(julian_text(f64::MAX), f64::MAX.to_string());
+    }
+}
+
+#[cfg(test)]
+mod take_in_state_tests {
+    use super::*;
+
+    /// Only a commit that recorded a check-in notes the end of its take-in.
+    #[test]
+    fn only_a_recorded_commit_notes_its_take_in() {
+        let view = CheckoutView {
+            repository_id: "r".into(),
+            checkout_id: "c".into(),
+            registered_root: std::path::PathBuf::from("/x"),
+            head: "h".into(),
+            generation: 0,
+            pending_version: 0,
+        };
+        let mut none = PrivateRecordingOutcome::NoChange { view: view.clone() };
+        none.note_take_in(Some("stop".into()), None);
+        assert!(matches!(&none, PrivateRecordingOutcome::NoChange { view: kept } if *kept == view));
+        let mut some = PrivateRecordingOutcome::Compartments {
+            view: view.clone(),
+            compartments: Vec::new(),
+            taken: Vec::new(),
+            stopped: None,
+        };
+        some.note_take_in(Some("stop".into()), None);
+        assert!(
+            matches!(&some, PrivateRecordingOutcome::Compartments { stopped: Some(_), view: kept, .. } if *kept == view)
+        );
+        let mut fresh = view.clone();
+        fresh.generation = 1;
+        some.note_take_in(None, Some(fresh.clone()));
+        assert!(
+            matches!(&some, PrivateRecordingOutcome::Compartments { stopped: None, view: kept, .. } if *kept == fresh)
+        );
     }
 }

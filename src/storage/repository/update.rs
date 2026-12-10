@@ -134,6 +134,10 @@ pub struct UpdateOutcome {
     pub wrote: bool,
     /// Whether `undo` can take the move back.
     pub undo: UndoNote,
+    /// Each compartment that the move brought to the tip of its branch, in the order of
+    /// its registry ID. A plain `update` and the first update of `open` take in each one
+    /// whose branch is ahead of the working copy.
+    pub taken: Vec<super::take_in::TakenIn>,
     /// The checkout after the command.
     pub view: CheckoutView,
 }
@@ -576,7 +580,7 @@ fn case_alias<'a>(paths: impl Iterator<Item = &'a str>) -> Option<&'a str> {
 
 /// Say whether the file system of the checkout ignores case, so that the plan
 /// refuses two target paths that differ only in case.
-const FOLDS_CASE: bool = cfg!(target_os = "macos");
+pub(super) const FOLDS_CASE: bool = cfg!(target_os = "macos");
 
 impl LocalOwnerRepository {
     /// Move the working copy to a version of any branch and write its files.
@@ -697,9 +701,9 @@ impl LocalOwnerRepository {
                 )
                 .await?
                 .openable()?;
-            // The move shows another version of the code, and leaves each working file
-            // of a compartment as it is, so an edit of one does not stop it. A version
-            // that holds the path of such a working file is refused.
+            // A version of the code moves the code only, and leaves each working file of a
+            // compartment as it is, so an edit of one does not stop it. A version that
+            // holds the path of such a working file is refused.
             let owned = tx.owned_paths(checkout, tracking, &mut work).await?;
             if let Some(file) = target.files.iter().find(|file| owned.contains(&file.path)) {
                 return Err(StorageError::state(format!(
@@ -707,8 +711,24 @@ impl LocalOwnerRepository {
                     target.hash, file.path, file.path
                 )));
             }
-            let states: Vec<TrackedChange> =
-                states.into_iter().filter(|change| !owned.contains(&change.path)).collect();
+            let (owned_states, states): (Vec<TrackedChange>, Vec<TrackedChange>) =
+                states.into_iter().partition(|change| owned.contains(&change.path));
+            // Without a version, update brings each compartment to the tip of its branch,
+            // and so does the first update of open (D1 of the compartment addressing
+            // amendment). Checkout and a version of the code move the code only, also in
+            // open, since an older version of the code may lack a path that a compartment
+            // holds and a later version records as code.
+            let moves = matches!(request.kind, MaterializeKind::Open | MaterializeKind::Update)
+                && name.is_none();
+            let shown = if moves {
+                tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
+                    .await?
+            } else {
+                Vec::new()
+            };
+            let behind = tx
+                .behind_tips(&self.principal, &shown, limits, &mut work, &mut parse)
+                .await?;
             let root = tx
                 .open_tracking_root(checkout, &before.registered_root, &mut work)
                 .await?;
@@ -716,38 +736,75 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let plan = build_plan(&pass, &current, &target, &states, tracking)?;
+            let plan = build_plan(&pass, &current.files, &target.files, &states, tracking, &unsaved)?;
+            // The paths of the code before and after the move, which no compartment may
+            // write.
+            let mut code: BTreeSet<String> =
+                rows.keys().filter(|path| !owned.contains(*path)).cloned().collect();
+            code.extend(target.files.iter().map(|file| file.path.clone()));
+            let command = if request.kind == MaterializeKind::Open { "open" } else { "update" };
+            let mut takes = Vec::new();
+            // A compartment whose tip the working copy cannot show stays at its C.
+            let mut held = Vec::new();
+            for (compartment, tip) in behind {
+                if let Some(stays) = super::take_in::held_back(compartment, &tip, &code) {
+                    held.push(stays);
+                    continue;
+                }
+                takes.push(super::take_in::plan_take_in(
+                    &pass,
+                    compartment,
+                    tip,
+                    &owned_states,
+                    &code,
+                    command,
+                    tracking,
+                )?);
+            }
+            let take_steps = takes.iter().flat_map(|take| take.steps.iter());
             // When the repository is inside the checkout, a file that the move writes
             // must not take the name of the database or of a sidecar. The writer
             // refuses such a name too, but only after the plan, and a refusal there
             // would block the update.
-            for step in &plan.steps {
-                if matches!(step.after, State::Regular(..)) && pass.protects_path(&step.path)? {
-                    return Err(StorageError::state(format!(
-                        "the version holds {:?}, which is a reserved name of the repository database; nothing was changed",
-                        step.path
-                    )));
-                }
-            }
+            super::take_in::refuse_reserved(&pass, plan.steps.iter().chain(take_steps), &|path| {
+                format!(
+                    "the version holds {path:?}, which is a reserved name of the repository database; nothing was changed"
+                )
+            })?;
             pass.finish()?;
-            let modified = plan
-                .changes
+            let mut steps = plan.steps;
+            let mut changes = plan.changes;
+            let mut hints = plan.hints;
+            for take in &takes {
+                steps.extend(take.steps.iter().cloned());
+                changes.extend(take.changes.iter().cloned());
+                hints.extend(take.hints.clone());
+            }
+            steps.sort_by(|a, b| a.path.cmp(&b.path));
+            changes.sort_by(|a, b| a.path.cmp(&b.path));
+            let mut taken: Vec<super::take_in::TakenIn> =
+                takes.iter().map(super::take_in::TakeIn::report).collect();
+            taken.extend(held);
+            taken.sort_by(|a, b| a.compartment.cmp(&b.compartment));
+            let modified = changes
                 .iter()
                 .filter(|change| change.action != FileAction::Unchanged)
                 .count();
             // Fossil's checkout refuses an edit, then returns at once at the current
             // version, and writes no missing file.
             let nothing = target.hash == current.hash
-                && (plan.steps.is_empty() || request.kind == MaterializeKind::Checkout);
+                && takes.is_empty()
+                && (steps.is_empty() || request.kind == MaterializeKind::Checkout);
             if request.dry_run || nothing {
                 return Ok(Planned::Done(UpdateOutcome {
                     from,
                     to,
-                    changes: plan.changes,
+                    changes,
                     modified,
                     tree,
                     wrote: false,
                     undo: UndoNote::None,
+                    taken,
                     view: before,
                 }));
             }
@@ -760,10 +817,15 @@ impl LocalOwnerRepository {
             // state, as Fossil's undo_reset does.
             let undo = match request.kind {
                 MaterializeKind::Update => {
-                    let saves: Vec<(&str, &State, &State)> = plan
-                        .steps
+                    let saves: Vec<(&str, &State, &State)> = steps
                         .iter()
                         .map(|step| (step.path.as_str(), &step.before, &step.after))
+                        .collect();
+                    // The saved state names the C of each compartment that the move
+                    // takes to its tip, so that undo shows it again.
+                    let heads: Vec<(String, Option<String>)> = takes
+                        .iter()
+                        .map(|take| (take.id.clone(), take.shown_hash.clone()))
                         .collect();
                     tx.save_update_undo(
                         &self.principal,
@@ -771,6 +833,7 @@ impl LocalOwnerRepository {
                         current.rid,
                         request.command,
                         &saves,
+                        &heads,
                         limits.content.max_stored_bytes,
                         &mut work,
                     )
@@ -787,7 +850,8 @@ impl LocalOwnerRepository {
                 &before,
                 &target,
                 &rows,
-                &plan.steps,
+                &steps,
+                &takes,
                 &operation,
                 generation,
                 pending,
@@ -812,14 +876,15 @@ impl LocalOwnerRepository {
                 UpdateOutcome {
                     from,
                     to,
-                    changes: plan.changes,
+                    changes,
                     modified,
                     tree,
                     wrote: true,
                     undo,
+                    taken,
                     view: before,
                 },
-                plan.hints,
+                hints,
             ))
         }
         .await;
@@ -1613,7 +1678,7 @@ pub(super) async fn stamp(
 /// Success when every path can be written.
 /// # Errors
 /// Refuses a path over the ceilings, a reserved path and a case alias.
-fn check_target_paths(
+pub(super) fn check_target_paths(
     target: &RecordedCommit,
     tracking: TrackingLimits,
     folds_case: bool,
@@ -1644,38 +1709,41 @@ fn check_target_paths(
 }
 
 /// The plan of a move.
-struct Plan {
+pub(super) struct Plan {
     /// Each path of both trees, in path order.
-    changes: Vec<FileChange>,
+    pub(super) changes: Vec<FileChange>,
     /// The journal rows.
-    steps: Vec<Step>,
+    pub(super) steps: Vec<Step>,
     /// The facts of each untracked file that the plan adopted.
-    hints: Hints,
+    pub(super) hints: Hints,
 }
 
 /// Build the plan of a move, after the checks for edits and for entries in the way.
 /// # Arguments
 /// * `pass` - The pass over the checkout.
-/// * `current` - The version that the checkout is at.
-/// * `target` - The target version.
-/// * `states` - The state of each tracked path, from status's rule.
+/// * `current` - The tree that the checkout shows.
+/// * `target` - The target tree.
+/// * `states` - The state of each tracked path, from status's rule. Each edit among
+///   them stops the move.
 /// * `tracking` - The path ceilings.
+/// * `refusal` - The refusal of the edits, from one line for each.
 /// # Returns
 /// The plan.
 /// # Errors
 /// Refuses an edit, an entry in the way and failed system calls,
 /// with every path named.
-fn build_plan(
+pub(super) fn build_plan(
     pass: &capture::Pass<'_>,
-    current: &RecordedCommit,
-    target: &RecordedCommit,
+    current: &[RecordedFile],
+    target: &[RecordedFile],
     states: &[TrackedChange],
     tracking: TrackingLimits,
+    refusal: &dyn Fn(&[String]) -> String,
 ) -> Result<Plan, StorageError> {
     let current_files: BTreeMap<&str, &RecordedFile> =
-        current.files.iter().map(|f| (f.path.as_str(), f)).collect();
+        current.iter().map(|f| (f.path.as_str(), f)).collect();
     let target_files: BTreeMap<&str, &RecordedFile> =
-        target.files.iter().map(|f| (f.path.as_str(), f)).collect();
+        target.iter().map(|f| (f.path.as_str(), f)).collect();
     // Find each edit. A missing file is not one.
     let mut edits = Vec::new();
     let mut missing = BTreeSet::new();
@@ -1703,7 +1771,7 @@ fn build_plan(
         }
     }
     if !edits.is_empty() {
-        return Err(StorageError::state(unsaved(&edits)));
+        return Err(StorageError::state(refusal(&edits)));
     }
     // The files that the move removes, and that are on disk now.
     let removed: BTreeSet<String> = current_files
@@ -1865,6 +1933,7 @@ fn build_plan(
 /// * `target` - The target version.
 /// * `rows` - The tracked rows before the move.
 /// * `steps` - The journal rows.
+/// * `takes` - The take-in of each compartment that the move brings to its tip.
 /// * `operation` - The operation ID.
 /// * `generation` - The generation before the move.
 /// * `pending` - The pending version before the move.
@@ -1885,6 +1954,7 @@ async fn write_plan(
     target: &RecordedCommit,
     rows: &BTreeMap<String, Tracked>,
     steps: &[Step],
+    takes: &[super::take_in::TakeIn],
     operation: &str,
     generation: i64,
     pending: i64,
@@ -1895,7 +1965,7 @@ async fn write_plan(
     write_journal(
         tx,
         checkout,
-        before,
+        &before.head,
         &target.hash,
         steps,
         operation,
@@ -1907,7 +1977,12 @@ async fn write_plan(
     // move leaves alone keeps its time; each other row gets its time when the file is
     // written.
     let written: BTreeSet<&str> = steps.iter().map(|step| step.path.as_str()).collect();
-    // The move changes only the rows of the code. The rows of the working files of the
+    // Each compartment that the move takes in shows its tip.
+    for take in takes {
+        tx.take_in_rows(checkout, take, take.tip.rid, &take.tip.hash, work)
+            .await?;
+    }
+    // The move rewrites the rows of the code. The rows of the working files of the
     // compartments stay, and take the numbers after those of the code.
     tx.recording_execute(
         "DELETE FROM g_vfile WHERE checkout_id=?1 AND compartment IS NULL",
@@ -1973,7 +2048,7 @@ pub(super) fn next_pending(generation: i64, pending: i64) -> i64 {
 /// # Arguments
 /// * `tx` - The plan transaction.
 /// * `checkout` - The checkout.
-/// * `before` - The checkout before the move.
+/// * `old_head` - The head before the move.
 /// * `head` - The head after the move.
 /// * `steps` - The journal rows.
 /// * `operation` - The operation ID, which names the temporary files.
@@ -1990,7 +2065,7 @@ pub(super) fn next_pending(generation: i64, pending: i64) -> i64 {
 pub(super) async fn write_journal(
     tx: &mut WriteTransaction<'_>,
     checkout: &str,
-    before: &CheckoutView,
+    old_head: &str,
     head: &str,
     steps: &[Step],
     operation: &str,
@@ -2003,7 +2078,7 @@ pub(super) async fn write_journal(
     let after = Value::Text(head.into());
     tx.recording_execute(
         "INSERT INTO g_journal(checkout_id,operation_id,expected_generation,expected_pending_version,resulting_pending_version,resulting_generation,old_head,new_head,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending')",
-        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(before.head.clone()), after.clone()],
+        vec![id(), Value::Text(operation.into()), Value::Integer(generation), Value::Integer(pending), Value::Integer(next_pending(generation, pending)), Value::Integer(generation + 1), Value::Text(old_head.into()), after.clone()],
         work,
     )
     .await?;

@@ -222,14 +222,24 @@ check-in C on `gossil-compartment/ID`, in one transaction, in `record_tracked_fi
 `validate_compartment_rows`, which each write and the proof run. `branch_facts` in
 `recorded_history.rs` proves each C.
 
-This build has no take-in. A commit refuses the changes of a compartment when the working
-copy does not show the tip of its branch (`BEHIND`), and `open` and `update` write no
-working file of a compartment. Over a Git worktree add takes only the paths of the
-compartments, and commit refuses a change of the code (`GIT_CODE`).
-`tests/compartment_add_cli.rs` holds the cases, and the ignored
-`stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one` of
-`tests/vcs_compartment_cli.rs`, which `just tutorial-fossil` runs, checks a rebuild, an
-open at a C, both clone forms and a push with the pinned Fossil.
+Take-in: `src/storage/repository/take_in.rs` brings a working copy to the tip of a
+compartment that another working copy moved. `open` of a new working copy and a plain
+`update` take each compartment to its tip in `update_checkout` of `update.rs`; `update
+VERSION` moves the code only. A commit takes in each behind compartment in the transaction
+of the commit, writes its C on the tip, and writes the working files through the update
+journal after the commit, so the next write finishes a take-in that stopped. `plan_take_in` runs
+`build_plan` of the update engine, which refuses two edits of one working file
+(`two_edits`) and an untracked working file in the way. `held_back` keeps a compartment at its C when its tip
+holds a path of the code, or a path below or above one; the command goes on with a note. The key `undo_compartments` of `g_vvar`
+names the C that each compartment showed before an update, for `undo` and `redo`, and
+`check_undo_state` in `undo.rs` proves it.
+
+Over a Git worktree add takes only the paths of the compartments, and commit refuses a
+change of the code (`GIT_CODE`). `tests/compartment_add_cli.rs` and `tests/compartment_take_in_cli.rs` hold the cases, and
+the ignored `stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one` and
+`stock_fossil_reads_a_take_in_and_no_clone_holds_one` of `tests/vcs_compartment_cli.rs`,
+which `just tutorial-fossil` runs, check a rebuild, an open at a C, both clone forms and a
+push with the pinned Fossil.
 
 The recording library requires the complete tracked set and all six fields of the
 expected `CheckoutView`. Like Git, it does not read a
@@ -1013,7 +1023,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.64.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.65.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

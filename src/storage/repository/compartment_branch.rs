@@ -68,9 +68,6 @@ pub(super) struct ShownCompartment {
     pub(super) tip: Option<String>,
 }
 
-/// The recovery of a working copy that does not show the newest C of a compartment.
-pub(super) const BEHIND: &str = "Another working copy recorded a later check-in of this compartment. This build does not take that check-in into a working copy yet, so it records no change of the compartment here: keep a copy of each changed working file of the compartment, and record it from the working copy that recorded the later check-in";
-
 impl WriteTransaction<'_> {
     /// Check the rows of the working files of each private compartment of one working
     /// copy, and give what the working copy shows of each compartment.

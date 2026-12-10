@@ -696,6 +696,10 @@ given, open then checks out a version, as `fossil open` does. The version is
 `VERSION`, or the tip of `trunk` without it. A `VERSION` of a private branch puts the
 new working copy on that branch, and the working copy holds the tree of that check-in.
 
+Without `VERSION`, open also writes the working files of each private compartment at the newest
+check-in of its branch. The section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) gives the rules.
+
 Open checks out the version through `update`, with all its rules, so the update refuses by name a file
 in the folder that the version would overwrite. When the update is refused, the
 checkout stays registered at the shared root, and the message says to run
@@ -1106,7 +1110,8 @@ An output failure returns status 1, and an add may already have committed.
 Add writes no scope. The next commit records each new path on the branch of the
 working copy. On a shared branch, such as `trunk`, the path becomes public. Add a
 working file that must stay private only in a working copy on a private branch.
-A later step records the working files of a compartment on its private branch, beside shared ones.
+A commit records the working files of a private compartment on the private branch of the
+compartment, beside shared ones.
 
 The patterns of the compartments give a new path no scope. They guard add instead, as the section
 [Rules of add for compartments](#rules-of-add-for-compartments) says.
@@ -1512,6 +1517,11 @@ Each HASH holds the first 40 digits. When nothing changes, update prints one
 `checkout:` line and `changes:      None. Already up-to-date.` Gossil leaves
 out the tags and the comment that Fossil prints in the summary.
 
+A plain `update` also takes each private compartment to the newest check-in of its branch. After
+the summary it prints `compartment:  NAME at HASH` for each compartment that it moved, and
+`compartment:  NAME stays at HASH:` with the reason for each that it kept. The section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) gives the rules.
+
 With `-n`, update prints the same lines and writes nothing. If an update was
 interrupted, `-n` does not finish it, but prints the note of a read command and
 refuses. Otherwise it then prints this line on stderr, as Fossil does:
@@ -1676,6 +1686,10 @@ executable bit that the file had. Undo writes the saved state back, saves the
 state that it replaces, and moves the checkout back to the version of the saved
 state. Redo does the same in the other direction. Gossil keeps one saved state,
 as Fossil does. A commit and a checkout clear it.
+
+An update can take a compartment to the newest check-in of its branch. Undo then takes the
+compartment back to the check-in that the working copy showed before, and redo takes it to the newest
+check-in again.
 
 Undo and redo print one line for each saved path, in path order:
 
@@ -2863,30 +2877,85 @@ Recorded private check-in of the compartment agent: 3c0a…
 - `--dry-run` prints `Dry run, nothing recorded: the commit would record the private check-in HASH of
   the compartment NAME` for each C, and records nothing.
 
-`gos v timeline` shows each C as a private check-in with its branch. `update`, `cat` and `tag` refuse a C
-as a version, and no command takes a name that starts with `gossil-compartment/` for a branch or a
-tag. `update VERSION` moves the code only. It keeps each working file of a compartment as it is, edits
-included, and refuses a version that records the path of a working file of a compartment. `diff`,
-`revert`, `undo` and `redo` take the working files of the compartments beside the code.
+`gos v timeline` and `gos v log` show each C as a private check-in with its branch. `update`, `cat`
+and `tag` refuse a C as a version, and no command takes a name that starts with `gossil-compartment/`
+for a branch or a tag. `cat` reads the code of a version, which holds no working file of a
+compartment. `status` and `diff` show the working files of the compartments beside the code, against
+the C that the working copy shows.
 
-**A second working copy.** This build does not yet take into a working copy a C that another working
-copy recorded. `open` writes no working file of a compartment. A commit refuses the changes of a
-compartment when the working copy does not show the newest C of its branch, and records nothing:
+**Several working copies.** Every working copy shares the branch of a compartment. Each working copy
+shows one C of that branch, the C of its last commit, open or update. Another working copy can record a
+later C there, and the newest C of the branch is its tip. To take in the tip is to write the working files
+of the compartment at the tip, and that step is called a take-in. Each of the commands below takes in
+the tip.
+
+- `gos v open` of a new working copy writes the working files of each compartment at its tip, beside
+  the code. `gos v open VERSION` moves the code only, and writes no working file of a compartment.
+- A plain `gos v update` moves the code to the open leaf of its branch, and each compartment to its
+  tip. It prints one line `compartment:  NAME at HASH` for each compartment that it moved, after its
+  summary. `update VERSION` and `checkout VERSION` move the code only, and keep each working file of a
+  compartment as it is, edits included. They refuse a version that records the path of a working file
+  of a compartment.
+- `gos v commit` first takes in the tip of each compartment, in the same transaction. It records each
+  change of the working copy in a new C that follows the tip, and prints the take-in after the
+  check-ins:
 
 ```text
-commit refuses the changes of the compartment agent: the working copy shows no check-in of it, and the branch of the compartment is at 3c0a…. Another working copy recorded a later check-in of this compartment. This build does not take that check-in into a working copy yet, so it records no change of the compartment here: keep a copy of each changed working file of the compartment, and record it from the working copy that recorded the later check-in
+$ gos v commit -m "plan and code"
+Recorded shared check-in: 7be1…
+Recorded private check-in of the compartment agent: 9d2f…
+Took in the check-in 3c0a… of the compartment agent
+  UPDATE .agents/notes.md
+  ADD .agents/plan.md
 ```
 
-To record only the code there, run `gos v rm --path PATH` for each new working file of the
-compartment. It keeps the working file.
+- A commit also takes in the tip when only the code changed, and then writes no C. A commit with nothing to
+  record exits 1 and takes nothing in, so run `gos v update` to take in the tip.
+- `--dry-run` prints `Dry run: the commit would first take in the check-in HASH of the compartment
+  NAME`, with the same lines, and changes nothing.
 
-So `gos v close` refuses the last working copy that shows the newest C of a compartment, and names
-the compartment. With `--force` it closes that working copy, and then no working copy can record a
-change of that compartment until a later release.
+A take-in writes its rows first, and then writes the working files through the journal of an update.
+When the take-in stops while it writes the working files, for example on a full disk, the next write
+command finishes it, as it finishes an update. A commit that stops there is still recorded. It exits 0, and prints a
+warning that names the stop.
+
+A take-in never overwrites an unsaved edit. Until Gossil can merge two edits of one working file, a
+take-in refuses each working file that both working copies changed, and writes nothing:
+
+```text
+commit refuses: another working copy recorded the check-in 3c0a… of the compartment agent, which changes these working files, and this working copy changed them too:
+  EDITED   .agents/notes.md
+Until Gossil can merge two edits of one working file, copy each of them out of the working copy, run gos v revert --path PATH for each one, delete each that revert leaves as an untracked working file, run gos v update, or gos v commit when the working copy has other changes, then make each edit again. Nothing was changed.
+```
+
+A take-in also refuses an untracked working file in the way of a working file of the tip, unless the
+bytes are equal, as `update` does.
+
+A path that a check-in of the code records stays code. The tip of a compartment may hold a path that
+the working copy tracks as code, or a path above or below such a path in its folders. Then the working
+copy keeps its C of that compartment, and the command goes on. `update` prints
+`compartment:  NAME stays at HASH:` with the reason, and a commit prints
+`Kept the compartment NAME at its check-in HASH:` with the reason. When the working copy shows no C of
+the compartment, update prints `no check-in` in place of the hash, and a commit prints
+`Kept the compartment NAME at no check-in:`.
+
+A commit refuses a change of such a compartment, because its C must follow the tip. The same holds for
+a tip with a working file that `gos v purge` removed.
+
+`gos v revert` takes a working file of a compartment back to the C that the working copy shows.
+`gos v undo` after an update takes each compartment back to the C that it showed before, and
+`gos v redo` takes it to the tip again. A commit clears the saved state, as in Fossil, so an undo never takes back
+the take-in of a commit.
+
+`gos v close` does not refuse a working copy for showing the newest C of a compartment. Another
+working copy takes in each C that the closed one recorded.
 
 `gos v verify` proves each C. The first C must follow the shared root and name a private compartment
 of the registry, and no other branch may start from a C. Each tracked row of a compartment must name a
-path that the patterns of the compartment claim, and must match the C that the working copy shows.
+path that the patterns of the compartment claim, and must match the C that the working copy shows. A
+saved undo state of an update names, in the key `undo_compartments` of `g_vvar`, the C that each
+compartment showed before. `verify` proves that each such C is a C of that compartment, and that the
+saved rows match it.
 
 ### Grammar, limits and failures
 
