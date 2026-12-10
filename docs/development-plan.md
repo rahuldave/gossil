@@ -42,7 +42,7 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.60.0:
+Done in 0.60.1:
 
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
@@ -121,7 +121,7 @@ Done in 0.60.0:
   also refuse a row whose branch holds a private check-in. So Gossil refuses a
   shared branch with the name of a closed private branch. It also refuses a
   private branch with the name of a closed shared branch that keeps its row. A
-  public branch with no row counts as shared, and Gossil never refuses it. So a
+  public branch with no row counts as shared, and blocks no write. So a
   pull, a stock `fossil branch new` and a SQLite file of 0.59.0 block no write.
   A rebuild and `fossil clone FILE` keep the rows, and a clone over HTTP gets
   none. The section [the privacy of a

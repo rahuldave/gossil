@@ -1769,9 +1769,10 @@ puts a private check-in on the branch of that row, which the check also refuses.
 the write that would make such a branch rolls back, and its message names the branch.
 
 A commit of Gossil 0.59.0 on a closed shared branch with a row
-leaves a private check-in beside the row. The refusal then names the repair, a
-delete of the row with `fossil sql`, because a public branch with no row stays
-shared.
+leaves a private check-in beside the row. The refusal then names the repair,
+which deletes the row with `sqlite3`. A public branch with no row stays shared.
+The repair runs `sqlite3` and not `fossil sql`, because stock Fossil refuses a
+SQLite file that `gos v lock` locked.
 
 Fossil sends a row of `config` over the network only when `aConfig` of
 `configure.c` names it. So a stock clone over HTTP, a pull and a push carry no row.
