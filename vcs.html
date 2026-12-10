@@ -310,9 +310,11 @@ compartment, and <code>gos v commit</code> records it on the private branch of t
 gos v commit -m <span class="st">&quot;Log the session&quot;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The commit writes a private check-in on the branch <code>gossil-compartment/ID</code>, where <code>ID</code> is the registry
 ID of the compartment. When the code changed too, it first writes the check-in of the code, in the same
-transaction. Every working copy shares the branch of a compartment. This build does not yet bring a
-check-in of a compartment into another working copy, so a commit there refuses the changes of the
-compartment. The <a href="cli.html#commit-the-working-files-of-a-compartment">command reference</a> gives the rules.</p>
+transaction. Every working copy shares the branch of a compartment. <code>gos v open</code> of a new working copy
+and a plain <code>gos v update</code> write the working files of each compartment at the newest check-in of its
+branch. A commit first takes in each check-in that another working copy recorded there, which means
+that it writes the working files of that check-in. The
+<a href="cli.html#commit-the-working-files-of-a-compartment">command reference</a> gives the rules.</p>
 <p>Three rules of <code>gos v add</code> come from the patterns:</p>
 <ul>
 <li><strong>The patterns guard add.</strong> A pattern also claims a path when the match differs only in letter case.
@@ -880,8 +882,10 @@ Fossil writes. It cannot sync, so it cannot send check-ins to another repository
 <a href="#share-files-with-a-team">share files with a team</a> shows.</p>
 <p>Each check-in is public or private as a whole, by its branch. A private working file beside the shared
 ones goes in a compartment. A commit records it on the private branch of the compartment, beside the
-check-in of the code, as the section <a href="#keep-the-files-of-agents-private">keep the files of agents private</a> says. This build does not
-yet bring a check-in of a compartment into another working copy.</p>
+check-in of the code, as the section <a href="#keep-the-files-of-agents-private">keep the files of agents private</a> says. Each working copy
+takes in the check-ins of a compartment that another working copy recorded. This build cannot merge two
+edits of one working file of a compartment, so it refuses to take in a check-in that would need such a
+merge.</p>
 <p>An update cannot keep an edit. To keep an edit and still move to another version, commit it first. The
 <a href="cli.html">command reference</a> gives every flag of each command, and <a href="issues.html">issues</a> shows how to
 track the tasks of a project in the same repository.</p>

@@ -391,8 +391,8 @@ describes.</li>
 any head. With <code>branch</code> and <code>shared</code>, it records the first S of a new shared branch
 from a public head.</li>
 </ul>
-<p>A working file has no scope of its own. A later step brings compartments, which keep
-a private working file beside shared ones.</p>
+<p>A working file has no scope of its own. A private compartment keeps a private working
+file beside shared ones, on the private branch of the compartment.</p>
 <p>The library checkpoint has passed its recorded checks; the CLI checkpoint still
 needs final qualification. The examples describe source contracts and establish
 no release or installation.
@@ -1403,6 +1403,11 @@ row is saved with the time 0, so a later stamp does not trust it.</li>
 <li>The <code>g_vvar</code> key <code>undo_available</code> is 1 when undo is available and 2 when
 redo is. <code>undo_checkout</code> names the version to go back to, and
 <code>undo_cmdline</code> holds the command line.</li>
+<li>The <code>g_vvar</code> key <code>undo_compartments</code> is Gossil’s own. Only an update that takes a
+private compartment to the newest check-in of its branch writes it. For each such
+compartment, it names the check-in that the working copy showed before. Each entry
+is <code>ID:HASH</code>, in the order of the ID, with one space between entries. An empty HASH
+means that the working copy showed no check-in of the compartment.</li>
 </ul>
 <p>A revert saves the bytes that it reads from each file in the plan
 transaction. An update saves the bytes of the current version, which the
@@ -1432,9 +1437,13 @@ a saved row.</p>
 <code>commit_private_tracked_files</code> and a checkout clear it, as Fossil’s
 <code>undo_reset</code> does.</p>
 <p>Admission accepts either no undo keys and empty tables, or the three keys of
-Fossil with rows of the shape that undo writes. <code>undo_checkout</code> must name a check-in, and
-each row of <code>g_undo_vfile</code> must name it. <code>g_undo_vmerge</code> stays empty. Undo
-checks the saved version against the history before it swaps.</p>
+Fossil with rows of the shape that undo writes, with or without <code>undo_compartments</code>.
+<code>undo_checkout</code> must name a check-in, and each row of <code>g_undo_vfile</code> of the code must
+name it. A row of a compartment that <code>undo_compartments</code> names must name the check-in
+of that key, which must be a private check-in on the branch of that compartment. Each
+other row of a compartment must name the check-in that the working copy shows.
+<code>g_undo_vmerge</code> stays empty. Undo checks the saved version against the history before
+it swaps.</p>
 </section>
 <section id="private-branches" class="level2">
 <h2 class="anchored" data-anchor-id="private-branches">Private branches</h2>
