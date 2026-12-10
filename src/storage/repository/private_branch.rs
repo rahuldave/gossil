@@ -39,8 +39,15 @@ const KEYWORDS: [&str; 7] = [
 ];
 
 /// The prefixes of the names that Fossil gives to other kinds of artifact, and the
-/// prefix `gossil-private/` that Gossil reserves.
-const PREFIXES: [&str; 4] = ["gossil-private/", "wiki-", "tkt-", "event-"];
+/// prefixes `gossil-private/` and `gossil-compartment/` that Gossil reserves. A commit
+/// names the branch of each private compartment `gossil-compartment/ID`.
+const PREFIXES: [&str; 5] = [
+    "gossil-private/",
+    super::compartment_branch::PREFIX,
+    "wiki-",
+    "tkt-",
+    "event-",
+];
 
 /// Check the name of a new branch against the rules of decision 9 of the branch and tag
 /// amendment.

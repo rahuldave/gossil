@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// The tables that hold rows of one checkout, children first, so that each delete
 /// leaves no row that names a deleted checkout.
-const CHECKOUT_DELETES: [&str; 17] = [
+const CHECKOUT_DELETES: [&str; 18] = [
     "DELETE FROM g_vvar WHERE checkout_id=?1",
     "DELETE FROM g_vfile WHERE checkout_id=?1",
     "DELETE FROM g_vmerge WHERE checkout_id=?1",
@@ -33,6 +33,7 @@ const CHECKOUT_DELETES: [&str; 17] = [
     "DELETE FROM g_journal WHERE checkout_id=?1",
     "DELETE FROM g_checkout_project WHERE checkout_id=?1",
     "DELETE FROM g_project_binding WHERE checkout_id=?1",
+    "DELETE FROM g_checkout_compartment WHERE checkout_id=?1",
     "DELETE FROM g_checkout_owner WHERE checkout_id=?1",
     "DELETE FROM g_checkout WHERE checkout_id=?1",
 ];
@@ -112,6 +113,24 @@ impl LocalOwnerRepository {
                     )));
                 }
                 None => {}
+            }
+            // Only a working copy that shows the newest check-in of a compartment records
+            // the next one, until a commit can take in what another working copy recorded.
+            // So close keeps the last working copy that shows a check-in of a compartment,
+            // unless --force.
+            if !request.force {
+                let alone = tx
+                    .query_bound(
+                        "SELECT k.name FROM g_checkout_compartment c JOIN g_compartment k ON k.compartment_id=c.compartment_id WHERE c.checkout_id=?1 AND c.head IS NOT NULL AND NOT EXISTS(SELECT 1 FROM g_checkout_compartment o WHERE o.checkout_id<>?1 AND o.compartment_id=c.compartment_id AND o.head=c.head) ORDER BY k.name LIMIT 1",
+                        vec![Value::Text(checkout_id.into())],
+                    )
+                    .await?;
+                if let Some(row) = alone.first() {
+                    let name = super::compartment_branch::text_cell(row)?;
+                    return Err(StorageError::state(format!(
+                        "close refuses checkout {checkout_id}: it is the only working copy that shows the newest check-in of the compartment {name}, and this build records the next check-in of a compartment only from such a working copy. Keep it open, or run gos v close with --force, after which no working copy can record a change of {name} until a later release takes check-ins of a compartment into a working copy"
+                    )));
+                }
             }
             let count = tx.checkout_inventory().await?;
             if count == 1 {

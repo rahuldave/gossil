@@ -184,7 +184,8 @@ impl Fixture {
                 self.view = view;
                 native_name
             }
-            PrivateRecordingOutcome::NoChange { .. } => panic!("expected changed commit"),
+            PrivateRecordingOutcome::NoChange { .. }
+            | PrivateRecordingOutcome::Compartments { .. } => panic!("expected changed commit"),
         }
     }
 }
@@ -2166,7 +2167,12 @@ async fn least_ceiling(f: &Fixture, date: &[u8]) -> u64 {
                         .await;
                     match outcome {
                         Ok(PrivateRecordingOutcome::NoChange { .. }) => true,
-                        Ok(PrivateRecordingOutcome::Recorded { .. }) => panic!("recorded"),
+                        Ok(
+                            PrivateRecordingOutcome::Recorded { .. }
+                            | PrivateRecordingOutcome::Compartments { .. },
+                        ) => {
+                            panic!("recorded")
+                        }
                         Err(_) => false,
                     }
                 }

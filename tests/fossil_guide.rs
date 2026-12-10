@@ -1529,11 +1529,11 @@ fn actions() -> Vec<Action> {
             private: &[],
         },
         Action {
-            key: "An add of a working file that a compartment claims, such as `.agents/trace.md`",
-            // Until the private branch of a compartment, the guard refuses the add, exit 1,
-            // and the SQLite file stays as it was.
-            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && before=$(sha256sum "$R") && { gv add --path .agents/b12trace.md 2>&1; echo "exit $?"; } | tr '\n' ' ' | grep -q 'add refuses ".agents/b12trace.md": the compartment agent claims it.* exit 1 $' && [ "$(sha256sum "$R")" = "$before" ]"#,
-            private: &["B12PRIV", "b12trace"],
+            key: "A commit of a working file that a compartment claims, such as `.agents/trace.md`",
+            // The commit records the working file in a private check-in C on the branch
+            // gossil-compartment/ID, with the comment of the commit.
+            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && gv add --path .agents/b12trace.md >/dev/null && gv commit --user me --comment "B12NOTE" --date-override 2026-12-02T10:00:00 | grep -q '^Recorded private check-in of the compartment agent: '"#,
+            private: &["B12PRIV", "b12trace", "B12NOTE", "gossil-compartment/"],
         },
         Action {
             key: "`gos v source add` of a Git repository",

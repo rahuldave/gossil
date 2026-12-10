@@ -392,7 +392,7 @@ fn each_form_binds_the_open_checkout() {
         );
         assert_eq!(
             rows(&repo, "SELECT storage_version FROM g_storage"),
-            [vec![Value::Integer(15)]]
+            [vec![Value::Integer(16)]]
         );
         // CMP-T01: after `gos i init` the file holds the compartments `main` and `issues`,
         // and the compartment `agent` of point u.
@@ -566,7 +566,7 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
         (
             "older",
             78,
-            "is at catalog 4, and this build needs catalog 15.",
+            "is at catalog 4, and this build needs catalog 16.",
         ),
         (
             "login",

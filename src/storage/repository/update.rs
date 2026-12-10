@@ -697,6 +697,18 @@ impl LocalOwnerRepository {
                 )
                 .await?
                 .openable()?;
+            // The move shows another version of the code, and leaves each working file
+            // of a compartment as it is, so an edit of one does not stop it. A version
+            // that holds the path of such a working file is refused.
+            let owned = tx.owned_paths(checkout, tracking, &mut work).await?;
+            if let Some(file) = target.files.iter().find(|file| owned.contains(&file.path)) {
+                return Err(StorageError::state(format!(
+                    "the version {} holds {:?}, which this working copy tracks for a compartment; nothing was changed. Run gos v rm --path {:?} first, which keeps the working file",
+                    target.hash, file.path, file.path
+                )));
+            }
+            let states: Vec<TrackedChange> =
+                states.into_iter().filter(|change| !owned.contains(&change.path)).collect();
             let root = tx
                 .open_tracking_root(checkout, &before.registered_root, &mut work)
                 .await?;
@@ -1165,7 +1177,13 @@ impl Line {
         // check-in. The first one follows a check-in of another branch, which `prev`
         // selects.
         let mut starts = Vec::new();
-        for tip in &walk.branch_tips {
+        // The branch of a compartment holds no version of the code, so no name of
+        // update, checkout, cat, diff, revert, tag or branch selects one of its check-ins.
+        for tip in walk
+            .branch_tips
+            .iter()
+            .filter(|tip| !super::compartment_branch::reserved(&tip.name))
+        {
             let (chain, left) = branch_chain(tx, tip.rid, &mut budget, width, work).await?;
             let first = versions.len();
             let count = chain.len();
@@ -1249,10 +1267,11 @@ impl Line {
         match select(name, &self.versions, self.current, self.trunk)? {
             Selected::Index(index) => Ok(index),
             Selected::Tip => {
-                // Fossil's `tip` is the check-in with the newest date in `event`.
+                // Fossil's `tip` is the check-in with the newest date in `event`. A
+                // check-in of the branch of a compartment is no version of the code.
                 let rows = bounded_rows(
                     tx,
-                    "SELECT CAST(b.uuid AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' ORDER BY e.mtime DESC LIMIT 1",
+                    "SELECT CAST(b.uuid AS BLOB) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.type='ci' AND NOT EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=e.objid AND x.tagid=8 AND x.tagtype>0 AND x.value GLOB 'gossil-compartment/*') ORDER BY e.mtime DESC LIMIT 1",
                     vec![],
                     1,
                     width,
@@ -1888,8 +1907,20 @@ async fn write_plan(
     // move leaves alone keeps its time; each other row gets its time when the file is
     // written.
     let written: BTreeSet<&str> = steps.iter().map(|step| step.path.as_str()).collect();
-    tx.recording_execute("DELETE FROM g_vfile WHERE checkout_id=?1", vec![id()], work)
-        .await?;
+    // The move changes only the rows of the code. The rows of the working files of the
+    // compartments stay, and take the numbers after those of the code.
+    tx.recording_execute(
+        "DELETE FROM g_vfile WHERE checkout_id=?1 AND compartment IS NULL",
+        vec![id()],
+        work,
+    )
+    .await?;
+    tx.recording_execute(
+        "UPDATE g_vfile SET id=-id WHERE checkout_id=?1",
+        vec![id()],
+        work,
+    )
+    .await?;
     for (index, file) in target.files.iter().enumerate() {
         let (mtime, identity) = match rows.get(&file.path) {
             Some(row) if !written.contains(file.path.as_str()) => (row.mtime, row.identity),
@@ -1903,6 +1934,13 @@ async fn write_plan(
         )
         .await?;
     }
+    let count = i64::try_from(target.files.len()).map_err(because("update tracked count"))?;
+    tx.recording_execute(
+        "UPDATE g_vfile SET id=?2+r.n FROM (SELECT id AS old,row_number() OVER (ORDER BY id DESC) AS n FROM g_vfile WHERE checkout_id=?1 AND id<0) AS r WHERE g_vfile.checkout_id=?1 AND g_vfile.id=r.old",
+        vec![id(), Value::Integer(count)],
+        work,
+    )
+    .await?;
     tx.set_checkout_version(checkout, target, width, work).await
 }
 

@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=15")
+            Some("CHECK constraint failed: storage_version=16")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {
@@ -263,7 +263,7 @@ async fn all_native_tracking_fields_refuse_corruption(part: usize) {
     mutations.push("UPDATE g_checkout_owner SET owner_id='other'".into());
     mutations.push("UPDATE g_checkout SET checkout_id='other'".into());
     for name in ["FIRST", "first/child"] {
-        mutations.push(format!("INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'{name}',origname,mhash,inode,ctime FROM g_vfile"));
+        mutations.push(format!("INSERT INTO g_vfile SELECT checkout_id,2,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,'{name}',origname,mhash,inode,ctime,compartment FROM g_vfile"));
     }
     mutations.push("DELETE FROM g_checkout_owner".into());
     mutations.push("DELETE FROM g_vvar".into());
@@ -384,7 +384,7 @@ async fn zero_registration_rejects_fabricated_tracking_rows() {
     let c = db.connect().unwrap();
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     c.execute(
-        "INSERT INTO g_vfile VALUES('work',1,1,0,0,0,0,0,0,0,'first',NULL,NULL,NULL,NULL)",
+        "INSERT INTO g_vfile VALUES('work',1,1,0,0,0,0,0,0,0,'first',NULL,NULL,NULL,NULL,NULL)",
         (),
     )
     .await

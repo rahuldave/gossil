@@ -85,7 +85,7 @@ const COMPARTMENT_DIFFERS: &str = "stored compartment rows differ from the repos
 const ALL_COMPARTMENTS: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment ORDER BY scope_key,compartment_id";
 
 /// Read the name and the column `gossil_paths` of the ticket of each native compartment.
-const NATIVE_PATTERNS: &str = "SELECT c.name,k.gossil_paths FROM g_compartment c LEFT JOIN ticket k ON k.tkt_uuid=c.registry_ticket WHERE c.backend='native' AND c.declaration_payload IS NOT NULL ORDER BY c.compartment_id";
+const NATIVE_PATTERNS: &str = "SELECT c.name,k.gossil_paths,c.compartment_id FROM g_compartment c LEFT JOIN ticket k ON k.tkt_uuid=c.registry_ticket WHERE c.backend='native' AND c.declaration_payload IS NOT NULL ORDER BY c.compartment_id";
 
 /// Read the label of each registry entry.
 const LABELS: &str = "SELECT name FROM g_compartment WHERE declaration_payload IS NOT NULL ORDER BY scope_key,compartment_id";
@@ -647,11 +647,32 @@ impl WriteTransaction<'_> {
         &mut self,
         work: &mut Budget,
     ) -> Result<Vec<(String, Vec<String>)>, StorageError> {
+        Ok(self
+            .native_claims(work)
+            .await?
+            .into_iter()
+            .map(|(_, name, paths)| (name, paths))
+            .collect())
+    }
+
+    /// Give the registry ID, the name and the path patterns of each native compartment,
+    /// as [`Self::native_patterns`] does.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Each ID, name and list, in the order of the registry ID.
+    /// # Errors
+    /// The refusals of [`Self::native_patterns`].
+    pub(super) async fn native_claims(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<Vec<(String, String, Vec<String>)>, StorageError> {
         let rows =
             bounded_rows(self, NATIVE_PATTERNS, vec![], usize::MAX, usize::MAX, work).await?;
         rows.iter()
             .map(|row| {
                 let name = text(row.first())?;
+                let id = text(row.get(2))?;
                 let paths = match row.get(1) {
                     Some(Value::Text(value)) => crate::compartment_paths::from_json(value),
                     _ => None,
@@ -661,7 +682,7 @@ impl WriteTransaction<'_> {
                         "the ticket row of the native compartment {name} holds no valid list of path patterns"
                     ))
                 })?;
-                Ok((name, paths))
+                Ok((id, name, paths))
             })
             .collect()
     }
@@ -699,6 +720,24 @@ impl WriteTransaction<'_> {
                 if let Some(overlap) = found.map_err(StorageError::state)? {
                     return Err(StorageError::state(overlap.to_string()));
                 }
+            }
+        }
+        // A working file of a compartment stays with its compartment, by the one claim
+        // rule of add, commit and the proof, which also claims a path through its folders.
+        let natives = self.native_claims(work).await?;
+        let claims =
+            crate::compartment_paths::Claims::with_ids(&natives).map_err(StorageError::state)?;
+        let owned = bounded_rows(self, "SELECT DISTINCT pathname,compartment FROM g_vfile WHERE compartment IS NOT NULL UNION SELECT pathname,compartment FROM g_undo_vfile WHERE compartment IS NOT NULL ORDER BY 1", vec![], usize::MAX, 1 << 16, work).await?;
+        for row in &owned {
+            let path = text(row.first())?;
+            let id = text(row.get(1))?;
+            let claim = claims.named(&path, false).map_err(StorageError::state)?;
+            if let Some(claim) = claim.filter(|claim| claim.id != Some(id.as_str())) {
+                return Err(StorageError::state(format!(
+                    "the compartment {} would claim {path:?} with the pattern {:?}, which a working copy tracks for another compartment; give it a pattern that does not match that path",
+                    claim.compartment.unwrap_or("agent"),
+                    claim.pattern
+                )));
             }
         }
         Ok(())

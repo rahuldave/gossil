@@ -7,10 +7,12 @@
 //! compartment holds claims its paths too, until a compartment holds it (point u).
 //! [`crate::compartment_paths::Claims`] gives the claim of a path.
 //!
-//! No code branch may record a claimed path. The branch of a compartment comes in a
-//! later slice of the build order, so until then add leaves each new claimed path out of
-//! every branch, and commit refuses a pending add of one. A path that a check-in already
-//! records stays on its branch when a later pattern claims it (decision 4).
+//! No code branch may record a claimed path. Add tracks a new path that a native
+//! compartment claims for that compartment, and commit records it on the private branch
+//! `gossil-compartment/ID` of the compartment. Add leaves out a new path that only a
+//! default pattern claims, and commit refuses a pending add of a code path that a pattern
+//! claims. A path that a check-in already records stays on its branch when a later
+//! pattern claims it (decision 4).
 //!
 //! The config row `gossil-agentic-glob` of Gossil 0.62.0 and before is gone. `gos v init`
 //! no longer writes it, and each command refuses it, as the call of 2026-12-10 on open
@@ -24,9 +26,10 @@ use super::{AdmissionLimits, LocalOwnerRepository, StorageError, Value};
 use crate::compartment_paths::{Claim, Claims};
 use crate::storage::{WriteTransaction, content::Budget};
 
-/// The pending adds of one working copy: rows that no check-in records yet and that `rm`
+/// The pending adds of the code of one working copy: rows of no compartment that no
+/// check-in records yet and that `rm`
 /// did not mark.
-const PENDING_ADDS: &str = "SELECT CAST(pathname AS BLOB) FROM g_vfile WHERE checkout_id=?1 AND rid=0 AND deleted=0 ORDER BY pathname";
+const PENDING_ADDS: &str = "SELECT CAST(pathname AS BLOB) FROM g_vfile WHERE checkout_id=?1 AND rid=0 AND deleted=0 AND compartment IS NULL ORDER BY pathname";
 
 /// Give the words that name the owner of a claim.
 /// # Arguments
@@ -55,7 +58,7 @@ pub(crate) fn owner_words(claim: Claim<'_>) -> String {
 pub(crate) fn next_words(claim: Claim<'_>) -> &'static str {
     match claim.compartment {
         Some(_) => {
-            "Gossil records the working files of a compartment on the private branch of that compartment, which comes in the next step of compartments, so until then add leaves such working files out of every branch"
+            "Gossil records the working files of a compartment on the private branch of that compartment, so add such a path with gos v add, which tracks it for that compartment"
         }
         None => {
             "Gossil keeps such working files out of every branch until a compartment holds the pattern: gos i init makes the compartment agent with the four agent patterns, and gos v compartment new NAME --path PATTERN makes another"
@@ -75,8 +78,8 @@ impl WriteTransaction<'_> {
     /// ceilings and SQL failures. A refusal stops the command, so Gossil never takes the
     /// paths of a compartment that it cannot read as code paths.
     pub(super) async fn path_claims(&mut self, work: &mut Budget) -> Result<Claims, StorageError> {
-        let lists = self.native_patterns(work).await?;
-        Claims::new(&lists).map_err(StorageError::state)
+        let lists = self.native_claims(work).await?;
+        Claims::with_ids(&lists).map_err(StorageError::state)
     }
 
     /// Refuse a pending add of a path that a compartment claims.
@@ -174,15 +177,17 @@ mod tests {
     fn the_words_name_the_owner_and_the_way_on() {
         let held = Claim {
             compartment: Some("agent"),
+            id: None,
             pattern: ".claude/*",
         };
         assert_eq!(
             owner_words(held),
             "the compartment agent claims it with the pattern \".claude/*\""
         );
-        assert!(next_words(held).contains("next step of compartments"));
+        assert!(next_words(held).contains("tracks it for that compartment"));
         let free = Claim {
             compartment: None,
+            id: None,
             pattern: ".jlog/*",
         };
         assert!(owner_words(free).contains("which no compartment holds yet"));

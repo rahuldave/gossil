@@ -151,7 +151,8 @@ A working copy is on one branch, as a Git worktree is. A commit records every tr
 file on that branch. On `trunk` or a shared branch it records a public check-in, as
 [shared recording](native-storage.md#shared-recording) says. On a private branch it
 records a private check-in. A working file has no scope of its own. A private working file
-beside shared ones waits for compartments, which a later step adds.
+beside shared ones goes in a compartment, and a commit records it on the private branch of that
+compartment.
 
 The source library also reads [complete recorded ancestry](native-storage.md#read-recorded-checkout-ancestry)
 through `recorded_timeline`. Its rows preserve full native hashes and exact

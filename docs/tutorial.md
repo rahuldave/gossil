@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.63.0
+gossil 0.64.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -755,18 +755,27 @@ $ gos v compartment show agent --paths
 .agent/*
 ```
 
-The patterns guard `gos v add`. Add refuses a working file that a pattern matches, and the walk of a
-folder skips one. A later release records such working files on the private branch of their compartment.
-Until then, the log of a session stays out of every branch and out of each public check-in:
+Add tracks a working file that a pattern matches for its compartment, and `gos v commit` records it in a
+private check-in on the branch of the compartment. The name of that branch is `gossil-compartment/`
+followed by the ID of the compartment.
+The code stays on `trunk`, and a commit of the log alone leaves the working copy at its check-in of
+`trunk`:
 
 ```text
 $ mkdir .agents
 $ printf 'Asked for a greeting script\nWrote hello.py\n' > .agents/session.log
-$ gos v add --path .agents/session.log  # exit status 1
-add refuses ".agents/session.log": the compartment agent claims it with the pattern ".agents/*". Gossil records the working files of a compartment on the private branch of that compartment, which comes in the next step of compartments, so until then add leaves such working files out of every branch
+$ gos v add --path .agents/session.log
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	".agents/session.log"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --comment "Log the session" --date-override 2026-12-01T09:14:30
+Recorded private check-in of the compartment agent: 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d
+User: me (from USER)
 ```
 
-A stock clone gets no working file of the agent, because no check-in holds one:
+A stock clone gets no working file of the agent, because each check-in of the compartment is private:
 
 ```text
 $ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
@@ -799,6 +808,7 @@ $ mkdir scratch
 $ printf 'Try a French greeting\n' > scratch/idea.txt
 $ gos v add --path .  # exit status 3
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
 R	"README.md"
 R	"agent-notes/plan.md"
 A	"agent-notes/questions.md"
@@ -807,6 +817,7 @@ add held back the new top-level folder "scratch": on the shared branch trunk, th
 $ rm -r scratch
 $ gos v rm --path agent-notes/questions.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
 R	"README.md"
 R	"agent-notes/plan.md"
 R	"hello.py"
@@ -842,12 +853,14 @@ changes:      3 files modified.
 $ printf 'API_TOKEN=sk-live-1234\n' > token.txt
 $ gos v add --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
 A	"token.txt"
 $ gos v commit --branch agent --comment "Save the token" --date-override 2026-12-01T09:15:00
 Recorded private check-in: f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
 User: me (from USER)
 $ gos v rm --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
 D	"token.txt"
 $ rm token.txt
 $ gos v commit --comment "Drop the token" --date-override 2026-12-01T09:16:00
@@ -926,8 +939,8 @@ the checkout, until you commit it to Git or ignore it. The entry is private, so 
 registers the repository. A later release binds a Git commit to the trace check-in and the task of the
 work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
 
-From now on, `gos v add` refuses every path in this working copy, because Git holds the code here. A later
-release records the working files of the compartments of a Git worktree on their private branches.
+Git holds the code here. So from now on, `gos v add` takes only the working files of the compartments in
+this working copy, and `gos v commit` records only them.
 
 ## Make another compartment
 
@@ -949,8 +962,8 @@ hello	code	git	private	wvokslxqkzqtkoxpmnlotklqmskxwxlk
 
 `main` holds the code and is shared. `issues` holds the tasks, and `hello` is the Git repository of the
 section above. Two compartments may not claim one path, so `new` refuses a pattern that another
-compartment holds. `gos v add` now keeps out each path below `drafts`. A later release lets
-`gos v commit` record such working files on the private branch of their compartment. The
+compartment holds. `gos v add` now tracks each path below `drafts` for the compartment `drafts`, and
+`gos v commit` records it on the private branch of that compartment. The
 [command reference](cli.md#make-a-compartment) gives the options and the refusals.
 
 ## Verify the repository
@@ -961,13 +974,13 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 12 check-ins, 3 issues, 15 tables compared
+verified: 13 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 12 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
-three of `trunk` and the two of the shared branch `docs`. The two check-ins of `agent` keep their
+The 13 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
+three of `trunk`, the two of the shared branch `docs` and the one of the compartment `agent`. The two check-ins of `agent` keep their
 hashes after the purge, and the proof accepts the purged token. The count leaves out the empty
 check-in of `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
@@ -1044,7 +1057,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 12 check-ins, 3 issues, 15 tables compared
+verified: 13 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1356,10 +1369,9 @@ The features below are planned, and this build does not have them. Look for them
 - **Merge.** Gossil makes, closes and reopens private and shared branches, and adds and cancels tags.
   It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
-- **A private working file beside shared ones.** Each check-in is public or private as a whole, by its
-  branch. To keep the notes of an agent out of `trunk`, commit them on a private branch.
-  `gos v compartment new` makes a compartment with its path patterns, but no command uses the patterns
-  yet. A later step lets add and commit keep the working files of a compartment beside the shared ones.
+- **A compartment in several working copies.** A commit records the working files of a compartment on
+  its private branch, beside the code. A second working copy does not yet get the check-ins of a
+  compartment that another one recorded, so a commit there refuses the changes of that compartment.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
   cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot

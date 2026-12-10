@@ -633,11 +633,19 @@ impl LocalOwnerRepository {
                     "{odd}abort due to prior errors"
                 )));
             }
+            // Without a version, each working file of a compartment is compared with the
+            // version that its row holds, of the check-in C that the working copy shows.
+            let mut owned = Vec::new();
+            if request.to.is_none() && request.from.is_none() {
+                owned = from.clone();
+                owned.extend(tx.owned_files(checkout, limits, &mut work).await?);
+                owned.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+            }
             if request.to.is_none() {
                 let (current, from) = if request.from.is_some() {
                     (current.as_slice(), Some(from.as_slice()))
                 } else {
-                    (from.as_slice(), None)
+                    (owned.as_slice(), None)
                 };
                 for row in work_rows(&changes, current, from) {
                     if !filter.matches(row.path) {

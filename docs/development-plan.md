@@ -42,20 +42,21 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.63.0:
+Done in 0.64.0:
 
 - **Compartments.** `gos v compartment new NAME` makes a private compartment with its path patterns,
-  and `list` and `show` read them. A new repository is at
-  catalog 15, and its table `ticket` holds the column `gossil_paths`. The
-  [command reference](cli.md#make-a-compartment) gives the rules.
+  and `list` and `show` read them. Add tracks a working file that a pattern claims for its
+  compartment, and a commit records it in a private check-in on the branch `gossil-compartment/ID`.
+  A new repository is at catalog 16, and its table `ticket` holds the column `gossil_paths`. The
+  [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 15, which keeps one head for each working copy, no
+  repository is at catalog 16, which keeps one head for each working copy, no
   scope for a path and a ledger of its private artifacts. Each command refuses a
-  repository at catalog 14 or older with
+  repository at catalog 15 or older with
   exit 78, and there is no migration.
 - **Private ledger and faster checks.** Catalog 12 drops the receipts of
   `g_public_receipt`. In their place it keeps the

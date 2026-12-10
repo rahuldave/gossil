@@ -189,7 +189,8 @@ impl Fixture {
                 self.view = view;
                 native_name
             }
-            PrivateRecordingOutcome::NoChange { .. } => panic!("expected changed commit"),
+            PrivateRecordingOutcome::NoChange { .. }
+            | PrivateRecordingOutcome::Compartments { .. } => panic!("expected changed commit"),
         }
     }
 }
@@ -514,7 +515,9 @@ async fn full_ancestry_metadata_and_order_survive_dirty_deleted_pending_and_reop
             f.view = view;
             native_name
         }
-        PrivateRecordingOutcome::NoChange { .. } => panic!("second real commit required"),
+        PrivateRecordingOutcome::NoChange { .. } | PrivateRecordingOutcome::Compartments { .. } => {
+            panic!("second real commit required")
+        }
     };
     for (hash, date, expected_actor, expected_comment) in [
         (
@@ -882,7 +885,9 @@ async fn unicode_root_actor_and_short_private_comment_remain_exact() {
         .unwrap()
     {
         PrivateRecordingOutcome::Recorded { native_name, .. } => native_name,
-        PrivateRecordingOutcome::NoChange { .. } => panic!("real private commit required"),
+        PrivateRecordingOutcome::NoChange { .. } | PrivateRecordingOutcome::Compartments { .. } => {
+            panic!("real private commit required")
+        }
     };
     assert_eq!(card(&manifest(&f.repo, &head).await, b'C'), b".");
     let before = snapshot(&f.repo).await;

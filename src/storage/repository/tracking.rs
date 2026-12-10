@@ -1,6 +1,8 @@
 //! Native Fossil-style pending additions on the existing checkout substrate.
 //!
-//! Additions use the head of the working copy, a public or a private check-in.
+//! Additions use the head of the working copy, a public or a private check-in. A path
+//! that a native compartment claims is tracked for that compartment, in the column
+//! `compartment` of its row.
 //! Recording checks every tracked pathname, including edits made without another add.
 //! It reads each file whose size or time differs from its checkout record. An add
 //! writes no scope. A commit records every tracked file on the branch of the head.
@@ -14,6 +16,12 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+
+/// The RID of the check-in of one compartment that one working copy shows, from the
+/// row of `g_checkout_compartment`, as each row of a working file of that compartment
+/// holds it in `vid`.
+pub(super) const SHOWN_RID: &str = "SELECT coalesce((SELECT b.rid FROM g_checkout_compartment c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1 AND c.compartment_id=?2),0)";
+
 /// Capture bounded regular files through stable descriptor observations.
 pub(super) mod capture;
 
@@ -210,12 +218,13 @@ impl LocalOwnerRepository {
     /// Three rules of compartments with path patterns hold:
     ///
     /// - A path that a compartment claims, by
-    ///   [`crate::compartment_paths::Claims`], goes on no code branch. The branch of a
-    ///   compartment comes in a later step, so a walk skips each new claimed path and
-    ///   reports it in [`AddOutcome::claimed`]. Add refuses a named path that a pattern
-    ///   claims, or whose folder it claims, unless it is a tracked working file. It
-    ///   refuses a named folder even when the folder holds a tracked working file. A
-    ///   tracked path stays tracked when a later pattern claims it (decision 4).
+    ///   [`crate::compartment_paths::Claims`], goes on no code branch. Add tracks a path
+    ///   that a private compartment claims for that compartment, in the column
+    ///   `compartment` of its row, and a commit records it on the branch of the
+    ///   compartment. A walk skips each new path that only a default pattern claims, and
+    ///   reports it in [`AddOutcome::claimed`]. Add refuses such a named path, or one
+    ///   whose folder it claims, unless it is a tracked working file. A tracked path
+    ///   stays tracked when a later pattern claims it (decision 4).
     /// - On a shared branch, the walk of `.` adds new working files only below the
     ///   top-level folders that the working copy tracks. It gives each new top-level
     ///   folder or working file in [`AddOutcome::held`]. The tracked folders are those
@@ -224,9 +233,8 @@ impl LocalOwnerRepository {
     ///   Pending adds do not end the first import. On a private branch, the walk of `.`
     ///   adds every new working file, as `fossil add .` does.
     /// - When the root of the working copy holds `.git`, a folder or a file, Git holds
-    ///   the code, and Gossil tracks only the paths of the compartments there
-    ///   (decision 9). Those wait for the branch of a compartment too, so add refuses
-    ///   every path there.
+    ///   the code, and Gossil tracks only the paths of the private compartments there
+    ///   (decision 9). Add refuses each other path there.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{AddOptions, AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, TrackingLimits};
@@ -339,11 +347,17 @@ impl LocalOwnerRepository {
             // whose patterns cannot be read stops the add.
             let claims = tx.path_claims(&mut budget).await?;
             // Over a Git worktree, Git holds the code, and Gossil tracks only the paths of
-            // the compartments, which wait for the branch of a compartment. So add
-            // refuses every path before any write.
+            // the native compartments (decision 9). So add refuses, before any write, each
+            // named path that no native compartment claims.
             if pass.git_worktree()? {
-                let folder = paths.first().is_some_and(|path| matches!(pass.is_directory(path), Ok(true)));
-                return Err(StorageError::state(git_refusal(paths, folder, &claims)?));
+                for path in paths {
+                    let folder = *path != CHECKOUT_ROOT && matches!(pass.is_directory(path), Ok(true));
+                    let native = *path != CHECKOUT_ROOT && claims.named(path, folder).map_err(StorageError::state)?.is_some_and(|claim| claim.id.is_some());
+                    if !native {
+                        let rest: Vec<&str> = std::iter::once(*path).chain(paths.iter().copied().filter(|other| other != path)).collect();
+                        return Err(StorageError::state(git_refusal(&rest, folder, &claims)?));
+                    }
+                }
             }
             // The head names the branch of the working copy, and whether it is shared.
             let head = tx.query_bound("SELECT b.rid,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid),CAST(coalesce((SELECT x.value FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=b.rid AND t.tagname='branch' AND x.tagtype>0),'trunk') AS BLOB) FROM blob b WHERE b.uuid=?1",vec![Value::Text(before.head.clone())]).await?;
@@ -391,9 +405,11 @@ impl LocalOwnerRepository {
                     )));
                 }
                 // A tracked path stays tracked when a later pattern claims it, and its add
-                // changes nothing (decision 4).
+                // changes nothing (decision 4). A path that a native compartment claims is
+                // tracked for that compartment.
                 if *path != CHECKOUT_ROOT && !known.contains(path)
                     && let Some(claim) = claims.named(path, directory).map_err(StorageError::state)?
+                    && claim.id.is_none()
                 {
                     return Err(StorageError::state(claimed_refusal(path, claim)));
                 }
@@ -434,7 +450,10 @@ impl LocalOwnerRepository {
                         if known.contains(path.as_str()) || chosen.contains(&path) {
                             continue;
                         }
-                        if root_walk && limited {
+                        // A working file of a compartment goes on the branch of its
+                        // compartment, so the rule of the shared branch does not hold it.
+                        let owned = claims.named(&path, false).map_err(StorageError::state)?.is_some_and(|claim| claim.id.is_some());
+                        if root_walk && limited && !owned {
                             match path.split_once('/') {
                                 Some((top, _)) if folders.contains(top) => {}
                                 Some((top, _)) => {
@@ -522,9 +541,18 @@ impl LocalOwnerRepository {
                 if known.contains(path) { continue; }
                 budget.charge_decoded(path.len().checked_add(checkout.len()).and_then(|n|n.checked_add(512)).ok_or_else(||StorageError::state("tracking SQL work overflow"))?)?;
                 // Fossil add.c add_one_file: vid=current checkout, rid=mrid=0,
-                // chnged=deleted=islink=0. No content or event row is produced.
+                // chnged=deleted=islink=0. No content or event row is produced. A path
+                // that a native compartment claims gets the ID of that compartment, and
+                // the version of the check-in of that compartment that the working copy
+                // shows, or 0 before its first.
                 let [inode, ctime] = super::signature::Identity::values(stat.identity);
-                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL,?6,?7 FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),Value::Integer(rid),Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into()),inode,ctime]).await?;
+                let compartment = claims.named(path, false).map_err(StorageError::state)?.and_then(|claim| claim.id).map(str::to_owned);
+                let vid = match &compartment {
+                    None => Value::Integer(rid),
+                    Some(id) => Value::Integer(super::recorded_history::scalar_i64(&tx.query_bound(SHOWN_RID, vec![Value::Text(checkout.into()), Value::Text(id.clone())]).await?)?),
+                };
+                let compartment = compartment.map_or(Value::Null, Value::Text);
+                tx.execute_bound("INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT ?1,coalesce(max(id),0)+1,?2,0,0,?3,0,0,0,?4,?5,NULL,NULL,?6,?7,?8 FROM g_vfile WHERE checkout_id=?1",vec![Value::Text(checkout.into()),vid,Value::Integer(stat.mode),Value::Integer(stat.mtime),Value::Text(path.into()),inode,ctime,compartment]).await?;
                 added.push(path.to_owned());
             }
             if total > existing.len() || restored > 0 {
@@ -1317,7 +1345,7 @@ fn git_refusal(
             super::path_roles::next_words(claim)
         ),
         None => format!(
-            "add refuses {first:?}{others}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the compartments here, and records them on the private branch of a compartment, which comes in the next step of compartments"
+            "add refuses {first:?}{others}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the private compartments here, and records them on the private branch of each compartment"
         ),
     })
 }

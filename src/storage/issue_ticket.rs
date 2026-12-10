@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 15 repository.
+//! Store and replay private Gest task and project tickets in a catalog 16 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -886,12 +886,14 @@ fn compartment_row(id: &str, name: &str, role: &str, store: &str, backend: Value
 /// tag creates its `sym-NAME` tag, and each issue creates its `tkt-K` tag. Each takes
 /// the next free ID, so the IDs follow the receipt order.
 ///
-/// Within one receipt the order key orders them, then the rank, and then the name. The
-/// order key is 0 for each artifact of Gossil. It is the RID for a check-in, a wiki page
-/// or a control artifact that stock Fossil may have written. A push usually makes its
-/// tags in the order of the RIDs, and the proof accepts any order of them within one
-/// receipt. The rank is 0 for the name of a branch or of a control artifact, 1 for a
-/// tag of an S or a W, and 4 for an issue.
+/// Within one receipt the order key orders them, from the smallest, then the rank, and
+/// then the name. The order key is the RID for a check-in, a wiki page or a control artifact that
+/// stock Fossil may have written. A push usually makes its tags in the order of the RIDs,
+/// and the proof accepts any order of them within one receipt. The order key is minus the
+/// RID for a private check-in of Gossil, and 0 for a control artifact of Gossil. One
+/// commit can write a public S and the private C of a compartment, and its tags take
+/// their IDs in RID order. The rank is 0 for the name of a branch or of a control
+/// artifact, 1 for a tag of an S or a W, and 4 for an issue, which comes last.
 /// # Arguments
 /// * `issues` - Every admitted issue.
 /// * `names` - The receipt, the order key, the rank and the `sym-NAME` or `wiki-TITLE`
@@ -917,13 +919,15 @@ pub(super) fn assign_tags(
                 .map(|(receipt, order, rank, name)| (*receipt, *order, *rank, name.as_str())),
         )
         .collect();
-    created.sort_unstable();
+    created.sort_unstable_by_key(|(receipt, order, rank, name)| {
+        (*receipt, *rank == 4, order.unsigned_abs(), *rank, *name)
+    });
     // A name that many first W of private branches share gets its tag at the first.
     let mut made = std::collections::BTreeSet::new();
     created.retain(|(_, _, _, name)| made.insert(*name));
     let groups = created
         .iter()
-        .map(|(receipt, order, _, _)| (*order != 0).then_some(*receipt))
+        .map(|(receipt, order, _, _)| (*order > 0).then_some(*receipt))
         .collect();
     let rows = created
         .into_iter()
