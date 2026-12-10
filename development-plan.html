@@ -32,19 +32,20 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.63.0:</p>
+<p>Done in 0.64.0:</p>
 <ul>
 <li><strong>Compartments.</strong> <code>gos v compartment new NAME</code> makes a private compartment with its path patterns,
-and <code>list</code> and <code>show</code> read them. A new repository is at
-catalog 15, and its table <code>ticket</code> holds the column <code>gossil_paths</code>. The
-<a href="cli.html#make-a-compartment">command reference</a> gives the rules.</li>
+and <code>list</code> and <code>show</code> read them. Add tracks a working file that a pattern claims for its
+compartment, and a commit records it in a private check-in on the branch <code>gossil-compartment/ID</code>.
+A new repository is at catalog 16, and its table <code>ticket</code> holds the column <code>gossil_paths</code>. The
+<a href="cli.html#commit-the-working-files-of-a-compartment">command reference</a> gives the rules.</li>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again. A new
-repository is at catalog 15, which keeps one head for each working copy, no
+repository is at catalog 16, which keeps one head for each working copy, no
 scope for a path and a ledger of its private artifacts. Each command refuses a
-repository at catalog 14 or older with
+repository at catalog 15 or older with
 exit 78, and there is no migration.</li>
 <li><strong>Private ledger and faster checks.</strong> Catalog 12 drops the receipts of
 <code>g_public_receipt</code>. In their place it keeps the

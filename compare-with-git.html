@@ -166,7 +166,8 @@ Synchronization remains unsupported. Private recording was first released in <co
 file on that branch. On <code>trunk</code> or a shared branch it records a public check-in, as
 <a href="native-storage.html#shared-recording">shared recording</a> says. On a private branch it
 records a private check-in. A working file has no scope of its own. A private working file
-beside shared ones waits for compartments, which a later step adds.</p>
+beside shared ones goes in a compartment, and a commit records it on the private branch of that
+compartment.</p>
 <p>The source library also reads <a href="native-storage.html#read-recorded-checkout-ancestry">complete recorded ancestry</a>
 through <code>recorded_timeline</code>. Its rows preserve full native hashes and exact
 metadata bytes of every branch, each check-in once, newest first and shared root last. The source
