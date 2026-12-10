@@ -320,6 +320,28 @@ where
         result => result,
     }
 }
+/// Find the repository of a command that needs only the repository.
+/// # Arguments
+/// * `repository` - The `--repository` of the command line, if any.
+/// # Returns
+/// That repository, or the one that the locator of the nearest checkout names.
+/// # Errors
+/// Refuses a folder that no checkout holds, with a pointer to `--repository`.
+pub(crate) fn repository_of(repository: Option<PathBuf>) -> Result<PathBuf, Error> {
+    if let Some(repository) = repository {
+        return Ok(repository);
+    }
+    let here = std::fs::canonicalize(std::env::current_dir()?)?;
+    match marker(&here)? {
+        Some((_, Some(value))) => Ok(value.path()?),
+        _ => Err(format!(
+            "no checkout holds {}, so the command cannot find the repository; give --repository REPO",
+            here.display()
+        )
+        .into()),
+    }
+}
+
 /// Observe the nearest marker; missing locator remains an incomplete marker, never a default.
 /// # Arguments
 /// * `root` - Canonical requested root or invocation directory from which ancestor discovery starts.

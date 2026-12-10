@@ -118,23 +118,17 @@ fn id_of(made: &str) -> String {
     first[start..start + 32].to_owned()
 }
 
-/// `new` with no pattern takes the default list, `list` and `show` print each field, and
-/// `show --paths` gives a list that `--paths-from` reads back. `verify` passes, and
-/// `source list` leaves out a native compartment.
+/// `gos i init` makes `agent` with the default list, `list` and `show` print each field,
+/// and `show --paths` gives a list that `--paths-from` reads back. `new` with no pattern
+/// takes none of the default patterns that `agent` holds. `verify` passes, and `source
+/// list` leaves out a native compartment.
 #[test]
 fn new_list_and_show_a_compartment() {
     let (_temp, home) = fixture(true);
-    let made = gos(&home, &["v", "compartment", "new", "agent"]);
-    let id = id_of(&made);
-    assert_eq!(
-        made,
-        format!(
-            "made the compartment agent: id {id}, role agentic, store native, private\npath patterns: 4\n  .agents/*\n  .claude/*\n  .jlog/*\n  .agent/*\n"
-        )
-    );
     let listed = gos(&home, &["v", "compartment", "list"]);
     let lines: Vec<&str> = listed.lines().collect();
     assert_eq!(lines.len(), 3, "{listed}");
+    let id = lines[2].rsplit('\t').next().unwrap().to_owned();
     assert!(
         lines[0].starts_with("main\tcode\tnative\tshared\t"),
         "{listed}"
@@ -156,6 +150,17 @@ fn new_list_and_show_a_compartment() {
         gos(&home, &["v", "compartment", "show", "agent", "--paths"]),
         ".agents/*\n.claude/*\n.jlog/*\n.agent/*\n"
     );
+    let made = gos(&home, &["v", "compartment", "new", "spare"]);
+    let spare = id_of(&made);
+    let mut expected = format!(
+        "made the compartment spare: id {spare}, role agentic, store native, private\npath patterns: 0\n"
+    );
+    for pattern in [".agents/*", ".claude/*", ".jlog/*", ".agent/*"] {
+        expected.push_str(&format!(
+            "NOTE: the compartment agent holds the pattern {pattern}, so spare does not take it\n"
+        ));
+    }
+    assert_eq!(made, expected);
     // A list in the form of `.gitignore`, from standard input, with comments and blanks.
     let made = gos_with(
         &home,
@@ -210,8 +215,15 @@ fn new_refuses_each_bad_request() {
     gos(&home, &["i", "init"]);
     for (args, status, expected) in [
         (&["new", "main"][..], 64, "fixed name"),
+        (&["new", "Main"][..], 64, "fixed name"),
+        (&["new", "ISSUES"][..], 64, "fixed name"),
+        (&["new", " "][..], 64, "blank"),
+        (&["new", " a"][..], 64, "white space"),
+        (&["new", "a "][..], 64, "white space"),
         (&["new", "a", "--path", ".gossil/*"][..], 64, ".gossil"),
         (&["new", "a", "--path", ".GOSSIL"][..], 64, ".gossil"),
+        (&["new", "a", "--path", "[.]gossil/*"][..], 64, ".gossil"),
+        (&["new", "a", "--path", "?gossil/*"][..], 64, ".gossil"),
         (&["new", "a", "--path", "/x"][..], 64, ""),
         (&["new", "a", "--path", "#x/*"][..], 64, "--paths-from"),
         (&["new", "a", "--path", "!x/*"][..], 64, "--paths-from"),
@@ -240,27 +252,20 @@ fn new_refuses_each_bad_request() {
         assert_eq!(code, Some(status), "{args:?}: {text}");
         assert!(text.contains(expected), "{args:?}: {text}");
     }
-    gos(
-        &home,
-        &["v", "compartment", "new", "agent", "--path", "a/*"],
-    );
+    gos(&home, &["v", "compartment", "new", "mine", "--path", "a/*"]);
     let before = gos(&home, &["v", "compartment", "list"]);
-    let (code, text) = refused(
-        &home,
-        &["v", "compartment", "new", "agent", "--path", "b/*"],
-    );
-    assert_eq!(code, Some(78));
-    assert!(
-        text.contains("the compartment agent already exists"),
-        "{text}"
-    );
+    for name in ["mine", "MINE", "Agent"] {
+        let (code, text) = refused(&home, &["v", "compartment", "new", name, "--path", "b/*"]);
+        assert_eq!(code, Some(78), "{name}");
+        assert!(text.contains("already exists"), "{name}: {text}");
+    }
     let (code, text) = refused(
         &home,
         &["v", "compartment", "new", "other", "--path", "a/*"],
     );
     assert_eq!(code, Some(78));
     assert!(
-        text.contains("the compartments agent and other both hold the pattern \"a/*\""),
+        text.contains("the compartments mine and other both hold the pattern \"a/*\""),
         "{text}"
     );
     assert_eq!(gos(&home, &["v", "compartment", "list"]), before);
@@ -281,7 +286,7 @@ fn two_compartments_may_not_claim_one_path() {
         &["v", "compartment", "new", "notes", "--path", "notes/*"],
     );
     assert!(
-        made.contains("NOTE: the tracked working file notes/plan.md matches a pattern of notes, and stays on the branch that records it"),
+        made.contains("NOTE: the tracked working file notes/plan.md matches a pattern of notes; it stays on each branch that records it, and while it is a pending add, a commit refuses it"),
         "{made}"
     );
     let (code, text) = refused(&home, &["v", "compartment", "new", "md", "--path", "*.md"]);
@@ -300,20 +305,15 @@ fn two_compartments_may_not_claim_one_path() {
     );
     assert_eq!(code, Some(78));
     assert!(text.contains("the path draft/x.txt"), "{text}");
-    gos(
+    // The compartment agent of `gos i init` holds `.claude/*`.
+    let (code, text) = refused(
         &home,
         &["v", "compartment", "new", "claude", "--path", ".claude/*"],
     );
-    let made = gos(&home, &["v", "compartment", "new", "agent"]);
+    assert_eq!(code, Some(78));
     assert!(
-        made.contains("path patterns: 3\n  .agents/*\n  .jlog/*\n  .agent/*\n"),
-        "{made}"
-    );
-    assert!(
-        made.contains(
-            "NOTE: the compartment claude holds the pattern .claude/*, so agent does not take it"
-        ),
-        "{made}"
+        text.contains("the compartments agent and claude both hold the pattern \".claude/*\""),
+        "{text}"
     );
     // A later working file that two older compartments match stops neither `verify` nor
     // a new compartment of other patterns.
@@ -377,7 +377,6 @@ fn every_executable_and_group_name_runs_compartment() {
 #[test]
 fn a_config_row_of_a_private_compartment_is_refused() {
     let (_temp, home) = fixture(true);
-    gos(&home, &["v", "compartment", "new", "agent"]);
     let repo = home.join("repo");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -443,12 +442,12 @@ fn a_closed_stdout_exits_74() {
         .env("XDG_DATA_HOME", &home)
         .env("GOSSIL_USER", "tester")
         .current_dir(home.join("root"))
-        .args(["v", "compartment", "new", "agent"]);
+        .args(["v", "compartment", "new", "spare"]);
     let output = closed_stdout::configure(command).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(74), "{stderr}");
     assert!(stderr.starts_with("gossil: stdout failed: "), "{stderr}");
-    assert!(gos(&home, &["v", "compartment", "list"]).contains("\nagent\t"));
+    assert!(gos(&home, &["v", "compartment", "list"]).contains("\nspare\t"));
 }
 
 /// Run the pinned Fossil.
@@ -483,6 +482,13 @@ fn stock_fossil_clones_hold_no_private_compartment() {
     let pattern = "zqpatternxv/*";
     let made = gos(&home, &["v", "compartment", "new", name, "--path", pattern]);
     let id = id_of(&made);
+    // The compartment agent of `gos i init` is private too.
+    let listed = gos(&home, &["v", "compartment", "list"]);
+    let agent = listed
+        .lines()
+        .find_map(|line| line.strip_prefix("agent\tagentic\tnative\tprivate\t"))
+        .unwrap()
+        .to_owned();
     let shown = gos(&home, &["v", "compartment", "show", name]);
     let ticket = shown
         .lines()
@@ -508,12 +514,14 @@ fn stock_fossil_clones_hold_no_private_compartment() {
             "sql",
             "-R",
             rebuilt.to_str().unwrap(),
-            "SELECT name FROM config WHERE name GLOB 'gossil-compartment:*'; SELECT gossil_paths FROM ticket WHERE gossil_paths IS NOT NULL",
+            "SELECT name FROM config WHERE name GLOB 'gossil-compartment:*'; SELECT gossil_paths FROM ticket WHERE gossil_paths IS NOT NULL ORDER BY tkt_ctime",
         ],
     );
     assert_eq!(
         rows,
-        format!("gossil-compartment:main\n[\"{pattern}\"]\n"),
+        format!(
+            "gossil-compartment:main\n[\".agents/*\",\".claude/*\",\".jlog/*\",\".agent/*\"]\n[\"{pattern}\"]\n"
+        ),
         "{rows}"
     );
     let url = format!("file://{}", repo.display());
@@ -524,7 +532,7 @@ fn stock_fossil_clones_hold_no_private_compartment() {
         let clone = home.join(clone);
         fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
         let bytes = std::fs::read(&clone).unwrap();
-        for secret in [name, pattern, id.as_str(), ticket.as_str()] {
+        for secret in [name, pattern, id.as_str(), ticket.as_str(), agent.as_str()] {
             assert!(
                 !bytes
                     .windows(secret.len())

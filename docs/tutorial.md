@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.62.0
+gossil 0.63.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -610,7 +610,7 @@ $ gos v branch new --date-override 2026-12-01T09:08:00 later trunk
 New branch: 1eaf494ebc6b29f073e3f33ab855a7d459457513cddc9aa938710f41b0588993
 User: me (from USER)
 $ gos v branch close --date-override 2026-12-01T09:09:00 idea
-Saved new control artifact 38ad253e7b61c23b1025ddc0900b54de5799b28084d9edf9299e6be7d9d3aea3 (RID 20).
+Saved new control artifact 38ad253e7b61c23b1025ddc0900b54de5799b28084d9edf9299e6be7d9d3aea3 (RID 23).
 User: me (from USER)
 $ gos v branch list
 #  later
@@ -660,7 +660,7 @@ push sends it too. `gos v update trunk` goes back to `trunk`:
 
 ```text
 $ gos v branch close --date-override 2026-12-01T09:12:00 docs
-Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 24).
+Saved new control artifact 82e6977155a2675504584507f4f94837601b4f6392a12f922a1d1ef2501db264 (RID 27).
 User: me (from USER)
 $ gos v update trunk
 UPDATE README.md
@@ -743,30 +743,30 @@ is gone, run `gos v close` with `--force` from any folder. The
 
 ## Keep the traces of an agent private
 
-An agent can keep its logs, plans and transcripts in the checkout, for example under `.agents/`. Gossil
-calls such a file an agentic file. The path roles of the repository are a list of patterns that
-match the agentic files, and `gos v init` wrote the default list. `gos v roles show` prints it:
+An agent can keep its logs, plans and transcripts in the checkout, for example under `.agents/`. A
+compartment is a named set of path patterns for such working files. `gos i init` above also made the
+private compartment `agent`. `gos v compartment show agent --paths` prints its patterns:
 
 ```text
-$ gos v roles show
+$ gos v compartment show agent --paths
 .agents/*
 .claude/*
 .jlog/*
 .agent/*
 ```
 
-Until compartments come in a later release, the list guards `gos v add`. Add refuses a working file
-that a pattern matches, and the walk of a folder skips one. So the log of a session stays out of every
-branch and out of each public check-in:
+The patterns guard `gos v add`. Add refuses a working file that a pattern matches, and the walk of a
+folder skips one. A later release records such working files on the private branch of their compartment.
+Until then, the log of a session stays out of every branch and out of each public check-in:
 
 ```text
 $ mkdir .agents
 $ printf 'Asked for a greeting script\nWrote hello.py\n' > .agents/session.log
 $ gos v add --path .agents/session.log  # exit status 1
-add refuses ".agents/session.log": the config row gossil-agentic-glob matches it, so it is an agent working file. Compartments in a later release will take such working files; until then add leaves them out. gos v roles show prints the list, and gos v roles set changes it
+add refuses ".agents/session.log": the compartment agent claims it with the pattern ".agents/*". Gossil records the working files of a compartment on the private branch of that compartment, which comes in the next step of compartments, so until then add leaves such working files out of every branch
 ```
 
-A stock clone gets no agentic file, because no check-in holds one:
+A stock clone gets no working file of the agent, because no check-in holds one:
 
 ```text
 $ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
@@ -785,15 +785,14 @@ README.md
 $ rm -f ~/demo/check.fossil
 ```
 
-A working file that the working copy tracks stays tracked when a later list matches it, as with the
-setting `ignore-glob` of Fossil. `gos v roles set PATTERN ...` replaces the list. The list stays in your
-SQLite file, so each person keeps a list of their own. The
-[command reference](cli.md#choose-the-agentic-paths) gives the rules of the patterns.
+A working file that the working copy tracks stays tracked when a later pattern matches it, as with the
+setting `ignore-glob` of Fossil. The compartment is private, so its patterns stay in your SQLite file,
+and a clone does not get them. The [command reference](cli.md#make-a-compartment) gives the rules of
+the patterns.
 
-On `trunk`, `gos v add --path .` also holds back a new top-level folder or working file, until
-compartments come. It adds new working files only below the folders that `trunk` already tracks. For each
-new name at the root, it prints the command that shares it and the pattern that keeps it out of every
-branch, and then it exits 3:
+On `trunk`, `gos v add --path .` also holds back a new top-level folder or working file. It adds new
+working files only below the folders that `trunk` already tracks. For each new name at the root, it
+prints the command that shares it and the command that keeps it private, and then it exits 3:
 
 ```text
 $ mkdir scratch
@@ -804,7 +803,7 @@ R	"README.md"
 R	"agent-notes/plan.md"
 A	"agent-notes/questions.md"
 R	"hello.py"
-add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path 'scratch'. To keep it out of every branch, add the pattern 'scratch/*' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path 'scratch'. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path 'scratch/*'
 $ rm -r scratch
 $ gos v rm --path agent-notes/questions.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
@@ -816,7 +815,7 @@ R	"hello.py"
 The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agent-notes`. It held back
 `scratch`. `gos v add --path scratch` would share that folder. Here the idea stays out of the history,
 so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
-[command reference](cli.md#temporary-rules-of-add-until-compartments) gives these temporary rules of add.
+[command reference](cli.md#rules-of-add-for-compartments) gives these rules of add.
 
 ## Remove a secret with purge
 
@@ -909,7 +908,7 @@ prints the lines that keep the files of Gossil out of Git:
 ```text
 $ gos v source add --backend git --path .
 wvokslxqkzqtkoxpmnlotklqmskxwxlk
-Add these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:
+Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:
 .gossil/
 .agents/*
 .claude/*
@@ -928,39 +927,31 @@ registers the repository. A later release binds a Git commit to the trace check-
 work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
 
 From now on, `gos v add` refuses every path in this working copy, because Git holds the code here. A later
-release tracks the agentic working files of a Git worktree.
+release records the working files of the compartments of a Git worktree on their private branches.
 
-## Make a compartment for the working files of the agents
+## Make another compartment
 
-A compartment is a named set of path patterns, such as `.claude/*`, for the working files that an agent
-writes. `gos v compartment new` makes a private one. With no `--path`, it takes the four patterns of the
-path roles:
+The compartment `agent` holds the four patterns of the agents. `gos v compartment new` makes another
+private compartment, for example for the drafts of an agent:
 
 ```text
-$ gos v compartment new agent
-made the compartment agent: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
-path patterns: 4
-  .agents/*
-  .claude/*
-  .jlog/*
-  .agent/*
+$ gos v compartment new drafts --path 'drafts/*'
+made the compartment drafts: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
+path patterns: 1
+  drafts/*
 $ gos v compartment list
 main	code	native	shared	caeb2e5696fe8fdf5fda9f369102245231429e9f
 issues	issues	gest	private	lzwvnyntnrnnxryxkouussvmrmspvovl
-agent	agentic	native	private	ponqzkrsmwyxlnvoxqtzlnkutyowqmrs
+agent	agentic	native	private	ywxsqxlmrnokvtmzklrvqtqnwspvnzsk
+drafts	agentic	native	private	ponqzkrsmwyxlnvoxqtzlnkutyowqmrs
 hello	code	git	private	wvokslxqkzqtkoxpmnlotklqmskxwxlk
-$ gos v compartment show agent --paths
-.agents/*
-.claude/*
-.jlog/*
-.agent/*
 ```
 
 `main` holds the code and is shared. `issues` holds the tasks, and `hello` is the Git repository of the
 section above. Two compartments may not claim one path, so `new` refuses a pattern that another
-compartment holds. This release only makes, lists and shows compartments. A later release lets `gos v add`
-and `gos v commit` use them. The [command reference](cli.md#make-a-compartment) gives the options and the
-refusals.
+compartment holds. `gos v add` now keeps out each path below `drafts`. A later release lets
+`gos v commit` record such working files on the private branch of their compartment. The
+[command reference](cli.md#make-a-compartment) gives the options and the refusals.
 
 ## Verify the repository
 

@@ -467,6 +467,9 @@ impl LocalOwnerRepository {
             let public = branch_mode.is_none();
             // The tracked rows hold the tree of the head.
             tx.validate_recorded_tracking(checkout, &head, walk.generation, walk.pending, limits, &mut work).await?;
+            // A path that a compartment claims goes on no code branch, so a pending add of
+            // one stops the commit.
+            tx.refuse_claimed_adds(checkout, &mut work).await?;
             // The branch of the new check-in, which only its T cards of a new branch name.
             let branch = match (&branch_mode, &shared_mode) {
                 (Some(commit), _) => commit.name.clone(),

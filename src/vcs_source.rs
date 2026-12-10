@@ -9,9 +9,11 @@
 //! is UTF-8, it also writes the default location row of `g_git_checkout`. It writes nothing
 //! under the Git directory.
 //!
-//! It prints the registry ID, then the lines that the user adds to
-//! `.gitignore` or to `.git/info/exclude`. They are `.gossil/` and each path role of the
-//! repository. Gossil does not write them (decision 15 of the compartment addressing amendment).
+//! It prints the registry ID, then the lines that the user adds to `.git/info/exclude`,
+//! and not to `.gitignore`, which Git commits (R2 of the compartment addressing
+//! amendment). They are `.gossil/` and each pattern that claims a path. The patterns of
+//! each compartment come first, then the default agent patterns that no compartment
+//! holds. Gossil does not write them (decision 15). Git reads them by its own rules.
 //!
 //! `source list` first checks each entry through
 //! [`crate::storage::LocalOwnerRepository::source_entries`]. It proves the ticket of each
@@ -337,7 +339,7 @@ fn selection(repository: Option<PathBuf>) -> Result<(PathBuf, String), IssueFail
 /// * `facts` - The facts of the worktree.
 /// * `label` - The label of the entry.
 /// # Returns
-/// The registry ID and the path roles.
+/// The registry ID and the patterns that claim a path.
 /// # Errors
 /// Refuses a checkout without a bound project, a registered root or anchor, and the
 /// refusals of the checks and of the write.
@@ -366,7 +368,7 @@ async fn add(
         return Err(refusal);
     }
     let roles = owner
-        .agentic_roles(limits.admission)
+        .claimed_patterns(limits.admission)
         .await
         .map_err(failure_of)?;
     let login = crate::product::issue::login()?;
@@ -509,7 +511,7 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
     match request {
         Request::Help => Ok(format!("{USAGE}\n")),
         Request::List { repository } => {
-            let repository = crate::vcs_roles::repository_of(repository)
+            let repository = crate::vcs_open::repository_of(repository)
                 .map_err(|error| IssueFailure::from_error(&*error))?;
             let entries = runtime.block_on(crate::vcs_open::retry_locked(
                 || list(repository.clone()),
@@ -539,7 +541,10 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                     .ok_or_else(|| usage("the name of the worktree folder is not UTF-8, so source add needs --label TEXT"))?,
             };
             printable(&label, &facts.root)?;
-            if crate::storage::FIXED_COMPARTMENT_NAMES.contains(&label.as_str()) {
+            if crate::storage::FIXED_COMPARTMENT_NAMES
+                .iter()
+                .any(|fixed| fixed.eq_ignore_ascii_case(&label))
+            {
                 return Err(usage(&format!(
                     "{label} is the fixed name of a compartment, so give another --label"
                 )));
@@ -550,7 +555,7 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 locked,
             ))?;
             let mut text = format!(
-                "{id}\nAdd these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:\n.gossil/\n"
+                "{id}\nAdd these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:\n.gossil/\n"
             );
             for role in roles {
                 text.push_str(&role);

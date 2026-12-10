@@ -42,21 +42,20 @@ of the metered queries and of those methods.
 
 ## Current scope
 
-Done in 0.62.0:
+Done in 0.63.0:
 
 - **Compartments.** `gos v compartment new NAME` makes a private compartment with its path patterns,
-  and `list` and `show` read them. No other command uses the patterns yet. A new repository is at
-  catalog 14, whose ticket holds the column `gossil_paths`. The
+  and `list` and `show` read them. A new repository is at
+  catalog 15, and its table `ticket` holds the column `gossil_paths`. The
   [command reference](cli.md#make-a-compartment) gives the rules.
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
-  settings `ignore-glob`, `ticket-table` and `hash-policy`, and the default path
-  roles in the row `gossil-agentic-glob`. `vcs open` registers
+  settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 14, which keeps one head for each working copy, no
+  repository is at catalog 15, which keeps one head for each working copy, no
   scope for a path and a ledger of its private artifacts. Each command refuses a
-  repository at catalog 13 or older with
+  repository at catalog 14 or older with
   exit 78, and there is no migration.
 - **Private ledger and faster checks.** Catalog 12 drops the receipts of
   `g_public_receipt`. In their place it keeps the
@@ -74,16 +73,17 @@ Done in 0.62.0:
   `clean-glob` and `dotfiles`, as `fossil add DIR` does. `rm`, or `forget`, marks
   a path for removal. `status` prints each tracked path and its state. It finds
   an edited file by its size, time, inode and change time, as Git does, or by its
-  hash with `--hash`. Until compartments come in a later step, a temporary guard
-  limits `add` in two ways. On a shared branch, `add .`
+  hash with `--hash`. Two more rules of add for compartments
+  limit `add`. On a shared branch, `add .`
   adds new working files only below the tracked top-level folders. It prints each
   other new top-level name and exits 3. In a working copy
   whose root holds `.git`, `add` refuses every path with exit 1.
-- **Path roles.** `roles show` and `roles set` read and replace the patterns of
-  the agentic paths, such as `.agents/*`. Until compartments come in a later
-  step, `add` refuses a named path that they match, and a walk leaves such a
-  path out. `add` gives no path a scope. A rebuild keeps the row
-  `gossil-agentic-glob`, and a clone over the network does not get it.
+- **Path patterns of the compartments.** `gos i init` makes the private
+  compartment `agent`, with `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`.
+  `add` refuses a named path that a pattern of a compartment claims, in any
+  letter case. A walk leaves such a path out. A commit refuses a pending add
+  that a pattern claims. `add` gives no path a scope. `roles show`, `roles set`
+  and the row `gossil-agentic-glob` are gone, and each command refuses that row.
 - **One branch per working copy.** A working copy is on one branch, the branch
   of its head. `commit` takes `--comment` or `--message-file` and records every
   tracked file on that branch, with the head as its one parent. On `trunk` or a
@@ -575,11 +575,9 @@ They add and drop the trigger that makes stock Fossil refuse the file, through
 holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
 locked file.
 
-The module `vcs_roles` runs [`vcs roles show` and `vcs roles set`](cli.md#choose-the-agentic-paths).
-They read and replace the path roles through `LocalOwnerRepository::agentic_roles` and
-`set_agentic_roles` in `storage::repository::path_roles`. `tests/path_roles_cli.rs` holds the
-controls of both commands. Its ignored tests check a stock rebuild and a clone over HTTP with the
-pinned Fossil.
+The module `storage::repository::path_roles` reads the path patterns of the compartments for
+[`vcs add`](cli.md#rules-of-add-for-compartments) and for the check of a commit.
+`tests/compartment_add_cli.rs` holds the controls of these rules.
 
 The focused CLI controls are in `tests/vcs_init_cli.rs`; parser, environment,
 password and receipt controls are in the private `vcs_init` module. Source edits

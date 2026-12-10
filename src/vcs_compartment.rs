@@ -23,8 +23,8 @@
 //! (D2). Only a shared compartment has a config row, which `verify` checks (D3, as changed
 //! on 2026-12-09), because a stock clone of the SQLite file keeps every config row.
 //!
-//! This build changes no other command. `add`, `commit` and `status` do not read the
-//! patterns yet, and `gos v roles` keeps its own list.
+//! `add` and `commit` read the patterns, through `path_claims` in
+//! `src/storage/repository/path_roles.rs`.
 //!
 //! The exit statuses are these:
 //! - 64 for a usage error, a bad name or a bad pattern;
@@ -98,10 +98,15 @@ fn usage(what: &str) -> IssueFailure {
     IssueFailure::new(64, format!("gossil: {what}\n{USAGE}"))
 }
 
+/// The longest name of a compartment, in bytes.
+const NAME_BYTES: usize = 255;
+
 /// Check the name of a new compartment.
 ///
-/// A name is not empty, holds no control character, does not start with `-`, and is not
-/// `main` or `issues`, the fixed names of the implicit compartments.
+/// A name is not blank, has no white space at either end, holds no control character,
+/// does not start with `-`, and has at most 255 bytes. It is not `main` or `issues`, the
+/// fixed names of the implicit compartments, in any letter case, since a reader of a list
+/// could not tell `Main` from `main`.
 /// # Arguments
 /// * `name` - The name.
 /// # Returns
@@ -109,14 +114,21 @@ fn usage(what: &str) -> IssueFailure {
 /// # Errors
 /// Refuses each other name with status 64.
 fn check_name(name: &str) -> Result<(), IssueFailure> {
-    let reason = if name.is_empty() {
-        "is empty"
+    let reason = if name.trim().is_empty() {
+        "is empty or blank"
+    } else if name != name.trim() {
+        "starts or ends with white space"
+    } else if name.len() > NAME_BYTES {
+        "is longer than 255 bytes"
     } else if name.chars().any(char::is_control) {
         "holds a control character, such as a tab or a newline"
     } else if name.starts_with('-') {
         "starts with -, which reads as an option"
-    } else if crate::storage::FIXED_COMPARTMENT_NAMES.contains(&name) {
-        "is the fixed name of an implicit compartment"
+    } else if crate::storage::FIXED_COMPARTMENT_NAMES
+        .iter()
+        .any(|fixed| fixed.eq_ignore_ascii_case(name))
+    {
+        "is the fixed name of an implicit compartment, main or issues, in some letter case"
     } else {
         return Ok(());
     };
@@ -332,10 +344,17 @@ fn conflict(
     patterns: &[String],
     paths: &[String],
 ) -> Option<IssueFailure> {
-    if entries.iter().any(|entry| entry.name == name) {
+    // A name that differs from another only in letter case would read as the same name.
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| entry.name.eq_ignore_ascii_case(name))
+    {
         return Some(IssueFailure::new(
             78,
-            format!("gossil: the compartment {name} already exists; give another NAME"),
+            format!(
+                "gossil: the compartment {} already exists, and a name may not differ from another only in letter case; give another NAME",
+                entry.name
+            ),
         ));
     }
     // Only a pair with the new compartment counts. Two older compartments may meet on a
@@ -369,18 +388,18 @@ fn conflict(
 /// * `patterns` - Its patterns.
 /// * `known` - The known paths.
 /// # Returns
-/// Success when the write passed.
+/// The registry ID when the write passed.
 /// # Errors
 /// Gives the refusal of [`conflict`], or else the refusal of the write.
 fn settle(
-    written: Result<(), IssueFailure>,
+    written: Result<String, IssueFailure>,
     again: Option<Vec<CompartmentEntry>>,
     name: &str,
     patterns: &[String],
     known: &[String],
-) -> Result<(), IssueFailure> {
+) -> Result<String, IssueFailure> {
     match written {
-        Ok(()) => Ok(()),
+        Ok(id) => Ok(id),
         Err(failure) if failure.locked => Err(failure),
         Err(failure) => Err(again
             .and_then(|entries| conflict(&entries, name, patterns, known))
@@ -475,13 +494,52 @@ async fn new(
             matched.push(path.clone());
         }
     }
+    let written = write_native(&mut owner, &view.repository_id, &project, name, &patterns).await;
+    // Another run can take the name or a pattern between the check above and the write,
+    // which then refuses. The compartments are read again, so that such a run gets the
+    // same refusal as a run that comes after it.
+    let again = owner.compartments(limits.admission).await.ok();
+    let id = settle(written, again, name, &patterns, &known)?;
+    Ok(Made {
+        id,
+        patterns,
+        held,
+        tracked: matched,
+    })
+}
+
+/// Write a new native compartment with the role `agentic`, in one transaction.
+///
+/// The transaction writes a private artifact entity of the project, its `compartment`
+/// declaration, the record carrier and the `g_compartment` row. The ticket holds the
+/// patterns in its J field `gossil_paths`. The write refuses a name that a registry entry
+/// holds, and an overlap with another compartment by its patterns or by a tracked path.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `repository_id` - The ID of the repository.
+/// * `project` - The Gest ID of the bound project.
+/// * `name` - The name.
+/// * `patterns` - The patterns, a list that [`check_list`] accepts.
+/// # Returns
+/// The registry ID.
+/// # Errors
+/// Refuses a login that is not UTF-8, a value that an encoder refuses, and the refusals of
+/// the write.
+pub(crate) async fn write_native(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    repository_id: &str,
+    project: &str,
+    name: &str,
+    patterns: &[String],
+) -> Result<String, IssueFailure> {
+    let limits = crate::product::issue::limits();
     let login = crate::product::issue::login()?;
     let now = crate::product::issue::creation("compartment new")?;
     let id = crate::gest_model::primitives::Id::new().to_string();
     let declaration = Record::Compartment(CompartmentDeclaration {
         registry: EntityId {
             key: id.clone(),
-            repository_id: view.repository_id.clone(),
+            repository_id: repository_id.to_owned(),
             ticket_uuid: now.ticket_id.clone(),
         },
         backend: Backend::Native,
@@ -507,7 +565,7 @@ async fn new(
     let creation = crate::gest_ticket::compartment_creation_bytes(
         &artifact,
         &hash,
-        &patterns,
+        patterns,
         now.ticket_id.as_bytes(),
         login.as_bytes(),
         now.date,
@@ -527,23 +585,7 @@ async fn new(
             limits,
         )
         .await;
-    // Another run can take the name or a pattern between the check above and the write,
-    // which then refuses. The compartments are read again, so that such a run gets the
-    // same refusal as a run that comes after it.
-    let again = owner.compartments(limits.admission).await.ok();
-    settle(
-        written.map(drop).map_err(failure_of),
-        again,
-        name,
-        &patterns,
-        &known,
-    )?;
-    Ok(Made {
-        id,
-        patterns,
-        held,
-        tracked: matched,
-    })
+    written.map(|_| id).map_err(failure_of)
 }
 
 /// Read the compartments of a repository.
@@ -634,7 +676,7 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
     match request {
         Request::Help => Ok(format!("{USAGE}\n")),
         Request::List { repository } => {
-            let repository = crate::vcs_roles::repository_of(repository).map_err(boxed_failure)?;
+            let repository = crate::vcs_open::repository_of(repository).map_err(boxed_failure)?;
             let mut entries = runtime.block_on(crate::vcs_open::retry_locked(
                 || read(repository.clone()),
                 locked,
@@ -647,7 +689,7 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
             name,
             paths,
         } => {
-            let repository = crate::vcs_roles::repository_of(repository).map_err(boxed_failure)?;
+            let repository = crate::vcs_open::repository_of(repository).map_err(boxed_failure)?;
             let entries = runtime.block_on(crate::vcs_open::retry_locked(
                 || read(repository.clone()),
                 locked,
@@ -724,7 +766,7 @@ fn made_text(name: &str, made: &Made) -> String {
     }
     for path in &made.tracked {
         text.push_str(&format!(
-            "NOTE: the tracked working file {path} matches a pattern of {name}, and stays on the branch that records it\n"
+            "NOTE: the tracked working file {path} matches a pattern of {name}; it stays on each branch that records it, and while it is a pending add, a commit refuses it\n"
         ));
     }
     text
@@ -837,6 +879,21 @@ mod tests {
         assert_eq!(request(&wide).unwrap_err().status, 64);
         assert!(check_name("-x").is_err());
         assert!(check_name("").is_err());
+        for bad in [
+            " ", "\u{3000}", " agent", "agent ", "Main", "ISSUES", "mAiN",
+        ] {
+            let error = check_name(bad).unwrap_err();
+            assert_eq!(error.status, 64, "{bad:?}");
+        }
+        assert!(check_name(&"a".repeat(NAME_BYTES)).is_ok());
+        assert!(
+            check_name(&"a".repeat(NAME_BYTES + 1))
+                .unwrap_err()
+                .message
+                .contains("255 bytes")
+        );
+        assert!(check_name("my agent").is_ok());
+        assert!(check_name("mainline").is_ok());
     }
 
     /// A list line and the shown text name every field.
@@ -964,7 +1021,7 @@ mod tests {
             paths: Some(vec!["a/*".into()]),
         };
         let patterns = ["b/*".to_owned()];
-        assert!(settle(Ok(()), None, "agent", &patterns, &[]).is_ok());
+        assert!(settle(Ok("x".into()), None, "agent", &patterns, &[]).is_ok());
         let storage = || IssueFailure::new(74, "gossil: two registry entries have the label agent");
         let refused = settle(
             Err(storage()),
@@ -1019,6 +1076,28 @@ mod tests {
         assert_eq!(refused.status, 64);
         assert!(
             refused.message.contains("longer than 4 MiB"),
+            "{}",
+            refused.message
+        );
+    }
+
+    /// A new name that differs from an existing one only in letter case is refused, with
+    /// the name that exists.
+    #[test]
+    fn a_name_that_differs_only_in_case_exists_already() {
+        let entry = CompartmentEntry {
+            name: "Agent".into(),
+            id: String::new(),
+            role: "agentic".into(),
+            store: "native".into(),
+            privacy: "private".into(),
+            ticket: None,
+            paths: Some(vec!["a/*".into()]),
+        };
+        let refused = conflict(&[entry], "agent", &["b/*".to_owned()], &[]).unwrap();
+        assert_eq!(refused.status, 78);
+        assert!(
+            refused.message.contains("compartment Agent already exists"),
             "{}",
             refused.message
         );

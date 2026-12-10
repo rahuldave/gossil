@@ -5,7 +5,7 @@ INSERT INTO "filename"(rowid,"fnid","name") VALUES(3,3,'fork.txt');
 INSERT INTO "leaf"(rowid,"rid") VALUES(6,6);
 INSERT INTO "mlink"(rowid,"mid","fid","pmid","pid","fnid","pfnid","mperm","isaux") VALUES(3,6,5,1,0,3,0,0,0);
 INSERT INTO "plink"(rowid,"pid","cid","isprim","mtime","baseid") VALUES(2,1,6,1,2461376.875,NULL);
-INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(3,3,1,2461384.029316146,NULL,'127.0.0.1');
+INSERT INTO "rcvfrom"(rowid,"rcvid","uid","mtime","nonce","ipaddr") VALUES(3,3,1,2461384.8376302198,NULL,'127.0.0.1');
 INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(5,8,2,0,1,'trunk',2461375.875,6);
 INSERT INTO "tagxref"(rowid,"tagid","tagtype","srcid","origid","value","mtime","rid") VALUES(6,12,2,0,1,NULL,2461375.875,6);
 INSERT INTO "unclustered"(rowid,"rid") VALUES(5,5);

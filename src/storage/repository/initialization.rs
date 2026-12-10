@@ -386,9 +386,6 @@ impl WriteTransaction<'_> {
         // not write it, so its first read waits for no write lock.
         self.execute_bound("INSERT INTO config(name,value,mtime) VALUES('hash-policy',?1,unixepoch())",vec![Value::Text(if options.sha1 { "0" } else { "2" }.into())]).await?;
         self.install_ticket_table_config().await?;
-        // COMP-09: the list of path patterns that makes a path agentic, which a later
-        // `gos v roles set` replaces.
-        self.write_default_roles().await?;
         let mut secret=Vec::new();secret.extend_from_slice(options.repository_id.as_bytes());secret.push(b'/');secret.extend_from_slice(options.user);secret.push(b'/');secret.extend_from_slice(options.password.as_bytes());
         let secret=crate::content_hash::hex(&crate::content_hash::sha1(&secret));
         self.execute_bound("INSERT INTO user(login,pw,cap,info,mtime) VALUES(CAST(?1 AS TEXT),?2,'s','',unixepoch())",vec![Value::Blob(options.user.into()),Value::Text(secret)]).await?;

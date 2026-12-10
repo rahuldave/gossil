@@ -716,7 +716,7 @@ async fn add_of_a_directory_walks_it_as_fossil_add_does() {
         )
         .await
         .unwrap();
-    // TEMPORARY until step 6: the head holds no working file and no path is marked by
+    // The head holds no working file and no path is marked by
     // `rm`, so this is the first import, and pending adds do not end it.
     assert_eq!(next.added, ["d/.dot", "top"]);
     assert_eq!((next.branch.as_str(), next.held.len()), ("trunk", 0));

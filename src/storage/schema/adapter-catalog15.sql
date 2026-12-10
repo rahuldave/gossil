@@ -1,3 +1,7 @@
+-- Catalog 15: catalog 14 with catalog 15 in the check of the marker of g_storage, and no
+-- other change. Gossil 0.63.0 takes the agentic paths from the compartments, and 0.62.0
+-- took them from the config row gossil-agentic-glob, so each refuses the SQLite file of
+-- the other by its marker.
 -- Catalog 14: catalog 13 with the Gest field gossil_paths of a source-registry entry, the
 -- ordered path patterns of a native compartment (point t of the compartment addressing
 -- amendment), as a column of ticket and ticketchng.
@@ -13,7 +17,7 @@
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start at catalog 14,
+-- and names the one head of a working copy `head`. New repositories start at catalog 15,
 -- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
@@ -26,7 +30,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=14),
+ storage_version INTEGER NOT NULL CHECK(storage_version=15),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),

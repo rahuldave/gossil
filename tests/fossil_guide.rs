@@ -1529,16 +1529,11 @@ fn actions() -> Vec<Action> {
             private: &[],
         },
         Action {
-            key: "An add of an agentic file, such as `.agents/trace.md`",
-            // TEMPORARY until step 6: the guard refuses the add, exit 1, and the SQLite
-            // file stays as it was.
-            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && before=$(sha256sum "$R") && { gv add --path .agents/b12trace.md 2>&1; echo "exit $?"; } | tr '\n' ' ' | grep -q 'add refuses ".agents/b12trace.md": the config row gossil-agentic-glob matches it.* exit 1 $' && [ "$(sha256sum "$R")" = "$before" ]"#,
+            key: "An add of a working file that a compartment claims, such as `.agents/trace.md`",
+            // Until the private branch of a compartment, the guard refuses the add, exit 1,
+            // and the SQLite file stays as it was.
+            script: r#"mkdir -p .agents && echo B12PRIV > .agents/b12trace.md && before=$(sha256sum "$R") && { gv add --path .agents/b12trace.md 2>&1; echo "exit $?"; } | tr '\n' ' ' | grep -q 'add refuses ".agents/b12trace.md": the compartment agent claims it.* exit 1 $' && [ "$(sha256sum "$R")" = "$before" ]"#,
             private: &["B12PRIV", "b12trace"],
-        },
-        Action {
-            key: "`gos v roles set`",
-            script: r#"cd "$CK" && gos v roles set "b13roles/*""#,
-            private: &[],
         },
         Action {
             key: "`gos v source add` of a Git repository",

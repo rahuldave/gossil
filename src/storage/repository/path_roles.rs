@@ -1,349 +1,165 @@
-//! Read and write the path roles of COMP-09, which the local config row
-//! `gossil-agentic-glob` holds.
+//! Read the paths that the compartments claim, for `gos v add`, `gos v commit` and
+//! `gos v source add`.
 //!
-//! The row holds an ordered list of Fossil glob patterns, in the list format of
-//! [`crate::glob`], the format of `ignore-glob`. `gos v init` writes
-//! [`DEFAULT_AGENTIC_GLOB`], and an absent row means an empty list.
+//! Each native compartment owns an ordered list of Fossil glob patterns, in the J field
+//! `gossil_paths` of its private registry ticket (point t of the compartment addressing
+//! amendment). A pattern of [`crate::compartment_paths::DEFAULT_PATTERNS`] that no
+//! compartment holds claims its paths too, until a compartment holds it (point u).
+//! [`crate::compartment_paths::Claims`] gives the claim of a path.
 //!
-//! A path that a pattern matches is an agentic path, and a path that matches no
-//! pattern is a code path. TEMPORARY until step 6 of the build order, where
-//! compartments own path patterns, the list guards add. A walk skips each new agentic
-//! path, and add refuses a named one. A tracked path stays tracked when a later list
-//! matches it, as with Fossil's `ignore-glob`, so a commit on `trunk` publishes a
-//! tracked agentic working file. The list changes no commit.
+//! No code branch may record a claimed path. The branch of a compartment comes in a
+//! later slice of the build order, so until then add leaves each new claimed path out of
+//! every branch, and commit refuses a pending add of one. A path that a check-in already
+//! records stays on its branch when a later pattern claims it (decision 4).
 //!
-//! The row is local to the repository file. Fossil's network sync and clone do not
-//! send it, because the name is not in the `aConfig` table of Fossil's `configure.c`.
-//! `fossil clone FILE` keeps it, and a stock rebuild keeps it, because neither drops
-//! the table `config`.
-//!
-//! A stored value must be the canonical encoding of a valid list, which
-//! [`encode`] gives. `verify`, and each command that reads the list, refuses any
-//! other value. The check is not part of the full proof that a write runs when stock
-//! Fossil added an artifact, so a bad row by itself never blocks `set`. `gos v roles set`
-//! replaces the value, even a value that is not valid, so that command is the recovery.
+//! The config row `gossil-agentic-glob` of Gossil 0.62.0 and before is gone. `gos v init`
+//! no longer writes it, and each command refuses it, as the call of 2026-12-10 on open
+//! question w of the amendment says. Catalog 15 keeps 0.62.0 away from a SQLite file of
+//! this build.
 //!
 //! ## Recommendations
-//! Change the list only through [`LocalOwnerRepository::set_agentic_roles`]. Keep
-//! [`check_pattern`] and [`encode`] the one grammar of the row.
-use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, StorageError, Value};
+//! Read the claims only through [`WriteTransaction::path_claims`], so that add and commit
+//! hold one rule.
+use super::{AdmissionLimits, LocalOwnerRepository, StorageError, Value};
+use crate::compartment_paths::{Claim, Claims};
 use crate::storage::{WriteTransaction, content::Budget};
 
-/// The name of the config row that holds the list.
-pub(super) const AGENTIC_GLOB: &str = "gossil-agentic-glob";
+/// The pending adds of one working copy: rows that no check-in records yet and that `rm`
+/// did not mark.
+const PENDING_ADDS: &str = "SELECT CAST(pathname AS BLOB) FROM g_vfile WHERE checkout_id=?1 AND rid=0 AND deleted=0 ORDER BY pathname";
 
-/// The list that `gos v init` writes, in its order.
-pub const DEFAULT_AGENTIC_GLOB: [&str; 4] = crate::compartment_paths::DEFAULT_PATTERNS;
-
-/// The largest stored list, in bytes. It is the ceiling of `ignore-glob` in an add.
-const LIST_BYTES: usize = 1 << 20;
-
-/// The most patterns of one list. It is the ceiling of `ignore-glob` in an add.
-const PATTERNS: usize = 65_536;
-
-/// Check one pattern of the list, by the one grammar of a path pattern.
+/// Give the words that name the owner of a claim.
 /// # Arguments
-/// * `pattern` - The pattern as the person typed it.
+/// * `claim` - The claim.
 /// # Returns
-/// Success for a valid pattern.
-/// # Errors
-/// Gives the reason of [`crate::compartment_paths::check_pattern`].
-pub(super) fn check_pattern(pattern: &str) -> Result<(), String> {
-    crate::compartment_paths::check_pattern(pattern)
+/// `the compartment NAME claims it with the pattern P`, or the words for a default
+/// pattern that no compartment holds.
+pub(crate) fn owner_words(claim: Claim<'_>) -> String {
+    match claim.compartment {
+        Some(name) => format!(
+            "the compartment {name} claims it with the pattern {:?}",
+            claim.pattern
+        ),
+        None => format!(
+            "it matches the agent pattern {:?}, which no compartment holds yet",
+            claim.pattern
+        ),
+    }
 }
 
-/// Encode a list in the Fossil glob list format, as one config value.
-///
-/// The patterns are joined by commas. A pattern that holds a comma or a space, or that
-/// starts with a quote, is quoted with `'`, or with `"` when it holds `'`.
+/// Give the words that say what to do about a claimed path in this build.
 /// # Arguments
-/// * `patterns` - Valid patterns, in order.
+/// * `claim` - The claim.
 /// # Returns
-/// The value, which [`crate::glob::glob_create`] parses back into the same patterns.
-/// # Errors
-/// Refuses an empty list, an invalid pattern, a pattern that needs quotes and holds
-/// both quote kinds, and a list over 1 MiB or of more than 65,536 patterns.
-pub(super) fn encode<S: AsRef<str>>(patterns: &[S]) -> Result<String, String> {
-    if patterns.is_empty() {
-        return Err("the list of path patterns is empty; give at least one pattern".into());
-    }
-    if patterns.len() > PATTERNS {
-        return Err(format!(
-            "the list has {} path patterns, more than the {PATTERNS} that one list may have",
-            patterns.len()
-        ));
-    }
-    let mut value = String::new();
-    for pattern in patterns {
-        let pattern = pattern.as_ref();
-        check_pattern(pattern)?;
-        if !value.is_empty() {
-            value.push(',');
+/// The words for a compartment, or for a default pattern that no compartment holds.
+pub(crate) fn next_words(claim: Claim<'_>) -> &'static str {
+    match claim.compartment {
+        Some(_) => {
+            "Gossil records the working files of a compartment on the private branch of that compartment, which comes in the next step of compartments, so until then add leaves such working files out of every branch"
         }
-        let quoted = pattern.contains([',', ' ']) || pattern.starts_with(['\'', '"']);
-        if !quoted {
-            value.push_str(pattern);
-        } else if !pattern.contains('\'') {
-            value.push('\'');
-            value.push_str(pattern);
-            value.push('\'');
-        } else if !pattern.contains('"') {
-            value.push('"');
-            value.push_str(pattern);
-            value.push('"');
-        } else {
-            return Err(format!(
-                "the path pattern {pattern:?} needs quotes, because it holds a comma or a space or starts with a quote, and it holds both ' and \", so the Fossil glob list format cannot hold it"
-            ));
+        None => {
+            "Gossil keeps such working files out of every branch until a compartment holds the pattern: gos i init makes the compartment agent with the four agent patterns, and gos v compartment new NAME --path PATTERN makes another"
         }
-        if value.len() > LIST_BYTES {
-            return Err(format!(
-                "the list of path patterns is longer than the {LIST_BYTES} bytes that one list may have"
-            ));
-        }
-    }
-    Ok(value)
-}
-
-/// Give the limits of a parse of the list.
-/// # Returns
-/// The ceilings of [`crate::glob`]. A tracked path is far shorter than a candidate
-/// may be.
-fn glob_limits() -> crate::glob::Limits {
-    crate::glob::Limits {
-        list_bytes: LIST_BYTES,
-        candidate_bytes: LIST_BYTES,
-        patterns: PATTERNS,
-        expression_bytes: LIST_BYTES,
-    }
-}
-
-/// The refusal of a stored value that is not a valid list.
-/// # Arguments
-/// * `reason` - Why the value is not valid.
-/// # Returns
-/// The refusal, which names the row and the command that sets it again.
-fn invalid(reason: &str) -> StorageError {
-    StorageError::state(format!(
-        "the config row {AGENTIC_GLOB} does not hold a valid list of path patterns ({reason}); no gos command wrote it so. Set the list again with gos v roles set, which replaces it"
-    ))
-}
-
-/// Decode a stored value into its patterns.
-/// # Arguments
-/// * `value` - The value of the row, as text.
-/// # Returns
-/// The parsed list.
-/// # Errors
-/// Refuses a value that is not the encoding of a valid list by [`encode`].
-fn decode(value: &str) -> Result<crate::glob::Glob, StorageError> {
-    let glob = crate::glob::glob_create(Some(value.as_bytes()), glob_limits())
-        .map_err(|error| invalid(&error.to_string()))?;
-    let patterns = glob
-        .patterns()
-        // The value is UTF-8, and the parser splits it only at ASCII bytes, so each
-        // pattern is UTF-8 too. A lossy reading changes nothing, and the comparison
-        // with the canonical value below refuses any other result.
-        .map(|pattern| String::from_utf8_lossy(pattern).into_owned())
-        .collect::<Vec<_>>();
-    match encode(&patterns) {
-        Ok(canonical) if canonical == value => Ok(glob),
-        Ok(_) => Err(invalid(
-            "the value is not in the form that gos v roles set writes",
-        )),
-        Err(reason) => Err(invalid(&reason)),
-    }
-}
-
-/// The patterns of a parsed list, as text.
-/// # Arguments
-/// * `glob` - A list that [`decode`] accepted, so each pattern is UTF-8.
-/// # Returns
-/// The patterns, in order.
-fn texts(glob: &crate::glob::Glob) -> Vec<String> {
-    glob.patterns()
-        .map(|pattern| String::from_utf8_lossy(pattern).into_owned())
-        .collect()
-}
-
-/// The path roles of the repository, as an add reads them.
-pub(super) struct Roles(Option<crate::glob::Glob>);
-
-impl Roles {
-    /// Tell whether a path is agentic.
-    /// # Arguments
-    /// * `path` - A tracked path, relative to the root of the checkout.
-    /// # Returns
-    /// Whether a pattern matches the path. With no list, no path is agentic.
-    /// # Errors
-    /// Refuses a path over 1 MiB, far over the ceiling of a tracked path.
-    pub(super) fn agentic(&self, path: &str) -> Result<bool, StorageError> {
-        let Some(glob) = &self.0 else {
-            return Ok(false);
-        };
-        glob.glob_match(path.as_bytes())
-            .map(|index| index > 0)
-            .map_err(|error| StorageError::caused("path role match", error))
-    }
-
-    /// Tell whether the list keeps a named path out of add.
-    ///
-    /// TEMPORARY until step 6 of the build order, where compartments own path patterns.
-    /// The list guards a path when a pattern matches the path, or one of its folders, as
-    /// a walk would leave that folder out. A folder is tried as it is and with a final
-    /// `/`, as the walk of `fossil add DIR` tries a folder against `ignore-glob`.
-    /// # Arguments
-    /// * `path` - A named path, relative to the root of the working copy.
-    /// * `directory` - Whether the path names a folder.
-    /// # Returns
-    /// Whether add must refuse the path.
-    /// # Errors
-    /// Refuses a path over 1 MiB.
-    pub(super) fn guards(&self, path: &str, directory: bool) -> Result<bool, StorageError> {
-        if self.agentic(path)? || (directory && self.agentic(&format!("{path}/"))?) {
-            return Ok(true);
-        }
-        for (end, _) in path.match_indices('/') {
-            let folder = &path[..end];
-            if self.agentic(folder)? || self.agentic(&format!("{folder}/"))? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Give the parsed list, for the rules of a walk.
-    /// # Returns
-    /// The list, or `None` when the row is absent.
-    pub(super) fn into_glob(self) -> Option<crate::glob::Glob> {
-        self.0
     }
 }
 
 impl WriteTransaction<'_> {
-    /// Read the stored list of path patterns.
+    /// Read the paths that the compartments claim.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
     /// # Returns
-    /// The parsed list, or `None` when the row is absent.
+    /// The claims of each native compartment, then the default patterns that no
+    /// compartment holds.
     /// # Errors
-    /// Refuses a value that is not text or not a valid list, and SQL failures.
-    pub(super) async fn agentic_roles(&mut self) -> Result<Roles, StorageError> {
-        let rows = self
-            .query_bound(
-                "SELECT typeof(value),CAST(value AS BLOB) FROM config WHERE name=?1",
-                vec![Value::Text(AGENTIC_GLOB.into())],
-            )
-            .await?;
-        match rows.as_slice() {
-            [] => Ok(Roles(None)),
-            // The name is the primary key of `config`, so the query gives one row at most.
-            [row, ..] => match row.as_slice() {
-                [Value::Text(kind), Value::Blob(bytes)] if kind == "text" => {
-                    let value = std::str::from_utf8(bytes)
-                        .map_err(|_| invalid("the value is not UTF-8"))?;
-                    decode(value).map(|glob| Roles(Some(glob)))
-                }
-                _ => Err(invalid("the value is not text")),
-            },
-        }
+    /// Refuses a native compartment whose ticket row holds no valid list, exhausted
+    /// ceilings and SQL failures. A refusal stops the command, so Gossil never takes the
+    /// paths of a compartment that it cannot read as code paths.
+    pub(super) async fn path_claims(&mut self, work: &mut Budget) -> Result<Claims, StorageError> {
+        let lists = self.native_patterns(work).await?;
+        Claims::new(&lists).map_err(StorageError::state)
     }
 
-    /// Write the default list, as an init command does when it creates a repository.
+    /// Refuse a pending add of a path that a compartment claims.
+    ///
+    /// A pending add has no check-in yet, so decision 4 does not keep it on the code
+    /// branch, and a commit of it on `trunk` would make it public. An add made before a
+    /// compartment took the pattern leaves one.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `work` - The operation's content ledger.
     /// # Returns
-    /// Success after the write.
+    /// Success when no pending add is claimed.
     /// # Errors
-    /// Gives SQL failures.
-    pub(super) async fn write_default_roles(&mut self) -> Result<(), StorageError> {
-        let value = encode(&DEFAULT_AGENTIC_GLOB).map_err(StorageError::state)?;
-        self.execute_bound(
-            "INSERT INTO config(name,value,mtime) VALUES(?1,?2,unixepoch())",
-            vec![Value::Text(AGENTIC_GLOB.into()), Value::Text(value)],
-        )
-        .await?;
+    /// Refuses the first claimed pending add by its path, with `gos v rm`, and the
+    /// refusals of [`Self::path_claims`].
+    pub(super) async fn refuse_claimed_adds(
+        &mut self,
+        checkout: &str,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let rows = self
+            .query_bound(PENDING_ADDS, vec![Value::Text(checkout.into())])
+            .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let claims = self.path_claims(work).await?;
+        // The query casts each path to a blob, and `pathname` is never NULL.
+        for bytes in rows.iter().flatten().filter_map(Value::as_blob) {
+            work.charge_decoded(bytes.len())?;
+            let path = String::from_utf8_lossy(bytes);
+            // The rule of add: a pattern claims the path, or one of its folders.
+            if let Some(claim) = claims.named(&path, false).map_err(StorageError::state)? {
+                return Err(StorageError::state(format!(
+                    "commit refuses the pending add {path:?}: {}. A commit would record it on the code branch of this working copy, where a push makes it public. {}. Run gos v rm --path {path:?} to drop the add, which keeps the working file",
+                    owner_words(claim),
+                    next_words(claim)
+                )));
+            }
+        }
         Ok(())
     }
 }
 
 impl LocalOwnerRepository {
-    /// Read the list of path patterns that make a path agentic.
+    /// Give every pattern that claims a path, each once. The patterns of each native
+    /// compartment come first, then the default patterns that no compartment holds.
     ///
     /// The read runs the checks of every command first, in one read transaction, and
-    /// changes nothing.
+    /// changes nothing. `gos v source add` prints the patterns as lines of
+    /// `.git/info/exclude`.
     /// # Arguments
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// The patterns in their stored order, or an empty list when the row is absent.
+    /// The patterns.
     /// # Errors
-    /// Gives each refusal of the admission, a stored value that is not a valid list,
-    /// and SQL failures.
-    pub async fn agentic_roles(
+    /// Gives each refusal of the admission and of `WriteTransaction::path_claims`.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError};
+    /// async fn lines(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    ///     -> Result<Vec<String>, StorageError> {
+    ///     owner.claimed_patterns(limits).await
+    /// }
+    /// ```
+    pub async fn claimed_patterns(
         &mut self,
         limits: AdmissionLimits,
     ) -> Result<Vec<String>, StorageError> {
         let mut budget = Budget::new(limits.content)?;
-        ParseWork::new(limits.parser)?;
+        super::ParseWork::new(limits.parser)?;
         let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
             tx.check_recording_state(&self.principal, limits, &mut budget)
                 .await?;
-            Ok(tx
-                .agentic_roles()
-                .await?
-                .0
-                .as_ref()
-                .map(texts)
-                .unwrap_or_default())
+            let claims = tx.path_claims(&mut budget).await?;
+            Ok(claims.patterns().into_iter().map(str::to_owned).collect())
         }
         .await;
         let result = tx.record(result);
         tx.rollback().await?;
-        result
-    }
-
-    /// Replace the list of path patterns that make a path agentic.
-    ///
-    /// The write first checks each pattern and the list, then runs the checks of every
-    /// write, and writes the row in the same transaction. It changes no tracked working
-    /// file. It also replaces a stored value that is not valid.
-    /// # Arguments
-    /// * `patterns` - The new list, in order, with at least one pattern.
-    /// * `limits` - The ceilings of one artifact and one row.
-    /// # Returns
-    /// The patterns as stored.
-    /// # Errors
-    /// Refuses an invalid list before it opens a transaction, each refusal of a write,
-    /// and SQL failures. A refusal changes nothing.
-    pub async fn set_agentic_roles(
-        &mut self,
-        patterns: &[&str],
-        limits: AdmissionLimits,
-    ) -> Result<Vec<String>, StorageError> {
-        let value = encode(patterns).map_err(StorageError::state)?;
-        let mut budget = Budget::new(limits.content)?;
-        ParseWork::new(limits.parser)?;
-        let mut tx = self.store.begin_write().await?;
-        let result = async {
-            tx.check_admission_budgeted(&self.principal, &mut budget)
-                .await?;
-            tx.check_recording_state(&self.principal, limits, &mut budget)
-                .await?;
-            tx.execute_bound(
-                "REPLACE INTO config(name,value,mtime) VALUES(?1,?2,unixepoch())",
-                vec![Value::Text(AGENTIC_GLOB.into()), Value::Text(value)],
-            )
-            .await?;
-            Ok(tx
-                .agentic_roles()
-                .await?
-                .0
-                .as_ref()
-                .map(texts)
-                .unwrap_or_default())
-        }
-        .await;
-        let result = tx.record(result);
-        tx.commit().await?;
         result
     }
 }
@@ -351,175 +167,25 @@ impl LocalOwnerRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compartment_paths::PATTERN_BYTES;
 
-    /// A list longer than the ceiling is refused, and a path longer than the ceiling of a
-    /// candidate is refused by the match, not taken as a code path.
+    /// The words of a claim name the compartment and the pattern, and for a default
+    /// pattern that no compartment holds, the commands that make one.
     #[test]
-    fn ceilings_are_refused() {
-        let long = "a".repeat(PATTERN_BYTES - 2) + "/*";
-        let many = vec![long; LIST_BYTES / PATTERN_BYTES + 1];
-        let error = encode(&many).unwrap_err();
-        assert!(error.contains("longer than"), "{error}");
-        let roles = Roles(Some(decode(".agents/*").unwrap()));
-        assert!(roles.agentic(&"a".repeat(LIST_BYTES + 1)).is_err());
-        assert!(!Roles(None).agentic(".agents/a").unwrap());
-    }
-
-    /// Parse a stored value as Fossil does.
-    fn parsed(value: &str) -> Vec<String> {
-        texts(&crate::glob::glob_create(Some(value.as_bytes()), glob_limits()).unwrap())
-    }
-
-    /// ROLE-T01: the default list, in its order, with no quotes.
-    #[test]
-    fn the_default_list_is_plain() {
+    fn the_words_name_the_owner_and_the_way_on() {
+        let held = Claim {
+            compartment: Some("agent"),
+            pattern: ".claude/*",
+        };
         assert_eq!(
-            encode(&DEFAULT_AGENTIC_GLOB).unwrap(),
-            ".agents/*,.claude/*,.jlog/*,.agent/*"
+            owner_words(held),
+            "the compartment agent claims it with the pattern \".claude/*\""
         );
-        assert!(decode(".agents/*,.claude/*,.jlog/*,.agent/*").is_ok());
-    }
-
-    /// ROLE-T08: a comma, a space and each quote survive the round trip.
-    #[test]
-    fn quotes_keep_each_pattern() {
-        let lists: &[&[&str]] = &[
-            &[
-                "a,b",
-                "c d",
-                "it's",
-                "say \"hi\"",
-                "'lead",
-                "\"lead",
-                "x'y,z",
-                "plain",
-            ],
-            &["a\"b'c"],
-            &["*"],
-        ];
-        for list in lists {
-            let value = encode(list).unwrap();
-            assert_eq!(parsed(&value), *list, "{value}");
-            assert!(decode(&value).is_ok(), "{value}");
-        }
-        assert_eq!(encode(&["a,b"]).unwrap(), "'a,b'");
-        assert_eq!(encode(&["it's here"]).unwrap(), "\"it's here\"");
-    }
-
-    /// ROLE-T07: each invalid pattern is refused with its reason.
-    #[test]
-    fn invalid_patterns_are_refused() {
-        for (pattern, reason) in [
-            ("", "is empty"),
-            ("/a/*", "starts with /"),
-            ("../x", ".. part"),
-            ("a/../b", ".. part"),
-            ("a/..", ".. part"),
-            (".agents/", "ends with /"),
-            ("./.agents/*", "a . part"),
-            ("a/./b", "a . part"),
-            (".", "a . part"),
-            ("a//b", "empty part"),
-            ("a\0b", "control character"),
-            ("a\tb", "control character"),
-            ("a\nb", "control character"),
-            ("a\u{7f}", "control character"),
-            ("it's, \"x\"", "both"),
-            ("'a\"", "both"),
-        ] {
-            let error = encode(&[pattern]).unwrap_err();
-            assert!(error.contains(reason), "{pattern:?}: {error}");
-        }
-        assert!(encode(&["x".repeat(4097)]).unwrap_err().contains("4096"));
-        assert!(encode(&["x".repeat(4096)]).is_ok());
-        assert!(encode::<&str>(&[]).unwrap_err().contains("empty"));
-        assert!(
-            encode(&vec!["a"; PATTERNS + 1])
-                .unwrap_err()
-                .contains("more than")
-        );
-        // A `..` inside a name is not a `..` part.
-        assert!(encode(&["a..b/*", "..x", "x.."]).is_ok());
-    }
-
-    /// CAT-T14: only the canonical encoding of a valid list is a valid value.
-    #[test]
-    fn only_canonical_values_are_valid() {
-        for value in [
-            "",
-            " ",
-            ".agents/*, .claude/*",
-            ".agents/*,,.claude/*",
-            "'a'",
-            "''",
-            "/a",
-            "a,../b",
-            "'a",
-            "a\tb",
-        ] {
-            assert!(decode(value).is_err(), "{value:?}");
-        }
-        let error = decode("").unwrap_err().to_string();
-        assert!(error.contains("gos v roles set"), "{error}");
-    }
-
-    /// ROLE-T02 and ROLE-T03: matching is anchored and case-sensitive, and `*` takes `/`.
-    #[test]
-    fn roles_match_from_the_root() {
-        let roles = Roles(Some(
-            decode(&encode(&DEFAULT_AGENTIC_GLOB).unwrap()).unwrap(),
-        ));
-        for path in [
-            ".agents/a.md",
-            ".claude/settings.json",
-            ".jlog/run/x.log",
-            ".agent/a/b.md",
-        ] {
-            assert!(roles.agentic(path).unwrap(), "{path}");
-        }
-        for path in [
-            "src/a.rs",
-            ".gest/gest.db",
-            ".agent",
-            "x/.agent/y",
-            ".Agent/a",
-            ".agentsx/a",
-        ] {
-            assert!(!roles.agentic(path).unwrap(), "{path}");
-        }
-        for list in [".agent/*", ".agent/**"] {
-            let roles = Roles(Some(decode(list).unwrap()));
-            assert!(roles.agentic(".agent/a/b.md").unwrap());
-            assert!(!roles.agentic(".claude/x").unwrap());
-        }
-        assert!(!Roles(None).agentic(".agents/a.md").unwrap());
-    }
-
-    /// The guard of add takes a named path that a pattern matches, or one of whose
-    /// folders a pattern matches, with or without a final `/`.
-    #[test]
-    fn the_guard_takes_a_path_and_each_of_its_folders() {
-        let roles = Roles(Some(decode(".claude/*,scratch,notes.txt").unwrap()));
-        for (path, directory) in [
-            (".claude/a.json", false),
-            (".claude", true),
-            (".claude/deep", true),
-            ("scratch", true),
-            ("scratch/a/b", false),
-            ("notes.txt", false),
-        ] {
-            assert!(roles.guards(path, directory).unwrap(), "{path}");
-        }
-        for (path, directory) in [
-            (".claude", false),
-            ("src/notes.txt", false),
-            ("scratchy/a", false),
-            ("src", true),
-        ] {
-            assert!(!roles.guards(path, directory).unwrap(), "{path}");
-        }
-        assert!(!Roles(None).guards("scratch", true).unwrap());
-        assert!(Roles(Some(decode("a").unwrap())).into_glob().is_some());
+        assert!(next_words(held).contains("next step of compartments"));
+        let free = Claim {
+            compartment: None,
+            pattern: ".jlog/*",
+        };
+        assert!(owner_words(free).contains("which no compartment holds yet"));
+        assert!(next_words(free).contains("gos i init"));
     }
 }

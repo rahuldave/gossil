@@ -856,7 +856,9 @@ fn a_private_file_may_hold_the_bytes_of_a_private_issue() {
     let id = created["id"].as_str().unwrap().to_owned();
     let tickets = rows(
         &c.repo,
-        "SELECT objid FROM event WHERE type='t' ORDER BY objid",
+        // The project and the task; `gos i init` also makes the compartment agent, whose
+        // ticket and carrier are no issue.
+        "SELECT e.objid FROM event e JOIN tagxref x ON x.rid=e.objid JOIN tag t ON t.tagid=x.tagid JOIN ticket k ON t.tagname='tkt-'||k.tkt_uuid WHERE e.type='t' AND k.gossil_kind IN('project','task') ORDER BY e.objid",
     );
     assert_eq!(tickets.len(), 2, "{tickets:?}");
     let bytes = artifact(&c.repo, &tickets[1]);

@@ -450,8 +450,10 @@ fn each_form_creates_a_task() {
     }
     assert_eq!(task_ids(&repo).len(), count);
     assert_eq!(
+        // Each task, the project, and the ticket, payload and carrier of the compartment
+        // agent of `gos i init`.
         rows(&repo, "SELECT count(*) FROM private"),
-        [vec![Value::Integer(count as i64 + 1)]]
+        [vec![Value::Integer(count as i64 + 4)]]
     );
     assert_eq!(
         rows(

@@ -185,6 +185,12 @@ const PRINCIPAL_TABLES: [usize; 4] = [0, 1, 2, 20];
 /// already reads, and not with the history.
 const ORPHAN_ROWS: &str = "SELECT EXISTS(SELECT 1 FROM g_vvar x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_file_undo x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_vmerge x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stash x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_undo_stashfile x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_mergestat x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal_file x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_journal x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_project x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_project_binding x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text')) OR EXISTS(SELECT 1 FROM g_checkout_owner x WHERE NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id AND typeof(x.checkout_id)='text'))";
 
+/// The config row of the agentic patterns of Gossil 0.62.0 and before.
+const ROLES_ROW: &str = "SELECT 1 FROM config WHERE name='gossil-agentic-glob'";
+
+/// The refusal of [`ROLES_ROW`].
+const ROLES_REFUSAL: &str = "the config row gossil-agentic-glob held the agentic paths of Gossil 0.62.0 and before. This build keeps the path patterns in the compartments, and no gos command writes that row, so a stock command wrote it. Delete the row with fossil sql -R REPO \"DELETE FROM config WHERE name='gossil-agentic-glob'\", or restore a backup with gos v backup --repository REPO --restore BACKUP, and run gos v compartment new NAME --path PATTERN for each pattern that it held";
+
 /// The query that checks that `g_admitted` holds its one row, and that the row names no
 /// RID and no receive ID above the largest of the file.
 const MARK: &str = "SELECT count(*)=1 AND max(id)=1,coalesce(max(rid)<=(SELECT max(rid) FROM blob) AND max(rcvid)<=(SELECT max(rcvid) FROM rcvfrom),0) FROM g_admitted";
@@ -371,6 +377,7 @@ impl WriteTransaction<'_> {
         let result = async {
             let root = self.public_root().await?;
             self.require_server_code().await?;
+            self.refuse_roles_row().await?;
             // The mark comes before the facts of each checkout: when a stock command
             // removed the newest artifact, which is often the head of a checkout, the
             // refusal names that command and its recovery.
@@ -442,6 +449,25 @@ impl WriteTransaction<'_> {
         if !matches!(server.as_slice(),[row] if matches!(row.as_slice(),[Value::Blob(value),Value::Text(kind)] if kind=="text" && value.len()==40 && value.iter().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(b))))
         {
             return Err(StorageError::state("native server identity unavailable"));
+        }
+        Ok(())
+    }
+
+    /// Refuse the config row `gossil-agentic-glob`, which held the agentic patterns of
+    /// Gossil 0.62.0 and before.
+    ///
+    /// The compartments hold the path patterns now, and no `gos` command writes the row.
+    /// A row there came from a stock command, and a list in it that no compartment holds
+    /// would read as a rule that guards nothing. The key of `config` is its name, so the
+    /// check costs one lookup.
+    /// # Returns
+    /// Success when the row is absent.
+    /// # Errors
+    /// Refuses the row by its name, and SQL failures.
+    async fn refuse_roles_row(&mut self) -> Result<(), StorageError> {
+        let rows = self.query_bound(ROLES_ROW, vec![]).await?;
+        if !rows.is_empty() {
+            return Err(StorageError::state(ROLES_REFUSAL));
         }
         Ok(())
     }
@@ -709,6 +735,7 @@ impl WriteTransaction<'_> {
             let expected:Vec<Vec<Value>>=["bgcolor","comment","user","date","hidden","private","cluster","branch","closed","parent","note","sym-trunk"].into_iter().enumerate().map(|(i,name)|vec![Value::Integer((i+1) as i64),Value::Text(name.into())]).collect();
             if tags!=expected {return Err(StorageError::state("unsupported native tag definitions"));}
             self.require_server_code().await?;
+            self.refuse_roles_row().await?;
             // The mark comes before the facts of each checkout: when a stock command
             // removed the newest artifact, which is often the head of a checkout, the
             // refusal names that command and its recovery.
@@ -932,7 +959,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 14 that this build does not write yet.
+            // The tables of catalog 15 that this build does not write yet.
             ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
             (
                 "g_change_commit",

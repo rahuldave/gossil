@@ -79,7 +79,6 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v tag list ",
         "gos v tag find ",
         "gos v user default",
-        "gos v roles show",
         "gos v source add ",
         "gos v source list",
         "gos v compartment new ",
@@ -145,16 +144,17 @@ fn covers_every_feature(steps: &[Step]) {
             .any(|step| step.command.starts_with("fossil ls ")
                 && step.output.contains("agent-notes/plan.md"))
     );
-    // Until step 6, add refuses an agentic working file, and a later stock clone does not
-    // hold it. `add .` on trunk holds back a new top-level folder and exits 3.
+    // Add refuses a working file that the compartment agent claims, and a later stock
+    // clone does not hold it. `add .` on trunk holds back a new top-level folder and
+    // exits 3.
     let trace = steps
         .iter()
         .position(|step| {
             step.command.starts_with("gos v add --path .agents/")
                 && step.status == 1
-                && step.output.contains("gossil-agentic-glob")
+                && step.output.contains("the compartment agent claims it")
         })
-        .expect("the tutorial shows no refused agentic file");
+        .expect("the tutorial shows no refused working file of a compartment");
     assert!(steps.iter().any(|step| {
         step.command == "gos v add --path ."
             && step.status == 3

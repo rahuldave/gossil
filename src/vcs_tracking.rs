@@ -245,9 +245,13 @@ async fn write(
                 skipped.path, skipped.reason
             ));
         }
-        // TEMPORARY until step 6: each new top-level path that the walk of `.` held
-        // back on a shared branch, with the command to share it and the pattern that
-        // keeps it out.
+        // Each new path that a compartment claims, which the walk left out of every
+        // branch.
+        for claimed in &outcome.claimed {
+            warnings.push(claimed_line(claimed));
+        }
+        // Each new top-level path that the walk of `.` held back on a shared branch, with
+        // the command to share it and the pattern that keeps it out.
         let below = crate::vcs_open::below_root(&view.registered_root);
         for path in &outcome.held {
             warnings.push(held_line(path, &outcome.branch, &below));
@@ -270,19 +274,37 @@ async fn write(
 }
 
 /// The exit status of an add that held back a new top-level path of `.` on a shared
-/// branch. It added the other paths. TEMPORARY until step 6 of the build order.
+/// branch. It added the other paths.
 pub(crate) const HELD_STATUS: u8 = 3;
 
+/// Give the line of add for a new path that a walk left out because a compartment
+/// claims it.
+/// # Arguments
+/// * `path` - The claimed path.
+/// # Returns
+/// The line, which names the path, the compartment and its pattern, and what to do.
+fn claimed_line(path: &crate::storage::ClaimedPath) -> String {
+    let claim = crate::compartment_paths::Claim {
+        compartment: path.compartment.as_deref(),
+        pattern: &path.pattern,
+    };
+    format!(
+        "add skipped {:?}: {}. {}",
+        path.path,
+        crate::storage::claim_owner_words(claim),
+        crate::storage::claim_next_words(claim)
+    )
+}
+
 /// Give the line of add for a new top-level path that the walk of `.` held back.
-///
-/// TEMPORARY until step 6 of the build order, where compartments own path patterns.
 /// # Arguments
 /// * `path` - The held folder or working file.
 /// * `branch` - The shared branch of the working copy.
 /// * `below` - The folders from the root down to the current folder.
 /// # Returns
 /// The line, which names the path, the rule, the command that shares it and the
-/// pattern that keeps it out of every branch.
+/// command that gives the pattern to a new compartment, which keeps it out of every code
+/// branch.
 fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) -> String {
     let name = &path.name;
     let (kind, pattern) = if path.folder {
@@ -291,7 +313,7 @@ fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) ->
         ("working file", glob_literal(name))
     };
     format!(
-        "add held back the new top-level {kind} {name:?}: on the shared branch {branch}, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path {}. To keep it out of every branch, add the pattern {} to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints",
+        "add held back the new top-level {kind} {name:?}: on the shared branch {branch}, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path {}. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path {}",
         // `--path` is read from the current folder, so the share command names the
         // path from there, as status does. The pattern stays from the root.
         shell_quote(&crate::vcs_open::from_here(name, below)),
@@ -600,7 +622,10 @@ mod tests {
             line.contains("run gos v add --path '../x[1]'\\''s'. To keep"),
             "{line}"
         );
-        assert!(line.contains("the pattern 'x[[]1]'\\''s/*' to"), "{line}");
+        assert!(
+            line.contains("gos v compartment new NAME --path 'x[[]1]'\\''s/*'"),
+            "{line}"
+        );
         let limits = crate::glob::Limits {
             list_bytes: 1024,
             candidate_bytes: 1024,

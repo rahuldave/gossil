@@ -309,7 +309,9 @@ fn every_command_reads_a_history_stored_as_deltas() {
     // One task ticket stored as a delta of the other, which Fossil also reads.
     let tickets: Vec<i64> = sql(
         &repo,
-        "SELECT x.rid FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname GLOB 'tkt-*' ORDER BY x.rid",
+        // The tickets of the project and the tasks; the ticket of the compartment agent
+        // that `gos i init` makes is no issue.
+        "SELECT x.rid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN ticket k ON t.tagname='tkt-'||k.tkt_uuid WHERE k.gossil_kind IN('project','task') ORDER BY x.rid",
         false,
     )
     .into_iter()

@@ -23,11 +23,13 @@ struct VcsCommand {
     own_help: bool,
 }
 
-/// Gives the help text of the temporary rules of `add`, which hold until step 6 of the
-/// build order, where compartments own path patterns.
-const ADD_RULES: &str = "\nUntil compartments come in a later release:
-  - A walk skips each new path that the config row gossil-agentic-glob matches, and
-    add refuses a named one, with status 1.
+/// Gives the help text of the rules of compartments in `add`.
+const ADD_RULES: &str = "\nCompartments:
+  - A path that a pattern of a compartment claims goes on no code branch. A walk skips
+    each new such path, and add refuses a named one, with status 1, until the private
+    branch of a compartment comes in a later release. The four agent patterns .agents/*,
+    .claude/*, .jlog/* and .agent/* claim their paths until a compartment holds them;
+    gos i init makes the compartment agent with them.
   - On a shared branch, add of . adds new working files only below the top-level
     folders that the working copy tracks. It prints each other new top-level folder or
     working file, adds the rest, and exits with status 3. When the head holds no
@@ -64,7 +66,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["add"],
         usage: "Usage: gossil vcs add [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [--dotfiles] [--ignore CSG] [--clean CSG]",
-        summary: "Track files of a checkout, and every file under a directory, as fossil add does, with three temporary rules",
+        summary: "Track files of a checkout, and every file under a directory, as fossil add does, with three rules of compartments",
         own_help: false,
     },
     VcsCommand {
@@ -155,12 +157,6 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         names: &["user"],
         usage: crate::vcs_user::USAGE,
         summary: "Print or set the default user of the checkout, which commit, branch and tag take without --user",
-        own_help: false,
-    },
-    VcsCommand {
-        names: &["roles"],
-        usage: crate::vcs_roles::USAGE,
-        summary: "Show or set the path patterns of agentic files, such as .agents/*",
         own_help: false,
     },
     VcsCommand {

@@ -385,38 +385,32 @@ The section [record a check-in](cli.md#record-a-check-in) of the command referen
 
 ## Keep the files of agents private
 
-An agent writes logs, plans and transcripts beside your code. Gossil calls such a file an agentic
-file. The path roles of the repository are a list of patterns, and a path that a pattern matches is
-agentic. A later release brings compartments, which own such patterns and keep agentic working files
-beside the code. Until then, three rules of `gos v add` are temporary:
+An agent writes logs, plans and transcripts beside your code. A compartment is a named set of path
+patterns for such working files. `gos i init` makes the private compartment `agent`, with the patterns
+`.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. A later release records the working files of a
+compartment on its private branch, beside the code. Until then, three rules of `gos v add` keep them
+out of every branch:
 
-- **The list guards add.** A walk of a folder skips each new working file that the list matches, and
-  prints a line for it. Add refuses a named one, and exits 1. A working file that the working copy
-  already tracks stays tracked, as with the setting `ignore-glob` of Fossil, and a commit on `trunk`
-  publishes it.
+- **The patterns guard add.** A walk of a folder skips each new working file that a pattern of a
+  compartment claims, and prints a line for it. Add refuses a named one, and exits 1. A pattern also claims
+  a path when the match differs only in letter case. A working file that the working copy already tracks
+  stays tracked, as with the setting `ignore-glob` of Fossil, and a commit records its edits on the
+  branch that records it. A commit refuses a pending add that a pattern claims. The four patterns of `agent` claim
+  their paths even before `gos i init`.
 - **`add .` on a shared branch.** On `trunk` or another shared branch, `gos v add --path .` adds new
   working files only below the top-level folders that the working copy tracks. For each new top-level
-  folder or working file, it prints `gos v add --path NAME`, which shares it, and the pattern that keeps
-  it out of every branch. The line writes NAME from the current folder, and the pattern from the
-  root. Add then exits 3. On a private branch, it adds every new working file. It does the same when
-  the head check-in holds no working file and `gos v rm` marks no path, even after an add of a named
-  working file. That case includes a `trunk` after a commit that removed every working file.
+  folder or working file, it prints `gos v add --path NAME`, which shares it, and the command
+  `gos v compartment new NAME --path PATTERN`, which keeps it private. The line writes NAME from the
+  current folder, and the pattern from the root. Add then exits 3. On a private branch, it adds every
+  new working file. It does the same when the head check-in holds no working file and `gos v rm` marks
+  no path, even after an add of a named working file. That case includes a `trunk` after a commit that
+  removed every working file.
 - **Over a Git worktree.** When the root of the working copy holds `.git`, add refuses every path.
-  Git holds the code there.
+  Git holds the code there, and add keeps the working files of a compartment out until the private
+  branch of their compartment comes.
 
-`gos v init` writes the patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. Show them, or
-replace them with your own list:
-
-```sh
-gos v roles show
-gos v roles set '.agents/*' '.claude/*' 'traces/*'
-```
-
-`gos v roles set` replaces the whole list, so to add a pattern, give the old patterns too. The list
-stays in your SQLite file. A clone over the network does not get it, so each person keeps a list of
-their own. The [command reference](cli.md#temporary-rules-of-add-until-compartments) gives the rules of
-add, and its section [choose the agentic paths](cli.md#choose-the-agentic-paths) gives the rules of
-the patterns.
+The patterns of a private compartment stay in your SQLite file, and a clone does not get them. The
+[command reference](cli.md#rules-of-add-for-compartments) gives the rules of add.
 
 ## Make a compartment
 
@@ -424,17 +418,17 @@ A compartment is a named set of path patterns for the working files of an agent.
 checkout with a project from `gos i init`, then list the compartments and show the patterns:
 
 ```sh
-gos v compartment new agent
 gos v compartment new notes --path 'notes/*' --path '*.plan'
 gos v compartment list
 gos v compartment show notes --paths
 ```
 
 With no `--path`, `new` takes `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, less each pattern that
-another compartment holds. `--paths-from FILE` reads the patterns from a working file in the form of
-`.gitignore`. Each compartment of `new` is private, so a stock clone holds none of it. Two compartments
-may not claim one path. In this build no other command reads the patterns, and the rules of add above
-still hold. The [command reference](cli.md#make-a-compartment) gives the refusals.
+another compartment holds, such as `agent`. `--paths-from FILE` reads the patterns from a working file in
+the form of `.gitignore`. Each compartment of `new` is private, so a stock clone holds none of it. Two
+compartments may not claim one path, and two names may not differ only in letter case. From then on,
+`gos v add` keeps out each path that the new patterns claim. The
+[command reference](cli.md#make-a-compartment) gives the refusals.
 
 ## Register the Git repository of your code
 
@@ -448,8 +442,9 @@ gos v source list
 ```
 
 `source add` reads the Git repository and writes nothing into it. It prints the registry ID of the
-entry. Then it prints the lines to add to `.gitignore` or `.git/info/exclude`, so that Git does not
-see the files of Gossil. The entry is private, so a stock clone does not get it. The
+entry. Then it prints the lines to add to `.git/info/exclude`, so that Git does not see the files of
+Gossil and the working files that the compartments claim. Do not add them to `.gitignore`, which Git
+commits. The entry is private, so a stock clone does not get it. The
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
 This build only registers the repository. A later release will bind a Git commit to a trace check-in and
