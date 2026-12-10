@@ -325,9 +325,8 @@ pending additions, recorded paths, pending removals and missing files.
 <a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next
 commit. Add stores no file bytes.</p>
 <p>A path has no scope. A working copy is on one branch, and the next commit records each
-tracked path on that branch. <code>gos v roles show</code> prints the patterns of the agentic paths.
-Until compartments come in a later release, add leaves out each new working file that
-the patterns match.</p>
+tracked path on that branch. Add leaves out each new working file that a pattern of a
+<a href="cli.html#make-a-compartment">compartment</a> claims.</p>
 <p>The <a href="native-storage.html#private-recording-library">recording API</a> records every tracked
 path on the branch of the head. Supply the complete tracked set
 and the latest checkout view. It reads each file whose size or time differs from

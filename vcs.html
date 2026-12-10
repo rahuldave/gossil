@@ -302,59 +302,58 @@ The section <a href="cli.html#record-a-check-in">record a check-in</a> of the co
 </section>
 <section id="keep-the-files-of-agents-private" class="level2">
 <h2 class="anchored" data-anchor-id="keep-the-files-of-agents-private">Keep the files of agents private</h2>
-<p>An agent writes logs, plans and transcripts beside your code. Gossil calls such a file an agentic
-file. The path roles of the repository are a list of patterns, and a path that a pattern matches is
-agentic. A later release brings compartments, which own such patterns and keep agentic working files
-beside the code. Until then, three rules of <code>gos v add</code> are temporary:</p>
+<p>An agent writes logs, plans and transcripts beside your code. A compartment is a named set of path
+patterns for such working files. <code>gos i init</code> makes the private compartment <code>agent</code>, with the patterns
+<code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>. A later release records the working files of a
+compartment on its private branch, beside the code. Until then, three rules of <code>gos v add</code> keep them
+out of every branch:</p>
 <ul>
-<li><strong>The list guards add.</strong> A walk of a folder skips each new working file that the list matches, and
-prints a line for it. Add refuses a named one, and exits 1. A working file that the working copy
-already tracks stays tracked, as with the setting <code>ignore-glob</code> of Fossil, and a commit on <code>trunk</code>
-publishes it.</li>
+<li><strong>The patterns guard add.</strong> A walk of a folder skips each new working file that a pattern of a
+compartment claims, and prints a line for it. Add refuses a named one, and exits 1. A pattern also claims
+a path when the match differs only in letter case. A working file that the working copy already tracks
+stays tracked, as with the setting <code>ignore-glob</code> of Fossil, and a commit records its edits on the
+branch that records it. A commit refuses a pending add that a pattern claims. The four patterns of <code>agent</code> claim
+their paths even before <code>gos i init</code>.</li>
 <li><strong><code>add .</code> on a shared branch.</strong> On <code>trunk</code> or another shared branch, <code>gos v add --path .</code> adds new
 working files only below the top-level folders that the working copy tracks. For each new top-level
-folder or working file, it prints <code>gos v add --path NAME</code>, which shares it, and the pattern that keeps
-it out of every branch. The line writes NAME from the current folder, and the pattern from the
-root. Add then exits 3. On a private branch, it adds every new working file. It does the same when
-the head check-in holds no working file and <code>gos v rm</code> marks no path, even after an add of a named
-working file. That case includes a <code>trunk</code> after a commit that removed every working file.</li>
+folder or working file, it prints <code>gos v add --path NAME</code>, which shares it, and the command
+<code>gos v compartment new NAME --path PATTERN</code>, which keeps it private. The line writes NAME from the
+current folder, and the pattern from the root. Add then exits 3. On a private branch, it adds every
+new working file. It does the same when the head check-in holds no working file and <code>gos v rm</code> marks
+no path, even after an add of a named working file. That case includes a <code>trunk</code> after a commit that
+removed every working file.</li>
 <li><strong>Over a Git worktree.</strong> When the root of the working copy holds <code>.git</code>, add refuses every path.
-Git holds the code there.</li>
+Git holds the code there, and add keeps the working files of a compartment out until the private
+branch of their compartment comes.</li>
 </ul>
-<p><code>gos v init</code> writes the patterns <code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>. Show them, or
-replace them with your own list:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v roles show
-gos v roles <span class="bu">set</span> <span class="st">&#x27;.agents/*&#x27;</span> <span class="st">&#x27;.claude/*&#x27;</span> <span class="st">&#x27;traces/*&#x27;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>gos v roles set</code> replaces the whole list, so to add a pattern, give the old patterns too. The list
-stays in your SQLite file. A clone over the network does not get it, so each person keeps a list of
-their own. The <a href="cli.html#temporary-rules-of-add-until-compartments">command reference</a> gives the rules of
-add, and its section <a href="cli.html#choose-the-agentic-paths">choose the agentic paths</a> gives the rules of
-the patterns.</p>
+<p>The patterns of a private compartment stay in your SQLite file, and a clone does not get them. The
+<a href="cli.html#rules-of-add-for-compartments">command reference</a> gives the rules of add.</p>
 </section>
 <section id="make-a-compartment" class="level2">
 <h2 class="anchored" data-anchor-id="make-a-compartment">Make a compartment</h2>
 <p>A compartment is a named set of path patterns for the working files of an agent. Make one in a
 checkout with a project from <code>gos i init</code>, then list the compartments and show the patterns:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v compartment new agent
-gos v compartment new notes --path <span class="st">&#x27;notes/*&#x27;</span> --path <span class="st">&#x27;*.plan&#x27;</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v compartment new notes --path <span class="st">&#x27;notes/*&#x27;</span> --path <span class="st">&#x27;*.plan&#x27;</span>
 gos v compartment list
 gos v compartment show notes --paths</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>With no <code>--path</code>, <code>new</code> takes <code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>, less each pattern that
-another compartment holds. <code>--paths-from FILE</code> reads the patterns from a working file in the form of
-<code>.gitignore</code>. Each compartment of <code>new</code> is private, so a stock clone holds none of it. Two compartments
-may not claim one path. In this build no other command reads the patterns, and the rules of add above
-still hold. The <a href="cli.html#make-a-compartment">command reference</a> gives the refusals.</p>
+another compartment holds, such as <code>agent</code>. <code>--paths-from FILE</code> reads the patterns from a working file in
+the form of <code>.gitignore</code>. Each compartment of <code>new</code> is private, so a stock clone holds none of it. Two
+compartments may not claim one path, and two names may not differ only in letter case. From then on,
+<code>gos v add</code> keeps out each path that the new patterns claim. The
+<a href="cli.html#make-a-compartment">command reference</a> gives the refusals.</p>
 </section>
 <section id="register-the-git-repository-of-your-code" class="level2">
 <h2 class="anchored" data-anchor-id="register-the-git-repository-of-your-code">Register the Git repository of your code</h2>
 <p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Gossil then
 keeps a source registry, with one entry for each Git repository of the project. Register the Git
 worktree from a checkout with a project from <code>gos i init</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v <span class="bu">source</span> add --backend git --path .
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v <span class="bu">source</span> add --backend git --path .
 gos v <span class="bu">source</span> list</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>source add</code> reads the Git repository and writes nothing into it. It prints the registry ID of the
-entry. Then it prints the lines to add to <code>.gitignore</code> or <code>.git/info/exclude</code>, so that Git does not
-see the files of Gossil. The entry is private, so a stock clone does not get it. The
+entry. Then it prints the lines to add to <code>.git/info/exclude</code>, so that Git does not see the files of
+Gossil and the working files that the compartments claim. Do not add them to <code>.gitignore</code>, which Git
+commits. The entry is private, so a stock clone does not get it. The
 <a href="cli.html#register-a-git-repository">command reference</a> gives the refusals.</p>
 <p>This build only registers the repository. A later release will bind a Git commit to a trace check-in and
 a task. Until then, <code>gos v add</code> refuses every path in a working copy whose root holds <code>.git</code>, because Git
@@ -371,7 +370,7 @@ a branch of <code>fossil branch new</code>. A tag names one check-in. A new bran
 <p><code>gos v branch list</code> lists the branches, as <code>fossil branch list</code> does. A <code>#</code> marks a private branch,
 and a branch with no <code>#</code> is shared. A <code>*</code> marks the branch of the working copy. <code>gos v branch current</code>
 prints the branch of the working copy:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
 #  notes
  * trunk
 $ gos v branch current
@@ -388,7 +387,7 @@ check-in that it starts from, which may be on any branch.</p>
 <p>Go to the first check-in of <code>notes</code>, and edit the notes there. A commit would fork <code>notes</code>, so Gossil
 refuses it and changes nothing. <code>--branch NAME</code> starts a new private branch from the check-in of the
 working copy:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update notes
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update notes
 REMOVE README.md
 ADD notes.txt
 -------------------------------------------------------------------------------
@@ -414,7 +413,7 @@ $ gos v branch list
 #* trip
    trunk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A later commit needs no <code>--branch</code>, because the working copy is on <code>trip</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the sea\n&#x27; &gt;&gt; plans/summer.txt
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the sea\n&#x27; &gt;&gt; plans/summer.txt
 $ gos v commit --comment &quot;Swim on the trip&quot; --date-override 2026-12-01T09:04:20
 Recorded private check-in: 52046d7902d2c65abd72aa9e96410bba9a49192ac7d8eb72305f6989654fb0a5
 User: me (from USER)
@@ -423,7 +422,7 @@ trip</code></pre></div><button title="Copy to Clipboard" class="code-copy-button
 <p><code>gos v branch close</code> marks the branch closed, with a private record, and Gossil refuses a commit on a
 closed branch. <code>gos v branch reopen</code> takes the mark back. <code>gos v update</code> with no version stays on the
 branch, and the name of another branch moves the working copy there:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update trunk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb24"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update trunk
 ADD README.md
 REMOVE notes.txt
 UPDATE plans/summer.txt
@@ -451,7 +450,7 @@ starts one with a commit. Run <code>gos v branch new</code> with <code>--dry-run
 public name. The dry run prints <code>PUBLISH branch NAME</code> and records nothing.</p>
 <p>A commit on the branch is public, as on <code>trunk</code>. <code>gos v branch close</code> writes a public record of the
 close, as Fossil does. <code>gos v update trunk</code> then goes back to <code>trunk</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb25"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch new --date-override 2026-12-01T09:06:00.000 --scope shared --dry-run lake trunk
 PUBLISH branch lake
 New branch: 1361b32453f7f93b117b9a28deaa6162530a2ad996fa8c17f044588cbea64cfa
 Dry-run mode: rolling back the new branch.
@@ -499,7 +498,7 @@ the name of a closed shared branch that has the row. Such a command writes nothi
 private tag, and <code>--scope shared</code> writes a public one, as <code>fossil tag add</code> does. A private tag never
 leaves the repository. <code>gos v tag list</code> with a version lists the tags of that check-in, with the
 note after <code>=</code>. <code>gos v tag find</code> lists the check-ins that have a tag, in the format of <code>gos v log</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb26"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:09:00.000 --scope shared summer-1 trunk &quot;first plan&quot;
 User: me (from USER)
 $ gos v tag add --date-override 2026-12-01T09:10:00.000 my-pick trunk
 User: me (from USER)
@@ -521,7 +520,7 @@ gives every flag and refusal.</p>
 your private work. A plain name then selects nothing, and the refusal shows the two names that work.
 <code>private:NAME</code> names the private check-in, and <code>shared:NAME</code> the public one. Tag the tip of <code>trip</code> with
 a private <code>summer-1</code>, and read the notes of each:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:11:00.000 summer-1 trip
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:11:00.000 summer-1 trip
 User: me (from USER)
 $ gos v cat -r summer-1 --path notes.txt  # exit status 1
 the name &quot;summer-1&quot; is a private name and a shared name; give private:summer-1 or shared:summer-1
@@ -542,7 +541,7 @@ date, so each chain of commits stays as it was. The bytes leave the SQLite file 
 <p>A purge refuses a path that a public check-in names, so it works only on private branches. A private
 branch that starts at the empty first commit, the check-in of <code>gos v init</code>, holds no public working
 file. Go to that check-in, and commit the token on a new private branch <code>agent</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb28"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
 REMOVE README.md
 REMOVE plans/summer.txt
 -------------------------------------------------------------------------------
@@ -558,7 +557,7 @@ $ gos v commit --branch agent --comment &quot;Save the token&quot; --date-overri
 Recorded private check-in: 9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The tip of the branch must not hold the path. Remove the working file, and commit:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v rm --path token.txt
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb29"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v rm --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 D	&quot;token.txt&quot;
 $ rm token.txt
@@ -567,7 +566,7 @@ Recorded private check-in: 4ac22a9e895e5083d1a4327bacb491a359f3612db63901b2cf06c
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Without <code>--yes</code>, a purge prints its plan, changes nothing and exits with status 1. Read the plan, then
 purge with <code>--yes</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb30"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
 purge token.txt: would remove 1 versions from 1 private commits, which keep their hashes
   version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
   commit  9b7c388675ee6119f3ba2f517bf8da805006b90461032e59b442afa3829b282b
@@ -581,7 +580,7 @@ Each backup made before the purge still holds these bytes; gos v purge does not 
 <p>The commit “Save the token” still names <code>token.txt</code>, but its bytes are gone. <code>gos v cat</code> prints when
 the purge removed them, and exits with status 1. <code>gos v purge list</code> prints the hash of each removed
 version, the time of the purge and the path. <code>gos v verify</code> admits the purged history:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r prev --path token.txt  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb31"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r prev --path token.txt  # exit status 1
 token.txt: purged on 2026-12-09 14:04:39
 $ gos v purge list
 e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:04:39 token.txt
@@ -621,7 +620,7 @@ and the public records of a close.</li>
 its remote.</li>
 <li>Serve the clone with <code>fossil server ~/demo/team.fossil</code>, or push it to the server of your team.</li>
 </ol>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/demo.gossil ~/demo/team.fossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/demo.gossil ~/demo/team.fossil
 Repository cloned into ~/demo/team.fossil
 Rebuilding repository meta-data...
   100.0% complete...
@@ -667,7 +666,7 @@ clones from the server of your team gets that server as the remote. So the commi
 reach your Gossil repository file.</p>
 <p>After each later commit on <code>trunk</code>, push the new public check-ins from the Gossil repository file to the
 clone. With <code>--once</code>, the Gossil repository file does not store the clone as its remote:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the lake\n&#x27; &gt;&gt; plans/summer.txt
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Swim in the lake\n&#x27; &gt;&gt; plans/summer.txt
 $ gos v commit --comment &quot;Add a swim&quot; --date-override 2026-12-01T09:12:00.000
 Recorded shared check-in: 248b4748a38310398b37c06d2c42017c456259f0222bf273e2b59bef1756bdd0
 User: me (from USER)
@@ -691,7 +690,7 @@ $ fossil timeline -R ~/demo/team.fossil
 stock command that opens the file as a repository then exits with <code>not a valid repository</code> and changes
 nothing. Stock Fossil cannot serve, read, clone, sync or rebuild the file. These commands lock the file
 and unlock it again:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v lock --repository ~/demo/demo.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v lock --repository ~/demo/demo.gossil
 gos v unlock --repository ~/demo/demo.gossil</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both commands need only the repository, and no checkout. A new repository is unlocked, and <code>gos v info</code>
 prints the state in its line <code>fossil-lock</code>.</p>
@@ -743,7 +742,7 @@ check-in and each public control artifact by the rules of Fossil, whoever wrote 
 on every artifact that arrived. So a write accepts exactly what <code>gos v verify</code> accepts of them. When the proof refuses the file, the write
 refuses to run, and no <code>gos</code> commit is made beside the stock artifacts. Until a write accepts them, each
 read prints this note on standard error, and goes on:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: stock Fossil added artifacts since the last write of Gossil. The next gos write admits them as gos v verify does, or refuses them; run gos v verify to check them now.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Some stock commands rewrite rows of the repository file in place, and add no artifact and no receive
 record. A write checks only what arrived after the mark that the last write stored, so it does not
 see such a rewrite. <code>gos v verify</code> sees each one. Gossil accepts the rows of these commands:</p>
@@ -775,7 +774,7 @@ backup, so make each of them again.</p>
 <p>Later writes compare one stored mark, and do not run the proof again until more stock artifacts arrive.</p>
 <p>When another check-in moves the tip of the branch of your checkout, <code>gos v status</code> says so. The
 check-in may come from stock Fossil or from another working copy of Gossil:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: trunk moved to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the working copy there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode code-with-copy"><code class="sourceCode ">NOTE: trunk moved to 3f0c... (by ann, 2026-12-02 09:00:00). Run gos v update to move the working copy there.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Run <code>gos v update</code> to move the working copy to the new tip. When the repository has several
 checkouts, <code>gos v status</code> gives this note in each of them, so run <code>gos v update</code> in each. Before the
 update, <code>gos v commit</code> refuses a commit with <code>would fork</code>, because the commit would start a second tip

@@ -202,9 +202,9 @@ removal or a missing file. Status writes nothing, and it reads a file only with
 that it is unchanged.</p>
 <p><a href="cli.html#stop-tracking-files"><code>rm</code></a> stops tracking a file at the next commit.
 Add stores no file bytes, and gives no path a scope.
-<a href="cli.html#choose-the-agentic-paths"><code>gos v roles</code></a> sets the patterns of the agentic paths.
-Until compartments come in a later release, add leaves out each new working file that
-the patterns match.</p>
+Add leaves out each new working file that a pattern of a
+<a href="cli.html#make-a-compartment">compartment</a> claims, such as the patterns of the compartment
+<code>agent</code> that <code>gos i init</code> makes.</p>
 <p>The <a href="native-storage.html#private-recording-library">recording library</a>
 captures the current bytes and executable modes of every tracked file, and records
 them on the branch of the working copy. The source <a href="cli.html#commit-the-working-files">commit command</a>

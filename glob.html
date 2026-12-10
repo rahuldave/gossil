@@ -51,12 +51,10 @@ setting. JSON rendering remains a follow-up.</p>
 <code>ignore-glob</code> and <code>clean-glob</code> of the repository, and for their options
 <code>--ignore</code> and <code>--clean</code>. Each list holds at most 1 MiB and 65,536 patterns. See
 <a href="cli.html#add-every-file-under-a-directory">Add every file under a directory</a>.</p>
-<p>Each <code>gos v add</code> also uses <a href="api/glob.html#glob_create"><code>glob_create</code></a> and <code>glob_match</code> for the path roles, the list
-in the config row <code>gossil-agentic-glob</code>. Until compartments come in a later release, add refuses a
-named path that the list matches, and a walk leaves such a path out. A working file that the working
-copy already tracks stays tracked, so a commit on <code>trunk</code> publishes it. That list has the same
-ceilings. See
-<a href="cli.html#choose-the-agentic-paths">Choose the agentic paths</a>.</p>
+<p>Each <code>gos v add</code> also matches the path patterns of the compartments, through the matcher of this
+module. Add refuses a named path that a pattern claims, and a walk leaves such a path out. A working
+file that the working copy already tracks stays tracked. See
+<a href="cli.html#rules-of-add-for-compartments">Rules of add for compartments</a>.</p>
 <p>Unix arguments retain their exact bytes. On other platforms, the adapter
 accepts Unicode arguments as UTF-8 and rejects arguments that cannot be
 represented as Unicode. It does not replace invalid characters. The historical qualification used Unix targets only. Non-Unix conversion has

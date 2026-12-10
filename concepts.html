@@ -73,11 +73,11 @@ Its <code>initialize</code> constructor creates a repository without a checkout.
 <a href="cli.html#initialize-a-repository"><code>vcs init</code> command</a> calls this constructor,
 generates identities and a password, and selects a default administrator from
 the environment. The API requires those values explicitly. Its <a href="api/delta.html#create"><code>create</code></a>
-constructor creates catalog1 and binds an existing checkout directory. Catalog1 and catalog 14
+constructor creates catalog1 and binds an existing checkout directory. Catalog1 and catalog 15
 name storage formats; the <a href="native-storage.html">native storage guide</a> defines their
 creation and admission rules.</p>
 <p>After <code>initialize</code>,
-<code>register_checkout</code> can register any number of existing directories in catalog 14,
+<code>register_checkout</code> can register any number of existing directories in catalog 15,
 as Fossil opens several checkouts of one repository.
 <code>checkout_view</code> authenticates its ID; <code>checkout_view_for_root</code> authenticates its
 exact root. These library methods change no working files and publish no locator.
@@ -85,10 +85,10 @@ The source <a href="cli.html#open-a-native-checkout"><code>vcs open</code> adapt
 publication and recovery around those admitted database operations. Open does
 not select additional files.</p>
 <p>Generic private content writes require the bound catalog1 repository and refuse
-catalog 14. Catalog 14 has a separate private recording API, described below. Its
+catalog 15. Catalog 15 has a separate private recording API, described below. Its
 shared root stays a check-in with no files.</p>
 <p>Admission validates the stored root and authority before repository operations.
-For catalog 14, open checks only the facts whose cost does not grow with the
+For catalog 15, open checks only the facts whose cost does not grow with the
 history. Each command then checks what it reads and writes, in its own
 transaction. <code>gos v verify</code> gives the full proof of the tracking and
 history state, and of each private issue ticket against its artifact.

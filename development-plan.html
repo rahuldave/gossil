@@ -32,20 +32,19 @@ catalog. The <a href="issue-ticket.html">issue ticket writer</a> is the first pr
 of the metered queries and of those methods.</p>
 <section id="current-scope" class="level2">
 <h2 class="anchored" data-anchor-id="current-scope">Current scope</h2>
-<p>Done in 0.62.0:</p>
+<p>Done in 0.63.0:</p>
 <ul>
 <li><strong>Compartments.</strong> <code>gos v compartment new NAME</code> makes a private compartment with its path patterns,
-and <code>list</code> and <code>show</code> read them. No other command uses the patterns yet. A new repository is at
-catalog 14, whose ticket holds the column <code>gossil_paths</code>. The
+and <code>list</code> and <code>show</code> read them. A new repository is at
+catalog 15, and its table <code>ticket</code> holds the column <code>gossil_paths</code>. The
 <a href="cli.html#make-a-compartment">command reference</a> gives the rules.</li>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
-settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>, and the default path
-roles in the row <code>gossil-agentic-glob</code>. <code>vcs open</code> registers
+settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again. A new
-repository is at catalog 14, which keeps one head for each working copy, no
+repository is at catalog 15, which keeps one head for each working copy, no
 scope for a path and a ledger of its private artifacts. Each command refuses a
-repository at catalog 13 or older with
+repository at catalog 14 or older with
 exit 78, and there is no migration.</li>
 <li><strong>Private ledger and faster checks.</strong> Catalog 12 drops the receipts of
 <code>g_public_receipt</code>. In their place it keeps the
@@ -63,16 +62,17 @@ counted writes, so a bulk commit is about 30% faster. The
 <code>clean-glob</code> and <code>dotfiles</code>, as <code>fossil add DIR</code> does. <code>rm</code>, or <code>forget</code>, marks
 a path for removal. <code>status</code> prints each tracked path and its state. It finds
 an edited file by its size, time, inode and change time, as Git does, or by its
-hash with <code>--hash</code>. Until compartments come in a later step, a temporary guard
-limits <code>add</code> in two ways. On a shared branch, <code>add .</code>
+hash with <code>--hash</code>. Two more rules of add for compartments
+limit <code>add</code>. On a shared branch, <code>add .</code>
 adds new working files only below the tracked top-level folders. It prints each
 other new top-level name and exits 3. In a working copy
 whose root holds <code>.git</code>, <code>add</code> refuses every path with exit 1.</li>
-<li><strong>Path roles.</strong> <code>roles show</code> and <code>roles set</code> read and replace the patterns of
-the agentic paths, such as <code>.agents/*</code>. Until compartments come in a later
-step, <code>add</code> refuses a named path that they match, and a walk leaves such a
-path out. <code>add</code> gives no path a scope. A rebuild keeps the row
-<code>gossil-agentic-glob</code>, and a clone over the network does not get it.</li>
+<li><strong>Path patterns of the compartments.</strong> <code>gos i init</code> makes the private
+compartment <code>agent</code>, with <code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>.
+<code>add</code> refuses a named path that a pattern of a compartment claims, in any
+letter case. A walk leaves such a path out. A commit refuses a pending add
+that a pattern claims. <code>add</code> gives no path a scope. <code>roles show</code>, <code>roles set</code>
+and the row <code>gossil-agentic-glob</code> are gone, and each command refuses that row.</li>
 <li><strong>One branch per working copy.</strong> A working copy is on one branch, the branch
 of its head. <code>commit</code> takes <code>--comment</code> or <code>--message-file</code> and records every
 tracked file on that branch, with the head as its one parent. On <code>trunk</code> or a
@@ -510,11 +510,9 @@ They add and drop the trigger that makes stock Fossil refuse the file, through
 <a href="api/storage.html#LocalOwnerRepository.set_fossil_lock"><code>LocalOwnerRepository::set_fossil_lock</code></a> in <code>storage::repository::fossil_lock</code>. <code>tests/fossil_lock.rs</code>
 holds the controls of both commands, and its ignored test runs stock commands of the pinned Fossil on a
 locked file.</p>
-<p>The module <code>vcs_roles</code> runs <a href="cli.html#choose-the-agentic-paths"><code>vcs roles show</code> and <code>vcs roles set</code></a>.
-They read and replace the path roles through <a href="api/storage.html#LocalOwnerRepository.agentic_roles"><code>LocalOwnerRepository::agentic_roles</code></a> and
-<code>set_agentic_roles</code> in <code>storage::repository::path_roles</code>. <code>tests/path_roles_cli.rs</code> holds the
-controls of both commands. Its ignored tests check a stock rebuild and a clone over HTTP with the
-pinned Fossil.</p>
+<p>The module <code>storage::repository::path_roles</code> reads the path patterns of the compartments for
+<a href="cli.html#rules-of-add-for-compartments"><code>vcs add</code></a> and for the check of a commit.
+<code>tests/compartment_add_cli.rs</code> holds the controls of these rules.</p>
 <p>The focused CLI controls are in <code>tests/vcs_init_cli.rs</code>; parser, environment,
 password and receipt controls are in the private <code>vcs_init</code> module. Source edits
 and authored tests do not establish a passing qualification run. Versioned
