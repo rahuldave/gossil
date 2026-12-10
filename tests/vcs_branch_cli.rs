@@ -1525,6 +1525,45 @@ fn close_and_reopen_write_private_control_artifacts() {
 }
 
 #[test]
+/// A private commit may record a working file whose bytes are those of a control
+/// artifact, private or public. The check-in reuses the stored artifact, as `fossil
+/// commit` does, and `verify` passes. The artifacts keep their hashes and their scope.
+fn a_private_commit_may_record_the_bytes_of_a_control_artifact() {
+    let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");
+    let shared = c.shared_tip();
+    std::fs::write(c.root.join("a"), b"branch\n").unwrap();
+    let w1 = named(
+        &ok(commit_with(&c, &["--branch", "feat"], 3)),
+        "Recorded private check-in:",
+    );
+    let newest = || c.value("SELECT uuid FROM blob ORDER BY rid DESC LIMIT 1");
+    ok(tag_at(&c, &["add", "t1", &w1], 4));
+    let private = newest();
+    ok(tag_at(&c, &["add", "--scope", "shared", "t2", &shared], 5));
+    let public = newest();
+    let blobs = rows(&c.repo, "SELECT uuid FROM blob ORDER BY rid");
+    let scope = |hash: &str| {
+        c.value(&format!(
+            "SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid='{hash}'"
+        ))
+    };
+    assert_eq!((scope(&private), scope(&public)), ("1".into(), "0".into()));
+    for (control, second) in [(&private, 6), (&public, 7)] {
+        std::fs::write(c.root.join("ctl"), artifact(&c, control)).unwrap();
+        if second == 6 {
+            ok(c.verb("add", &["--path", "ctl"]));
+        }
+        ok(commit_with(&c, &[], second));
+        verified(&c);
+    }
+    // Each check-in reused the control artifact, which kept its hash and its scope.
+    let after = rows(&c.repo, "SELECT uuid FROM blob ORDER BY rid");
+    assert_eq!(after[..blobs.len()], blobs[..]);
+    assert_eq!(after.len(), blobs.len() + 2);
+    assert_eq!((scope(&private), scope(&public)), ("1".into(), "0".into()));
+}
+
+#[test]
 /// Each rule of the proof of a W refuses a changed row.
 fn verify_refuses_a_changed_private_branch() {
     let c = Checkout::new(env!("CARGO_BIN_EXE_gos"), "v");

@@ -985,6 +985,11 @@ file whose bytes are those of a cluster reuses the cluster artifact as its versi
 as `fossil commit` does. That file version keeps the receive record of the
 cluster, so the proof admits a first use whose receipt is that of a cluster.
 
+A working file whose bytes are those of a control artifact, such as the artifact of
+a tag, reuses that artifact as its version in the same way. The proof then admits the
+receive record of the control artifact. A commit of a public check-in refuses the bytes
+of a private control artifact, so only a private check-in reuses one.
+
 A public artifact may leave `unclustered` only when a cluster names it. The receive record of
 a cluster need not be a local record. A later commit takes the next receive record,
 and its new artifacts go into `unclustered` beside the cluster.

@@ -3699,7 +3699,7 @@ impl WriteTransaction<'_> {
         let clusters = self.admit_clusters(principal, width, work, parse).await?;
         // A failure of the replay, then a difference that the walk found, comes after
         // the checks of the issues, as in the order of the phases of the proof.
-        let facts = replay.finish(&clusters.rids, &issues.owned_rids())?;
+        let facts = replay.finish(&clusters.rids, &issues.owned_rids(), &controls.rids)?;
         // Each card `T +closed *` or `T +sym-NAME *` of a check-in gives the row of its
         // tag, unless a later control artifact replaced it. Each newest control
         // artifact of a check-in and a tag gives the row of its card, as Fossil's
