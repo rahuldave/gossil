@@ -1,8 +1,8 @@
 //! Check `gos v add` of a directory through fresh processes: the walk, its options,
-//! the warnings for skipped symlinks and the rows of a removed path. Two rules are
-//! TEMPORARY until step 6 of the build order, where compartments own path patterns:
-//! `add .` on a shared branch adds new working files only below the top-level folders
-//! that the working copy tracks, and add refuses every path over a Git worktree.
+//! the warnings for skipped symlinks and the rows of a removed path. Two rules hold
+//! until the private branch of a compartment comes: `add .` on a shared branch adds new
+//! working files only below the top-level folders that the working copy tracks, and add
+//! refuses every path over a Git worktree.
 //!
 //! The ignored test `stock_fossil_adds_the_same_tree` adds the same tree with
 //! `fossil add DIR` and `gos v add --path DIR`, and compares the tracked set, the
@@ -437,7 +437,7 @@ fn a_named_reserved_name_is_refused_and_verify_passes() {
     ok(c.run(&[c.group, "verify", "--repository", c.repo.to_str().unwrap()]));
 }
 
-/// The line of add for a held new top-level path, TEMPORARY until step 6.
+/// The line of add for a held new top-level path.
 /// # Arguments
 /// * `name` - The name at the root.
 /// * `folder` - Whether it is a folder.
@@ -450,7 +450,7 @@ fn held(name: &str, folder: bool) -> String {
         ("working file", name.to_owned())
     };
     format!(
-        "add held back the new top-level {kind} {name:?}: on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks, until compartments in a later release. To share it, run gos v add --path '{name}'. To keep it out of every branch, add the pattern '{pattern}' to gossil-agentic-glob with gos v roles set, which replaces the whole list that gos v roles show prints\n"
+        "add held back the new top-level {kind} {name:?}: on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path '{name}'. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path '{pattern}'\n"
     )
 }
 
@@ -498,21 +498,13 @@ fn add_of_dot_on_a_shared_branch_holds_new_top_level_paths() {
         );
         // A named folder other than `.` adds every new working file below it.
         ok(c.verb("add", &["--path", "scratch"]));
-        // A pattern keeps the working file out, and the walk says so.
-        let repo = c.repo.to_str().unwrap().to_owned();
-        ok(c.run(&[
-            group,
-            "roles",
-            "set",
-            "--repository",
-            &repo,
-            ".agents/*",
-            "notes.txt",
-        ]));
+        // A pattern of a compartment keeps the working file out, and the walk says so.
+        ok(c.run(&["i", "init"]));
+        ok(c.run(&[group, "compartment", "new", "notes", "--path", "notes.txt"]));
         let output = c.verb("add", &["--path", "."]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(String::from_utf8(output.stderr).unwrap().starts_with(
-            "add skipped \"notes.txt\": the config row gossil-agentic-glob matches it"
+            "add skipped \"notes.txt\": the compartment notes claims it with the pattern \"notes.txt\""
         ));
         assert_eq!(
             c.states(),
@@ -619,15 +611,19 @@ fn the_suggested_pattern_keeps_out_a_folder_with_glob_characters() {
     let output = c.verb("add", &["--path", "."]);
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("add the pattern 'x[[]1]/*' to"), "{stderr}");
-    let repo = c.repo.to_str().unwrap().to_owned();
+    assert!(
+        stderr.contains("gos v compartment new NAME --path 'x[[]1]/*'\n"),
+        "{stderr}"
+    );
+    ok(c.run(&["i", "init"]));
     ok(c.run(&[
         "v",
-        "roles",
-        "set",
-        "--repository",
-        &repo,
+        "compartment",
+        "new",
+        "scratch",
+        "--path",
         "x[[]1]/*",
+        "--path",
         "x1/*",
     ]));
     let output = c.verb("add", &["--path", "."]);
@@ -666,7 +662,7 @@ fn the_share_command_of_a_held_folder_works_from_a_subfolder() {
     assert!(
         stderr.contains("the walk of the root folder adds")
             && stderr.contains("To share it, run gos v add --path '../newtop'. To keep")
-            && stderr.contains("add the pattern 'newtop/*' to"),
+            && stderr.contains("gos v compartment new NAME --path 'newtop/*'"),
         "{stderr}"
     );
     let output = in_src(&["v", "add", "--path", "../newtop"]);
@@ -749,7 +745,7 @@ fn add_over_a_git_worktree_refuses_every_path() {
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),
                 format!(
-                    "add refuses {shown}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks the agent working files of a Git worktree in a later release\n"
+                    "add refuses {shown}: the root of this working copy holds .git, so Git holds the code of this working copy; commit it with git. Gossil tracks only the paths of the compartments here, and records them on the private branch of a compartment, which comes in the next step of compartments\n"
                 ),
                 "{git}"
             );
@@ -848,8 +844,8 @@ fn stock_fossil_adds_the_same_tree() {
     );
     fossil_ok(&fossil, &home, &work, &["open", &frepo_text, "--force"]);
     // Both use the ignore-glob that `gos v init` writes, and one pattern more. Stock
-    // Fossil also ignores `.claude/*`, which the row gossil-agentic-glob of `gos` holds
-    // and which keeps `.claude` out of the walk of `gos` until step 6.
+    // Fossil also ignores `.claude/*`, a default agent pattern that claims its paths in
+    // `gos` until a compartment holds it, and so keeps `.claude` out of the walk.
     let ignore = ".git,*/.git,.git/*,*/.git/*,*.o";
     let agentic = format!("{ignore},.claude/*");
     fossil_ok(
@@ -971,7 +967,7 @@ fn stock_fossil_adds_the_same_tree() {
     // working file, as `fossil add .` does.
     let stderr = passed(&c.verb("add", &["--dotfiles", "--path", "."]));
     assert!(
-        stderr.contains("add skipped \".claude\": the config row gossil-agentic-glob"),
+        stderr.contains("add skipped \".claude\": it matches the agent pattern \".claude/*\""),
         "{stderr}"
     );
     fossil_ok(&fossil, &home, &work, &["add", "--dotfiles", "."]);

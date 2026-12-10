@@ -217,7 +217,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
     let repository = match &request {
         Request::Files { repository, .. }
         | Request::List { repository }
-        | Request::Finish { repository } => crate::vcs_roles::repository_of(repository.clone())?,
+        | Request::Finish { repository } => crate::vcs_open::repository_of(repository.clone())?,
     };
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let locked = |error: &Error| crate::vcs_open::is_locked(&**error);

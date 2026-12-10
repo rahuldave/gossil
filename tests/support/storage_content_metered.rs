@@ -637,7 +637,7 @@ async fn an_older_catalog_is_refused_before_any_effect() {
     };
     drop(LocalOwnerRepository::create(&path, options).await.unwrap());
     let before = snapshot_of(&path).await;
-    let message = "repository catalog 1 is not the newest catalog 14";
+    let message = "repository catalog 1 is not the newest catalog 15";
     let mut store = LocalStore::open(&path).await.unwrap();
     let mut tx = store.begin_write().await.unwrap();
     let refused = tx

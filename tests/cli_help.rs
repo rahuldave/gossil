@@ -225,9 +225,14 @@ fn command_help_text_matches_each_grammar() {
         );
         let help = String::from_utf8(out.stdout).unwrap();
         assert!(help.starts_with(first), "{command}: {help}");
-        // The help of add names its temporary rules and its status 3.
+        // The help of add names the rules of compartments and its status 3.
         if command == "add" {
-            for words in ["gossil-agentic-glob", "exits with status 3", "holds .git"] {
+            for words in [
+                "compartment",
+                "gos i init",
+                "exits with status 3",
+                "holds .git",
+            ] {
                 assert!(help.contains(words), "{words}: {help}");
             }
         }

@@ -86,12 +86,12 @@ Its `initialize` constructor creates a repository without a checkout. The
 [`vcs init` command](cli.md#initialize-a-repository) calls this constructor,
 generates identities and a password, and selects a default administrator from
 the environment. The API requires those values explicitly. Its `create`
-constructor creates catalog1 and binds an existing checkout directory. Catalog1 and catalog 14
+constructor creates catalog1 and binds an existing checkout directory. Catalog1 and catalog 15
 name storage formats; the [native storage guide](native-storage.md) defines their
 creation and admission rules.
 
 After `initialize`,
-`register_checkout` can register any number of existing directories in catalog 14,
+`register_checkout` can register any number of existing directories in catalog 15,
 as Fossil opens several checkouts of one repository.
 `checkout_view` authenticates its ID; `checkout_view_for_root` authenticates its
 exact root. These library methods change no working files and publish no locator.
@@ -100,11 +100,11 @@ publication and recovery around those admitted database operations. Open does
 not select additional files.
 
 Generic private content writes require the bound catalog1 repository and refuse
-catalog 14. Catalog 14 has a separate private recording API, described below. Its
+catalog 15. Catalog 15 has a separate private recording API, described below. Its
 shared root stays a check-in with no files.
 
 Admission validates the stored root and authority before repository operations.
-For catalog 14, open checks only the facts whose cost does not grow with the
+For catalog 15, open checks only the facts whose cost does not grow with the
 history. Each command then checks what it reads and writes, in its own
 transaction. `gos v verify` gives the full proof of the tracking and
 history state, and of each private issue ticket against its artifact.

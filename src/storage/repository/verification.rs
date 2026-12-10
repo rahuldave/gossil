@@ -1,4 +1,4 @@
-//! Run the full proof of a catalog 14 repository, or the proof of one issue, on demand.
+//! Run the full proof of a catalog 15 repository, or the proof of one issue, on demand.
 //!
 //! [`LocalOwnerRepository::verify`] replays each check-in and each issue artifact,
 //! and compares each native and typed table with that replay.
@@ -237,10 +237,6 @@ impl LocalOwnerRepository {
             let history = tx
                 .full_proof(&self.principal, limits, content, &mut budget, &mut parse)
                 .await?;
-            // CAT-T14: verify refuses a list of path roles that no gos command wrote. The
-            // check stays out of the full proof, which a write runs on a stock arrival, so
-            // that `gos v roles set` can always replace the row.
-            tx.agentic_roles().await?;
             // An artifact entity of the source registry is no issue.
             let tags =
                 "SELECT (SELECT count(*) FROM g_gest_tasks)+(SELECT count(*) FROM g_gest_projects)";

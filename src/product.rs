@@ -657,13 +657,6 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
-    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "roles")
-    {
-        return crate::vcs_roles::run(&args[2..]).map_or_else(
-            |error| failed(&*error),
-            |()| std::process::ExitCode::SUCCESS,
-        );
-    }
     if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "purge")
     {
         return crate::vcs_purge::run(&args[2..]).unwrap_or_else(|error| failed(&*error));
@@ -869,7 +862,6 @@ mod tests {
             "lock",
             "unlock",
             "user",
-            "roles",
             "purge",
             "source",
             "compartment",

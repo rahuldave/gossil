@@ -118,9 +118,9 @@ that it is unchanged.
 
 [`rm`](cli.md#stop-tracking-files) stops tracking a file at the next commit.
 Add stores no file bytes, and gives no path a scope.
-[`gos v roles`](cli.md#choose-the-agentic-paths) sets the patterns of the agentic paths.
-Until compartments come in a later release, add leaves out each new working file that
-the patterns match.
+Add leaves out each new working file that a pattern of a
+[compartment](cli.md#make-a-compartment) claims, such as the patterns of the compartment
+`agent` that `gos i init` makes.
 
 The [recording library](native-storage.md#private-recording-library)
 captures the current bytes and executable modes of every tracked file, and records

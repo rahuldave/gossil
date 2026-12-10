@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 14 repository.
+//! Store and replay private Gest task and project tickets in a catalog 15 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.

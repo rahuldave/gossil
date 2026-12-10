@@ -614,8 +614,9 @@ fn usage_errors_and_other_backends_are_refused() {
     assert_eq!(outside.status.code(), Some(78));
 }
 
-/// CMP-T35: add prints the ignore lines, `.gossil/` and each path role, and after the
-/// user adds them to `.git/info/exclude`, `git status` shows nothing that Gossil wrote.
+/// CMP-T35: add prints the lines of `.git/info/exclude`, `.gossil/` and each pattern
+/// that claims a path, and after the user adds them there, `git status` shows nothing
+/// that Gossil wrote.
 #[test]
 fn cmp_t35_the_printed_lines_keep_git_status_clean() {
     let (_temp, home) = fixture(true);
@@ -624,19 +625,20 @@ fn cmp_t35_the_printed_lines_keep_git_status_clean() {
         &home,
         &["v", "source", "add", "--backend", "git", "--path", "."],
     );
-    let roles = gos(&home, &["v", "roles", "show"]);
     let mut lines = printed.lines();
     assert!(is_id(lines.next().unwrap()));
     assert_eq!(
         lines.next(),
         Some(
-            "Add these lines to .gitignore or .git/info/exclude, so that Git does not see the files of Gossil:"
+            "Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:"
         )
     );
     let ignore: Vec<&str> = lines.collect();
-    let mut expected = vec![".gossil/"];
-    expected.extend(roles.lines());
-    assert_eq!(ignore, expected);
+    // The compartment agent of `gos i init` holds the four agent patterns.
+    assert_eq!(
+        ignore,
+        [".gossil/", ".agents/*", ".claude/*", ".jlog/*", ".agent/*"]
+    );
     assert_eq!(
         git(&home, &root, &["status", "--porcelain"]),
         "?? .gossil/\n"
@@ -737,7 +739,7 @@ fn stock_fossil_reads_a_source_entry() {
     let facts = fossil_rows(
         &home,
         &repo,
-        "SELECT c.registry_ticket,c.declaration_payload,r.carrier_hash,(SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname='tkt-'||c.registry_ticket) FROM g_compartment c JOIN g_change_record r ON r.target_k=c.registry_ticket WHERE c.declaration_payload IS NOT NULL",
+        "SELECT c.registry_ticket,c.declaration_payload,r.carrier_hash,(SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname='tkt-'||c.registry_ticket) FROM g_compartment c JOIN g_change_record r ON r.target_k=c.registry_ticket WHERE c.declaration_payload IS NOT NULL AND c.name='zqlabelxv'",
     );
     let [facts] = facts.as_slice() else {
         panic!("{facts:?}");
@@ -759,18 +761,28 @@ fn stock_fossil_reads_a_source_entry() {
     std::fs::copy(&repo, &rebuilt).unwrap();
     fossil_ok(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
     let theirs = fossil_rows(&home, &rebuilt, CARRIER_ROWS);
-    assert_eq!(ours.len(), 1, "{ours:?}");
-    assert_eq!(theirs.len(), 1, "{theirs:?}");
-    let (ours, our_a, our_e) = split_dates(&ours[0]);
-    let (theirs, their_a, their_e) = split_dates(&theirs[0]);
-    assert_eq!(ours, theirs);
-    assert!((our_a - their_a).abs() < 1e-8 && (our_e - their_e).abs() < 1e-8);
-    assert!(ours.contains(&format!(
+    // The carriers of the compartment `agent`, which `gos i init` made, and of the entry.
+    assert_eq!(ours.len(), 2, "{ours:?}");
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    let mut exact = Vec::new();
+    for (ours, theirs) in ours.iter().zip(&theirs) {
+        let (ours, our_a, our_e) = split_dates(ours);
+        let (theirs, their_a, their_e) = split_dates(theirs);
+        assert_eq!(ours, theirs);
+        assert!((our_a - their_a).abs() < 1e-8 && (our_e - their_e).abs() < 1e-8);
+        exact.push(ours);
+    }
+    let entry = format!(
         "Add attachment [/artifact/{}|gossil-compartment-{payload}.json] to ticket [{}|{}]",
         &payload[..16],
         &k[..16],
         &k[..10]
-    )));
+    );
+    assert_eq!(
+        exact.iter().filter(|row| row.contains(&entry)).count(),
+        1,
+        "{exact:?}"
+    );
     let refused = gos_in(
         &home,
         &home,
@@ -910,15 +922,15 @@ fn a_sha256_repository_is_registered_with_its_format() {
     assert!(verified.starts_with("verified:"), "{verified}");
 }
 
-/// A stored list of path roles that is not valid stops add with status 74 and the name
-/// of its config row, and add changes nothing.
+/// A ticket row of a compartment that holds another list of path patterns than its
+/// ticket stops add with status 74, and add changes nothing.
 #[test]
-fn a_bad_list_of_path_roles_stops_add() {
+fn a_bad_list_of_a_compartment_stops_add() {
     let (_temp, home) = fixture(true);
     let repo = home.join("repo");
     edit(
         &repo,
-        "UPDATE config SET value=X'00' WHERE name='gossil-agentic-glob'",
+        "UPDATE ticket SET gossil_paths='[\"a\",\"a\"]' WHERE gossil_paths IS NOT NULL",
     );
     let before = std::fs::read(&repo).unwrap();
     let (status, stderr) = refused(
@@ -927,7 +939,7 @@ fn a_bad_list_of_path_roles_stops_add() {
     );
     assert_eq!(status, Some(74), "{stderr}");
     assert!(
-        stderr.contains("the config row gossil-agentic-glob does not hold a valid list"),
+        stderr.contains("stored issue rows differ from the ticket artifact"),
         "{stderr}"
     );
     assert_eq!(std::fs::read(&repo).unwrap(), before);

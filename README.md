@@ -136,7 +136,7 @@ selects no files and publishes no checkout locator. See the
 [native storage guide](docs/native-storage.md#register-one-existing-directory).
 
 Catalog names identify storage formats. Catalog1 creation binds a checkout and
-supports bounded private content operations. Catalog 14 starts at an empty shared
+supports bounded private content operations. Catalog 15 starts at an empty shared
 check-in and accepts the private history described below.
 
 [`update` and `checkout`](docs/cli.md#update-or-check-out-a-version) move a working copy
@@ -168,9 +168,9 @@ inherited-test configurations. See its [runner guide](docs/conformance.md).
 
 ## Track and record working files
 
-Add enrolls paths without staging their bytes. A list of patterns in the SQLite file names the
-agentic paths, such as the working files under `.agents/`, and
-[`gos v roles`](docs/cli.md#choose-the-agentic-paths) shows and sets those patterns.
+Add enrolls paths, and it does not stage their bytes. The path patterns of the compartments, such as
+`.agents/*`, claim working files. Add keeps each claimed path out of every branch, as
+[the rules of add for compartments](docs/cli.md#rules-of-add-for-compartments) say.
 
 The library's `commit_private_tracked_files` records every tracked working file on the branch of the
 working copy. It reads each working file whose size or time differs from its record, as Fossil does,

@@ -65,12 +65,10 @@ setting. JSON rendering remains a follow-up.
 `--ignore` and `--clean`. Each list holds at most 1 MiB and 65,536 patterns. See
 [Add every file under a directory](cli.md#add-every-file-under-a-directory).
 
-Each `gos v add` also uses `glob_create` and `glob_match` for the path roles, the list
-in the config row `gossil-agentic-glob`. Until compartments come in a later release, add refuses a
-named path that the list matches, and a walk leaves such a path out. A working file that the working
-copy already tracks stays tracked, so a commit on `trunk` publishes it. That list has the same
-ceilings. See
-[Choose the agentic paths](cli.md#choose-the-agentic-paths).
+Each `gos v add` also matches the path patterns of the compartments, through the matcher of this
+module. Add refuses a named path that a pattern claims, and a walk leaves such a path out. A working
+file that the working copy already tracks stays tracked. See
+[Rules of add for compartments](cli.md#rules-of-add-for-compartments).
 
 Unix arguments retain their exact bytes. On other platforms, the adapter
 accepts Unicode arguments as UTF-8 and rejects arguments that cannot be

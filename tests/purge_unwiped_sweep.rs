@@ -115,11 +115,6 @@ const CASES: &[Case] = &[
     case(&["v", "tag", "cancel", "t1", "trunk"], Kind::Write),
     case(&["v", "user", "default"], Kind::Write),
     case(&["v", "user", "default", "tester"], Kind::Write),
-    case(&["v", "roles", "show"], Kind::Read),
-    case(
-        &["v", "roles", "set", ".agents/*", ".claude/*"],
-        Kind::Write,
-    ),
     case(&["v", "purge", "list"], Kind::Read),
     Case {
         args: &["v", "purge", "files", "a.txt"],

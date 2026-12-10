@@ -7,9 +7,9 @@
 //! private registry ticket of the compartment (point t), and its value is the JSON array
 //! of the patterns, in order, as `serde_json` writes it with no space.
 //!
-//! [`check_pattern`] is the one grammar of a pattern. The config row
-//! `gossil-agentic-glob` of `gos v roles` uses it too, until a later slice removes that
-//! row. This module holds no storage and no I/O.
+//! [`check_pattern`] is the one grammar of a pattern. [`Claims`] tells which compartment
+//! claims a path, for `gos v add` and `gos v commit`. This module holds no storage and no
+//! I/O.
 //!
 //! ## Recommendations
 //! Keep [`check_list`] the one check of a stored list, so that the writer and the full
@@ -17,7 +17,8 @@
 use crate::glob::{Glob, Limits, glob_from_patterns};
 
 /// The list that a new compartment takes when the command names no pattern, in its order
-/// (point u). It is the list that `gos v init` writes into `gossil-agentic-glob`.
+/// (point u). `gos i init` gives it to the compartment `agent`, and until a compartment
+/// holds a pattern of it, add keeps the paths of that pattern out of every branch.
 pub const DEFAULT_PATTERNS: [&str; 4] = [".agents/*", ".claude/*", ".jlog/*", ".agent/*"];
 
 /// The largest list, in bytes of its patterns. It is the ceiling of `ignore-glob` in an add.
@@ -76,20 +77,25 @@ pub fn check_pattern(pattern: &str) -> Result<(), String> {
     Err(format!("the path pattern {pattern:?} {reason}"))
 }
 
-/// Tell whether a pattern names the folder `.gossil` of a working copy.
+/// Tell whether a pattern can name the folder `.gossil` of a working copy.
 ///
-/// The folder holds the files of Gossil, which no compartment may claim (point s). A
-/// pattern names it when its first part is `.gossil`, in any case, since a file system
-/// may ignore case. A pattern whose first part holds a wildcard, such as `*.md`, can also
-/// match a name below `.gossil/`, and is kept, because Gossil records no working file
-/// there.
+/// The folder holds the files of Gossil (point s). A
+/// pattern names it when its first part, the text before its first `/`, matches the name
+/// `.gossil` as a glob, with ASCII letters folded, since a file system may ignore case.
+/// So `.gossil/*`, `.GOSSIL`, `[.]gossil/*`, `?gossil/*`, `.g*` and `*` are refused. A
+/// pattern of a kind of working file, such as `*.notes.md`, is kept, because its first
+/// part cannot match the name `.gossil`, and Gossil records no working file below it.
 /// # Arguments
 /// * `pattern` - A pattern that [`check_pattern`] accepts.
 /// # Returns
-/// Whether the first part of the pattern is `.gossil`.
+/// Whether the first part of the pattern matches `.gossil`.
 fn names_gossil_folder(pattern: &str) -> bool {
     let first = pattern.split('/').next().unwrap_or_default();
-    first.eq_ignore_ascii_case(GOSSIL_FOLDER)
+    let folded = [first.to_ascii_lowercase()];
+    // A first part that the matcher refuses is over every ceiling, so it is refused too.
+    PathMatcher::new(&folded)
+        .and_then(|matcher| matcher.first_match(GOSSIL_FOLDER))
+        .map_or(true, |found| found.is_some())
 }
 
 /// Check a whole list.
@@ -131,7 +137,7 @@ pub fn check_list(patterns: &[String]) -> Result<(), String> {
         }
         if names_gossil_folder(pattern) {
             return Err(format!(
-                "the path pattern {pattern:?} names the folder .gossil, which holds the files of Gossil and belongs to no compartment"
+                "the path pattern {pattern:?} can match the folder .gossil, which holds the files of Gossil and belongs to no compartment; its first part, before the first /, must not match the name .gossil"
             ));
         }
         if !seen.insert(pattern.as_str()) {
@@ -281,9 +287,13 @@ impl std::fmt::Display for Overlap {
                 f,
                 "the path {path} matches the pattern {p:?} of the compartment {a} and the pattern {q:?} of the compartment {b}; two compartments may not claim one path"
             ),
-            None => write!(
+            None if p == q => write!(
                 f,
                 "the compartments {a} and {b} both hold the pattern {p:?}; two compartments may not claim one path"
+            ),
+            None => write!(
+                f,
+                "the pattern {p:?} of the compartment {a} and the pattern {q:?} of the compartment {b} differ only in letter case, so both claim the same paths; two compartments may not claim one path"
             ),
         }
     }
@@ -305,15 +315,19 @@ pub fn find_overlap<'a>(
     lists: &[(String, Vec<String>)],
     paths: impl IntoIterator<Item = &'a str>,
 ) -> Result<Option<Overlap>, String> {
-    let mut owners: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    // A pattern claims a path also with ASCII letters folded, as `Claims` does, so two
+    // patterns that differ only in case claim the same paths.
+    let mut owners: std::collections::BTreeMap<String, (&str, &String)> =
+        std::collections::BTreeMap::new();
     for (name, list) in lists {
         for pattern in list {
-            if let Some(other) = owners.insert(pattern, name)
+            if let Some((other, first)) =
+                owners.insert(pattern.to_ascii_lowercase(), (name, pattern))
                 && other != name
             {
                 return Ok(Some(Overlap {
                     path: None,
-                    first: (other.to_owned(), pattern.clone()),
+                    first: (other.to_owned(), first.clone()),
                     second: (name.clone(), pattern.clone()),
                 }));
             }
@@ -321,12 +335,16 @@ pub fn find_overlap<'a>(
     }
     let matchers = lists
         .iter()
-        .map(|(name, list)| Ok((name, list, PathMatcher::new(list)?)))
+        .map(|(name, list)| {
+            let lower: Vec<String> = list.iter().map(|p| p.to_ascii_lowercase()).collect();
+            Ok((name, list, PathMatcher::new(&lower)?))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     for path in paths {
+        let folded = path.to_ascii_lowercase();
         let mut found: Option<(&String, &String)> = None;
         for (name, list, matcher) in &matchers {
-            if let Some(index) = matcher.first_match(path)? {
+            if let Some(index) = matcher.first_match(&folded)? {
                 let pattern = &list[index];
                 match found {
                     None => found = Some((name, pattern)),
@@ -342,6 +360,178 @@ pub fn find_overlap<'a>(
         }
     }
     Ok(None)
+}
+
+/// One pattern that claims a path, with the compartment that holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Claim<'a> {
+    /// The compartment that holds the pattern, or `None` for a pattern of
+    /// [`DEFAULT_PATTERNS`] that no compartment holds yet (point u).
+    pub compartment: Option<&'a str>,
+    /// The pattern, as stored.
+    pub pattern: &'a str,
+}
+
+/// The patterns of one compartment, with a matcher of the patterns as stored and one of
+/// the patterns with ASCII letters folded to lower case.
+struct ClaimList {
+    /// The compartment, or `None` for the default patterns that no compartment holds.
+    compartment: Option<String>,
+    /// The patterns, in order.
+    patterns: Vec<String>,
+    /// The matcher of the patterns as stored.
+    exact: PathMatcher,
+    /// The matcher of the patterns with ASCII letters folded.
+    folded: PathMatcher,
+}
+
+impl ClaimList {
+    /// Build the matchers of one list.
+    /// # Arguments
+    /// * `compartment` - The compartment, or `None`.
+    /// * `patterns` - Its patterns, at least one.
+    /// # Returns
+    /// The list.
+    /// # Errors
+    /// Refuses a list over the ceilings of [`PathMatcher::new`].
+    fn new(compartment: Option<String>, patterns: Vec<String>) -> Result<Self, String> {
+        let lower: Vec<String> = patterns.iter().map(|p| p.to_ascii_lowercase()).collect();
+        Ok(Self {
+            exact: PathMatcher::new(&patterns)?,
+            folded: PathMatcher::new(&lower)?,
+            compartment,
+            patterns,
+        })
+    }
+}
+
+/// The paths that the compartments claim, which no code branch may record.
+///
+/// Each pattern of each native compartment claims the paths that it matches. So does
+/// each pattern of [`DEFAULT_PATTERNS`] that no compartment holds, until a compartment
+/// holds it (point u). A pattern also claims a path that it matches with ASCII letters
+/// folded to lower case, on every system, because a file system such as the default
+/// one of macOS ignores case, and there `.Claude/a` names the working file `.claude/a`.
+///
+/// A slice of the build order that writes the branch of a compartment records its paths
+/// there. Until then add leaves each claimed path out of every branch, and commit
+/// refuses a pending add of one.
+pub struct Claims(Vec<ClaimList>);
+
+impl Claims {
+    /// Build the claims of the compartments.
+    /// # Arguments
+    /// * `compartments` - The name and the patterns of each native compartment, in the
+    ///   order of its registry ID.
+    /// # Returns
+    /// The claims, with the default patterns that no compartment holds last.
+    /// # Errors
+    /// Refuses a list over the ceilings of [`PathMatcher::new`].
+    /// # Examples
+    /// ```
+    /// use gossil::compartment_paths::Claims;
+    /// let claims = Claims::new(&[("notes".to_owned(), vec!["notes/*".to_owned()])]).unwrap();
+    /// assert_eq!(claims.claim("notes/a.md").unwrap().unwrap().compartment, Some("notes"));
+    /// assert_eq!(claims.claim(".Claude/a").unwrap().unwrap().compartment, None);
+    /// assert!(claims.claim("src/a.rs").unwrap().is_none());
+    /// ```
+    pub fn new(compartments: &[(String, Vec<String>)]) -> Result<Self, String> {
+        let mut lists = Vec::new();
+        for (name, patterns) in compartments {
+            if !patterns.is_empty() {
+                lists.push(ClaimList::new(Some(name.clone()), patterns.clone())?);
+            }
+        }
+        let unclaimed: Vec<String> = DEFAULT_PATTERNS
+            .iter()
+            .filter(|pattern| {
+                !compartments
+                    .iter()
+                    .any(|(_, list)| list.iter().any(|held| held == *pattern))
+            })
+            .map(|pattern| (*pattern).to_owned())
+            .collect();
+        if !unclaimed.is_empty() {
+            lists.push(ClaimList::new(None, unclaimed)?);
+        }
+        Ok(Self(lists))
+    }
+
+    /// Give the first pattern that claims a path.
+    /// # Arguments
+    /// * `path` - A path from the root of the working copy.
+    /// # Returns
+    /// The claim, or `None` for a code path.
+    /// # Errors
+    /// Refuses a path over 1 MiB.
+    pub fn claim(&self, path: &str) -> Result<Option<Claim<'_>>, String> {
+        let folded = path.to_ascii_lowercase();
+        for list in &self.0 {
+            let index = match list.exact.first_match(path)? {
+                Some(index) => Some(index),
+                None => list.folded.first_match(&folded)?,
+            };
+            if let Some(index) = index {
+                return Ok(Some(Claim {
+                    compartment: list.compartment.as_deref(),
+                    pattern: &list.patterns[index],
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Give the claim of an entry of a walk. A folder is also tried with a final `/`, as
+    /// the walk of `fossil add DIR` tries a folder against `ignore-glob`.
+    /// # Arguments
+    /// * `path` - The path of the entry from the root.
+    /// * `directory` - Whether the entry is a folder.
+    /// # Returns
+    /// The claim, or `None`.
+    /// # Errors
+    /// Refuses a path over 1 MiB.
+    pub fn entry(&self, path: &str, directory: bool) -> Result<Option<Claim<'_>>, String> {
+        if let Some(claim) = self.claim(path)? {
+            return Ok(Some(claim));
+        }
+        if directory {
+            return self.claim(&format!("{path}/"));
+        }
+        Ok(None)
+    }
+
+    /// Give the claim of a path that add names. The claim is of the path, or of one of
+    /// its folders, as a walk would leave that folder out.
+    /// # Arguments
+    /// * `path` - The named path from the root.
+    /// * `directory` - Whether the path names a folder.
+    /// # Returns
+    /// The claim, or `None`.
+    /// # Errors
+    /// Refuses a path over 1 MiB.
+    pub fn named(&self, path: &str, directory: bool) -> Result<Option<Claim<'_>>, String> {
+        if let Some(claim) = self.entry(path, directory)? {
+            return Ok(Some(claim));
+        }
+        for (end, _) in path.match_indices('/') {
+            if let Some(claim) = self.entry(&path[..end], true)? {
+                return Ok(Some(claim));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Give every pattern, each once, in the order of the claims.
+    /// # Returns
+    /// The patterns.
+    pub fn patterns(&self) -> Vec<&str> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.0
+            .iter()
+            .flat_map(|list| list.patterns.iter().map(String::as_str))
+            .filter(|pattern| seen.insert(*pattern))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -373,11 +563,29 @@ mod tests {
     /// patterns, and keeps a wildcard that could match below `.gossil/`.
     #[test]
     fn a_list_refuses_the_gossil_folder_and_repeats() {
-        for bad in [".gossil", ".gossil/*", ".GOSSIL/x", ".Gossil/capture/*"] {
+        for bad in [
+            ".gossil",
+            ".gossil/*",
+            ".GOSSIL/x",
+            ".Gossil/capture/*",
+            "[.]gossil/*",
+            "?gossil/*",
+            "[.]GOSSIL",
+            ".g*",
+            "*",
+            "*/x",
+            ".gossi[l]/checkout.json",
+        ] {
             let error = check_list(&[bad.to_owned()]).unwrap_err();
             assert!(error.contains("folder .gossil"), "{bad}: {error}");
         }
-        for good in ["*", "*.notes.md", ".gossil-notes/*", ".g*"] {
+        for good in [
+            "*.notes.md",
+            "*.json",
+            ".gossil-notes/*",
+            "gossil/*",
+            "[a-z]gossil/*",
+        ] {
             assert!(check_list(&[good.to_owned()]).is_ok(), "{good}");
         }
         let many: Vec<String> = (0..=PATTERNS).map(|n| n.to_string()).collect();
@@ -424,6 +632,7 @@ mod tests {
     #[test]
     fn the_matcher_gives_the_first_match() {
         let matcher = PathMatcher::new(&["a/*".to_owned(), "*.md".to_owned()]).unwrap();
+        assert!(check_list(&["a/*".to_owned(), "*.md".to_owned()]).is_ok());
         assert_eq!(matcher.first_match("a/b.md").unwrap(), Some(0));
         assert_eq!(matcher.first_match("x/y/z.md").unwrap(), Some(1));
         assert_eq!(matcher.first_match("b").unwrap(), None);
@@ -460,6 +669,31 @@ mod tests {
         let found = find_overlap(&same, []).unwrap().unwrap();
         assert_eq!(found.path, None);
         assert!(found.to_string().contains("both hold the pattern"));
+        // Two patterns that differ only in case claim the same paths.
+        let folded = find_overlap(
+            &[
+                ("a".to_owned(), vec![".claude/*".to_owned()]),
+                ("b".to_owned(), vec![".CLAUDE/*".to_owned()]),
+            ],
+            std::iter::empty(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            folded.to_string().contains("differ only in letter case"),
+            "{folded}"
+        );
+        // A known path that two patterns meet only with case folded.
+        let path = find_overlap(
+            &[
+                ("a".to_owned(), vec!["notes/*".to_owned()]),
+                ("b".to_owned(), vec!["*.MD".to_owned()]),
+            ],
+            ["notes/plan.md"],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(path.path.as_deref(), Some("notes/plan.md"));
     }
 
     /// A list holds no pattern that `--paths-from` would drop or refuse, so the output of
@@ -485,5 +719,59 @@ mod tests {
         assert!(find_overlap(&lists, ["x"]).is_err());
         let long = vec!["a".repeat(PATTERN_BYTES); LIST_BYTES / PATTERN_BYTES + 1];
         assert!(PathMatcher::new(&long).is_err());
+    }
+
+    /// A claim names the compartment of its pattern, the default patterns that no
+    /// compartment holds claim their paths with no compartment, a pattern claims a path
+    /// in any letter case, and a named path is claimed by a pattern of one of its folders.
+    #[test]
+    fn claims_name_the_compartment_and_ignore_case() {
+        let claims = Claims::new(&[
+            ("agent".to_owned(), vec![".claude/*".to_owned()]),
+            ("empty".to_owned(), vec![]),
+            (
+                "notes".to_owned(),
+                vec!["Notes/*".to_owned(), "*.plan.md".to_owned()],
+            ),
+        ])
+        .unwrap();
+        let owner = |path: &str| {
+            claims
+                .claim(path)
+                .unwrap()
+                .map(|claim| (claim.compartment, claim.pattern))
+        };
+        assert_eq!(owner(".claude/a"), Some((Some("agent"), ".claude/*")));
+        assert_eq!(owner(".CLAUDE/a"), Some((Some("agent"), ".claude/*")));
+        assert_eq!(owner("notes/a"), Some((Some("notes"), "Notes/*")));
+        assert_eq!(owner("src/x.PLAN.md"), Some((Some("notes"), "*.plan.md")));
+        assert_eq!(owner(".Agents/x"), Some((None, ".agents/*")));
+        assert_eq!(owner(".jlog/x"), Some((None, ".jlog/*")));
+        assert_eq!(owner("src/a.rs"), None);
+        assert_eq!(owner(".claude"), None);
+        assert!(claims.entry(".claude", true).unwrap().is_some());
+        assert!(claims.entry(".claude", false).unwrap().is_none());
+        assert!(claims.named(".Claude/deep/x", false).unwrap().is_some());
+        assert!(claims.named("notes", true).unwrap().is_some());
+        assert!(claims.named("src/notes", true).unwrap().is_none());
+        assert_eq!(
+            claims.patterns(),
+            [
+                ".claude/*",
+                "Notes/*",
+                "*.plan.md",
+                ".agents/*",
+                ".jlog/*",
+                ".agent/*"
+            ]
+        );
+        assert!(claims.claim(&"a".repeat(LIST_BYTES + 1)).is_err());
+        let all: Vec<String> = DEFAULT_PATTERNS.iter().map(|p| (*p).to_owned()).collect();
+        let held = Claims::new(&[("agent".to_owned(), all)]).unwrap();
+        assert_eq!(held.patterns(), DEFAULT_PATTERNS);
+        assert!(
+            held.0.iter().all(|list| list.compartment.is_some()),
+            "no default pattern is left without a compartment"
+        );
     }
 }

@@ -2642,7 +2642,13 @@ fn a_stock_tag_of_the_root() {
 fn a_private_tag_at_noon_after_a_stock_arrival() {
     let f = Fixture::gossil();
     f.apply("arrival-tag-root");
-    let noon = "2026-12-09T12:00:00";
+    // The first noon after the newest event, which a capture of the patch dates by the
+    // clock. A whole Julian day is noon UTC.
+    let noon = one(
+        &f.repo,
+        "SELECT strftime('%Y-%m-%dT%H:%M:%S', CAST(max(mtime) AS INTEGER)+1) FROM event",
+    );
+    let noon = noon.as_str();
     let tag = [
         "tag",
         "add",
@@ -3199,7 +3205,7 @@ fn verify_refuses_stock_rows_that_differ() {
         ),
         (
             "pull-order",
-            "UPDATE tag SET tagid=22 WHERE tagid=21; UPDATE tagxref SET tagid=22 WHERE tagid=21",
+            "UPDATE tagxref SET tagid=(SELECT max(tagid)+1 FROM tag) WHERE tagid=21; UPDATE tag SET tagid=(SELECT max(tagid)+1 FROM tag) WHERE tagid=21",
             "recording native projection differs",
         ),
         (
@@ -3753,7 +3759,8 @@ fn the_rows_of_a_stock_ticket_rebuild_are_admitted() {
         &f.repo,
         "SELECT tkt_id FROM ticket ORDER BY tkt_ctime,tkt_uuid",
     );
-    assert_eq!(order, ["3", "2", "1"]);
+    // The project, the compartment agent of `gos i init` and the two tasks.
+    assert_eq!(order, ["4", "3", "2", "1"]);
     writes_go_on(&f, 3);
 }
 
@@ -3770,7 +3777,7 @@ fn a_ticket_row_that_replay_does_not_give_is_refused() {
         ),
         (
             "a ticketchng row",
-            "UPDATE ticketchng SET tkt_id=CASE tkt_id WHEN 1 THEN 2 WHEN 2 THEN 1 ELSE tkt_id END",
+            "UPDATE ticketchng SET tkt_id=CASE tkt_id WHEN (SELECT tkt_id FROM ticket WHERE gossil_kind='project') THEN (SELECT min(tkt_id) FROM ticket WHERE gossil_kind='task') WHEN (SELECT min(tkt_id) FROM ticket WHERE gossil_kind='task') THEN (SELECT tkt_id FROM ticket WHERE gossil_kind='project') ELSE tkt_id END",
             "stored issue rows differ from the ticket artifact",
         ),
     ] {
@@ -3852,7 +3859,11 @@ fn a_stock_crosslink_of_each_artifact_is_admitted() {
     let f = Fixture::new();
     let before = f.snapshot();
     let repo = f.repo.to_str().unwrap().to_owned();
-    let others = "SELECT b.uuid FROM blob b WHERE b.size>=0 AND NOT EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=b.rid AND t.tagname GLOB 'tkt-*')";
+    // Leave out each ticket, and each attachment: Fossil's crosslink of an attachment
+    // inserts its row under the RID, so a second crosslink of any attachment, even one that
+    // stock `fossil attachment add` wrote, fails on `attachment.attachid` and changes
+    // nothing. The carrier of the compartment `agent` of `gos i init` is one.
+    let others = "SELECT b.uuid FROM blob b WHERE b.size>=0 AND NOT EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=b.rid AND t.tagname GLOB 'tkt-*') AND NOT EXISTS(SELECT 1 FROM attachment a WHERE a.attachid=b.rid)";
     for hash in rows(&f.repo, others) {
         ok(
             f.fossil(&f.home, &["test-crosslink", &hash, "-R", &repo]),

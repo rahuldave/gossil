@@ -374,7 +374,7 @@ fn each_form_binds_the_open_checkout() {
         assert_eq!(value["checkout_id"], "work");
         let ticket = rows(
             &repo,
-            "SELECT t.gossil_kind,t.gest_id,c.tkt_user FROM ticket t JOIN ticketchng c USING(tkt_id)",
+            "SELECT t.gossil_kind,t.gest_id,c.tkt_user FROM ticket t JOIN ticketchng c USING(tkt_id) WHERE t.gossil_kind='project'",
         );
         assert_eq!(
             ticket,
@@ -385,20 +385,29 @@ fn each_form_binds_the_open_checkout() {
             ]]
         );
         assert_eq!(
+            // The project ticket, and the ticket, payload and carrier of the
+            // compartment agent.
             rows(&repo, "SELECT count(*) FROM private"),
-            [vec![Value::Integer(1)]]
+            [vec![Value::Integer(4)]]
         );
         assert_eq!(
             rows(&repo, "SELECT storage_version FROM g_storage"),
-            [vec![Value::Integer(14)]]
+            [vec![Value::Integer(15)]]
         );
-        // CMP-T01: after `gos i init` the file holds the compartments `main` and `issues`.
+        // CMP-T01: after `gos i init` the file holds the compartments `main` and `issues`,
+        // and the compartment `agent` of point u.
         assert_eq!(
             rows(
                 &repo,
                 "SELECT c.name,c.role,c.store,c.compartment_id=s.repository_id FROM g_compartment c, g_storage s ORDER BY c.name"
             ),
             [
+                vec![
+                    Value::Text("agent".into()),
+                    Value::Text("agentic".into()),
+                    Value::Text("native".into()),
+                    Value::Integer(0)
+                ],
                 vec![
                     Value::Text("issues".into()),
                     Value::Text("issues".into()),
@@ -557,7 +566,7 @@ fn refusals_on_an_open_checkout_keep_every_byte() {
         (
             "older",
             78,
-            "is at catalog 4, and this build needs catalog 14.",
+            "is at catalog 4, and this build needs catalog 15.",
         ),
         (
             "login",
@@ -808,8 +817,10 @@ fn init_binds_the_one_live_project() {
         [vec![Value::Integer(1)]]
     );
     assert_eq!(
+        // The project ticket, and the ticket, payload and carrier of the compartment
+        // agent.
         rows(&repo, "SELECT count(*) FROM private"),
-        [vec![Value::Integer(1)]]
+        [vec![Value::Integer(4)]]
     );
 }
 
