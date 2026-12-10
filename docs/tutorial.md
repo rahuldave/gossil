@@ -61,7 +61,7 @@ version:
 
 ```text
 $ gos --version
-gossil 0.61.1
+gossil 0.62.0
 ```
 
 `gos` is a short name for `gossil`. The group `v`, short for `vcs`, holds the commands for files, and the
@@ -930,6 +930,38 @@ work. The [command reference](cli.md#register-a-git-repository) gives the refusa
 From now on, `gos v add` refuses every path in this working copy, because Git holds the code here. A later
 release tracks the agentic working files of a Git worktree.
 
+## Make a compartment for the working files of the agents
+
+A compartment is a named set of path patterns, such as `.claude/*`, for the working files that an agent
+writes. `gos v compartment new` makes a private one. With no `--path`, it takes the four patterns of the
+path roles:
+
+```text
+$ gos v compartment new agent
+made the compartment agent: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
+path patterns: 4
+  .agents/*
+  .claude/*
+  .jlog/*
+  .agent/*
+$ gos v compartment list
+main	code	native	shared	caeb2e5696fe8fdf5fda9f369102245231429e9f
+issues	issues	gest	private	lzwvnyntnrnnxryxkouussvmrmspvovl
+agent	agentic	native	private	ponqzkrsmwyxlnvoxqtzlnkutyowqmrs
+hello	code	git	private	wvokslxqkzqtkoxpmnlotklqmskxwxlk
+$ gos v compartment show agent --paths
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+```
+
+`main` holds the code and is shared. `issues` holds the tasks, and `hello` is the Git repository of the
+section above. Two compartments may not claim one path, so `new` refuses a pattern that another
+compartment holds. This release only makes, lists and shows compartments. A later release lets `gos v add`
+and `gos v commit` use them. The [command reference](cli.md#make-a-compartment) gives the options and the
+refusals.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1334,8 +1366,9 @@ The features below are planned, and this build does not have them. Look for them
   It cannot merge a branch.
 - **Renames.** Remove the old path with `gos v rm`, and add the new one.
 - **A private working file beside shared ones.** Each check-in is public or private as a whole, by its
-  branch. To keep the notes of an agent out of `trunk`, commit them on a private branch. A later step
-  adds compartments, which keep the private working files of a working copy beside the shared ones.
+  branch. To keep the notes of an agent out of `trunk`, commit them on a private branch.
+  `gos v compartment new` makes a compartment with its path patterns, but no command uses the patterns
+  yet. A later step lets add and commit keep the working files of a compartment beside the shared ones.
 - **Sync, clone, pull and push.** Use a stock Fossil clone, as the section on sharing shows.
 - **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
   cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot

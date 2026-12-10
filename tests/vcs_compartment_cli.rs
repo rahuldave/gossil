@@ -1,0 +1,548 @@
+//! Check `gos v compartment new`, `list` and `show` on the real binary.
+//!
+//! Each test makes a scratch repository with one open checkout and, when it needs one,
+//! a bound Gest project. The ignored test reads the repository with the pinned Fossil in
+//! `GOSSIL_FOSSIL_REFERENCE`, which `just tutorial-fossil` runs.
+use std::ffi::OsStr;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+/// Run `gos` in `cwd`, with `input` on standard input.
+/// # Arguments
+/// * `home` - The fixture home.
+/// * `cwd` - The folder of the command.
+/// * `args` - The arguments after the executable.
+/// * `input` - The bytes of standard input.
+/// # Returns
+/// The finished process.
+fn gos_with(home: &Path, cwd: &Path, args: &[&str], input: &[u8]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gos"));
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|key| key.starts_with("GEST_") || key.starts_with("GIT_"))
+        {
+            command.env_remove(key);
+        }
+    }
+    let mut child = command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("XDG_DATA_HOME", home)
+        .env("GOSSIL_USER", "tester")
+        .current_dir(cwd)
+        .args(args.iter().map(OsStr::new))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Run `gos` in the checkout root.
+fn run(home: &Path, args: &[&str]) -> Output {
+    gos_with(home, &home.join("root"), args, b"")
+}
+
+/// Run `gos` in the checkout root and require success.
+/// # Returns
+/// Standard output.
+fn gos(home: &Path, args: &[&str]) -> String {
+    let output = run(home, args);
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Run `gos` in the checkout root and require a failure.
+/// # Returns
+/// The exit status and standard error.
+fn refused(home: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let output = run(home, args);
+    assert!(!output.status.success(), "{args:?} passed");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// Make a fixture home with the repository `repo` and the open checkout `root`, with a
+/// bound project when `project` is true.
+/// # Returns
+/// The scratch folder and the canonical home.
+fn fixture(project: bool) -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::Builder::new()
+        .prefix("gossil-compartment-")
+        .tempdir()
+        .unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    std::fs::create_dir(home.join("root")).unwrap();
+    let repo = home.join("repo");
+    gos(&home, &["v", "init", repo.to_str().unwrap()]);
+    gos(
+        &home,
+        &[
+            "v",
+            "open",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--checkout",
+            "work",
+            "--root",
+            ".",
+        ],
+    );
+    if project {
+        gos(&home, &["i", "init"]);
+    }
+    (temp, home)
+}
+
+/// Write a working file below the checkout root, with its folders.
+fn put(home: &Path, path: &str, text: &str) {
+    let path = home.join("root").join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Give the registry ID that the first line of `compartment new` names.
+fn id_of(made: &str) -> String {
+    let first = made.lines().next().unwrap();
+    let start = first.find("id ").unwrap() + 3;
+    first[start..start + 32].to_owned()
+}
+
+/// `new` with no pattern takes the default list, `list` and `show` print each field, and
+/// `show --paths` gives a list that `--paths-from` reads back. `verify` passes, and
+/// `source list` leaves out a native compartment.
+#[test]
+fn new_list_and_show_a_compartment() {
+    let (_temp, home) = fixture(true);
+    let made = gos(&home, &["v", "compartment", "new", "agent"]);
+    let id = id_of(&made);
+    assert_eq!(
+        made,
+        format!(
+            "made the compartment agent: id {id}, role agentic, store native, private\npath patterns: 4\n  .agents/*\n  .claude/*\n  .jlog/*\n  .agent/*\n"
+        )
+    );
+    let listed = gos(&home, &["v", "compartment", "list"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 3, "{listed}");
+    assert!(
+        lines[0].starts_with("main\tcode\tnative\tshared\t"),
+        "{listed}"
+    );
+    assert!(
+        lines[1].starts_with("issues\tissues\tgest\tprivate\t"),
+        "{listed}"
+    );
+    assert_eq!(lines[2], format!("agent\tagentic\tnative\tprivate\t{id}"));
+    let shown = gos(&home, &["v", "compartment", "show", "agent"]);
+    assert!(shown.starts_with(&format!(
+        "name: agent\nid: {id}\nrole: agentic\nstore: native\nprivacy: private\nticket: "
+    )));
+    assert!(shown.ends_with("path patterns: 4\n  .agents/*\n  .claude/*\n  .jlog/*\n  .agent/*\n"));
+    let main = gos(&home, &["v", "compartment", "show", "main"]);
+    assert!(main.contains("privacy: shared\n"), "{main}");
+    assert!(main.contains("every path that no pattern of another compartment matches"));
+    assert_eq!(
+        gos(&home, &["v", "compartment", "show", "agent", "--paths"]),
+        ".agents/*\n.claude/*\n.jlog/*\n.agent/*\n"
+    );
+    // A list in the form of `.gitignore`, from standard input, with comments and blanks.
+    let made = gos_with(
+        &home,
+        &home.join("root"),
+        &["v", "compartment", "new", "notes", "--paths-from", "-"],
+        b"# notes of the agent\n\nnotes/*\n*.scratch\n",
+    );
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let printed = gos(&home, &["v", "compartment", "show", "notes", "--paths"]);
+    assert_eq!(printed, "notes/*\n*.scratch\n");
+    std::fs::write(home.join("list"), &printed).unwrap();
+    let again = gos(
+        &home,
+        &[
+            "v",
+            "compartment",
+            "show",
+            "notes",
+            "--paths",
+            "--repository",
+            home.join("repo").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(again, printed);
+    let verified = gos(
+        &home,
+        &[
+            "v",
+            "verify",
+            "--repository",
+            home.join("repo").to_str().unwrap(),
+        ],
+    );
+    assert!(verified.starts_with("verified:"), "{verified}");
+    assert_eq!(gos(&home, &["v", "source", "list"]), "");
+    // The task commands leave out a compartment, as they leave out a registry entry.
+    let tasks = gos(&home, &["i", "task", "list", "--json"]);
+    assert!(!tasks.contains(&id), "{tasks}");
+}
+
+/// Each refusal names its cause, and leaves the registry as it was.
+#[test]
+fn new_refuses_each_bad_request() {
+    let (_temp, home) = fixture(false);
+    let (code, text) = refused(&home, &["v", "compartment", "new", "agent"]);
+    assert_eq!(code, Some(78));
+    assert!(text.contains("run gos i init first"), "{text}");
+    gos(&home, &["i", "init"]);
+    for (args, status, expected) in [
+        (&["new", "main"][..], 64, "fixed name"),
+        (&["new", "a", "--path", ".gossil/*"][..], 64, ".gossil"),
+        (&["new", "a", "--path", ".GOSSIL"][..], 64, ".gossil"),
+        (&["new", "a", "--path", "/x"][..], 64, ""),
+        (&["new", "a", "--path", "#x/*"][..], 64, "--paths-from"),
+        (&["new", "a", "--path", "!x/*"][..], 64, "--paths-from"),
+        (&["new", "a", "--path", " x/*"][..], 64, "--paths-from"),
+        (
+            &["new", "a", "--role", "code"][..],
+            64,
+            "only --role agentic",
+        ),
+        (
+            &["new", "a", "--paths-from", "none"][..],
+            74,
+            "cannot be read",
+        ),
+        (&["show", "ghost"][..], 78, "no compartment is named ghost"),
+        (
+            &["show", "main", "--paths"][..],
+            69,
+            "has no list of path patterns",
+        ),
+        (&["frob"][..], 64, "Usage:"),
+    ] {
+        let mut full = vec!["v", "compartment"];
+        full.extend_from_slice(args);
+        let (code, text) = refused(&home, &full);
+        assert_eq!(code, Some(status), "{args:?}: {text}");
+        assert!(text.contains(expected), "{args:?}: {text}");
+    }
+    gos(
+        &home,
+        &["v", "compartment", "new", "agent", "--path", "a/*"],
+    );
+    let before = gos(&home, &["v", "compartment", "list"]);
+    let (code, text) = refused(
+        &home,
+        &["v", "compartment", "new", "agent", "--path", "b/*"],
+    );
+    assert_eq!(code, Some(78));
+    assert!(
+        text.contains("the compartment agent already exists"),
+        "{text}"
+    );
+    let (code, text) = refused(
+        &home,
+        &["v", "compartment", "new", "other", "--path", "a/*"],
+    );
+    assert_eq!(code, Some(78));
+    assert!(
+        text.contains("the compartments agent and other both hold the pattern \"a/*\""),
+        "{text}"
+    );
+    assert_eq!(gos(&home, &["v", "compartment", "list"]), before);
+}
+
+/// A new pattern that meets a pattern of another compartment on a tracked path or on a
+/// working file is refused. A tracked working file that one new pattern matches is listed,
+/// and the default list leaves out a pattern that another compartment holds.
+#[test]
+fn two_compartments_may_not_claim_one_path() {
+    let (_temp, home) = fixture(true);
+    put(&home, "notes/plan.md", "plan\n");
+    put(&home, "draft/x.txt", "x\n");
+    gos(&home, &["v", "add", "--path", "notes"]);
+    gos(&home, &["v", "commit", "-m", "notes"]);
+    let made = gos(
+        &home,
+        &["v", "compartment", "new", "notes", "--path", "notes/*"],
+    );
+    assert!(
+        made.contains("NOTE: the tracked working file notes/plan.md matches a pattern of notes, and stays on the branch that records it"),
+        "{made}"
+    );
+    let (code, text) = refused(&home, &["v", "compartment", "new", "md", "--path", "*.md"]);
+    assert_eq!(code, Some(78));
+    assert!(
+        text.contains("the path notes/plan.md matches the pattern \"notes/*\" of the compartment notes and the pattern \"*.md\" of the compartment md"),
+        "{text}"
+    );
+    gos(
+        &home,
+        &["v", "compartment", "new", "draft", "--path", "draft/*"],
+    );
+    let (code, text) = refused(
+        &home,
+        &["v", "compartment", "new", "text", "--path", "*.txt"],
+    );
+    assert_eq!(code, Some(78));
+    assert!(text.contains("the path draft/x.txt"), "{text}");
+    gos(
+        &home,
+        &["v", "compartment", "new", "claude", "--path", ".claude/*"],
+    );
+    let made = gos(&home, &["v", "compartment", "new", "agent"]);
+    assert!(
+        made.contains("path patterns: 3\n  .agents/*\n  .jlog/*\n  .agent/*\n"),
+        "{made}"
+    );
+    assert!(
+        made.contains(
+            "NOTE: the compartment claude holds the pattern .claude/*, so agent does not take it"
+        ),
+        "{made}"
+    );
+    // A later working file that two older compartments match stops neither `verify` nor
+    // a new compartment of other patterns.
+    put(&home, "draft/y.md", "y\n");
+    gos(
+        &home,
+        &["v", "compartment", "new", "mdnotes", "--path", "*.mdx"],
+    );
+    put(&home, "draft/z.mdx", "z\n");
+    gos(
+        &home,
+        &["v", "compartment", "new", "other", "--path", "other/*"],
+    );
+    let verified = gos(
+        &home,
+        &[
+            "v",
+            "verify",
+            "--repository",
+            home.join("repo").to_str().unwrap(),
+        ],
+    );
+    assert!(verified.starts_with("verified:"), "{verified}");
+}
+
+/// Each executable and group name runs `compartment`, and the help names it.
+#[test]
+fn every_executable_and_group_name_runs_compartment() {
+    let (_temp, home) = fixture(true);
+    for (exe, group) in [
+        ("gos", "v"),
+        ("gos", "vcs"),
+        ("gossil", "v"),
+        ("gossil", "vcs"),
+    ] {
+        let binary = if exe == "gos" {
+            env!("CARGO_BIN_EXE_gos")
+        } else {
+            env!("CARGO_BIN_EXE_gossil")
+        };
+        let output = Command::new(binary)
+            .env("HOME", &home)
+            .current_dir(home.join("root"))
+            .args([group, "compartment", "list"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{exe} {group}");
+        assert!(String::from_utf8_lossy(&output.stdout).starts_with("main\t"));
+    }
+    let help = gos(&home, &["v", "compartment", "--help"]);
+    assert!(
+        help.starts_with("Usage: gossil vcs compartment new NAME"),
+        "{help}"
+    );
+    let group = gos(&home, &["v", "--help"]);
+    assert!(group.contains("compartment"), "{group}");
+}
+
+/// A config row of a private compartment, which no command writes, stops `verify` and
+/// `list`.
+#[test]
+fn a_config_row_of_a_private_compartment_is_refused() {
+    let (_temp, home) = fixture(true);
+    gos(&home, &["v", "compartment", "new", "agent"]);
+    let repo = home.join("repo");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let db = libsql::Builder::new_local(&repo).build().await.unwrap();
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO config(name,value,mtime) VALUES('gossil-compartment:agent','{}',0)",
+            (),
+        )
+        .await
+        .unwrap();
+    });
+    let (code, text) = refused(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    assert_eq!(code, Some(74), "{text}");
+    assert!(text.contains("names a private compartment"), "{text}");
+    for args in [
+        &["v", "compartment", "list"][..],
+        &["v", "compartment", "show", "agent"],
+    ] {
+        let (code, text) = refused(&home, args);
+        assert_eq!(code, Some(74), "{text}");
+        assert!(text.contains("names a private compartment"), "{text}");
+    }
+}
+
+/// Each command outside a checkout, with no `--repository`, names the way out, and `new`
+/// refuses a checkout whose repository is gone.
+#[test]
+fn commands_outside_a_checkout_name_the_way_out() {
+    let (_temp, home) = fixture(true);
+    for args in [
+        &["v", "compartment", "list"][..],
+        &["v", "compartment", "show", "main"],
+        &["v", "compartment", "new", "agent"],
+    ] {
+        let output = gos_with(&home, &home, args, b"");
+        assert_eq!(output.status.code(), Some(78), "{args:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("no checkout holds"), "{args:?}: {text}");
+    }
+    std::fs::rename(home.join("repo"), home.join("moved")).unwrap();
+    let (code, text) = refused(&home, &["v", "compartment", "new", "agent"]);
+    assert_ne!(code, Some(0), "{text}");
+    assert!(!text.is_empty());
+}
+
+#[path = "support/closed_stdout.rs"]
+mod closed_stdout;
+
+/// A closed standard output exits 74, after the write.
+#[test]
+fn a_closed_stdout_exits_74() {
+    let (_temp, home) = fixture(true);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gos"));
+    command
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_DATA_HOME", &home)
+        .env("GOSSIL_USER", "tester")
+        .current_dir(home.join("root"))
+        .args(["v", "compartment", "new", "agent"]);
+    let output = closed_stdout::configure(command).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(74), "{stderr}");
+    assert!(stderr.starts_with("gossil: stdout failed: "), "{stderr}");
+    assert!(gos(&home, &["v", "compartment", "list"]).contains("\nagent\t"));
+}
+
+/// Run the pinned Fossil.
+fn fossil(home: &Path, cwd: &Path, args: &[&str]) -> String {
+    let output = Command::new("jlog")
+        .arg("run")
+        .arg(std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HOME", home)
+        .env("FOSSIL_HOME", home)
+        .env("USER", "tester")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "fossil {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Stock Fossil reads a repository with compartments. Its integrity check passes, a
+/// rebuild keeps the ticket column `gossil_paths` and the config row of `main`, and
+/// neither clone form, `FILE` or `file://`, holds the name, the ID, the ticket or a
+/// pattern of a private compartment.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn stock_fossil_clones_hold_no_private_compartment() {
+    let (_temp, home) = fixture(true);
+    let name = "zqcompartmentxv";
+    let pattern = "zqpatternxv/*";
+    let made = gos(&home, &["v", "compartment", "new", name, "--path", pattern]);
+    let id = id_of(&made);
+    let shown = gos(&home, &["v", "compartment", "show", name]);
+    let ticket = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("ticket: "))
+        .unwrap()
+        .to_owned();
+    let repo = home.join("repo");
+    let integrity = home.join("integrity");
+    std::fs::copy(&repo, &integrity).unwrap();
+    let checked = fossil(
+        &home,
+        &home,
+        &["test-integrity", "-R", integrity.to_str().unwrap()],
+    );
+    assert!(checked.contains("0 errors"), "{checked}");
+    let rebuilt = home.join("rebuilt");
+    std::fs::copy(&repo, &rebuilt).unwrap();
+    fossil(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
+    let rows = fossil(
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            rebuilt.to_str().unwrap(),
+            "SELECT name FROM config WHERE name GLOB 'gossil-compartment:*'; SELECT gossil_paths FROM ticket WHERE gossil_paths IS NOT NULL",
+        ],
+    );
+    assert_eq!(
+        rows,
+        format!("gossil-compartment:main\n[\"{pattern}\"]\n"),
+        "{rows}"
+    );
+    let url = format!("file://{}", repo.display());
+    for (source, clone) in [
+        (repo.to_str().unwrap(), "clone-file"),
+        (url.as_str(), "clone-url"),
+    ] {
+        let clone = home.join(clone);
+        fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
+        let bytes = std::fs::read(&clone).unwrap();
+        for secret in [name, pattern, id.as_str(), ticket.as_str()] {
+            assert!(
+                !bytes
+                    .windows(secret.len())
+                    .any(|window| window == secret.as_bytes()),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        let config = fossil(
+            &home,
+            &home,
+            &[
+                "sql",
+                "-R",
+                clone.to_str().unwrap(),
+                "SELECT name FROM config WHERE name GLOB 'gossil-compartment:*'",
+            ],
+        );
+        assert_eq!(config, "gossil-compartment:main\n");
+    }
+}

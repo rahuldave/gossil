@@ -1,4 +1,4 @@
-//! Run the full proof of a catalog 13 repository, or the proof of one issue, on demand.
+//! Run the full proof of a catalog 14 repository, or the proof of one issue, on demand.
 //!
 //! [`LocalOwnerRepository::verify`] replays each check-in and each issue artifact,
 //! and compares each native and typed table with that replay.

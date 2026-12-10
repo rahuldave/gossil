@@ -188,7 +188,7 @@ runs every read command beside a held write lock and beside a commit, and checks
 changes a byte of the repository.
 
 The unit controls in `tests/support/product_issue_read.rs` check the parsers, the lookup, the selection
-and the exact bytes of each printer. Further controls build a catalog 13 repository through the library,
+and the exact bytes of each printer. Further controls build a catalog 14 repository through the library,
 with a project and four tasks, two of them after a private check-in. Then they run both handlers and
 check:
 

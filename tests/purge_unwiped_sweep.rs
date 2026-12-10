@@ -164,6 +164,12 @@ const CASES: &[Case] = &[
     ),
     case(&["v", "source", "list"], Kind::Read),
     case(
+        &["v", "compartment", "new", "sweep", "--path", "sweep/*"],
+        Kind::Write,
+    ),
+    case(&["v", "compartment", "list"], Kind::Read),
+    case(&["v", "compartment", "show", "main"], Kind::Read),
+    case(
         &["v", "lock", "--status", "--repository", "{repo}"],
         Kind::Read,
     ),

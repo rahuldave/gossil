@@ -827,6 +827,8 @@ mod vcs_branch;
 mod vcs_cat;
 /// Close a checkout with `close`.
 mod vcs_close;
+/// Make, list and show compartments with `compartment new`, `list` and `show`.
+mod vcs_compartment;
 /// Show the changes of tracked files with `diff`.
 mod vcs_diff;
 /// Adapt authenticated current checkout information for product executables.
@@ -867,6 +869,7 @@ pub mod native_date;
 /// Emit bounded task creation ticket bytes.
 pub mod task_ticket;
 
+pub mod compartment_paths;
 /// Bounded Fossil glob parsing, matching and SQL expression construction.
 pub mod glob;
 

@@ -418,6 +418,24 @@ their own. The [command reference](cli.md#temporary-rules-of-add-until-compartme
 add, and its section [choose the agentic paths](cli.md#choose-the-agentic-paths) gives the rules of
 the patterns.
 
+## Make a compartment
+
+A compartment is a named set of path patterns for the working files of an agent. Make one in a
+checkout with a project from `gos i init`, then list the compartments and show the patterns:
+
+```sh
+gos v compartment new agent
+gos v compartment new notes --path 'notes/*' --path '*.plan'
+gos v compartment list
+gos v compartment show notes --paths
+```
+
+With no `--path`, `new` takes `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`, less each pattern that
+another compartment holds. `--paths-from FILE` reads the patterns from a working file in the form of
+`.gitignore`. Each compartment of `new` is private, so a stock clone holds none of it. Two compartments
+may not claim one path. In this build no other command reads the patterns, and the rules of add above
+still hold. The [command reference](cli.md#make-a-compartment) gives the refusals.
+
 ## Register the Git repository of your code
 
 Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Gossil then
