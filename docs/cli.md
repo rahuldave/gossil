@@ -953,6 +953,9 @@ the registered root when the command runs there. Add and rm print each path from
 registered root, and status prints each path from the current folder.
 
 Status accepts no paths. It takes `--hash` at most once, with no value, as `fossil status --hash` does.
+It takes `--compartment NAME` at most once. Status lists the working files of each compartment in a
+group of its own, as the section [Read the code and the compartments](#read-the-code-and-the-compartments)
+says.
 
 Add also takes `--dotfiles`, `--ignore CSG` and `--clean CSG`, each at most once.
 They change only the walk of a directory, as
@@ -1800,7 +1803,9 @@ the locator. It takes `--path PATH` once for each file, and `-r` or
 
 With no `-r`, cat reads the version that the checkout is at, as Fossil does. `-r`
 takes the version names of [update](#update-or-check-out-a-version), so cat reads
-any version of any branch, or the shared root. `current` names the version of the
+any version of any branch, or the shared root. Cat also reads the working files of each
+compartment, and takes `--compartment NAME`, as the section
+[Read the code and the compartments](#read-the-code-and-the-compartments) says. `current` names the version of the
 checkout, and `prev` and `next` count from it. As in `fossil cat`, `tip` names the
 newest check-in.
 
@@ -1826,6 +1831,7 @@ Cat refuses these cases:
 | A path that the version does not hold, with no `-r` | 1 | `no such file: PATH`, as in Fossil |
 | A path that the version does not hold, with `-r VERSION` | 1 | `file PATH does not exist in check-in VERSION`, as in Fossil |
 | An unknown or ambiguous version name | 1 | The message of `update` |
+| A `--compartment` name that no compartment of working files has | 1 | `no compartment is named "NAME"`, or names the compartment |
 | A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
 | No `--path`, or a file named without `--path` | 1 | The usage line |
 | `-o`, `--out` or `-R` of `fossil cat`, also in the form `--out=FILE` | 69 | Names the option |
@@ -1861,6 +1867,10 @@ place of the working files. With neither `-r` nor `--from`, diff compares the ve
 that the checkout is at with the working files. `--from` and `--to` take the version names of
 [update](#update-or-check-out-a-version), as `cat` does. `--to` needs `--from`, as in
 Fossil.
+
+Diff shows the working files of each compartment after the code, and takes
+`--compartment NAME`, as the section
+[Read the code and the compartments](#read-the-code-and-the-compartments) says.
 
 A path is relative to the current folder, as in `cat`. A folder shows the files
 below it, and `.` shows every file. With no `--path`, diff shows every file. As in
@@ -1941,6 +1951,7 @@ Diff refuses these cases:
 | A changed file that diff cannot open | 1 | `cannot open FULLPATH for reading`, as in Fossil |
 | `--to` with no `--from` | 1 | `must use --from if --to is present`, as in Fossil |
 | An unknown or ambiguous version name | 1 | The message of `update` |
+| A `--compartment` name that no compartment of working files has | 1 | `no compartment is named "NAME"`, or names the compartment |
 | A path that is not a tracking path, such as `../a` | 1 | `invalid tracking path` |
 | A file named without `--path`, or an unknown or repeated option | 1 | The usage line |
 | An option of `fossil diff` that this build lacks, also in the form `--name=value` | 69 | Names the option |
@@ -2877,11 +2888,11 @@ Recorded private check-in of the compartment agent: 3c0a…
 - `--dry-run` prints `Dry run, nothing recorded: the commit would record the private check-in HASH of
   the compartment NAME` for each C, and records nothing.
 
-`gos v timeline` and `gos v log` show each C as a private check-in with its branch. `update`, `cat`
-and `tag` refuse a C as a version, and no command takes a name that starts with `gossil-compartment/`
-for a branch or a tag. `cat` reads the code of a version, which holds no working file of a
-compartment. `status` and `diff` show the working files of the compartments beside the code, against
-the C that the working copy shows.
+`gos v timeline` and `gos v log` show each C as a private check-in with its branch and its
+compartment. `update` and `tag` refuse a C as a version, and no command takes a name that starts with
+`gossil-compartment/` for a branch or a tag. `status`, `diff`, `cat`, `timeline` and `log` read the
+code and each compartment, as the section
+[Read the code and the compartments](#read-the-code-and-the-compartments) says.
 
 **Several working copies.** Every working copy shares the branch of a compartment. Each working copy
 shows one C of that branch, the C of its last commit, open or update. Another working copy can record a
@@ -2956,6 +2967,80 @@ path that the patterns of the compartment claim, and must match the C that the w
 saved undo state of an update names, in the key `undo_compartments` of `g_vvar`, the C that each
 compartment showed before. `verify` proves that each such C is a C of that compartment, and that the
 saved rows match it.
+
+### Read the code and the compartments
+
+A working copy has two kinds of parts. The code is the part on the branch of the head. Each private
+compartment is a part on its own branch, at the C that the working copy shows. The read commands
+`status`, `diff`, `cat`, `timeline` and `log` read every part, the code first. Each of them takes
+`--compartment NAME` at most once, to read one part:
+
+- `--compartment main` reads the code only.
+- `--compartment NAME` reads the private compartment `NAME` only. The name must match the name that
+  `gos v compartment list` prints, letter case included.
+- A name that no compartment has makes the command exit 1 with `no compartment is named "NAME"`.
+  The command also exits 1 for `issues`, because that compartment holds the tasks of `gos i` and no
+  working file. It exits 1 for a compartment of a Git source, for an empty name and for a name of
+  more than 255 bytes.
+
+`status` lists the working files of the code first, then the leaf notes of the branch of the code.
+Then it prints one group for each compartment that has a tracked working file or a note, in the order
+of the registry ID. Each group starts with a heading:
+
+```text
+$ gos v status
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	"a.txt"
+Compartment agent at check-in 3c0a…:
+E	".agents/notes.md"
+NOTE: the compartment agent is behind the tip of its branch, 9d2f…. Run gos v update, or commit, to take it in.
+```
+
+A compartment that the working copy shows at no C has the heading
+`Compartment NAME, with no check-in yet:`. When another working copy recorded a later C, the group
+ends with the note above. The working copy may keep the compartment behind, as the section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says. Then
+the note is `NOTE: the compartment NAME stays behind the tip of its branch, HASH:` with the reason.
+Status leaves out a group with no working file and no note, if `--compartment` does not name it.
+
+`diff` shows the code first, then each compartment with a change, after a line that names the two
+check-ins of the compartment:
+
+```text
+COMPARTMENT agent: from check-in 3c0a… to the working files
+```
+
+The line says `no check-in` when the compartment had no C at that version. It says
+`the working files` when diff compares with the working files. The code gets such a line,
+`COMPARTMENT main: from …`, only when a version names a C. A `--path` names working files of any part.
+
+`cat` finds each path in the code first, then in each compartment.
+
+**Versions.** `cat -r`, and `diff -r`, `--from` and `--to`, take the names of
+[update](#update-or-check-out-a-version). A full hash or a unique prefix may also name a C. A
+prefix that matches a C and another check-in exits 1 and asks for more of the hash. A version names
+a check-in of one part. The command reads each other part at the check-in that it had at that version:
+
+- At the version that the working copy is at, such as `current`, each compartment is at the C that
+  the working copy shows, as with no version.
+- At another version of the code, each compartment is at the C that the same `gos v commit` wrote. When
+  that commit wrote no C of the compartment, it is at the newest C of its branch up to the date of the
+  version. It is at no check-in when its branch has no such C.
+- At a C, the code is at the newest check-in up to the date of the C, on the chain of commits of the
+  head.
+
+So `gos v diff -r HASH`, with the hash of a commit, compares every part with its state after that
+commit.
+
+`timeline` and `log` list the check-ins of every part, newest first, with the shared root last. Each
+JSON object has the key `compartment` after `tags`. It holds `main` for a check-in of the code, and the
+name of the compartment for a C. In the text form, the parentheses of a C end with ` compartment: NAME`.
+`--compartment NAME` lists each C of one compartment, with no shared root, and `--compartment main`
+lists the check-ins of the code. `--limit` and `--offset` count the entries of the part.
+
+Each of these commands stays a [read command](#read-commands-beside-a-writer). It reads one snapshot,
+takes no write lock and writes no row and no artifact. `tests/compartment_read_cli.rs` holds the
+cases.
 
 ### Grammar, limits and failures
 
@@ -3520,14 +3605,15 @@ Each one left out comes from the locator of the current folder.
 
 Repository text is bounded to 4096 UTF-8 bytes and checkout text to 1024 bytes.
 Empty values, NUL, invalid UTF-8, duplicate or unknown options, positional
-arguments and `--name=value` forms fail. There are no filters, revision selectors
-or `--json` options. By default the output is newline-delimited JSON (NDJSON), with
+arguments and `--name=value` forms fail. The one filter is `--compartment NAME`. There are no
+revision selectors or `--json` options. By default the output is newline-delimited JSON (NDJSON), with
 one object per line, for a program to read.
 
 `--format text` prints the same page for a person, in the form of
 `fossil timeline`. A line `=== YYYY-MM-DD ===` starts each day, and each check-in
 gives its time, the first 10 letters of its hash, `*PRIVATE*` for a private
-check-in, its comment, its user and its tags:
+check-in, its comment, its user and its tags. A check-in of a compartment adds
+` compartment: NAME` after its tags. Here both check-ins are of the code:
 
 ```text
 === 2026-12-01 ===
@@ -3567,12 +3653,14 @@ They emit identical bytes for the same admitted history and options. Standalone
 storage. Help combined with selectors fails.
 
 Each compact JSON object has the keys `hash`, `date`, `actor`, `comment`,
-`private`, `branch` and `tags`, in exactly that order. The first four values are
+`private`, `branch`, `tags` and `compartment`, in exactly that order. The first four values are
 strings, and `private` is a boolean. `branch` is the branch of the check-in, from
 the `branch` tag of Fossil, or `null` when it has none.
 
 `tags` is an array of the branch and tag names of the check-in, the `sym-` tags
-of Fossil, sorted by their bytes. `fossil timeline -F '%b %t'` prints the same
+of Fossil, sorted by their bytes. `compartment` is `main` for a check-in of the code, and the name
+of the compartment for a C. `--compartment NAME` lists one part, as the section
+[Read the code and the compartments](#read-the-code-and-the-compartments) says. `fossil timeline -F '%b %t'` prints the same
 branch and names, and `just branch-oracle` compares them.
 
 Every object ends with one LF, with no optional whitespace. Hashes are full native
@@ -3645,11 +3733,12 @@ Versions up to 0.17.0 parsed the whole chain under one ledger of 4,096 cards,
 and refused with `recording native artifact validation` at about 455 one-file
 check-ins, or 75 check-ins of 50 files.
 
-For serialization, N counts the UTF-8 source bytes of all four string values of
-a row, including the hash once. The checked worst-case bound of a row adds `6*N`
-to the exact syntax overhead. That overhead is 61 bytes per private row or 62 per
-root row and includes keys, quotes, punctuation, boolean and LF. The bound of each
-row must fit the total decoded ceiling of the CLI, 2^60 bytes, which no row
+For serialization, N counts the UTF-8 source bytes of the strings of a row. They are the hash once,
+the date, the user, the comment, the branch, each tag and the name of the compartment. The checked worst-case bound of a row
+adds `6*N` to the exact syntax overhead. That overhead is 102 bytes per private row or 103 per public
+row, plus 3 bytes for each tag. It includes keys, quotes, punctuation, the boolean and LF.
+
+The bound of each row must fit the total decoded ceiling of the CLI, 2^60 bytes, which no row
 reaches. The sum of the bounds must fit the platform allocation limit.
 
 The adapter reserves

@@ -396,7 +396,12 @@ fn a_recorded_path_stays_and_a_claimed_pending_add_stops_the_commit() {
     );
     assert_eq!(
         f.status(),
-        ["A\t\"plans/p.md\"", "E\t\"traces/t\"", "A\t\"traces/u\""]
+        [
+            "E\t\"traces/t\"",
+            "Compartment notes, with no check-in yet:",
+            "A\t\"plans/p.md\"",
+            "A\t\"traces/u\""
+        ]
     );
     let out = ok(f.here(&["v", "commit", "-m", "edit"]));
     assert!(out.starts_with("Recorded shared check-in: "), "{out}");
@@ -404,10 +409,13 @@ fn a_recorded_path_stays_and_a_claimed_pending_add_stops_the_commit() {
         out.contains("\nRecorded private check-in of the compartment notes: "),
         "{out}"
     );
-    assert_eq!(
-        f.status(),
-        ["R\t\"plans/p.md\"", "R\t\"traces/t\"", "R\t\"traces/u\""]
+    let lines = f.status();
+    assert_eq!(lines[0], "R\t\"traces/t\"");
+    assert!(
+        lines[1].starts_with("Compartment notes at check-in "),
+        "{lines:?}"
     );
+    assert_eq!(lines[2..], ["R\t\"plans/p.md\"", "R\t\"traces/u\""]);
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
 }
@@ -495,7 +503,14 @@ fn over_a_git_worktree_gossil_tracks_only_the_compartments() {
     refused(f.here(&["v", "add", "--path", "."]));
     ok(f.here(&["i", "init"]));
     ok(f.here(&["v", "add", "--path", ".claude"]));
-    assert_eq!(f.status(), ["A\t\".claude/plan.md\"", "R\t\"src/a.rs\""]);
+    assert_eq!(
+        f.status(),
+        [
+            "R\t\"src/a.rs\"",
+            "Compartment agent, with no check-in yet:",
+            "A\t\".claude/plan.md\""
+        ]
+    );
     let out = ok(f.here(&["v", "commit", "-m", "plan"]));
     assert!(
         out.starts_with("Recorded private check-in of the compartment agent: "),
@@ -796,7 +811,10 @@ fn a_commit_records_the_code_and_each_compartment() {
             .any(|card| card.starts_with("F "))
     );
     let timeline = ok(f.here(&["v", "timeline", "--format", "text"]));
-    assert!(timeline.contains(&format!("tags: {branch})")), "{timeline}");
+    assert!(
+        timeline.contains(&format!("tags: {branch} compartment: agent)")),
+        "{timeline}"
+    );
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
 }
@@ -854,7 +872,15 @@ fn update_and_revert_keep_the_working_files_of_a_compartment() {
         std::fs::read_to_string(f.root.join(".agents/notes.md")).unwrap(),
         "edited\n"
     );
-    assert_eq!(f.status()[..2], ["E\t\".agents/notes.md\"", "R\t\"a.txt\""]);
+    // The code comes first, with the note of the leaf of trunk, then the compartment.
+    let lines = f.status();
+    assert_eq!(lines[0], "R\t\"a.txt\"");
+    assert!(lines[1].starts_with("NOTE: trunk moved to "), "{lines:?}");
+    assert!(
+        lines[2].starts_with("Compartment agent at check-in "),
+        "{lines:?}"
+    );
+    assert_eq!(lines[3..], ["E\t\".agents/notes.md\""]);
     ok(f.here(&["v", "update"]));
     assert_eq!(
         std::fs::read_to_string(f.root.join("a.txt")).unwrap(),
@@ -873,7 +899,7 @@ fn update_and_revert_keep_the_working_files_of_a_compartment() {
     ok(f.here(&["v", "redo"]));
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
-    // A check-in C is no version of the code.
+    // A check-in C is no version of the code for update and tag. Cat reads it.
     let c = rows(
         &f.repo,
         "SELECT head FROM g_checkout_compartment WHERE checkout_id='work'",
@@ -881,12 +907,15 @@ fn update_and_revert_keep_the_working_files_of_a_compartment() {
     .clone();
     for args in [
         vec!["v", "update", c.as_str()],
-        vec!["v", "cat", "-r", c.as_str(), "--path", ".agents/notes.md"],
         vec!["v", "tag", "add", "t", c.as_str()],
     ] {
         let out = f.here(&args);
         assert!(!out.status.success(), "{args:?}: {out:?}");
     }
+    assert_eq!(
+        ok(f.here(&["v", "cat", "-r", &c, "--path", ".agents/notes.md"])),
+        "secret\n"
+    );
     // `tip` is the newest check-in of the code.
     f.write(".agents/notes.md", "later\n");
     ok(f.here(&["v", "commit", "-m", "notes"]));

@@ -96,6 +96,13 @@ const CASES: &[Case] = &[
     case(&["v", "log", "--format", "text"], Kind::Read),
     case(&["v", "cat", "--path", "a.txt"], Kind::Read),
     case(&["v", "diff"], Kind::Read),
+    case(&["v", "status", "--compartment", "main"], Kind::Read),
+    case(&["v", "diff", "--compartment", "main"], Kind::Read),
+    case(
+        &["v", "cat", "--path", "a.txt", "--compartment", "main"],
+        Kind::Read,
+    ),
+    case(&["v", "timeline", "--compartment", "main"], Kind::Read),
     edited(&["v", "revert"], Kind::Write),
     case(&["v", "undo", "-n"], Kind::Dry),
     case(&["v", "undo"], Kind::Write),

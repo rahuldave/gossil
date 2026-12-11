@@ -216,9 +216,9 @@ R	"README.txt"
 $ gos v commit --repository ~/demo/demo.gossil --checkout work --user me --comment "Add the notes" --date-override 2026-11-25T14:05:00
 Recorded private check-in: e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3
 $ gos v timeline --repository ~/demo/demo.gossil --checkout work
-{"hash":"e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true,"branch":"demo","tags":["demo"]}
-{"hash":"f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true,"branch":"demo","tags":["demo"]}
-{"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
+{"hash":"e3367192c76f6106257c3d2f59dcd62e6ea6aca56f514234a458597b17682eb3","date":"2026-11-25T14:05:00","actor":"me","comment":"Add the notes","private":true,"branch":"demo","tags":["demo"],"compartment":"main"}
+{"hash":"f6383cb72b0b72b11441bd80cd8ea9d15e7d2e1e3059ea4e976f99b5cb4736d4","date":"2026-11-25T14:00:00","actor":"me","comment":"Add the readme","private":true,"branch":"demo","tags":["demo"],"compartment":"main"}
+{"hash":"ea969fa75ea66defa9a7f57d31cec800b18c45437af074fc4789d169343b2e30","date":"2026-11-25T12:21:48.289","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"],"compartment":"main"}
 $ gos v status --repository ~/demo/demo.gossil --checkout work
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	"NOTES.txt"

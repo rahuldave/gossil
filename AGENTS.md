@@ -241,6 +241,18 @@ the ignored `stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one` an
 which `just tutorial-fossil` runs, check a rebuild, an open at a C, both clone forms and a
 push with the pinned Fossil.
 
+Compartment reads: `status`, `diff`, `cat`, `timeline` and `log` read the code and each
+compartment that the working copy shows (D1). Each takes `--compartment NAME`, where `main`
+names the code. `src/storage/repository/compartment_read.rs` holds `ReadScope`,
+`checkout_status`, `read_version` and `part_at`. A version names a check-in of one part. Each
+other part takes the C that the same commit wrote, found by its receipt, or else its newest
+check-in up to that date.
+
+`walk_recorded_lines` of `recorded_history.rs` walks the code
+or one branch of a compartment for `recorded_timeline_part` of `reading.rs`. The reads stay
+in one read transaction. `tests/compartment_read_cli.rs` holds the cases, and its ignored
+oracle, which `just tutorial-fossil` runs, compares cat, diff and timeline with the pinned Fossil.
+
 The recording library requires the complete tracked set and all six fields of the
 expected `CheckoutView`. Like Git, it does not read a
 file whose size, time, inode and change time match its checkout record, unless the record is
@@ -1023,7 +1035,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.65.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.66.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -62,6 +62,9 @@ pub struct TrackedChange {
 pub(super) struct Classified {
     /// Each tracked path and its state, in pathname order.
     pub(super) changes: Vec<TrackedChange>,
+    /// The registry ID of the compartment of each path of `changes`, in the same order,
+    /// or `None` for a path of the code.
+    pub(super) owners: Vec<Option<String>>,
     /// The path under the root of the first edited file that the command cannot open,
     /// which Fossil's `status` would read and refuse.
     pub(super) unreadable: Option<String>,
@@ -219,11 +222,47 @@ impl WriteTransaction<'_> {
         tracking: TrackingLimits,
         work: &mut Budget,
     ) -> Result<Classified, StorageError> {
+        self.classify_scoped(
+            checkout,
+            registered_root,
+            (hash_every_file, largest),
+            tracking,
+            work,
+            &|_| true,
+        )
+        .await
+    }
+
+    /// Classify the tracked paths of a checkout whose compartment `keep` takes, as
+    /// [`Self::classify_tracked`] classifies them all. It reads no other working file.
+    /// # Arguments
+    /// * `checkout` - Exact admitted checkout identity.
+    /// * `registered_root` - The registered root of the admitted view.
+    /// * `reads` - Whether to read and hash every file whose size equals its record, and
+    ///   the largest file that one read holds.
+    /// * `tracking` - Path, descriptor and read-buffer ceilings.
+    /// * `work` - Shared operation ledger.
+    /// * `keep` - Takes the registry ID of the compartment of a path, or `None` for the
+    ///   code, and says whether to classify it.
+    /// # Returns
+    /// The paths that `keep` takes, as [`Self::classify_tracked`] gives them.
+    /// # Errors
+    /// As for [`Self::classify_tracked`].
+    pub(super) async fn classify_scoped(
+        &mut self,
+        checkout: &str,
+        registered_root: &Path,
+        reads: (bool, u64),
+        tracking: TrackingLimits,
+        work: &mut Budget,
+        keep: &dyn Fn(Option<&str>) -> bool,
+    ) -> Result<Classified, StorageError> {
+        let (hash_every_file, largest) = reads;
         // Each row brings the size and hash of its recorded version, as Fossil's
         // vfile_check_signature joins vfile to blob. An added path has no version.
         let rows = bounded_rows(
             self,
-            "SELECT CAST(v.pathname AS BLOB),v.deleted,v.rid,v.isexe,v.mtime,b.size,b.uuid,v.inode,v.ctime FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
+            "SELECT CAST(v.pathname AS BLOB),v.deleted,v.rid,v.isexe,v.mtime,b.size,b.uuid,v.inode,v.ctime,v.compartment FROM g_vfile v LEFT JOIN blob b ON b.rid=v.rid AND v.rid>0 WHERE v.checkout_id=?1 ORDER BY v.pathname",
             vec![Value::Text(checkout.into())],
             tracking.paths,
             tracking.path_bytes.saturating_add(256),
@@ -239,11 +278,16 @@ impl WriteTransaction<'_> {
         let guard = self.tracking_guard(&root)?;
         let pass = capture::Pass::guarded(&root, &protected, &guard)?;
         let mut changes = Vec::with_capacity(rows.len());
+        let mut owners = Vec::with_capacity(rows.len());
         let mut unreadable = None;
         let mut denied = None;
         for row in rows {
             // Admission has checked each row, so a refusal here means a changed database.
             let row = TrackedRow::read(&row).ok_or(StorageError::state("tracking row shape"))?;
+            if !keep(row.compartment) {
+                continue;
+            }
+            let owner = row.compartment.map(str::to_owned);
             let path = row.path;
             capture::checked_path(&path, tracking)?;
             let state = if row.deleted != 0 {
@@ -279,10 +323,12 @@ impl WriteTransaction<'_> {
                 state
             };
             changes.push(TrackedChange { path, state });
+            owners.push(owner);
         }
         pass.finish()?;
         Ok(Classified {
             changes,
+            owners,
             unreadable,
             denied,
         })
@@ -420,18 +466,45 @@ struct TrackedRow<'a> {
     identity: Option<signature::Identity>,
     /// The size and hash of the recorded version, when the row has one.
     version: Option<(i64, &'a str)>,
+    /// The registry ID of the compartment of the row, or `None` for the code.
+    compartment: Option<&'a str>,
+}
+
+/// Read the cell `compartment` of a tracked row.
+/// # Arguments
+/// * `cell` - The cell.
+/// # Returns
+/// `Some(None)` for the code, `Some(Some(ID))` for a compartment, and `None` for a value of
+/// another type.
+fn owner_cell(cell: &Value) -> Option<Option<&str>> {
+    match cell {
+        Value::Null => Some(None),
+        Value::Text(id) => Some(Some(id.as_str())),
+        _ => None,
+    }
 }
 
 impl<'a> TrackedRow<'a> {
     /// Read the values of one row of the query of [`WriteTransaction::classify_tracked`].
     /// # Arguments
     /// * `row` - The path as a blob, `deleted`, `rid`, `isexe`, `mtime`, the size and
-    ///   hash of the joined `blob` row, and `inode` and `ctime`.
+    ///   hash of the joined `blob` row, `inode`, `ctime` and `compartment`.
     /// # Returns
     /// The row, or `None` when a value has another type or the path is not UTF-8.
     fn read(row: &'a [Value]) -> Option<Self> {
-        let [path, deleted, rid, mode, mtime, size, hash, inode, ctime] =
-            <&[Value; 9]>::try_from(row).ok()?;
+        let [
+            path,
+            deleted,
+            rid,
+            mode,
+            mtime,
+            size,
+            hash,
+            inode,
+            ctime,
+            compartment,
+        ] = <&[Value; 10]>::try_from(row).ok()?;
+        let compartment = owner_cell(compartment)?;
         Some(Self {
             path: String::from_utf8(path.as_blob()?.clone()).ok()?,
             deleted: *deleted.as_integer()?,
@@ -443,6 +516,7 @@ impl<'a> TrackedRow<'a> {
                 .as_integer()
                 .copied()
                 .zip(hash.as_text().map(String::as_str)),
+            compartment,
         })
     }
 }
@@ -604,6 +678,14 @@ thread_local! {
 mod tests {
     //! Check the spelling of the stored stamp.
     use super::*;
+
+    /// The cell `compartment` is NULL for the code or the text of an ID.
+    #[test]
+    fn the_owner_cell_is_null_or_text() {
+        assert_eq!(owner_cell(&Value::Null), Some(None));
+        assert_eq!(owner_cell(&Value::Text("id".into())), Some(Some("id")));
+        assert_eq!(owner_cell(&Value::Integer(1)), None);
+    }
 
     /// Only the canonical decimal text of an `i64` is a stamp.
     /// # Panics

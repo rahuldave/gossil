@@ -17,7 +17,7 @@ use std::{cell::Cell, ffi::OsString, io::Write, path::PathBuf};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gos v cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r VERSION]";
+const USAGE: &str = "Usage: gos v cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r VERSION] [--compartment NAME]";
 
 /// The flags of `fossil cat` that this build refuses with status 69.
 const REFUSED: &[&str] = &["-o", "--out", "-R"];
@@ -33,6 +33,8 @@ struct Options {
     paths: Vec<String>,
     /// The version name of `-r`, or `None` for the version of the checkout.
     version: Option<String>,
+    /// The value of `--compartment`, or `None` for the code and every compartment.
+    compartment: Option<String>,
 }
 
 /// Parse the arguments of `cat`.
@@ -46,7 +48,7 @@ struct Options {
 /// unknown or repeated option, a positional file, a missing value, a value that is
 /// not UTF-8, and too many or too long paths.
 fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> {
-    let (mut repository, mut checkout, mut version) = (None, None, None);
+    let (mut repository, mut checkout, mut version, mut compartment) = (None, None, None, None);
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -96,6 +98,12 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
                     .ok_or("version must be UTF-8")?;
                 version = Some(value.to_owned());
             }
+            "--compartment" if compartment.is_none() => {
+                compartment = Some(crate::vcs_open::compartment_name(
+                    "cat",
+                    args.next().map(OsString::as_os_str),
+                )?);
+            }
             _ if !text.starts_with('-') => {
                 return Err(
                     format!("cat names each file with --path PATH, not {text:?}\n{USAGE}").into(),
@@ -115,6 +123,7 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
         checkout,
         paths,
         version,
+        compartment,
     })
 }
 
@@ -146,12 +155,13 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 printed.set(true);
                 stdout.write_all(bytes)
             };
-            owner
+            let note = owner
                 .cat_files(
                     &view.checkout_id,
                     CatRequest {
                         version: options.version.as_deref(),
                         paths: &options.paths,
+                        compartment: options.compartment.as_deref(),
                     },
                     crate::vcs_open::limits(),
                     tracking,
@@ -159,6 +169,9 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 )
                 .await?;
             stdout.flush()?;
+            if let Some(note) = note {
+                eprintln!("{note}");
+            }
             Ok::<(), Error>(())
         }
     };

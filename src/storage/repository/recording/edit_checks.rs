@@ -501,6 +501,7 @@ async fn diff_refuses_a_file_written_during_its_read() {
         brief: false,
         verbose: false,
         context: 5,
+        compartment: None,
     };
     let mut refuse = |_: &[u8]| Err(std::io::Error::other("diff printed"));
     let result = w

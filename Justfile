@@ -119,6 +119,7 @@ tutorial-fossil:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_guide -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_lock -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_compartment_cli -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test compartment_read_cli -- --ignored
 
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
 issue-demo:

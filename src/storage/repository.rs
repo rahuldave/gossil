@@ -86,6 +86,9 @@ mod purge;
 pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry};
 /// The branch of each private compartment, and its working files in a working copy.
 mod compartment_branch;
+/// Read the code and each compartment of a working copy, for the read commands.
+mod compartment_read;
+pub use compartment_read::{CheckoutStatus, CompartmentStatus};
 mod initialization;
 mod path_roles;
 pub use fossil_lock::FossilLock;

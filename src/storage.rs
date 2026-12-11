@@ -55,16 +55,17 @@ pub use content::Limits;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
-    CHECKOUT_ROOT, CatRequest, CheckoutView, ClaimedPath, ClockDate, CloseRequest, CommitOptions,
-    CompartmentCheckIn, CompartmentEntry, CreateOptions, DefaultLocation, DiffRequest, FileAction,
-    FileChange, FossilLock, HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord,
-    IssueTicket, LocalOwnerRepository, MaterializeKind, OtherLeaf, PendingAdd, PrivateIssueRequest,
-    PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry, RecordReference, RecordedCheckin,
-    RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView, SkippedPath, SourceEntry,
-    SourceLocation, TagEntry, TagOutcome, TagRequest, TakenIn, TrackedChange, TrackedState,
-    TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest,
-    UpdateOutcome, UpdateRequest, UserSource, VerifySummary, VersionStamp,
+    CHECKOUT_ROOT, CatRequest, CheckoutStatus, CheckoutView, ClaimedPath, ClockDate, CloseRequest,
+    CommitOptions, CompartmentCheckIn, CompartmentEntry, CompartmentStatus, CreateOptions,
+    DefaultLocation, DiffRequest, FileAction, FileChange, FossilLock, HeldPath, InitializeOptions,
+    IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind,
+    OtherLeaf, PendingAdd, PrivateIssueRequest, PrivateRecordWrite, PrivateRecordingOutcome,
+    PrivateRecordingRequest, ProjectInitRequest, PurgeOutcome, PurgePlan, PurgeRequest,
+    PurgedEntry, RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome,
+    RevertRequest, SharedView, SkippedPath, SourceEntry, SourceLocation, TagEntry, TagOutcome,
+    TagRequest, TakenIn, TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection,
+    UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource,
+    VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]

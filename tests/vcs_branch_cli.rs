@@ -684,7 +684,9 @@ fn a_check_in_with_no_branch_has_a_null_branch() {
     let timeline = ok(c.verb("timeline", &[]));
     let root = timeline.lines().last().unwrap();
     assert!(
-        root.ends_with("\"private\":false,\"branch\":null,\"tags\":[\"trunk\"]}"),
+        root.ends_with(
+            "\"private\":false,\"branch\":null,\"tags\":[\"trunk\"],\"compartment\":\"main\"}"
+        ),
         "{root}"
     );
 }

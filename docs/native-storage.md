@@ -227,8 +227,18 @@ compares the SHA3-256 name of the file with `blob.uuid`, as commit does. So
 status and commit both count a file whose version has a SHA1 name as edited.
 
 With `hash_every_file`, every file of the recorded size is read. The call holds one
-file at a time, runs in one read snapshot and writes nothing. Status calls it, and
-update, checkout and revert call the same check before they write a file.
+file at a time, runs in one read snapshot and writes nothing. Update, checkout and
+revert call the same check before they write a file.
+
+`checkout_status(checkout, hash_every_file, compartment, limits, tracking)` gives the
+same states for `gos v status`, grouped by part, in a `CheckoutStatus`. Its `code` holds
+the paths of the code, and each `CompartmentStatus` of `compartments` holds the paths of
+one private compartment. Each such group also gives the check-in C that the working copy
+shows and the tip of the branch of the compartment. When the working copy keeps an older C,
+the group gives the reason.
+`compartment` holds the value of `--compartment`, which is `main` for the code only, the name
+of one compartment, or `None` for every part. The call reads only the working files of the parts
+that it covers, in one read snapshot, and writes nothing.
 
 `pending_adds(checkout, limits, tracking)` returns the complete bounded pending
 inventory in pathname order. `tracked_paths` lists both pending and recorded
@@ -1433,11 +1443,21 @@ returns one page of the ancestry of an explicit existing catalog 16 checkout, as
 at most `limit` entries. A `limit` of 0 holds every remaining entry, as in
 `fossil timeline`. `LocalOwnerRepository::recorded_timeline(checkout, limits)`
 returns the whole chain, as the page with offset 0 and limit 0. Each row has
-`hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>` and
-`private: bool`. The generated [Rust API](api/index.qmd) gives the exact signatures.
+`hash: String`, `date: Vec<u8>`, `actor: Vec<u8>`, `comment: Vec<u8>`,
+`private: bool`, `branch: Option<String>`, `tags: Vec<String>` and
+`compartment: Option<String>`. `compartment` names the compartment of a check-in C, and
+is `None` for a check-in of the code.
+
+The generated [Rust API](api/index.qmd) gives the exact signatures.
 
 The ancestry holds each check-in of every branch once, newest first, and ends with the
-immutable shared empty root S.
+immutable shared empty root S. It includes the branches of the compartments.
+
+`LocalOwnerRepository::recorded_timeline_part(checkout, compartment, offset, limit, limits)`
+reads one page of one part. `Some("main")` reads the code, which is every branch but the
+branch of each compartment, with S last. The name of a private compartment reads the
+branch of that compartment only, with no S. `None` reads every branch, as
+`recorded_timeline_page` does. The method refuses an unknown name.
 
 The tip is the newest check-in, and the
 checkout can be at an older version after an [update](#update-journal). The root
@@ -1512,14 +1532,19 @@ With `--format text`, they print the same page in the form of `fossil timeline`.
 Existing-locator opening admission is separate from the API operation.
 Serialization has a third allowance, for one row. That allowance is the total
 decoded ceiling of the CLI, 2^60 bytes, which no row reaches. No
-whole-invocation aggregate budget is claimed. Revision selection, filters and
-broader Fossil timeline behavior remain deferred.
+whole-invocation aggregate budget is claimed. The one filter is the part that
+`recorded_timeline_part` reads. Revision selection and broader Fossil timeline behavior
+remain deferred.
 
 ## Read recorded files of a version
 
 `LocalOwnerRepository::cat_files(checkout, request, limits, tracking, out)` reads
 the recorded bytes of files of one version, for `gos v cat`. A `CatRequest` holds
-the version name and the paths. The method selects the version by the names of
+the version name, the paths and the value of `--compartment`. The method finds each
+path in the code first, then in each private compartment. It reads a compartment at the
+check-in that the compartment had at that version, as the section
+[Read the code and the compartments](cli.md#read-the-code-and-the-compartments) of the
+command reference says. The method selects the version by the names of
 `update`. With no name, it reads the version that the checkout is at, as
 `fossil cat` does.
 
@@ -1528,7 +1553,7 @@ under the ceilings of one artifact. It gives the bytes of each file to `out`
 before it reads the next file, so it holds one file at a time. It reads no
 working file and writes nothing.
 
-The method refuses a path that the version does not hold, in the words of Fossil.
+The method refuses a path that no part holds at the version, in the words of Fossil.
 The message is `no such file: PATH` with no version name, and
 `file PATH does not exist in check-in VERSION` with one. When a later file is
 refused, `out` keeps the bytes of the files before it. A failure of `out` stops
@@ -1541,7 +1566,10 @@ The source [cat command](cli.md#print-a-recorded-file) exposes this method.
 `LocalOwnerRepository::diff_files(checkout, request, limits, tracking, out)` gives
 the text of `fossil diff` for `gos v diff`. A `DiffRequest` holds the names of the
 two versions, the paths, the options `brief` and `verbose`, and the lines of
-context. With no `to`, the method compares the version of `from`, or the version
+context, and the value of `--compartment`. The method shows the code first, then each
+private compartment with a change, as the section
+[Read the code and the compartments](cli.md#read-the-code-and-the-compartments) of the
+command reference says. With no `to`, the method compares the version of `from`, or the version
 that the checkout is at, with the working files. It finds the changed files as
 `checkout_changes` does, and reads a working file through the checkout root only
 to show it. With `to`, it compares the files of the two versions in path order.

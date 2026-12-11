@@ -206,11 +206,13 @@ fn c_of_beta(out: &str) -> String {
     )
 }
 
-/// The lines of `status` after its legend.
+/// The lines of `status` after its legend, less the heading of each compartment, so the
+/// paths of the code come first and those of the compartments follow.
 fn status(f: &Fixture, root: &Path) -> Vec<String> {
     ok(f.run(root, &["v", "status"]))
         .lines()
         .skip(1)
+        .filter(|line| !line.starts_with("Compartment "))
         .map(str::to_owned)
         .collect()
 }
@@ -255,9 +257,9 @@ fn open_and_a_plain_update_show_each_compartment_at_its_tip() {
     assert_eq!(
         status(&f, &two),
         [
+            "R\t\"a.txt\"",
             "R\t\".agents/notes.md\"",
-            "R\t\".agents/old.md\"",
-            "R\t\"a.txt\""
+            "R\t\".agents/old.md\""
         ]
     );
     f.verify();
@@ -298,9 +300,9 @@ fn open_and_a_plain_update_show_each_compartment_at_its_tip() {
     assert_eq!(
         status(&f, &two),
         [
+            "R\t\"a.txt\"",
             "R\t\".agents/notes.md\"",
-            "R\t\".agents/plan.md\"",
-            "R\t\"a.txt\""
+            "R\t\".agents/plan.md\""
         ]
     );
     f.verify();
@@ -399,10 +401,10 @@ fn a_commit_takes_in_what_another_working_copy_recorded() {
     assert_eq!(
         status(&f, &two),
         [
+            "R\t\"a.txt\"",
             "R\t\".agents/mine.md\"",
             "R\t\".agents/notes.md\"",
-            "R\t\".agents/plan.md\"",
-            "R\t\"a.txt\""
+            "R\t\".agents/plan.md\""
         ]
     );
     f.verify();
@@ -846,7 +848,7 @@ fn a_take_in_keeps_a_removal_of_this_working_copy() {
     assert_eq!(read(&two, ".agents/notes.md"), "two\n");
     assert_eq!(
         status(&f, &two),
-        ["R\t\".agents/notes.md\"", "R\t\"a.txt\""]
+        ["R\t\"a.txt\"", "R\t\".agents/notes.md\""]
     );
     f.verify();
     // The first working copy then takes the removal in.
@@ -1184,14 +1186,14 @@ fn a_commit_from_no_check_in_takes_in_the_tip() {
     assert_eq!(read(&two, ".agents/notes.md"), "one\n");
     // The code stays at the shared root, so status also notes the leaf of trunk.
     let lines = status(&f, &two);
+    assert!(lines[0].starts_with("NOTE: trunk moved to "), "{lines:?}");
     assert_eq!(
-        lines[..3],
+        lines[1..],
         [
             "R\t\".agents/mine.md\"",
             "R\t\".agents/notes.md\"",
             "R\t\".agents/old.md\""
         ]
     );
-    assert!(lines[3].starts_with("NOTE: trunk moved to "), "{lines:?}");
     f.verify();
 }

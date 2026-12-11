@@ -169,9 +169,9 @@ User: me (from USER)
 
 ```text
 $ gos v log
-{"hash":"aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b","date":"2026-12-01T09:02:00","actor":"me","comment":"Add bread","private":true,"branch":"notes","tags":["notes"]}
-{"hash":"8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313","date":"2026-12-01T09:01:00","actor":"me","comment":"Start the notes","private":true,"branch":"notes","tags":["notes"]}
-{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"]}
+{"hash":"aa137a9eab8813ffaace59f8db64c0d28b80f8f8c521e1ae6c9e049047ea381b","date":"2026-12-01T09:02:00","actor":"me","comment":"Add bread","private":true,"branch":"notes","tags":["notes"],"compartment":"main"}
+{"hash":"8aedc452c0b7b0072e8db643253eb368f71d555ef5100a458109278a119f6313","date":"2026-12-01T09:01:00","actor":"me","comment":"Start the notes","private":true,"branch":"notes","tags":["notes"],"compartment":"main"}
+{"hash":"71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753","date":"2026-12-01T09:00:00.000","actor":"me","comment":"initial empty check-in","private":false,"branch":"trunk","tags":["trunk"],"compartment":"main"}
 ```
 
 ## Go back to the first version
@@ -402,6 +402,21 @@ and a plain `gos v update` write the working files of each compartment at the ne
 branch. A commit first takes in each check-in that another working copy recorded there, which means
 that it writes the working files of that check-in. The
 [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
+
+`gos v status`, `diff`, `cat`, `timeline` and `log` read the code and each compartment. Status lists
+the working files of each compartment in a group of its own. It says when another working copy
+recorded a later check-in of the compartment. `--compartment NAME` reads one compartment, and
+`--compartment main` reads the code only:
+
+```sh
+gos v status --compartment agent
+gos v diff --compartment main
+gos v log --compartment agent --format text
+```
+
+A version of `diff -r` or `cat -r` may be the hash of a check-in of a compartment. The command then
+reads the code and each other compartment at the check-in that it had at that time. The
+[command reference](cli.md#read-the-code-and-the-compartments) gives the rules.
 
 Three rules of `gos v add` come from the patterns:
 
@@ -641,7 +656,7 @@ my-pick
 summer-1=first plan
 trunk
 $ gos v tag find my-pick
-{"hash":"a483ba80f162aeca47b6db9d869f1906ae5bb4ffd388ebe23ba3092ccc2cb745","date":"2026-12-01T09:03:00.000","actor":"me","comment":"Publish the readme and the plan","private":false,"branch":"trunk","tags":["my-pick","summer-1","trunk"]}
+{"hash":"a483ba80f162aeca47b6db9d869f1906ae5bb4ffd388ebe23ba3092ccc2cb745","date":"2026-12-01T09:03:00.000","actor":"me","comment":"Publish the readme and the plan","private":false,"branch":"trunk","tags":["my-pick","summer-1","trunk"],"compartment":"main"}
 ```
 
 The name `summer-1` now selects that check-in in every command, such as `gos v update summer-1`.

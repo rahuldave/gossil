@@ -8,7 +8,8 @@
 //! ## Recommendations
 //! Select an explicit existing checkout and supply the finite ceilings of one
 //! artifact and one row.
-use super::recorded_history::{Reach, RecordedCommit, bounded_rows};
+use super::compartment_read::{ReadScope, compartment_of};
+use super::recorded_history::{Lines, Reach, RecordedCommit, bounded_rows};
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
 use crate::storage::{WriteTransaction, content::Budget};
 use libsql::Value;
@@ -37,6 +38,9 @@ pub struct RecordedCheckin {
     /// The name of each `sym-` tag of the check-in, the branch name too, sorted by
     /// bytes, as the `tags` of Fossil's timeline lists them.
     pub tags: Vec<String>,
+    /// The name of the compartment of a check-in C, on the branch of a compartment, or
+    /// `None` for a check-in of the code, the compartment `main`.
+    pub compartment: Option<String>,
 }
 
 impl LocalOwnerRepository {
@@ -127,6 +131,42 @@ impl LocalOwnerRepository {
         limit: usize,
         limits: AdmissionLimits,
     ) -> Result<Vec<RecordedCheckin>, StorageError> {
+        self.recorded_timeline_part(checkout, None, offset, limit, limits)
+            .await
+    }
+
+    /// Read one page of the native ancestry of a checkout, of the part that
+    /// `compartment` names, as [`Self::recorded_timeline_page`] reads every part.
+    ///
+    /// `main` reads the code, which is every branch but the branch of each compartment,
+    /// with the shared root last. The name of a native compartment reads its branch only, with no
+    /// shared root. `None` reads every branch. Each entry names its compartment (D1 of
+    /// the compartment addressing amendment).
+    /// # Arguments
+    /// * `checkout` - Existing nonempty NUL-free registration ID.
+    /// * `compartment` - The value of `--compartment`, or `None` for every part.
+    /// * `offset` - The count of newest entries to skip.
+    /// * `limit` - The most entries to return, or 0 for every remaining entry.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// The entries of the page, newest first.
+    /// # Errors
+    /// The refusals of [`Self::recorded_timeline_page`], and an unknown compartment.
+    /// # Examples
+    /// ```no_run
+    /// async fn agent(owner: &mut gossil::storage::LocalOwnerRepository, limits: gossil::storage::AdmissionLimits) {
+    ///     let rows = owner.recorded_timeline_part("work", Some("agent"), 0, 20, limits).await.unwrap();
+    ///     assert!(rows.iter().all(|row| row.compartment.as_deref() == Some("agent")));
+    /// }
+    /// ```
+    pub async fn recorded_timeline_part(
+        &mut self,
+        checkout: &str,
+        compartment: Option<&str>,
+        offset: usize,
+        limit: usize,
+        limits: AdmissionLimits,
+    ) -> Result<Vec<RecordedCheckin>, StorageError> {
         if checkout.is_empty()
             || checkout.contains('\0')
             || checkout.len() > 1024.min(limits.parser.input_bytes)
@@ -158,23 +198,40 @@ impl LocalOwnerRepository {
             if selections.len() != 1 {
                 return Err(StorageError::state("recorded checkout unavailable"));
             }
+            let scope = tx.read_scope("timeline", compartment, &mut work).await?;
+            let names: Vec<(String, String)> = tx
+                .native_claims(&mut work)
+                .await?
+                .into_iter()
+                .map(|(id, name, _)| (id, name))
+                .collect();
+            let lines = match &scope {
+                ReadScope::Every => Lines::All,
+                ReadScope::Code => Lines::Code,
+                ReadScope::One { id, .. } => {
+                    Lines::Branch(super::compartment_branch::branch_name(id))
+                }
+            };
             let shared = tx.public_root().await?;
             // The page reads the manifests up to its end, and no file. It keeps the
             // facts of the check-ins after the first `offset`.
             let walk = tx
-                .walk_recorded_history(
+                .walk_recorded_lines(
                     &self.principal,
                     &shared,
                     limits,
-                    &mut work,
-                    &mut parse,
+                    (&mut work, &mut parse),
                     Reach::Manifests(offset, offset.saturating_add(limit)),
                     Some(checkout),
+                    lines,
                 )
                 .await?;
-            let root = walk
-                .complete
-                .then_some((walk.shared, false, walk.shared_cards));
+            // The shared root belongs to the code.
+            let root = (walk.complete && scope.covers(None)).then_some((
+                walk.shared,
+                false,
+                walk.shared_cards,
+            ));
             // The privacy of each check-in comes from the walk.
             let entries = walk
                 .commits
@@ -186,7 +243,11 @@ impl LocalOwnerRepository {
                 .skip(offset - walk.skipped)
                 .take(limit)
                 .collect();
-            project_history(&mut tx, page, limits, &mut work).await
+            let mut rows = project_history(&mut tx, page, limits, &mut work).await?;
+            for row in &mut rows {
+                row.compartment = compartment_of(row.branch.as_deref(), &names);
+            }
+            Ok(rows)
         }
         .await;
         complete_read(tx, result).await
@@ -294,6 +355,7 @@ pub(super) async fn project_commit(
         private,
         branch,
         tags,
+        compartment: None,
     })
 }
 

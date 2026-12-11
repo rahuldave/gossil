@@ -2,7 +2,14 @@
 //!
 //! The version is any check-in of either line, or the shared root, and a name
 //! selects it as it selects the target of `update`. With no name, the read takes
-//! the version that the checkout is at, as Fossil's `cat` does. Each file is read
+//! the version that the checkout is at, as Fossil's `cat` does. A hash or a hash prefix
+//! may also name a check-in C of a compartment (D1 of the compartment addressing
+//! amendment).
+//!
+//! Each path is read from the code or from the compartment that holds it. With no
+//! name, a compartment is read at the C that the working copy shows. With a name of
+//! another part, it is read at its commit at the date of that version. The code comes
+//! first, as decision 4 keeps a path of the code with the code. Each file is read
 //! through the one chain reader of the content module, under the ceilings of one
 //! artifact, and given to the caller before the next file is read. The read writes
 //! nothing and reads no working file.
@@ -10,6 +17,7 @@
 //! ## Recommendations
 //! Give the files to standard output as they come, so that a read holds one file at
 //! a time.
+use super::compartment_read::{ReadParts, ReadWork, part_at, read_parts, read_version};
 use super::tracking::{TrackingLimits, capture};
 use super::update::Line;
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
@@ -20,6 +28,9 @@ pub struct CatRequest<'a> {
     pub version: Option<&'a str>,
     /// The paths of the files, relative to the root, in the order of the output.
     pub paths: &'a [String],
+    /// The value of `--compartment`: `main` for the code, the name of one compartment,
+    /// or `None` for the code and every compartment.
+    pub compartment: Option<&'a str>,
 }
 
 /// Give the refusal of a path that the version does not hold, in Fossil's words.
@@ -52,10 +63,11 @@ impl LocalOwnerRepository {
     /// * `tracking` - The path ceilings.
     /// * `out` - Takes the bytes of each file.
     /// # Returns
-    /// Success after `out` took each file.
+    /// A note when the read shows the code only, because the proof refuses the state of
+    /// the compartments, after `out` took each file.
     /// # Errors
-    /// Refuses an invalid path, an unknown or ambiguous version name, a path that the
-    /// version does not hold, in Fossil's words, a file over the ceiling of one
+    /// Refuses an invalid path, an unknown or ambiguous version name, an unknown
+    /// compartment, a path that no part holds, in Fossil's words, a file over the ceiling of one
     /// artifact, corrupt content, and the checks of each command. A failure of `out`
     /// stops the read with that failure as its cause.
     /// # Examples
@@ -64,7 +76,9 @@ impl LocalOwnerRepository {
     ///     limits: gossil::storage::AdmissionLimits, tracking: gossil::storage::TrackingLimits) {
     ///     let paths = vec!["notes.txt".to_owned()];
     ///     let mut bytes = Vec::new();
-    ///     let request = gossil::storage::CatRequest { version: Some("prev"), paths: &paths };
+    ///     let request = gossil::storage::CatRequest {
+    ///         version: Some("prev"), paths: &paths, compartment: None,
+    ///     };
     ///     owner.cat_files("work", request, limits, tracking, &mut |chunk| {
     ///         bytes.extend_from_slice(chunk);
     ///         Ok(())
@@ -78,7 +92,7 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
         out: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    ) -> Result<(), StorageError> {
+    ) -> Result<Option<String>, StorageError> {
         for path in request.paths {
             capture::checked_path(path, tracking)?;
         }
@@ -96,6 +110,16 @@ impl LocalOwnerRepository {
                 .await?;
             tx.read_checkout_view_budgeted(&self.principal, checkout, &mut work)
                 .await?;
+            let scope = tx.read_scope("cat", request.compartment, &mut work).await?;
+            let ReadParts { shown, scope, note } = read_parts(
+                &mut tx,
+                &self.principal,
+                checkout,
+                scope,
+                limits,
+                (&mut work, &mut parse),
+            )
+            .await?;
             let line = Line::read(
                 &mut tx,
                 &self.principal,
@@ -105,21 +129,31 @@ impl LocalOwnerRepository {
                 &mut parse,
             )
             .await?;
-            let version = line
-                .named_tree(
-                    &mut tx,
-                    &self.principal,
-                    request.version,
-                    limits,
-                    &mut work,
-                    &mut parse,
-                )
-                .await?;
+            let mut read = ReadWork {
+                principal: &self.principal,
+                limits,
+                work: &mut work,
+                parse: &mut parse,
+            };
+            let version = match request.version {
+                Some(name) => Some(read_version(&mut tx, &line, name, &mut read).await?),
+                None => None,
+            };
+            // The tree of each part that the command covers: the code first, then each
+            // compartment in the order of its registry ID.
+            let mut trees = Vec::new();
+            let parts = std::iter::once(None).chain(shown.iter().map(Some));
+            for part in parts.filter(|part| scope.covers(part.map(|c| c.id.as_str()))) {
+                if let Some(commit) =
+                    part_at(&mut tx, &line, part, version.as_ref(), &mut read).await?
+                {
+                    trees.push(commit.files);
+                }
+            }
             for path in request.paths {
-                let file = version
-                    .files
+                let file = trees
                     .iter()
-                    .find(|file| file.path == *path)
+                    .find_map(|files| files.iter().find(|file| file.path == *path))
                     .ok_or_else(|| absent(path, request.version))?;
                 // A version that `gos v purge` removed names its own path, also when
                 // the purge removed the same bytes at another path.
@@ -129,12 +163,12 @@ impl LocalOwnerRepository {
                     return Err(StorageError::state(format!("{path}: purged on {at}")));
                 }
                 let bytes = tx
-                    .read_recording_content_budget(&self.principal, &file.hash, &mut work)
+                    .read_recording_content_budget(&self.principal, &file.hash, read.work)
                     .await?;
                 out(&bytes)
                     .map_err(|error| StorageError::caused(format!("cat output: {error}"), error))?;
             }
-            Ok(())
+            Ok(note)
         }
         .await;
         let result = tx.record(result);

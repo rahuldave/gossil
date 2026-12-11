@@ -190,8 +190,9 @@ read the tasks. The other commands for these records remain separate work.
 
 A working copy is on one branch, the branch of its head. `add_files` enrolls paths
 without staging their bytes, and gives no path a scope. A working file has no scope of
-its own. A later step brings compartments, which keep a private working file beside
-shared ones.
+its own. A compartment keeps a private working file beside shared ones, on a private
+branch of its own. The read commands read the code and each compartment, as the
+[command reference](cli.md#read-the-code-and-the-compartments) says.
 
 `commit_private_tracked_files` records every tracked path on the branch of the head,
 with the head as the one parent of the new check-in. From the shared root or a check-in
@@ -249,6 +250,8 @@ The source [timeline and log commands](cli.md#read-recorded-ancestry)
 print one page as compact NDJSON after existing-locator admission and checked
 API completion. The page is 20 entries unless `--limit` and `--offset` choose
 another, as in Fossil. Opening, the API and serialization have separate finite bounds.
+`recorded_timeline_part` reads one page of one part, the code or one compartment, for
+`--compartment NAME`.
 
 ## Glob lists and SQL expressions
 
