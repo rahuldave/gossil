@@ -213,6 +213,11 @@ tables. Their rows give known examples, and are not complete.</p>
 <td>Stock Fossil 2.29 fails and writes nothing. <code>fossil chat</code> needs a remote. <code>fossil purge checkins -R</code> stops at <code>no such table: vvar</code>.</td>
 </tr>
 <tr>
+<td><code>fossil ticket add title x -R FILE</code> and <code>fossil ticket change TICKET title x -R FILE</code></td>
+<td>refused</td>
+<td>When it runs, each one writes a public ticket artifact, which Gossil refuses: a new ticket is not a task that Gossil wrote, and a change of a task or a compartment names its private ticket ID. Change tasks only with <code>gos i</code>, and compartments with <code>gos v compartment</code>. In Fossil 2.29 the command often stops with a segmentation fault, exit status 139, before it writes anything. The fault is in Fossil, and a stock Fossil file gives it too: <code>ticket_cmd</code> in <code>tkt.c</code> reads the name of field <code>i</code> where it means field <code>iF</code>, past the end of the list. So whether the command stops or writes depends on the bytes after that list.</td>
+</tr>
+<tr>
 <td><code>fossil settings autosync off</code>, <code>fossil settings binary-glob &#x27;*.bin&#x27;</code>, <code>fossil settings ignore-glob &#x27;*.log&#x27;</code>, <code>fossil unset autosync</code>, <code>fossil user new ann EMAIL PASSWORD</code>, <code>fossil user capabilities nobody v</code>, <code>fossil user password me PASSWORD</code>, <code>fossil user default ann</code>, <code>fossil remote add team URL</code>, <code>fossil hook add --command true --type after-receive</code>, <code>fossil interwiki edit wp --base URL</code>, <code>fossil login-group join CLONE</code>, <code>fossil hash-policy sha1</code> and <code>fossil scrub --force</code>, each with <code>-R FILE</code>, and <code>fossil backoffice FILE</code></td>
 <td>tolerated</td>
 <td>They write settings or users. Gossil reads only the settings <code>ignore-glob</code>, <code>clean-glob</code> and <code>dotfiles</code>, and <code>gos v add</code> of a folder obeys them, as <code>fossil add</code> does. <code>fossil user capabilities nobody v</code> changes what a stock server shows to a reader who has not logged in. <code>fossil scrub --force</code> removes the passwords. Known unsafe variant: <code>fossil settings manifest t</code> makes each archive name the private tags, in the rows below.</td>
@@ -345,10 +350,6 @@ tables. Their rows give known examples, and are not complete.</p>
 </tbody>
 </table>
 </div>
-<p>The tables give no verdict for <code>fossil ticket add</code> and <code>fossil ticket change</code>. In Fossil 2.29 both stop with a
-segmentation fault on any Fossil file, so on the Gossil file they write nothing. A build of Fossil in
-which they run would write a public ticket artifact. Gossil refuses a ticket change of a private task,
-because the change names the ticket ID. Change tasks only with <code>gos i</code>.</p>
 </section>
 <section id="why-this-list-is-not-complete" class="level2">
 <h2 class="anchored" data-anchor-id="why-this-list-is-not-complete">Why this list is not complete</h2>

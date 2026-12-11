@@ -40,15 +40,15 @@ compartment, and a commit records it in a private check-in on the branch <code>g
 <code>open</code> of a new working copy and a plain <code>update</code> write the working files of each compartment at the
 newest check-in of its branch. A commit first takes in each check-in that another working copy
 recorded there, which means that it writes the working files of that check-in. A new repository is
-at catalog 16, and its table <code>ticket</code> holds the column <code>gossil_paths</code>. The
+at catalog 17, and its table <code>ticket</code> holds the column <code>gossil_paths</code>. The
 <a href="cli.html#commit-the-working-files-of-a-compartment">command reference</a> gives the rules.</li>
 <li><strong>Repositories.</strong> <code>vcs init</code> writes a new repository, with the Fossil
 settings <code>ignore-glob</code>, <code>ticket-table</code> and <code>hash-policy</code>. <code>vcs open</code> registers
 any number of checkouts, as Fossil does, checks out the tip of <code>trunk</code> or a
 named version, and publishes its locator. <code>vcs close</code> removes one, and <code>vcs open</code> binds a moved checkout folder or repository file again. A new
-repository is at catalog 16, which keeps one head for each working copy, no
+repository is at catalog 17, which keeps one head for each working copy, no
 scope for a path and a ledger of its private artifacts. Each command refuses a
-repository at catalog 15 or older with
+repository at catalog 16 or older with
 exit 78, and there is no migration.</li>
 <li><strong>Private ledger and faster checks.</strong> Catalog 12 drops the receipts of
 <code>g_public_receipt</code>. In their place it keeps the
