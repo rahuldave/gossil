@@ -1570,3 +1570,224 @@ fn edit_refuses_to_give_a_path_away_or_drop_an_undo_state() {
     );
     verified(&home, &[]);
 }
+
+/// Stock Fossil reads the check-ins C that `gos v capture` writes. Its integrity check
+/// passes, a rebuild of a copy keeps each C private with the first as the parent of the
+/// second, and an open of a copy at a C gives the captured file. A clone in both forms,
+/// `FILE` and `file://`, and a push to a stock clone hold no byte, name, branch name, hash
+/// or comment of a capture.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn stock_fossil_reads_a_capture_and_no_clone_holds_one() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let pushed = home.join("pushed");
+    fossil(
+        &home,
+        &home,
+        &["clone", repo.to_str().unwrap(), pushed.to_str().unwrap()],
+    );
+    let listed = gos(&home, &["v", "compartment", "list"]);
+    let agent = listed
+        .lines()
+        .find_map(|line| line.strip_prefix("agent\tagentic\tnative\tprivate\t"))
+        .unwrap()
+        .to_owned();
+    let branch = format!("gossil-compartment/{agent}");
+    put(&home, "a.txt", "code\n");
+    gos(&home, &["v", "add", "--path", "a.txt"]);
+    gos(&home, &["v", "commit", "-m", "code"]);
+    let source = home.join("zqsourcexv");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("zqfilexv.jsonl"), "zqcapturedbytesxv one\n").unwrap();
+    let from = source.to_str().unwrap();
+    let hash = |out: &str| {
+        out.lines()
+            .find(|line| line.starts_with("Captured "))
+            .unwrap()
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let first = hash(&gos(
+        &home,
+        &["v", "capture", "--from", from, "--as", "zqnamexv"],
+    ));
+    std::fs::write(
+        source.join("zqfilexv.jsonl"),
+        "zqcapturedbytesxv one\nzqcapturedbytesxv two\n",
+    )
+    .unwrap();
+    let second = hash(&gos(
+        &home,
+        &[
+            "v",
+            "capture",
+            "--from",
+            from,
+            "--as",
+            "zqnamexv",
+            "-m",
+            "zqcommentxv",
+        ],
+    ));
+    // A commit of the code after the captures writes a public check-in beside them.
+    put(&home, "a.txt", "code two\n");
+    gos(&home, &["v", "commit", "-m", "code two"]);
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+    let secrets = [
+        "zqnamexv",
+        "zqfilexv",
+        "zqcapturedbytesxv",
+        "zqcommentxv",
+        "zqsourcexv",
+        branch.as_str(),
+        first.as_str(),
+        second.as_str(),
+    ];
+    let integrity = home.join("integrity");
+    std::fs::copy(&repo, &integrity).unwrap();
+    let checked = fossil(
+        &home,
+        &home,
+        &["test-integrity", "-R", integrity.to_str().unwrap()],
+    );
+    assert!(checked.contains("0 errors"), "{checked}");
+    let rebuilt = home.join("rebuilt");
+    std::fs::copy(&repo, &rebuilt).unwrap();
+    fossil(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
+    let private = fossil(
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            rebuilt.to_str().unwrap(),
+            &format!(
+                "SELECT count(*) FROM private p JOIN blob b ON b.rid=p.rid WHERE b.uuid IN ('{first}','{second}')"
+            ),
+        ],
+    );
+    assert_eq!(private, "2\n");
+    let artifact = fossil(
+        &home,
+        &home,
+        &["artifact", &second, "-R", rebuilt.to_str().unwrap()],
+    );
+    assert!(artifact.contains(&format!("P {first}\n")), "{artifact}");
+    assert!(
+        artifact.contains("F .gossil/capture/zqnamexv/zqfilexv.jsonl "),
+        "{artifact}"
+    );
+    let opened = home.join("opened");
+    std::fs::create_dir(&opened).unwrap();
+    fossil(
+        &home,
+        &opened,
+        &["open", rebuilt.to_str().unwrap(), &second, "--force"],
+    );
+    assert_eq!(
+        std::fs::read_to_string(opened.join(".gossil/capture/zqnamexv/zqfilexv.jsonl")).unwrap(),
+        "zqcapturedbytesxv one\nzqcapturedbytesxv two\n"
+    );
+    let url = format!("file://{}", repo.display());
+    for (source, clone) in [
+        (repo.to_str().unwrap(), "clone-file"),
+        (url.as_str(), "clone-url"),
+    ] {
+        let clone = home.join(clone);
+        fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
+        for secret in secrets {
+            assert!(
+                !holds(&home, &clone, secret),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        assert!(holds(&home, &clone, "code two"), "{}", clone.display());
+    }
+    fossil(
+        &home,
+        &home,
+        &[
+            "push",
+            pushed.to_str().unwrap(),
+            "-R",
+            repo.to_str().unwrap(),
+        ],
+    );
+    for secret in secrets {
+        assert!(
+            !holds(&home, &pushed, secret),
+            "the pushed clone holds {secret}"
+        );
+    }
+    assert!(holds(&home, &pushed, "code two"));
+    gos(
+        &home,
+        &["v", "verify", "--repository", repo.to_str().unwrap()],
+    );
+}
+
+/// A stock commit on `trunk` of a path below `.gossil/capture/` is refused, as Gossil
+/// 0.69.0 refused it. Only a private check-in C of a compartment may hold a captured
+/// path. `verify` exits 74, and a write refuses too. Each message names the arrived
+/// artifacts and the recovery by a restore. Before the stock commit, the capture of
+/// Gossil passes `verify`.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn a_stock_commit_of_a_captured_path_on_trunk_is_refused() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let repo_text = repo.to_str().unwrap();
+    put(&home, "a.txt", "code\n");
+    gos(&home, &["v", "add", "--path", "a.txt"]);
+    gos(&home, &["v", "commit", "-m", "code"]);
+    let source = home.join("source");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("t.txt"), "captured\n").unwrap();
+    gos(
+        &home,
+        &[
+            "v",
+            "capture",
+            "--from",
+            source.to_str().unwrap(),
+            "--as",
+            "s",
+        ],
+    );
+    gos(&home, &["v", "verify", "--repository", repo_text]);
+    let stock = home.join("stock");
+    std::fs::create_dir(&stock).unwrap();
+    fossil(&home, &stock, &["open", repo_text]);
+    std::fs::create_dir_all(stock.join(".gossil/capture/x")).unwrap();
+    std::fs::write(stock.join(".gossil/capture/x/e.txt"), "e\n").unwrap();
+    fossil(
+        &home,
+        &stock,
+        &["add", "--dotfiles", ".gossil/capture/x/e.txt"],
+    );
+    let committed = fossil(&home, &stock, &["commit", "-m", "stock", "--no-warnings"]);
+    let new = committed
+        .lines()
+        .find_map(|line| line.strip_prefix("New_Version: "))
+        .unwrap()
+        .to_owned();
+    fossil(&home, &stock, &["close", "--force"]);
+    let recovery = "Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP";
+    let (status, error) = refused(&home, &["v", "verify", "--repository", repo_text]);
+    assert_eq!(status, Some(74), "{error}");
+    for refusal in [error, {
+        put(&home, "b.txt", "b\n");
+        refused(&home, &["v", "add", "--path", "b.txt"]).1
+    }] {
+        assert!(refusal.starts_with("invalid tracking path. "), "{refusal}");
+        assert!(refusal.contains(&new), "{refusal}");
+        assert!(refusal.contains(recovery), "{refusal}");
+    }
+}

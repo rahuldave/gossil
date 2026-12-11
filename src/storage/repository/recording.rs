@@ -1031,11 +1031,14 @@ impl LocalOwnerRepository {
                 // follows the tip of the branch, which the working copy shows, or takes
                 // in first.
                 let take = takes.iter().find(|take| take.id == compartment.id);
+                // The parent C whole: the take-in and the working copy hold its working
+                // part only, and the new C keeps each captured path of it.
                 let (first, cancel) = match (take, &compartment.shown) {
-                    (Some(take), _) => (take.tip.clone(), None),
-                    (None, Some(commit)) => (commit.clone(), None),
+                    (Some(take), _) => (tx.recorded_version(&self.principal, &take.tip.hash, limits, &mut work, &mut parse).await?, None),
+                    (None, Some(_)) => (compartment.whole().ok_or(StorageError::state("recording compartment rows differ"))?, None),
                     (None, None) => (shared_root.clone(), Some("trunk")),
                 };
+                let tree = &super::compartment_branch::with_captured(tree, &first.files);
                 let date = if written == 0 {
                     String::from_utf8(request.date.to_vec()).map_err(|e| StorageError::caused("recording date UTF-8", e))?
                 } else {
@@ -1691,7 +1694,7 @@ pub(super) fn julian_text(julian: f64) -> String {
 /// * `commit` - The check-in.
 /// # Returns
 /// Its hash and date.
-fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
+pub(super) fn manifest_parent(commit: &RecordedCommit) -> ManifestParent<'_> {
     ManifestParent {
         hash: &commit.hash,
         date: &commit.date,
@@ -1944,7 +1947,7 @@ pub(crate) const EVENT_ROW_BYTES: usize = 1_000_000_000 - 1024;
 /// Success when both fit in [`EVENT_ROW_BYTES`].
 /// # Errors
 /// Refuses a larger pair, with the size of each.
-fn fits_event_row(actor: usize, comment: usize) -> Result<(), StorageError> {
+pub(super) fn fits_event_row(actor: usize, comment: usize) -> Result<(), StorageError> {
     if actor.saturating_add(comment) > EVENT_ROW_BYTES {
         return Err(StorageError::state(format!(
             "the comment of {comment} bytes and the actor of {actor} bytes are more than the {EVENT_ROW_BYTES} bytes of one event row"

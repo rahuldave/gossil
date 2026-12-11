@@ -416,7 +416,7 @@ pub(super) fn tree_on_tip(
 
 impl WriteTransaction<'_> {
     /// Read the tip of each compartment whose branch is ahead of the C that the working
-    /// copy shows.
+    /// copy shows, with its working part only.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `shown` - What the working copy shows of each compartment.
@@ -443,9 +443,11 @@ impl WriteTransaction<'_> {
             if compartment.shown.as_ref().map(|commit| &commit.hash) == Some(tip) {
                 continue;
             }
-            let commit = self
-                .recorded_version(principal, tip, limits, work, parse)
-                .await?;
+            // A take-in writes the working part of the tip, and never a captured path.
+            let commit = super::compartment_branch::working_part(
+                self.recorded_version(principal, tip, limits, work, parse)
+                    .await?,
+            );
             behind.push((compartment, commit));
         }
         Ok(behind)
@@ -576,6 +578,7 @@ mod tests {
             name: "agent".into(),
             shown: Some(commit(Vec::new())),
             tip: None,
+            captured: Vec::new(),
         };
         let code: BTreeSet<String> = ["docs".to_owned()].into();
         let mut purged = file("p", "1");

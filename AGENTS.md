@@ -250,6 +250,31 @@ the ignored `stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one` an
 which `just tutorial-fossil` runs, check a rebuild, an open at a C, both clone forms and a
 push with the pinned Fossil.
 
+Capture: `gos v capture --from PATH --as NAME [--compartment NAME]`, in `src/vcs_capture.rs`,
+builds slice 1 of step 7. `capture_from` in `src/storage/repository/capture_from.rs` records each
+regular file of PATH at `.gossil/capture/NAME/REL` in a new C on the tip of the branch of the
+compartment, and keeps every other path of the tip. `tracking/capture/outside.rs` walks PATH by
+descriptor, skips symbolic links and special files, and refuses a working copy by path and by device
+and inode, the SQLite file, a Fossil repository by its header, and `.gossil`.
+
+A captured path is no working file. `working_part` and `captured` in `compartment_branch.rs` leave it
+out of each map of a C to a working copy, such as the rows, the take-in, update, status, the diff with
+the working files and rule 5 of purge. `with_captured` makes each commit keep the captured paths of the
+parent C.
+
+`checked_name` in `tracking/capture.rs` admits a captured path in `cat`, `diff` and `purge`, and in
+the manifest of a check-in C. `may_hold_captures` in `recorded_history.rs` is the one rule of which
+check-in may hold a captured path. Only a private check-in on a branch `gossil-compartment/ID` may hold
+one. `manifest_files` refuses it in each other manifest as an invalid tracking path, as Gossil 0.69.0
+did. So `verify` and each write refuse a stock commit of such a path, and name the arrivals.
+
+Capture writes no working file. It moves the working copy to the new C only when the working part of the tip is the
+part that the working copy shows. It then also moves the `vid` of its saved undo rows, unless the
+`undo_compartments` row of `g_vvar` names the compartment.
+`tests/capture_cli.rs` holds the cases, and the ignored
+`stock_fossil_reads_a_capture_and_no_clone_holds_one` of `tests/vcs_compartment_cli.rs` checks a
+rebuild, an open at a C, both clone forms and a push. `gos v capture export` is slice 2.
+
 Compartment reads: `status`, `diff`, `cat`, `timeline` and `log` read the code and each
 compartment that the working copy shows (D1). Each takes `--compartment NAME`, where `main`
 names the code. `src/storage/repository/compartment_read.rs` holds `ReadScope`,
@@ -1075,7 +1100,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.69.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.70.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

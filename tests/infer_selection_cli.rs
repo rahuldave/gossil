@@ -782,3 +782,28 @@ fn compartment_new_and_edit_find_their_checkout() {
     let shown = ok(f.run(&d, &["v", "compartment", "show", "notes", "--paths"]));
     assert_eq!(text(&shown), "notes/*\nmore/*\n");
 }
+
+/// `capture` finds the checkout from a subfolder, takes a relative `--from` from the
+/// current folder, refuses outside a checkout with a message that names `gos v open`, and
+/// `cat` reads a captured path from the root in any folder.
+#[test]
+fn capture_finds_its_checkout() {
+    let f = Fixture::new();
+    f.first_commit();
+    let d = f.sub();
+    ok(f.run(&d, &["i", "init"]));
+    let src = f.home.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("t.txt"), "t\n").unwrap();
+    let from = src.to_str().unwrap();
+    refused(
+        f.run(&f.home, &["v", "capture", "--from", from, "--as", "s"]),
+        &["no checkout holds", "gos v open"],
+    );
+    ok(f.run(&d, &["v", "capture", "--from", from, "--as", "s"]));
+    // A relative --from counts from the current folder.
+    std::fs::write(src.join("t.txt"), "t2\n").unwrap();
+    ok(f.run(&d, &["v", "capture", "--from", "../../src", "--as", "s"]));
+    let cat = ok(f.run(&d, &["v", "cat", "--path", ".gossil/capture/s/t.txt"]));
+    assert_eq!(text(&cat), "t2\n");
+}

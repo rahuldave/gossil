@@ -81,7 +81,10 @@ pub use update::{
 /// Read, add and drop the lock against stock Fossil.
 mod default_user;
 pub use default_user::UserSource;
+mod capture_from;
 mod fossil_lock;
+pub use capture_from::{CaptureOutcome, CaptureRequest, check_capture_name};
+pub use tracking::capture::outside::SkippedEntry;
 mod purge;
 pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope, PurgedEntry};
 /// The branch of each private compartment, and its working files in a working copy.

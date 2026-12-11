@@ -214,6 +214,19 @@ const CASES: &[Case] = &[
         ],
         Kind::Write,
     ),
+    case(
+        &[
+            "v",
+            "capture",
+            "--from",
+            "{source}/.git/HEAD",
+            "--as",
+            "sweep",
+            "--compartment",
+            "agent",
+        ],
+        Kind::Write,
+    ),
     case(&["v", "compartment", "list"], Kind::Read),
     case(&["v", "compartment", "show", "main"], Kind::Read),
     case(

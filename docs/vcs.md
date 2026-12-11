@@ -479,6 +479,25 @@ compartment, and keeps each rule of `new`. It refuses to take a path from the co
 it, because the path would then belong to the code. The
 [command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
+## Capture a transcript from outside the working copy
+
+Some agents write their transcripts outside the working copy, for example under `~/.claude/projects/`.
+`gos v capture` records such a file or folder in a private check-in of a compartment, at
+`.gossil/capture/NAME/`:
+
+```sh
+gos v capture --from ~/.claude/projects/hello/session.jsonl --as claude-session
+gos v capture --from ~/.claude/projects/hello --as claude --compartment agent
+gos v cat --path .gossil/capture/claude-session/session.jsonl
+```
+
+When only one compartment can take a capture, such as `agent`, `--compartment` may be left out. A
+second capture of the same NAME records the new bytes on top of the last capture. So a transcript that
+grows stores a small delta.
+A capture writes no working file, and status, diff, update and revert never show a captured path as a
+working file. `cat` reads it, and `gos v purge files` removes it. The
+[command reference](cli.md#capture-a-file-from-outside-the-working-copy) gives the rules.
+
 ## Register the Git repository of your code
 
 Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Gossil then

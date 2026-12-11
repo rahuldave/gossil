@@ -1047,7 +1047,7 @@ async fn a_symlink_in_a_version_is_unsupported() {
             .await
             .unwrap();
     let error = tx
-        .manifest_files(&artifact, bounds(), &mut work)
+        .manifest_files(0, &artifact, bounds(), &mut work)
         .await
         .unwrap_err();
     tx.rollback().await.unwrap();
@@ -1057,6 +1057,32 @@ async fn a_symlink_in_a_version_is_unsupported() {
         "{}",
         error.operation
     );
+    f.holds(V3);
+    f.verified().await;
+}
+
+/// Only the manifest of a private check-in of a compartment may hold a captured path.
+/// The read refuses one in the manifest of RID 1 of the fixture as an invalid tracking
+/// path, as it did before captures.
+#[tokio::test]
+async fn a_captured_path_outside_a_compartment_check_in_is_refused() {
+    let mut f = Fixture::new().await;
+    let hash = "0".repeat(64);
+    let body = format!("C x\nD 2026-11-20T00:00:09.000\nF .gossil/capture/s/f {hash}\nU User\n");
+    let checksum = crate::content_hash::hex(&crate::artifact_checksum::md5(body.as_bytes()));
+    let manifest = format!("{body}Z {checksum}\n").into_bytes();
+    let (_, mut work, _) = super::super::verification::proof_ledgers(bounds()).unwrap();
+    let mut tx = f.owner.store.begin_write().await.unwrap();
+    let artifact =
+        crate::artifact::parse_artifact(&manifest, bounds().parser, &super::super::OwnerDates(&tx))
+            .await
+            .unwrap();
+    let error = tx
+        .manifest_files(1, &artifact, bounds(), &mut work)
+        .await
+        .unwrap_err();
+    tx.rollback().await.unwrap();
+    assert_eq!(error.operation, "invalid tracking path");
     f.holds(V3);
     f.verified().await;
 }

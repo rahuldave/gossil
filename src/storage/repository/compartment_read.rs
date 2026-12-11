@@ -456,9 +456,10 @@ pub(super) async fn part_version(
     {
         return Ok(Some(shown.clone()));
     }
+    // The move writes the working part of the C, and never a captured path.
     tx.recorded_version(read.principal, &hash, read.limits, read.work, read.parse)
         .await
-        .map(Some)
+        .map(|commit| Some(super::compartment_branch::working_part(commit)))
 }
 
 /// Say whether a hash prefix names a check-in C of a compartment.
@@ -527,6 +528,9 @@ const CODE_AT: &str = "WITH RECURSIVE chain(rid,hit) AS (SELECT ?1,(SELECT e.mti
 /// head of the working copy, and a compartment at the C that the working copy shows. With
 /// a version of the part, the part is at it.
 /// With a version of another part, the part is at the date of that version.
+///
+/// The commit of a compartment holds its captured paths, which `cat` reads. A diff with
+/// the working files leaves them out.
 /// # Arguments
 /// * `tx` - The read transaction.
 /// * `line` - The versions of the code.
@@ -551,7 +555,7 @@ pub(super) async fn part_at(
                 .named_tree(tx, read.principal, None, read.limits, read.work, read.parse)
                 .await
                 .map(Some),
-            Some(compartment) => Ok(compartment.shown.clone()),
+            Some(compartment) => Ok(compartment.whole()),
         };
     };
     if version.owner.as_deref() == owner {
@@ -566,7 +570,7 @@ pub(super) async fn part_at(
             .get(line.current)
             .is_some_and(|head| head.hash == version.commit.hash)
     {
-        return Ok(compartment.shown.clone());
+        return Ok(compartment.whole());
     }
     let (date, receipt) = date_and_receipt(tx, version.commit.rid, read.work).await?;
     let width = read.limits.parser.input_bytes;
@@ -740,9 +744,16 @@ impl LocalOwnerRepository {
                 let shown_hash = part.shown.as_ref().map(|commit| commit.hash.clone());
                 let held = match &part.tip {
                     Some(tip) if shown_hash.as_ref() != Some(tip) => {
-                        let tip = tx
-                            .recorded_version(&self.principal, tip, limits, &mut work, &mut parse)
-                            .await?;
+                        let tip = super::compartment_branch::working_part(
+                            tx.recorded_version(
+                                &self.principal,
+                                tip,
+                                limits,
+                                &mut work,
+                                &mut parse,
+                            )
+                            .await?,
+                        );
                         super::take_in::held_back(part, &tip, &code_paths)
                             .and_then(|stays| stays.held)
                     }

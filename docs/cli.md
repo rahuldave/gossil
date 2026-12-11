@@ -3203,7 +3203,7 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open, close,
 add/rm/forget/status, commit, update, checkout/co, revert, undo, redo,
-cat, diff, info, timeline/log, verify, backup, lock, unlock, the three delta diagnostics and the glob diagnostic.
+cat, diff, info, timeline/log, verify, backup, lock, unlock, capture, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm, status, revert, undo, redo, cat and diff use `gos v`, and the other command usage
 messages use `gossil vcs`.
@@ -3725,6 +3725,102 @@ compartment, a row that differs from the registry, and two compartments that hol
 `just tutorial-fossil` checks with the pinned Fossil that no clone of the SQLite file holds the name,
 the ID, the ticket or a pattern of a private compartment.
 
+## Capture a file from outside the working copy
+
+```text
+gos v capture --from PATH --as NAME [--compartment NAME] [-m|--comment TEXT] [--user ACTOR] [--date-override DATE] [--allow-future] [--repository REPO] [--checkout ID]
+```
+
+`capture` records the file or the folder at PATH in a private check-in C on the branch of a
+compartment. PATH must lie outside every working copy, and a relative PATH counts from the current
+folder. Each regular file goes to `.gossil/capture/NAME/REL`, where REL is its path below PATH, or its
+name when PATH is a file. No pattern and no working file can have a path whose first part is
+`.gossil`, so a captured path is never the path of a working file.
+
+The new C follows the tip of the branch of the compartment, or the shared root before the first C. It
+keeps each other path of the tip as it is, such as the working files of the compartment and the other
+captures. A file of an earlier capture of NAME that PATH no longer holds keeps its last version. A
+file whose bytes and mode equal its version in the tip stores nothing. When nothing changed, capture
+records no C and exits 1. As in a commit, the old version of a changed file becomes a delta of the new
+one, so a transcript that grows stores a small delta.
+
+`--compartment NAME` names a compartment of `gos v compartment new` or `gos i init`. It may be left
+out when the repository has exactly one such compartment. `main`, `issues` and a Git source take no
+capture. Without `-m`, the comment is `Capture NAME`. The date, the user, the unfinished wipe of a
+purge and an interrupted update follow the rules of a commit.
+
+The output first names the compartment and the new C. Then it gives one `STORED` line for each
+captured path that the C changed. When files of PATH equal their version in the tip, a line such as
+`  2 unchanged` counts them. A `SKIPPED` line names each symbolic link and each
+special file below PATH, such as a FIFO or a socket. Capture follows no symbolic link. A capture that
+records nothing prints its `SKIPPED` lines on stderr.
+
+### The working copy after a capture
+
+A capture writes no working file. When the working files of the tip are those of the C that the
+working copy shows, the working copy moves to the new C. A saved undo state then stays.
+
+Otherwise the working copy keeps its C, and capture prints a `NOTE:` line. Either another working copy
+recorded a later C, or the working copy holds the compartment back at an older C. A working copy holds
+a compartment back when the tip holds a path that the working copy tracks as code, or a working file
+that `gos v purge` removed. After a later C of another working copy, the next commit or `gos v update`
+takes the tip in. A compartment that the working copy holds back stays at its C, as after a commit.
+
+Pending edits of the working files stay pending. `undo` never takes a capture back.
+
+No command shows a captured path as a working file. `status`, `diff` with the working files, `open`,
+`update`, `checkout`, `revert`, `undo` and `redo` leave it out, and never call it missing. A commit
+keeps each captured path of the C that it follows.
+
+Only a private check-in C on the branch of a compartment may hold a captured path. A stock `fossil
+commit` of a path below `.gossil/capture/`, for example on `trunk`, makes the SQLite file invalid.
+`verify` then exits 74 with `invalid tracking path`, and each write command refuses the SQLite file
+too. Both messages name the new artifacts, and tell you to restore a backup.
+
+`cat --path .gossil/capture/NAME/REL` prints a captured path from any folder. Like each read, it reads
+the C that the working copy shows. So after a `NOTE:` line, it prints the version before the capture.
+To read the capture, give `cat -r HASH` with the hash of the new C. `diff --from V1 --to V2` shows a
+captured path.
+
+`gos v purge files .gossil/capture/NAME/REL` removes a captured path, also while the tip holds it,
+because no working copy shows it. A later capture of the purged bytes records nothing for that path.
+The same bytes at another path are refused.
+
+### Refusals of a capture
+
+Capture refuses each of these with exit 1, and records nothing:
+
+- A NAME that is empty, `.` or `..`, holds `/`, `\` or NUL, has more than 255 bytes, or is `.gossil`
+  in any letter case. Also a NAME that differs from a captured name of the compartment only in letter
+  case.
+- A positional argument, each option of the usage line above that is given twice, an empty `-m`
+  text and more than 32 arguments.
+- No compartment, or two or more with no `--compartment`. Also `--compartment main`, `issues`, a Git
+  source or an unknown name.
+- A PATH that is missing, a symbolic link, also when written with a trailing `/`, or neither a regular
+  file nor a folder.
+- A PATH that is a working copy of the repository, lies in one or holds one. Capture checks each
+  registered root by its path and by its device and inode. So it also refuses a second name of a
+  working copy, such as a bind mount.
+- A part of PATH, or an entry below it, named `.gossil` in any letter case. Also a folder below PATH
+  that holds a Fossil checkout.
+- A file, as PATH or below it, whose name Fossil keeps for the database of a checkout, at any size.
+  Such names are `_FOSSIL_` and `.fslckout`, and each name that ends in one of them followed by `-wal`,
+  `-shm` or `-journal`, such as `x_FOSSIL_-wal`. Letter case does not matter. Fossil drops such a path
+  from a check-in.
+- The SQLite file of the repository and each sidecar of it, which capture finds by device and inode.
+- Each Fossil repository, such as a backup, which capture finds by its header, and the `-wal`, `-shm`
+  or `-journal` file beside it.
+- An entry that cannot be read, and a name that is not UTF-8.
+- A file that changed into another object during the capture, and a file that is shorter at the end of
+  its read than at the start. A file that grows during the read gives the bytes of its size at the
+  start.
+- A file over the ceiling of one file, more files than one check-in may hold, and a path over the path
+  ceilings.
+- A file whose captured path would be a folder of another captured path, or the reverse, such as
+  `.gossil/capture/x/f` beside `.gossil/capture/x/f/g`.
+- The bytes of a version that `gos v purge` removed, at a path whose captured version is not that one.
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
@@ -3734,7 +3830,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to initialization and the
 three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
 commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock, unlock, source, compartment and purge. Rename, sync, the binding of a Git commit to a task
+verify, backup, lock, unlock, source, compartment, purge and capture. Rename, sync, the binding of a Git commit to a task
 and Gest record associations remain unsupported.
 
 ## Read recorded ancestry
@@ -4138,7 +4234,7 @@ refuses the same cases:
 | `--branch` names the branch of a compartment | `purge refuses --branch NAME: it is the branch of a compartment` |
 | Every version in the selected commits is empty or purged already | `purge refuses: no version of PATH in the selected commits holds bytes to purge; each one is empty or already purged, as gos v purge list shows` |
 | The tip of a branch still holds the path | `purge refuses: the tip HASH of the branch NAME still holds PATH` |
-| The tip of a compartment still holds the path | `purge refuses: the tip HASH of the compartment NAME still holds PATH` |
+| The tip of a compartment still holds the path, and the path is not a captured path below `.gossil/capture/` | `purge refuses: the tip HASH of the compartment NAME still holds PATH` |
 | A public commit names the path, or a version is a public artifact | `purge refuses: the bytes are public` |
 | An unversioned file of `fossil uv add` holds a version | `purge refuses: the bytes are public, because the unversioned file NAME holds the version` |
 | Another path of a kept commit has the same bytes | `purge refuses: the bytes of PATH at HASH are also the file` |
