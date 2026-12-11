@@ -1312,7 +1312,7 @@ new top-level folder and no new top-level working file. It prints one line for e
 command that shares it and the command that keeps it private:
 
 ```text
-add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path 'scratch'. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path 'scratch/*'
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path 'scratch'. To keep it private, give its pattern to a compartment: gos v compartment edit NAME --add-path 'scratch/*', or gos v compartment new NAME --path 'scratch/*'
 ```
 
 For a top-level working file, such as `notes.txt`, the line says `working file` and the pattern is the
@@ -3228,15 +3228,26 @@ the command name also returns status 2, with two lines on stderr.
 top-level path, as the section [Rules of add for compartments](#rules-of-add-for-compartments)
 says.
 
-The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 and 14. When the catalog
-marker of a repository names one of them, the command returns status 78 before any
+The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16. When the
+catalog marker of a repository names one of them, the command returns status 78 before any
 effect. The three lines on stderr name the repository, the catalog found and catalog
-15, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
+17, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message.
 
-Gossil 0.56.0 to 0.56.3 wrote catalog 10, Gossil 0.57.0 wrote catalog 11, Gossil
-0.58.0 wrote catalog 12 and Gossil 0.59.0 to 0.61.1 wrote catalog 13. A repository at one of these catalogs gives the same message,
+This table gives the catalog that each older release wrote:
+
+| Gossil | Catalog |
+| --- | --- |
+| 0.56.0 to 0.56.3 | 10 |
+| 0.57.0 | 11 |
+| 0.58.0 | 12 |
+| 0.59.0 to 0.61.1 | 13 |
+| 0.62.0 | 14 |
+| 0.63.0 | 15 |
+| 0.64.0 to 0.67.0 | 16 |
+
+A repository at one of these catalogs gives the same message,
 with or without the lock of `gos v lock`. The check uses the fingerprint of its schema.
 
 The CAT-07 message of the specification also names `gos i init`.
@@ -3553,6 +3564,7 @@ with the pinned Fossil.
 
 ```sh
 gos v compartment new NAME [--role agentic] [--path PATTERN]... [--paths-from FILE] [--repository REPO]
+gos v compartment edit NAME [--add-path PATTERN]... [--remove-path PATTERN]... [--paths-from FILE] [--repository REPO]
 gos v compartment list [--repository REPO]
 gos v compartment show NAME [--paths] [--repository REPO]
 ```
@@ -3633,8 +3645,75 @@ checkout.
 `show --paths` of `main`, `issues` or a Git entry exits 69, because only a compartment of `new` has a
 list of patterns. `show` of an unknown name exits 78.
 
-Each command refuses a SQLite file of Gossil 0.62.0, which is at catalog 14, with status 78.
-Gossil 0.62.0 refuses a SQLite file of this build. Each command also refuses the config row
+### Change the patterns of a compartment
+
+`compartment edit NAME` changes the list of patterns of a compartment that `new` made. It takes one of
+two forms:
+
+- `--add-path PATTERN` adds a pattern at the end of the list, and `--remove-path PATTERN` removes one.
+  You may give each option more than once, and mix the two. A removal names the pattern as
+  `show --paths` prints it.
+- `--paths-from FILE`, or `-` for standard input, replaces the whole list. FILE has the form that
+  `--paths-from` of `new` reads. To change a list by hand, save the output of `show --paths`, edit it,
+  and give it to `edit --paths-from`.
+
+The edit writes one private ticket change on the ticket of the compartment. The change sets the
+ticket fields `gossil_paths` and `updated_at`. Its date is the clock, or one millisecond after the
+newest date of the ticket when the clock is not later. `gos v verify` and each write replay the change
+and check each row that it gives. A clone holds none of it, as for `new`. The command prints each
+pattern added and removed, then the new list:
+
+```text
+$ gos v compartment edit agent --add-path 'notes/*' --remove-path '.jlog/*'
+changed the path patterns of the compartment agent
+added: notes/*
+removed: .jlog/*
+path patterns: 4
+  .agents/*
+  .claude/*
+  .agent/*
+  notes/*
+```
+
+An edit keeps each rule of `new`. A new pattern may not be a pattern of another compartment, in any
+letter case. A new pattern may not match a known path that a pattern of another compartment also
+matches. A new pattern can match a tracked working file of the code. That working file stays on each
+branch that records it, and the edit prints a `NOTE:` line for it, as `new` does.
+
+An edit never takes a working file from its compartment. It refuses a new list that would no longer
+claim a path of the compartment, or would give it to another compartment. A path of the compartment
+is one of these:
+
+- a path that a working copy tracks for the compartment
+- a path that a working copy keeps for `gos v undo`
+- a path in any check-in of the branch of the compartment
+
+Without this rule, the path would become a path of the code, and a commit could make its bytes public.
+
+So a pattern stays while a check-in of the compartment holds a path that only it claims, because
+`gos v update` to that check-in would write the path again. `gos v rm` drops a pending add, and a
+commit or `gos v checkout` clears the state that `gos v undo` keeps. After that, edit the list.
+
+An edit can leave an untracked working file of the current working copy with no pattern that claims it.
+The edit then prints a `NOTE:` line for that working file, because `gos v add` can now add it to the
+code. A default pattern, such as `.jlog/*`, claims its working files again when no compartment holds
+it, so the edit prints no line for them. An edit whose new list equals the old one writes nothing,
+prints a `NOTE:` line and the list, and exits 0.
+
+`compartment edit` refuses each case of this table with its status, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error. No `--add-path`, `--remove-path` or `--paths-from`. `--paths-from` with `--add-path` or `--remove-path`. One pattern given to both `--add-path` and `--remove-path`, or given twice to one of them. A pattern that `new` refuses, or a `--paths-from` text that `new` refuses. |
+| 69 | `main`, `issues` or a Git entry, because only a compartment of `new` has a list of patterns. |
+| 74 | A `--paths-from` working file that cannot be read, or another failure to read or write. |
+| 78 | An unknown name. The name must match in letter case. A removal of a pattern that the list does not hold, or an addition of one that it holds. A pattern that another compartment holds, or a known path that two compartments would claim. A new list that would take a path from its compartment, as said above. |
+
+### Older SQLite files and the config rows
+
+Each command refuses a SQLite file of Gossil 0.67.0 or older, which is at catalog 16 or older,
+with status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment. So
+0.67.0 and each older build refuse a SQLite file of this build by its marker. Each command also refuses the config row
 `gossil-agentic-glob`, where 0.62.0 kept the agentic paths. The message names the row and the
 way to remove it.
 

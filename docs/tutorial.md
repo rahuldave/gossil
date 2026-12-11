@@ -851,7 +851,7 @@ R	"README.md"
 R	"agent-notes/plan.md"
 A	"agent-notes/questions.md"
 R	"hello.py"
-add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path 'scratch'. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path 'scratch/*'
+add held back the new top-level folder "scratch": on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path 'scratch'. To keep it private, give its pattern to a compartment: gos v compartment edit NAME --add-path 'scratch/*', or gos v compartment new NAME --path 'scratch/*'
 $ rm -r scratch
 $ gos v rm --path agent-notes/questions.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
@@ -1003,6 +1003,23 @@ section above. Two compartments may not claim one path, so `new` refuses a patte
 compartment holds. `gos v add` now tracks each path below `drafts` for the compartment `drafts`, and
 `gos v commit` records it on the private branch of that compartment. The
 [command reference](cli.md#make-a-compartment) gives the options and the refusals.
+
+`gos v compartment edit` changes the patterns of a compartment later. Give the drafts of the agent a
+second folder:
+
+```text
+$ gos v compartment edit drafts --add-path 'sketches/*'
+changed the path patterns of the compartment drafts
+added: sketches/*
+path patterns: 2
+  drafts/*
+  sketches/*
+```
+
+`--remove-path PATTERN` removes a pattern, and `--paths-from FILE` replaces the whole list. The edit is
+a private change of the ticket of the compartment, so a clone holds none of it. An edit never takes a
+tracked working file from its compartment, so that its bytes cannot reach the code. The
+[command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
 ## Verify the repository
 

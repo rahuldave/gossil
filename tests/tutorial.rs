@@ -82,6 +82,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v source add ",
         "gos v source list",
         "gos v compartment new ",
+        "gos v compartment edit ",
         "gos v compartment list",
         "gos v compartment show ",
         "gos v purge files ",

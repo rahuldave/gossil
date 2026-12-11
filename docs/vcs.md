@@ -441,7 +441,8 @@ Three rules of `gos v add` come from the patterns:
 - **`add .` on a shared branch.** On `trunk` or another shared branch, `gos v add --path .` adds new
   working files only below the top-level folders that the working copy tracks. For each new top-level
   folder or working file, it prints `gos v add --path NAME`, which shares it, and the command
-  `gos v compartment new NAME --path PATTERN`, which keeps it private. The line writes NAME from the
+  `gos v compartment edit NAME --add-path PATTERN` or `gos v compartment new NAME --path PATTERN`,
+  each of which keeps it private. The line writes NAME from the
   current folder, and the pattern from the root. Add then exits 3. On a private branch, it adds every
   new working file. It does the same when the head check-in holds no working file and `gos v rm` marks
   no path, even after an add of a named working file. That case includes a `trunk` after a commit that
@@ -460,6 +461,7 @@ checkout with a project from `gos i init`, then list the compartments and show t
 
 ```sh
 gos v compartment new notes --path 'notes/*' --path '*.plan'
+gos v compartment edit notes --add-path 'ideas/*'
 gos v compartment list
 gos v compartment show notes --paths
 ```
@@ -470,6 +472,12 @@ the form of `.gitignore`. Each compartment of `new` is private, so a stock clone
 compartments may not claim one path, and two names may not differ only in letter case. From then on,
 `gos v add` tracks each path that the new patterns claim for the new compartment. The
 [command reference](cli.md#make-a-compartment) gives the refusals.
+
+`compartment edit NAME` adds patterns with `--add-path`, removes them with `--remove-path`, or
+replaces the list with `--paths-from FILE`. It writes a private change of the ticket of the
+compartment, and keeps each rule of `new`. It refuses to take a path from the compartment that tracks
+it, because the path would then belong to the code. The
+[command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
 ## Register the Git repository of your code
 

@@ -293,6 +293,47 @@ impl WriteTransaction<'_> {
         rows.iter().map(|row| text_cell(row)).collect()
     }
 
+    /// Give the path of each working file of each check-in C of the branch of a
+    /// compartment, so that an edit of its patterns cannot free a path that `update` or
+    /// `checkout` of an older C would write again.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `id` - The registry ID of the compartment.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The paths, each once, in byte order, or none before the first C of the branch.
+    /// # Errors
+    /// Gives the refusals of the reads.
+    pub(super) async fn branch_paths(
+        &mut self,
+        principal: &Principal,
+        id: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<std::collections::BTreeSet<String>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.tagtype>0 AND x.value=?1 ORDER BY b.rid",
+            vec![Value::Text(branch_name(id))],
+            limits.parser.entries,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        let mut paths = std::collections::BTreeSet::new();
+        for row in &rows {
+            let hash = text_cell(row)?;
+            let commit = self
+                .recorded_version(principal, &hash, limits, work, parse)
+                .await?;
+            paths.extend(commit.files.into_iter().map(|file| file.path));
+        }
+        Ok(paths)
+    }
+
     /// Say whether a native compartment of this ID exists.
     /// # Arguments
     /// * `id` - The registry ID.

@@ -1,4 +1,4 @@
-//! Make, list and show the compartments of a repository with `gos v compartment`.
+//! Make, edit, list and show the compartments of a repository with `gos v compartment`.
 //!
 //! `compartment new NAME` writes, in one transaction, a private artifact entity of the
 //! bound Gest project, its `compartment` declaration of a native compartment with the
@@ -17,6 +17,14 @@
 //! tracked working file that a new pattern matches, which stays on its code branch
 //! (decision 4).
 //!
+//! `compartment edit NAME` adds patterns with `--add-path`, removes them with
+//! `--remove-path`, or replaces the list with `--paths-from`. It writes one private ticket
+//! change through `edit_compartment_paths` in `src/storage/paths_edit.rs`, keeps each rule
+//! of `new`, and refuses a list that would take a path from its compartment. It prints each
+//! pattern added and removed, the new list, and a `NOTE:` line for each tracked working
+//! file of the code that a new pattern matches and each untracked working file that no
+//! pattern claims any more.
+//!
 //! `compartment list` prints one line for each compartment, and `compartment show NAME`
 //! prints one compartment, with `--paths` only its patterns, in the form that
 //! `--paths-from` reads. Only `main` is shared, and every other compartment is private
@@ -28,10 +36,11 @@
 //!
 //! The exit statuses are these:
 //! - 64 for a usage error, a bad name or a bad pattern;
-//! - 69 for `--paths` of a compartment with no list;
+//! - 69 for `--paths`, or `edit`, of a compartment with no list;
 //! - 74 for an I/O or storage failure;
-//! - 78 for a missing project, an unknown or repeated name, an overlap, and a repository
-//!   that no command can use.
+//! - 78 for a missing project, an unknown or repeated name, an overlap, or a repository
+//!   that no command can use. It is also the status of an edit that removes a pattern
+//!   that the list lacks, adds one that it holds, or takes a path from its compartment.
 //!
 //! ## Recommendations
 //! Keep the usage in step with the help table, and the printed lines in step with the
@@ -43,7 +52,7 @@ use crate::storage::{CompartmentEntry, PrivateRecordWrite};
 use std::{ffi::OsString, io::Read, io::Write, path::PathBuf};
 
 /// The usage of `compartment`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs compartment new NAME [--role agentic] [--path PATTERN]... [--paths-from FILE] [--repository REPO]\n       gossil vcs compartment list [--repository REPO]\n       gossil vcs compartment show NAME [--paths] [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs compartment new NAME [--role agentic] [--path PATTERN]... [--paths-from FILE] [--repository REPO]\n       gossil vcs compartment edit NAME [--add-path PATTERN]... [--remove-path PATTERN]... [--paths-from FILE] [--repository REPO]\n       gossil vcs compartment list [--repository REPO]\n       gossil vcs compartment show NAME [--paths] [--repository REPO]";
 
 /// The most bytes that `--paths-from` reads.
 const PATHS_FROM_BYTES: u64 = 4 << 20;
@@ -59,6 +68,21 @@ enum Patterns {
     From(PathBuf),
 }
 
+/// The change of `compartment edit`.
+#[derive(Debug, PartialEq)]
+enum EditChange {
+    /// The patterns of `--add-path` and `--remove-path`, in order.
+    Patch {
+        /// The patterns to add.
+        add: Vec<String>,
+        /// The patterns to remove.
+        remove: Vec<String>,
+    },
+    /// The working file of `--paths-from`, or `-` for standard input, whose list replaces
+    /// the whole list.
+    Replace(PathBuf),
+}
+
 /// The parsed arguments of `compartment`.
 #[derive(Debug, PartialEq)]
 enum Request {
@@ -72,6 +96,15 @@ enum Request {
         name: String,
         /// Where the patterns come from.
         patterns: Patterns,
+    },
+    /// Change the path patterns of a compartment.
+    Edit {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// The name.
+        name: String,
+        /// The change.
+        change: EditChange,
     },
     /// List the compartments.
     List {
@@ -150,12 +183,17 @@ fn check_name(name: &str) -> Result<(), IssueFailure> {
 fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
     let mut args = args.iter();
     let verb = match args.next().and_then(|arg| arg.to_str()) {
-        Some(verb @ ("new" | "list" | "show")) => verb,
+        Some(verb @ ("new" | "edit" | "list" | "show")) => verb,
         Some("--help" | "-h") => return Ok(Request::Help),
-        _ => return Err(usage("compartment needs the subcommand new, list or show")),
+        _ => {
+            return Err(usage(
+                "compartment needs the subcommand new, edit, list or show",
+            ));
+        }
     };
     let (mut repository, mut role, mut from) = (None, None, None);
     let (mut name, mut given, mut paths) = (None, Vec::new(), false);
+    let mut removed = Vec::new();
     while let Some(arg) = args.next() {
         let text = arg
             .to_str()
@@ -184,9 +222,17 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         let slot = match text {
             "--repository" => &mut repository,
             "--role" if verb == "new" => &mut role,
-            "--paths-from" if verb == "new" => &mut from,
+            "--paths-from" if matches!(verb, "new" | "edit") => &mut from,
             "--path" if verb == "new" => {
                 given.push(value(text)?);
+                continue;
+            }
+            "--add-path" if verb == "edit" => {
+                given.push(value(text)?);
+                continue;
+            }
+            "--remove-path" if verb == "edit" => {
+                removed.push(value(text)?);
                 continue;
             }
             _ if !text.starts_with('-') && verb != "list" && name.is_none() => {
@@ -210,6 +256,50 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
             repository,
             name,
             paths,
+        });
+    }
+    if verb == "edit" {
+        let change = match (given.is_empty() && removed.is_empty(), from) {
+            (true, None) => {
+                return Err(usage(
+                    "compartment edit needs --add-path, --remove-path or --paths-from",
+                ));
+            }
+            (true, Some(file)) => EditChange::Replace(PathBuf::from(file)),
+            (false, Some(_)) => {
+                return Err(usage(
+                    "give --add-path and --remove-path, or --paths-from, not both",
+                ));
+            }
+            (false, None) => {
+                if !given.is_empty() {
+                    check_list(&given).map_err(|why| usage(&format!("--add-path: {why}")))?;
+                }
+                for pattern in &removed {
+                    crate::compartment_paths::check_list(std::slice::from_ref(pattern))
+                        .map_err(|why| usage(&format!("--remove-path: {why}")))?;
+                }
+                if let Some(both) = given.iter().find(|pattern| removed.contains(pattern)) {
+                    return Err(usage(&format!(
+                        "the pattern {both:?} is given to both --add-path and --remove-path"
+                    )));
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                if let Some(twice) = removed.iter().find(|pattern| !seen.insert(*pattern)) {
+                    return Err(usage(&format!(
+                        "--remove-path gives the pattern {twice:?} twice"
+                    )));
+                }
+                EditChange::Patch {
+                    add: given,
+                    remove: removed,
+                }
+            }
+        };
+        return Ok(Request::Edit {
+            repository,
+            name,
+            change,
         });
     }
     match role.as_deref() {
@@ -289,9 +379,9 @@ fn failure_of<E: std::error::Error + 'static>(error: E) -> IssueFailure {
 /// # Arguments
 /// * `what` - The refusal.
 /// # Returns
-/// The failure with status 74, which names `compartment new`.
+/// The failure with status 74.
 fn value_failure(what: impl std::fmt::Display) -> IssueFailure {
-    IssueFailure::new(74, format!("gossil: compartment new: {what}"))
+    IssueFailure::new(74, format!("gossil: compartment: {what}"))
 }
 
 /// Give each working file below a root, as a path from the root with `/`.
@@ -357,8 +447,26 @@ fn conflict(
             ),
         ));
     }
-    // Only a pair with the new compartment counts. Two older compartments may meet on a
-    // path that an add tracked later, and that path stays on its branch (decision 4).
+    overlap(entries, name, patterns, paths)
+}
+
+/// Say which compartment and which new patterns claim one pattern or one known path.
+///
+/// Only a pair with the new patterns counts. Two older compartments may meet on a path
+/// that an add tracked later, and that path stays on its branch (decision 4).
+/// # Arguments
+/// * `entries` - The other compartments.
+/// * `name` - The name of the compartment that takes the new patterns.
+/// * `patterns` - The new patterns.
+/// * `paths` - The known paths.
+/// # Returns
+/// The refusal with status 78, or `None`.
+fn overlap(
+    entries: &[CompartmentEntry],
+    name: &str,
+    patterns: &[String],
+    paths: &[String],
+) -> Option<IssueFailure> {
     let new = (name.to_owned(), patterns.to_vec());
     for entry in entries {
         let Some(list) = &entry.paths else {
@@ -588,6 +696,194 @@ pub(crate) async fn write_native(
     written.map(|_| id).map_err(failure_of)
 }
 
+/// What `compartment edit` did.
+#[derive(Debug, PartialEq)]
+struct Edited {
+    /// The list before the edit.
+    before: Vec<String>,
+    /// The list after the edit.
+    after: Vec<String>,
+    /// Whether the edit wrote a change.
+    written: bool,
+    /// Each tracked path of the code that a new pattern matches. It stays code.
+    code: Vec<String>,
+    /// Each working file of this working copy that no compartment tracks, that the old
+    /// list claims and the new list does not.
+    freed: Vec<String>,
+}
+
+/// Find the compartment that an edit names, and its list.
+/// # Arguments
+/// * `entries` - The compartments of the repository.
+/// * `name` - The name, exactly.
+/// # Returns
+/// Its list.
+/// # Errors
+/// Refuses an unknown name with status 78, and a compartment with no list, such as
+/// `main`, `issues` or a Git compartment, with status 69.
+fn edited_list(entries: &[CompartmentEntry], name: &str) -> Result<Vec<String>, IssueFailure> {
+    let entry = entries.iter().find(|entry| entry.name == name).ok_or_else(|| {
+        IssueFailure::new(
+            78,
+            format!(
+                "gossil: no compartment is named {name}; gos v compartment list lists them, and gos v compartment new {name} makes one"
+            ),
+        )
+    })?;
+    entry.paths.clone().ok_or_else(|| {
+        IssueFailure::new(
+            69,
+            format!(
+                "gossil: the compartment {name} has no list of path patterns, so compartment edit cannot change it; only a compartment of gos v compartment new has one"
+            ),
+        )
+    })
+}
+
+/// Change the path patterns of a compartment in one transaction.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `name` - The name.
+/// * `change` - The change, with the list of `--paths-from` already read.
+/// # Returns
+/// What the command did.
+/// # Errors
+/// Refuses an unknown name, a compartment with no list, a change that breaks a rule of a
+/// list, and the refusals of the checks and of the write.
+async fn edit(
+    repository: PathBuf,
+    checkout: String,
+    name: &str,
+    change: crate::storage::PathsChange<'_>,
+) -> Result<Edited, IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let limits = crate::product::issue::limits();
+    let entries = owner
+        .compartments(limits.admission)
+        .await
+        .map_err(failure_of)?;
+    edited_list(&entries, name)?;
+    let tracked = owner
+        .known_paths(limits.admission)
+        .await
+        .map_err(failure_of)?;
+    let files = working_files(&view.registered_root);
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("compartment edit")?;
+    let edited = owner
+        .edit_compartment_paths(
+            crate::storage::PathsEdit {
+                name,
+                change,
+                date: now.date,
+                user: &login,
+                files: &files,
+            },
+            limits,
+        )
+        .await
+        .map_err(failure_of)?;
+    let (before, after, written, code) = match edited {
+        crate::storage::PathsEdited::Written {
+            before,
+            after,
+            code,
+        } => (before, after, true, code),
+        crate::storage::PathsEdited::Unchanged(list) => (list.clone(), list, false, Vec::new()),
+        crate::storage::PathsEdited::Refused(why) => {
+            return Err(IssueFailure::new(78, format!("gossil: {why}")));
+        }
+    };
+    // A freed working file is one that this compartment claimed and that no claim, of a
+    // compartment or of a default pattern, holds after the edit, by the one claim rule of add.
+    let lists = |list: &[String]| -> Vec<(String, String, Vec<String>)> {
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let paths = if entry.name == name {
+                    list.to_vec()
+                } else {
+                    entry.paths.clone()?
+                };
+                Some((entry.id.clone(), entry.name.clone(), paths))
+            })
+            .collect()
+    };
+    let old = crate::compartment_paths::Claims::with_ids(&lists(&before)).map_err(value_failure)?;
+    let new = crate::compartment_paths::Claims::with_ids(&lists(&after)).map_err(value_failure)?;
+    let mut freed = Vec::new();
+    for path in files.iter().filter(|path| !tracked.contains(path)) {
+        let was = old.named(path, false).map_err(value_failure)?;
+        if was.is_some_and(|claim| claim.compartment == Some(name))
+            && new.named(path, false).map_err(value_failure)?.is_none()
+        {
+            freed.push(path.clone());
+        }
+    }
+    freed.sort();
+    Ok(Edited {
+        before,
+        after,
+        written,
+        code,
+        freed,
+    })
+}
+
+/// Give the text that `compartment edit` prints.
+/// # Arguments
+/// * `name` - The name.
+/// * `edited` - What the command did.
+/// # Returns
+/// Each pattern added and removed, the new list, and a note for each tracked path that
+/// stays code and each working file that the edit frees.
+fn edited_text(name: &str, edited: &Edited) -> String {
+    if !edited.written {
+        return format!(
+            "NOTE: the compartment {name} already has this list of path patterns, so nothing changed\npath patterns: {}\n{}",
+            edited.after.len(),
+            edited
+                .after
+                .iter()
+                .map(|pattern| format!("  {pattern}\n"))
+                .collect::<String>()
+        );
+    }
+    let mut text = format!("changed the path patterns of the compartment {name}\n");
+    for pattern in edited
+        .after
+        .iter()
+        .filter(|pattern| !edited.before.contains(pattern))
+    {
+        text.push_str(&format!("added: {pattern}\n"));
+    }
+    for pattern in edited
+        .before
+        .iter()
+        .filter(|pattern| !edited.after.contains(pattern))
+    {
+        text.push_str(&format!("removed: {pattern}\n"));
+    }
+    text.push_str(&format!("path patterns: {}\n", edited.after.len()));
+    for pattern in &edited.after {
+        text.push_str(&format!("  {pattern}\n"));
+    }
+    for path in &edited.code {
+        text.push_str(&format!(
+            "NOTE: the tracked working file {path} matches a pattern of {name}; it stays on each branch that records it, and while it is a pending add, a commit refuses it\n"
+        ));
+    }
+    for path in &edited.freed {
+        text.push_str(&format!(
+            "NOTE: no pattern of {name} claims the untracked working file {path} any more; gos v add can now add it to the code\n"
+        ));
+    }
+    text
+}
+
 /// Read the compartments of a repository.
 /// # Arguments
 /// * `repository` - The repository.
@@ -714,6 +1010,29 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 )
             })?;
             Ok(list.iter().map(|pattern| format!("{pattern}\n")).collect())
+        }
+        Request::Edit {
+            repository,
+            name,
+            change,
+        } => {
+            let from = match &change {
+                EditChange::Replace(file) => read_patterns(file)?,
+                EditChange::Patch { .. } => Vec::new(),
+            };
+            let change = match &change {
+                EditChange::Replace(_) => crate::storage::PathsChange::Replace(&from),
+                EditChange::Patch { add, remove } => {
+                    crate::storage::PathsChange::Patch { add, remove }
+                }
+            };
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let edited = runtime.block_on(crate::vcs_open::retry_locked(
+                || edit(repository.clone(), checkout.clone(), &name, change),
+                locked,
+            ))?;
+            Ok(edited_text(&name, &edited))
         }
         Request::New {
             repository,
@@ -894,6 +1213,108 @@ mod tests {
         );
         assert!(check_name("my agent").is_ok());
         assert!(check_name("mainline").is_ok());
+    }
+
+    /// `edit` parses its options, and refuses each other form with status 64.
+    #[test]
+    fn compartment_parses_edit() {
+        assert_eq!(
+            request(&args(&[
+                "edit",
+                "agent",
+                "--add-path",
+                "a/*",
+                "--remove-path",
+                "b/*",
+                "--add-path",
+                "c"
+            ]))
+            .unwrap(),
+            Request::Edit {
+                repository: None,
+                name: "agent".into(),
+                change: EditChange::Patch {
+                    add: vec!["a/*".into(), "c".into()],
+                    remove: vec!["b/*".into()],
+                },
+            }
+        );
+        assert_eq!(
+            request(&args(&[
+                "edit",
+                "agent",
+                "--paths-from",
+                "-",
+                "--repository",
+                "r"
+            ]))
+            .unwrap(),
+            Request::Edit {
+                repository: Some(PathBuf::from("r")),
+                name: "agent".into(),
+                change: EditChange::Replace(PathBuf::from("-")),
+            }
+        );
+        for bad in [
+            &["edit"][..],
+            &["edit", "agent"][..],
+            &["edit", "agent", "--path", "x"][..],
+            &["edit", "agent", "--role", "agentic"][..],
+            &["edit", "agent", "--add-path", "x", "--remove-path", "x"][..],
+            &["edit", "agent", "--add-path", "x", "--add-path", "x"][..],
+            &["edit", "agent", "--remove-path", "x", "--remove-path", "x"][..],
+            &["edit", "agent", "--add-path", ".gossil/*"][..],
+            &["edit", "agent", "--remove-path", "x", "--paths-from", "f"][..],
+            &["new", "a", "--add-path", "x"][..],
+            &["show", "a", "--remove-path", "x"][..],
+        ] {
+            assert_eq!(request(&args(bad)).unwrap_err().status, 64, "{bad:?}");
+        }
+    }
+
+    /// The text of an edit names each pattern added and removed, the list, each tracked
+    /// path that stays code and each freed working file. An edit that changes nothing
+    /// says so.
+    #[test]
+    fn the_text_of_an_edit_names_each_change() {
+        let edited = Edited {
+            before: vec!["a/*".into(), "b/*".into()],
+            after: vec!["a/*".into(), "c/*".into()],
+            written: true,
+            code: vec!["c/x".into()],
+            freed: vec!["b/y".into()],
+        };
+        assert_eq!(
+            edited_text("agent", &edited),
+            "changed the path patterns of the compartment agent\nadded: c/*\nremoved: b/*\npath patterns: 2\n  a/*\n  c/*\nNOTE: the tracked working file c/x matches a pattern of agent; it stays on each branch that records it, and while it is a pending add, a commit refuses it\nNOTE: no pattern of agent claims the untracked working file b/y any more; gos v add can now add it to the code\n"
+        );
+        let same = Edited {
+            before: vec!["a/*".into()],
+            after: vec!["a/*".into()],
+            written: false,
+            code: Vec::new(),
+            freed: Vec::new(),
+        };
+        assert_eq!(
+            edited_text("agent", &same),
+            "NOTE: the compartment agent already has this list of path patterns, so nothing changed\npath patterns: 1\n  a/*\n"
+        );
+        let entry = |name: &str, paths: Option<Vec<String>>| CompartmentEntry {
+            name: name.into(),
+            id: String::new(),
+            role: "agentic".into(),
+            store: "native".into(),
+            privacy: "private".into(),
+            ticket: None,
+            paths,
+        };
+        let entries = [
+            entry("main", None),
+            entry("agent", Some(vec!["a/*".into()])),
+        ];
+        assert_eq!(edited_list(&entries, "agent").unwrap(), ["a/*"]);
+        assert_eq!(edited_list(&entries, "main").unwrap_err().status, 69);
+        assert_eq!(edited_list(&entries, "Agent").unwrap_err().status, 78);
     }
 
     /// A list line and the shown text name every field.

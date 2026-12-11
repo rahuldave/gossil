@@ -82,7 +82,7 @@ const COMPARTMENT_ROW: &str = "SELECT scope_key,compartment_id,name,role,store,b
 const COMPARTMENT_DIFFERS: &str = "stored compartment rows differ from the repository";
 
 /// Read every row of `g_compartment`, in column order and key order.
-const ALL_COMPARTMENTS: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment ORDER BY scope_key,compartment_id";
+pub(super) const ALL_COMPARTMENTS: &str = "SELECT scope_key,compartment_id,name,role,store,backend,object_format,registry_ticket,declaration_payload FROM g_compartment ORDER BY scope_key,compartment_id";
 
 /// Read the name and the column `gossil_paths` of the ticket of each native compartment.
 const NATIVE_PATTERNS: &str = "SELECT c.name,k.gossil_paths,c.compartment_id FROM g_compartment c LEFT JOIN ticket k ON k.tkt_uuid=c.registry_ticket WHERE c.backend='native' AND c.declaration_payload IS NOT NULL ORDER BY c.compartment_id";
@@ -722,8 +722,25 @@ impl WriteTransaction<'_> {
                 }
             }
         }
-        // A working file of a compartment stays with its compartment, by the one claim
-        // rule of add, commit and the proof, which also claims a path through its folders.
+        self.refuse_foreign_claims(work).await
+    }
+
+    /// Refuse a working file of a compartment, tracked or saved for an undo, that the
+    /// patterns of another compartment claim.
+    ///
+    /// A working file of a compartment stays with its compartment, by the one claim rule
+    /// of add, commit and the proof, which also claims a path through its folders.
+    /// # Arguments
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when no other compartment claims such a working file.
+    /// # Errors
+    /// Refuses the first such working file, and the refusals of
+    /// [`Self::native_patterns`].
+    pub(super) async fn refuse_foreign_claims(
+        &mut self,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
         let natives = self.native_claims(work).await?;
         let claims =
             crate::compartment_paths::Claims::with_ids(&natives).map_err(StorageError::state)?;

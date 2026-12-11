@@ -323,6 +323,19 @@ fn ticket_rows_match(key: &str, seen: &str) -> bool {
     key == TICKET_ROW && seen == "safe"
 }
 
+/// `CRASH_ROW` is the key of the row of `fossil ticket add` and `fossil ticket change`.
+/// Fossil 2.29 reads past the end of its list of ticket fields there, so a run either
+/// stops with a segmentation fault and writes nothing, which is safe, or writes a public
+/// ticket artifact, which is refused. The page gives the worse verdict, refused.
+const CRASH_ROW: &str =
+    "`fossil ticket add title x -R FILE` and `fossil ticket change TICKET title x -R FILE`";
+
+/// Returns true when `key` is `CRASH_ROW` and `seen` is `safe`, the verdict of a run
+/// that stopped with a segmentation fault.
+fn crashed_first(key: &str, seen: &str) -> bool {
+    key == CRASH_ROW && seen == "safe"
+}
+
 /// The rows of the first table of the page, with the commands that prove each one.
 fn rows() -> Vec<Row> {
     vec![
@@ -427,6 +440,13 @@ fn rows() -> Vec<Row> {
             vec![
                 home(r#"! fossil chat send -m hello -R "$R""#),
                 home(r#"! fossil purge checkins "$P" -R "$R""#),
+            ],
+        ),
+        row(
+            CRASH_ROW,
+            vec![
+                home(r#"fossil ticket add title x -R "$R" || test $? -eq 139"#),
+                home(r#"fossil ticket change "$TKT" title x -R "$R" || test $? -eq 139"#),
             ],
         ),
         row(
@@ -1457,6 +1477,7 @@ fn every_verdict_of_the_page_holds() {
         }
         if expected != seen.verdict
             && !ticket_rows_match(key, seen.verdict)
+            && !crashed_first(key, seen.verdict)
             && !checkout_class(key, seen.verdict)
         {
             wrong.push(line);

@@ -1520,3 +1520,146 @@ async fn the_write_refuses_a_tracked_path_that_two_compartments_claim() {
         .await
         .unwrap();
 }
+
+/// The replay of a ticket change refuses a change of a task or a project, of a ticket that
+/// holds no patterns, of another ticket, one in a form that this build does not write, and
+/// one that does not follow the newest artifact of its ticket. It applies a change that
+/// Gossil writes.
+#[tokio::test]
+async fn the_replay_refuses_each_change_that_gossil_does_not_write() {
+    use super::super::issue_ticket::{Stored, derive_change};
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let record = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&record), &["a/*"]);
+    write(&mut owner, &[creation], &[record], &[], &[])
+        .await
+        .unwrap();
+    write(&mut owner, &[entity(OTHER_K, "n", None)], &[], &[], &[])
+        .await
+        .unwrap();
+    let l = limits();
+    let mut budget = Budget::new(l.admission.content).unwrap();
+    let mut parse = ParseWork::new(l.admission.parser).unwrap();
+    let mut tx = owner.store.begin_write().await.unwrap();
+    let mut proven = Vec::new();
+    for k in [K, OTHER_K, PROJECT_K] {
+        let (creation, _) = tx
+            .prove_ticket(&owner.principal, k, l.admission, &mut budget, &mut parse)
+            .await
+            .unwrap();
+        proven.push(creation);
+    }
+    let [mut compartment, mut plain, mut project] = <[Creation; 3]>::try_from(proven).ok().unwrap();
+    assert!(project.artifact().is_none());
+    let artifact = compartment.artifact().unwrap().clone();
+    let later = NativeDate::parse(b"2026-11-19T12:00:00Z").unwrap();
+    let change = |k: &str, date: NativeDate| {
+        crate::gest_ticket::compartment_paths_change_bytes(
+            &artifact,
+            &["b/*".to_owned()],
+            k.as_bytes(),
+            b"agent",
+            date,
+            65_536,
+        )
+        .unwrap()
+    };
+    let stored = || Stored {
+        rid: 0,
+        hash: String::new(),
+        receipt: 0,
+    };
+    // The same list in another JSON form, with its own Z card.
+    let good = change(K, later);
+    let body = String::from_utf8(good[..good.len() - 35].to_vec()).unwrap();
+    let spaced = body.replace("J updated_at", "J title x\nJ updated_at");
+    assert_ne!(spaced, body);
+    let spaced = format!(
+        "{spaced}Z {}\n",
+        to_hex(&crate::artifact_checksum::md5(spaced.as_bytes()))
+    );
+    for (case, bytes, creation) in [
+        ("a project", good.clone(), &mut project),
+        ("a ticket with no patterns", good.clone(), &mut plain),
+    ] {
+        let refused =
+            derive_change(&mut tx, &bytes, stored(), creation, &mut parse, &mut budget).await;
+        assert!(refused.is_err(), "{case}");
+    }
+    for (case, bytes) in [
+        ("another ticket", change(OTHER_K, later)),
+        ("another form", spaced.into_bytes()),
+        ("the date of the creation", change(K, date())),
+    ] {
+        let refused = derive_change(
+            &mut tx,
+            &bytes,
+            stored(),
+            &mut compartment,
+            &mut parse,
+            &mut budget,
+        )
+        .await;
+        assert!(refused.is_err(), "{case}");
+    }
+    derive_change(
+        &mut tx,
+        &good,
+        stored(),
+        &mut compartment,
+        &mut parse,
+        &mut budget,
+    )
+    .await
+    .unwrap();
+    assert_eq!(compartment.paths().unwrap(), ["b/*"]);
+    tx.rollback().await.unwrap();
+}
+
+/// An edit through the library writes a change that the proof admits. The registry read
+/// refuses two artifacts of one ticket that share a receive record, and the edit refuses
+/// an unknown name.
+#[tokio::test]
+async fn an_edit_has_its_own_receive_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let record = native(K, "m");
+    let creation = native_entity(K, "m", &hash_of(&record), &["a/*"]);
+    write(&mut owner, &[creation], &[record], &[], &[])
+        .await
+        .unwrap();
+    let add = ["b/*".to_owned()];
+    let edit = |name| crate::storage::PathsEdit {
+        name,
+        change: crate::storage::PathsChange::Patch {
+            add: &add,
+            remove: &[],
+        },
+        date: date(),
+        user: "agent",
+        files: &[],
+    };
+    let unknown = owner.edit_compartment_paths(edit("ghost"), limits()).await;
+    assert!(
+        unknown
+            .unwrap_err()
+            .to_string()
+            .contains("no native compartment is named ghost")
+    );
+    let written = owner
+        .edit_compartment_paths(edit("proj-m"), limits())
+        .await
+        .unwrap();
+    assert!(
+        matches!(written, crate::storage::PathsEdited::Written { .. }),
+        "{written:?}"
+    );
+    owner.verify(limits().admission).await.unwrap();
+    tamper(
+        &mut owner,
+        &format!("UPDATE blob SET rcvid=(SELECT rcvid FROM blob WHERE rid=(SELECT min(x.rid) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='tkt-{K}')) WHERE rid=(SELECT max(x.rid) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='tkt-{K}')"),
+    )
+    .await;
+    assert!(owner.compartments(limits().admission).await.is_err());
+}

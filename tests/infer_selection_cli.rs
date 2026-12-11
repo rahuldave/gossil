@@ -760,3 +760,25 @@ fn stock_fossil_takes_the_same_paths_from_a_subfolder() {
         );
     }
 }
+
+/// `compartment new` and `compartment edit` find the checkout from a subfolder, and
+/// refuse outside a checkout with status 78 and a message that names `gos v open`.
+#[test]
+fn compartment_new_and_edit_find_their_checkout() {
+    let f = Fixture::new();
+    f.first_commit();
+    let d = f.sub();
+    ok(f.run(&d, &["i", "init"]));
+    for args in [
+        &["v", "compartment", "new", "notes", "--path", "notes/*"][..],
+        &["v", "compartment", "edit", "notes", "--add-path", "more/*"][..],
+    ] {
+        // The compartment commands give the status of an issue command, 78.
+        let out = f.run(&f.home, args);
+        assert_eq!(out.status.code(), Some(78), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no checkout holds"));
+        ok(f.run(&d, args));
+    }
+    let shown = ok(f.run(&d, &["v", "compartment", "show", "notes", "--paths"]));
+    assert_eq!(text(&shown), "notes/*\nmore/*\n");
+}
