@@ -162,8 +162,9 @@ read the tasks. The other commands for these records remain separate work.</p>
 <h2 class="anchored" data-anchor-id="one-branch-per-working-copy">One branch per working copy</h2>
 <p>A working copy is on one branch, the branch of its head. <code>add_files</code> enrolls paths
 without staging their bytes, and gives no path a scope. A working file has no scope of
-its own. A later step brings compartments, which keep a private working file beside
-shared ones.</p>
+its own. A compartment keeps a private working file beside shared ones, on a private
+branch of its own. The read commands read the code and each compartment, as the
+<a href="cli.html#read-the-code-and-the-compartments">command reference</a> says.</p>
 <p><code>commit_private_tracked_files</code> records every tracked path on the branch of the head,
 with the head as the one parent of the new check-in. From the shared root or a check-in
 of <code>trunk</code> or of a shared branch, it records a public check-in, as
@@ -212,7 +213,9 @@ It reads the manifests only up to the end of the page.
 The source <a href="cli.html#read-recorded-ancestry">timeline and log commands</a>
 print one page as compact NDJSON after existing-locator admission and checked
 API completion. The page is 20 entries unless <code>--limit</code> and <code>--offset</code> choose
-another, as in Fossil. Opening, the API and serialization have separate finite bounds.</p>
+another, as in Fossil. Opening, the API and serialization have separate finite bounds.
+<code>recorded_timeline_part</code> reads one page of one part, the code or one compartment, for
+<code>--compartment NAME</code>.</p>
 </section>
 <section id="glob-lists-and-sql-expressions" class="level2">
 <h2 class="anchored" data-anchor-id="glob-lists-and-sql-expressions">Glob lists and SQL expressions</h2>

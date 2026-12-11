@@ -151,9 +151,9 @@ program to read. <code>--format text</code> prints the same check-ins for a pers
 The field <code>private</code> of the JSON tells whether the check-in stays in your SQLite file, and the text marks
 such a check-in <code>*PRIVATE*</code>. <code>gos v info</code> prints the check-in of the working copy:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v timeline
-{&quot;hash&quot;:&quot;775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;]}
-{&quot;hash&quot;:&quot;c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the greeting script&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;]}
-{&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
+{&quot;hash&quot;:&quot;775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;],&quot;compartment&quot;:&quot;main&quot;}
+{&quot;hash&quot;:&quot;c1ce36b8840a64d84b12488bb3348f67cda9bf3b22e60a729a2a7231a72c79f6&quot;,&quot;date&quot;:&quot;2026-12-01T09:01:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the greeting script&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;],&quot;compartment&quot;:&quot;main&quot;}
+{&quot;hash&quot;:&quot;71da2f18545131285fd6ce9a8fa2c36b4b879fa52092ca689b3ee09db0020753&quot;,&quot;date&quot;:&quot;2026-12-01T09:00:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;initial empty check-in&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;],&quot;compartment&quot;:&quot;main&quot;}
 $ gos v timeline --format text
 === 2026-12-01 ===
 09:02:00 [775d7f9704] *PRIVATE* Plan the argument (user: me tags: plans)
@@ -284,9 +284,9 @@ User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="
 <p>The timeline lists the check-ins of both branches, each one once. <code>--limit 3</code> keeps the three newest
 lines:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v log --limit 3
-{&quot;hash&quot;:&quot;c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;]}
-{&quot;hash&quot;:&quot;51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270&quot;,&quot;date&quot;:&quot;2026-12-01T09:03:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Answer the questions&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;]}
-{&quot;hash&quot;:&quot;775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+{&quot;hash&quot;:&quot;c23a08f36737f616e2511477bf4343e6cd6c0e97b5fac8fefebc0c6181c2fe45&quot;,&quot;date&quot;:&quot;2026-12-01T09:04:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Add the greeting script&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;],&quot;compartment&quot;:&quot;main&quot;}
+{&quot;hash&quot;:&quot;51af2dbba18c8adbd163ea9f4c91ac62ee85284ead8849db9df8c25574ef5270&quot;,&quot;date&quot;:&quot;2026-12-01T09:03:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Answer the questions&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;],&quot;compartment&quot;:&quot;main&quot;}
+{&quot;hash&quot;:&quot;775d7f97045156cfb673c1aa2ca80e9053dc3cf78a56cad1485e63dd2365e801&quot;,&quot;date&quot;:&quot;2026-12-01T09:02:00&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Plan the argument&quot;,&quot;private&quot;:true,&quot;branch&quot;:&quot;plans&quot;,&quot;tags&quot;:[&quot;plans&quot;],&quot;compartment&quot;:&quot;main&quot;}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v branch list</code> lists the branches, with <code>#</code> before a private branch and <code>*</code> before the branch of
 the working copy. <code>gos v branch current</code> prints the branch of the working copy:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v branch list
@@ -550,7 +550,7 @@ trunk
 try-next
 v0.1=first release
 $ gos v tag find v0.1
-{&quot;hash&quot;:&quot;5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4&quot;,&quot;date&quot;:&quot;2026-12-01T09:06:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;,&quot;try-next&quot;,&quot;v0.1&quot;]}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+{&quot;hash&quot;:&quot;5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4&quot;,&quot;date&quot;:&quot;2026-12-01T09:06:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;,&quot;try-next&quot;,&quot;v0.1&quot;],&quot;compartment&quot;:&quot;main&quot;}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>v0.1</code> now works as a version name in every command, such as <code>gos v update v0.1</code>. <code>gos v commit --tag NAME</code> tags the new check-in as it records it. <code>gos v tag cancel NAME VERSION</code> takes a tag off. The
 <a href="cli.html#tag-a-check-in">command reference</a> gives every rule of tags.</p>
 </section>
@@ -614,8 +614,23 @@ R	&quot;hello.py&quot;
 $ gos v commit --comment &quot;Log the session&quot; --date-override 2026-12-01T09:14:30
 Recorded private check-in of the compartment agent: 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos v status</code> lists the code first, then the working files of each compartment under a heading that
+names the check-in of the compartment. <code>gos v log --compartment agent</code> lists the check-ins of that
+compartment only, and <code>--compartment main</code> would list those of the code:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v status
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	&quot;README.md&quot;
+R	&quot;agent-notes/plan.md&quot;
+R	&quot;hello.py&quot;
+Compartment agent at check-in 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d:
+R	&quot;.agents/session.log&quot;
+$ gos v log --compartment agent --format text
+=== 2026-12-01 ===
+09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk compartment: agent)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos v diff</code> and <code>gos v cat</code> read the compartments too. The
+<a href="cli.html#read-the-code-and-the-compartments">command reference</a> gives the rules.</p>
 <p>A stock clone gets no working file of the agent, because each check-in of the compartment is private:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
 Repository cloned into ~/demo/check.fossil
 Rebuilding repository meta-data...
   100.0% complete...
@@ -636,7 +651,7 @@ the patterns.</p>
 <p>On <code>trunk</code>, <code>gos v add --path .</code> also holds back a new top-level folder or working file. It adds new
 working files only below the folders that <code>trunk</code> already tracks. For each new name at the root, it
 prints the command that shares it and the command that keeps it private, and then it exits 3:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir scratch
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir scratch
 $ printf &#x27;Try a French greeting\n&#x27; &gt; scratch/idea.txt
 $ gos v add --path .  # exit status 3
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
@@ -668,7 +683,7 @@ gives each later commit a new hash.</p>
 branch that starts at the empty first check-in holds no public working file. Go to that check-in,
 commit the token on a new private branch, then remove the working file and commit again. The tip of
 the branch must not hold the path:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
 REMOVE README.md
 REMOVE agent-notes/plan.md
 REMOVE hello.py
@@ -695,7 +710,7 @@ Recorded private check-in: e49f2d6b2fd9bc9dfbf737ce4ee5587c803741144a3216480d4cc
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A purge has no undo, so without <code>--yes</code> it only prints its plan and exits with status 1. Read the plan,
 then purge with <code>--yes</code>, and look at the old version:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb40"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
 purge token.txt: would remove 1 versions from 1 private commits, which keep their hashes
   version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
   commit  f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
@@ -728,13 +743,13 @@ gives the refusals and the limits of a purge.</p>
 <h2 class="anchored" data-anchor-id="keep-the-code-in-git">Keep the code in Git</h2>
 <p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
 of the checkout a Git worktree, and commit the code there:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
 $ git add README.md hello.py
 $ git -c user.name=me -c user.email=me@example.com commit -q -m &quot;Add the greeting script&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Then register the Git repository in the source registry of the Gossil repository. <code>gos v source add</code>
 reads the Git repository, writes nothing into it, and prints the registry ID of the new entry. It then
 prints the lines that keep the files of Gossil out of Git:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v source add --backend git --path .
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v source add --backend git --path .
 wvokslxqkzqtkoxpmnlotklqmskxwxlk
 Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:
 .gossil/
@@ -758,7 +773,7 @@ this working copy, and <code>gos v commit</code> records only them.</p>
 <h2 class="anchored" data-anchor-id="make-another-compartment">Make another compartment</h2>
 <p>The compartment <code>agent</code> holds the four patterns of the agents. <code>gos v compartment new</code> makes another
 private compartment, for example for the drafts of an agent:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
 made the compartment drafts: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
 path patterns: 1
   drafts/*
@@ -779,7 +794,7 @@ compartment holds. <code>gos v add</code> now tracks each path below <code>draft
 <p>Each command above checks only what it reads and writes. <code>gos v verify</code> checks the whole repository. It
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
 verified: 13 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -794,7 +809,7 @@ check-in of <code>gos v init</code>. It also leaves out the records of the close
 <code>fossil backup</code>. The copy is safe while another <code>gos</code> command, such as a commit of your agent,
 writes to the file. A plain <code>cp</code> at that moment can give a torn copy, which mixes two states of the
 file. With a folder as the target, the backup gets the name of the repository file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
 Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -807,7 +822,7 @@ backup to the same file needs <code>--overwrite</code>. A backup with <code>--ov
 good backup with a file that <code>gos v verify</code> refuses.</p>
 <p>To go back to the backup, restore it. Before it writes, the restore keeps the current repository in a
 file beside it:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
 Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
 The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/hello.gossil to prove the history
@@ -822,7 +837,7 @@ says what a restore does to each checkout.</p>
 <p>On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
 file. No stock command that opens it as a repository can show your private data, serve it or destroy
 the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb48"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
 locked ~/demo/hello.gossil against stock Fossil
 Stock Fossil now refuses to open this file as a repository, with &quot;not a valid repository&quot;.
 These stop working on this file:

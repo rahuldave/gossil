@@ -192,8 +192,17 @@ below. The call reads any other file of the recorded size through one open. It
 compares the SHA3-256 name of the file with <code>blob.uuid</code>, as commit does. So
 status and commit both count a file whose version has a SHA1 name as edited.</p>
 <p>With <code>hash_every_file</code>, every file of the recorded size is read. The call holds one
-file at a time, runs in one read snapshot and writes nothing. Status calls it, and
-update, checkout and revert call the same check before they write a file.</p>
+file at a time, runs in one read snapshot and writes nothing. Update, checkout and
+revert call the same check before they write a file.</p>
+<p><code>checkout_status(checkout, hash_every_file, compartment, limits, tracking)</code> gives the
+same states for <code>gos v status</code>, grouped by part, in a <a href="api/storage.html#CheckoutStatus"><code>CheckoutStatus</code></a>. Its <code>code</code> holds
+the paths of the code, and each <a href="api/storage.html#CompartmentStatus"><code>CompartmentStatus</code></a> of <code>compartments</code> holds the paths of
+one private compartment. Each such group also gives the check-in C that the working copy
+shows and the tip of the branch of the compartment. When the working copy keeps an older C,
+the group gives the reason.
+<code>compartment</code> holds the value of <code>--compartment</code>, which is <code>main</code> for the code only, the name
+of one compartment, or <code>None</code> for every part. The call reads only the working files of the parts
+that it covers, in one read snapshot, and writes nothing.</p>
 <p><code>pending_adds(checkout, limits, tracking)</code> returns the complete bounded pending
 inventory in pathname order. <code>tracked_paths</code> lists both pending and recorded
 paths, marked or not.
@@ -1232,10 +1241,18 @@ returns one page of the ancestry of an explicit existing catalog 16 checkout, as
 at most <code>limit</code> entries. A <code>limit</code> of 0 holds every remaining entry, as in
 <code>fossil timeline</code>. <code>LocalOwnerRepository::recorded_timeline(checkout, limits)</code>
 returns the whole chain, as the page with offset 0 and limit 0. Each row has
-<code>hash: String</code>, <code>date: Vec&lt;u8&gt;</code>, <code>actor: Vec&lt;u8&gt;</code>, <code>comment: Vec&lt;u8&gt;</code> and
-<code>private: bool</code>. The generated <a href="api/index.html">Rust API</a> gives the exact signatures.</p>
+<code>hash: String</code>, <code>date: Vec&lt;u8&gt;</code>, <code>actor: Vec&lt;u8&gt;</code>, <code>comment: Vec&lt;u8&gt;</code>,
+<code>private: bool</code>, <code>branch: Option&lt;String&gt;</code>, <code>tags: Vec&lt;String&gt;</code> and
+<code>compartment: Option&lt;String&gt;</code>. <code>compartment</code> names the compartment of a check-in C, and
+is <code>None</code> for a check-in of the code.</p>
+<p>The generated <a href="api/index.html">Rust API</a> gives the exact signatures.</p>
 <p>The ancestry holds each check-in of every branch once, newest first, and ends with the
-immutable shared empty root S.</p>
+immutable shared empty root S. It includes the branches of the compartments.</p>
+<p><code>LocalOwnerRepository::recorded_timeline_part(checkout, compartment, offset, limit, limits)</code>
+reads one page of one part. <code>Some(&quot;main&quot;)</code> reads the code, which is every branch but the
+branch of each compartment, with S last. The name of a private compartment reads the
+branch of that compartment only, with no S. <code>None</code> reads every branch, as
+<code>recorded_timeline_page</code> does. The method refuses an unknown name.</p>
 <p>The tip is the newest check-in, and the
 checkout can be at an older version after an <a href="#update-journal">update</a>. The root
 is the last entry, with <code>private == false</code>. Every private row has
@@ -1296,21 +1313,26 @@ With <code>--format text</code>, they print the same page in the form of <code>f
 <p>Existing-locator opening admission is separate from the API operation.
 Serialization has a third allowance, for one row. That allowance is the total
 decoded ceiling of the CLI, 2^60 bytes, which no row reaches. No
-whole-invocation aggregate budget is claimed. Revision selection, filters and
-broader Fossil timeline behavior remain deferred.</p>
+whole-invocation aggregate budget is claimed. The one filter is the part that
+<code>recorded_timeline_part</code> reads. Revision selection and broader Fossil timeline behavior
+remain deferred.</p>
 </section>
 <section id="read-recorded-files-of-a-version" class="level2">
 <h2 class="anchored" data-anchor-id="read-recorded-files-of-a-version">Read recorded files of a version</h2>
 <p><code>LocalOwnerRepository::cat_files(checkout, request, limits, tracking, out)</code> reads
 the recorded bytes of files of one version, for <code>gos v cat</code>. A <a href="api/storage.html#CatRequest"><code>CatRequest</code></a> holds
-the version name and the paths. The method selects the version by the names of
+the version name, the paths and the value of <code>--compartment</code>. The method finds each
+path in the code first, then in each private compartment. It reads a compartment at the
+check-in that the compartment had at that version, as the section
+<a href="cli.html#read-the-code-and-the-compartments">Read the code and the compartments</a> of the
+command reference says. The method selects the version by the names of
 <code>update</code>. With no name, it reads the version that the checkout is at, as
 <code>fossil cat</code> does.</p>
 <p>The method reads each file through the <a href="#one-chain-reader">one chain reader</a>,
 under the ceilings of one artifact. It gives the bytes of each file to <code>out</code>
 before it reads the next file, so it holds one file at a time. It reads no
 working file and writes nothing.</p>
-<p>The method refuses a path that the version does not hold, in the words of Fossil.
+<p>The method refuses a path that no part holds at the version, in the words of Fossil.
 The message is <code>no such file: PATH</code> with no version name, and
 <code>file PATH does not exist in check-in VERSION</code> with one. When a later file is
 refused, <code>out</code> keeps the bytes of the files before it. A failure of <code>out</code> stops
@@ -1322,7 +1344,10 @@ the read, with that failure as its cause.</p>
 <p><code>LocalOwnerRepository::diff_files(checkout, request, limits, tracking, out)</code> gives
 the text of <code>fossil diff</code> for <code>gos v diff</code>. A <a href="api/storage.html#DiffRequest"><code>DiffRequest</code></a> holds the names of the
 two versions, the paths, the options <code>brief</code> and <code>verbose</code>, and the lines of
-context. With no <code>to</code>, the method compares the version of <code>from</code>, or the version
+context, and the value of <code>--compartment</code>. The method shows the code first, then each
+private compartment with a change, as the section
+<a href="cli.html#read-the-code-and-the-compartments">Read the code and the compartments</a> of the
+command reference says. With no <code>to</code>, the method compares the version of <code>from</code>, or the version
 that the checkout is at, with the working files. It finds the changed files as
 <code>checkout_changes</code> does, and reads a working file through the checkout root only
 to show it. With <code>to</code>, it compares the files of the two versions in path order.</p>
