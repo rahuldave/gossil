@@ -956,3 +956,617 @@ fn stock_fossil_reads_a_take_in_and_no_clone_holds_one() {
         &["v", "verify", "--repository", repo.to_str().unwrap()],
     );
 }
+
+/// Give a field that `compartment show` prints, such as `ticket` or `id`.
+fn field_of(home: &Path, name: &str, field: &str) -> String {
+    gos(home, &["v", "compartment", "show", name])
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{field}: ")))
+        .unwrap()
+        .to_owned()
+}
+
+/// Run `verify` on the repository of the fixture, with the extra arguments, and require
+/// a pass.
+fn verified(home: &Path, extra: &[&str]) -> String {
+    let repo = home.join("repo");
+    let mut args = vec!["v", "verify", "--repository", repo.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    let text = gos(home, &args);
+    assert!(text.starts_with("verified"), "{text}");
+    text
+}
+
+/// `edit` adds and removes patterns with a ticket change, and `--paths-from` replaces the
+/// whole list. `show`, `add` and `verify` read the list after
+/// each change. An edit that changes nothing writes nothing.
+#[test]
+fn edit_adds_removes_and_replaces_patterns() {
+    let (_temp, home) = fixture(true);
+    let edited = gos(
+        &home,
+        &[
+            "v",
+            "compartment",
+            "edit",
+            "agent",
+            "--add-path",
+            "notes/*",
+            "--remove-path",
+            ".jlog/*",
+        ],
+    );
+    assert_eq!(
+        edited,
+        "changed the path patterns of the compartment agent\nadded: notes/*\nremoved: .jlog/*\npath patterns: 4\n  .agents/*\n  .claude/*\n  .agent/*\n  notes/*\n"
+    );
+    assert_eq!(
+        gos(&home, &["v", "compartment", "show", "agent", "--paths"]),
+        ".agents/*\n.claude/*\n.agent/*\nnotes/*\n"
+    );
+    verified(&home, &[]);
+    // Add reads the new list: notes/plan.md goes to the compartment.
+    put(&home, "notes/plan.md", "plan\n");
+    put(&home, "code.txt", "code\n");
+    gos(&home, &["v", "add", "--path", "."]);
+    let committed = gos(&home, &["v", "commit", "-m", "one"]);
+    assert!(
+        committed.contains("private check-in of the compartment agent"),
+        "{committed}"
+    );
+    // The same list again writes nothing.
+    let same = gos_with(
+        &home,
+        &home.join("root"),
+        &["v", "compartment", "edit", "agent", "--paths-from", "-"],
+        b".agents/*\n.claude/*\n.agent/*\nnotes/*\n",
+    );
+    assert!(same.status.success(), "{same:?}");
+    assert!(
+        String::from_utf8_lossy(&same.stdout)
+            .starts_with("NOTE: the compartment agent already has this list of path patterns, so nothing changed\n"),
+        "{same:?}"
+    );
+    // A replacement keeps notes/*, which a tracked working file needs.
+    let file = home.join("list");
+    std::fs::write(&file, "# agent files\nnotes/*\n.claude/*\n").unwrap();
+    let replaced = gos(
+        &home,
+        &[
+            "v",
+            "compartment",
+            "edit",
+            "agent",
+            "--paths-from",
+            file.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        replaced.contains(
+            "removed: .agents/*\nremoved: .agent/*\npath patterns: 2\n  notes/*\n  .claude/*\n"
+        ),
+        "{replaced}"
+    );
+    verified(&home, &[]);
+    // A later commit admits the ticket changes.
+    put(&home, "notes/plan.md", "plan two\n");
+    gos(&home, &["v", "commit", "-m", "two"]);
+    verified(&home, &[]);
+}
+
+/// Each refusal names its cause and leaves the list as it was.
+#[test]
+fn edit_refuses_each_bad_request() {
+    let (_temp, home) = fixture(true);
+    gos(
+        &home,
+        &["v", "compartment", "new", "mine", "--path", "mine/*"],
+    );
+    put(&home, "code/a.md", "a\n");
+    gos(&home, &["v", "add", "--path", "code"]);
+    put(&home, "mine/x.md", "x\n");
+    gos(&home, &["v", "add", "--path", "mine"]);
+    gos(&home, &["v", "commit", "-m", "one"]);
+    let before = gos(&home, &["v", "compartment", "show", "agent", "--paths"]);
+    let mine = gos(&home, &["v", "compartment", "show", "mine", "--paths"]);
+    for (args, status, expected) in [
+        (&["edit", "agent"][..], 64, "needs --add-path"),
+        (&["edit"][..], 64, "needs NAME"),
+        (&["edit", "agent", "--path", "x"][..], 64, "unknown"),
+        (
+            &["edit", "agent", "--add-path", "x", "--remove-path", "x"][..],
+            64,
+            "both --add-path and --remove-path",
+        ),
+        (
+            &["edit", "agent", "--add-path", "x", "--paths-from", "f"][..],
+            64,
+            "not both",
+        ),
+        (
+            &["edit", "agent", "--add-path", ".gossil/*"][..],
+            64,
+            ".gossil",
+        ),
+        (&["edit", "agent", "--add-path", "/x"][..], 64, ""),
+        (
+            &["edit", "agent", "--remove-path", ".gossil/*"][..],
+            64,
+            ".gossil",
+        ),
+        (
+            &["edit", "agent", "--add-path", "x", "--add-path", "x"][..],
+            64,
+            "",
+        ),
+        (
+            &["edit", "agent", "--remove-path", "x", "--remove-path", "x"][..],
+            64,
+            "twice",
+        ),
+        (
+            &["edit", "agent", "--paths-from", "none"][..],
+            74,
+            "cannot be read",
+        ),
+        (
+            &["edit", "ghost", "--add-path", "x"][..],
+            78,
+            "no compartment is named ghost",
+        ),
+        (
+            &["edit", "Agent", "--add-path", "x"][..],
+            78,
+            "no compartment is named Agent",
+        ),
+        (
+            &["edit", "main", "--add-path", "x"][..],
+            69,
+            "has no list of path patterns",
+        ),
+        (
+            &["edit", "issues", "--add-path", "x"][..],
+            69,
+            "has no list of path patterns",
+        ),
+        (
+            &["edit", "agent", "--add-path", ".claude/*"][..],
+            78,
+            "already holds the path pattern",
+        ),
+        (
+            &["edit", "agent", "--remove-path", "x/*"][..],
+            78,
+            "holds no path pattern \"x/*\"",
+        ),
+        (
+            &["edit", "agent", "--add-path", "MINE/*"][..],
+            78,
+            "differ only in letter case",
+        ),
+        (
+            &["edit", "agent", "--add-path", "*.md"][..],
+            78,
+            "the path mine/x.md matches",
+        ),
+        (
+            &["edit", "mine", "--remove-path", "mine/*"][..],
+            78,
+            "no pattern of the new list claims \"mine/x.md\", but a check-in of the branch of mine holds it for the compartment mine",
+        ),
+        (&["edit", "agent", "--add-path", "mine/x.md"][..], 78, ""),
+    ] {
+        let mut full = vec!["v", "compartment"];
+        full.extend_from_slice(args);
+        let (code, text) = refused(&home, &full);
+        assert_eq!(code, Some(status), "{args:?}: {text}");
+        assert!(text.contains(expected), "{args:?}: {text}");
+    }
+    // An empty list from --paths-from frees mine/x.md, so it is refused too.
+    let out = gos_with(
+        &home,
+        &home.join("root"),
+        &["v", "compartment", "edit", "mine", "--paths-from", "-"],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(78), "{out:?}");
+    assert_eq!(
+        gos(&home, &["v", "compartment", "show", "agent", "--paths"]),
+        before
+    );
+    assert_eq!(
+        gos(&home, &["v", "compartment", "show", "mine", "--paths"]),
+        mine
+    );
+    verified(&home, &[]);
+}
+
+/// A pattern added over a tracked path of the code leaves that path on the code branch
+/// and names it. A removal that frees an untracked working file names it, unless a default
+/// pattern claims it again. A path that a check-in of the compartment holds keeps its
+/// pattern, even after a commit removes it, because an update to that check-in would write
+/// it again. A pending add leaves with `rm`.
+#[test]
+fn edit_names_the_paths_that_it_leaves_and_frees() {
+    let (_temp, home) = fixture(true);
+    let edit = |args: &[&str]| {
+        let mut full = vec!["v", "compartment", "edit", "agent"];
+        full.extend_from_slice(args);
+        full.iter()
+            .map(|arg| (*arg).to_owned())
+            .collect::<Vec<String>>()
+    };
+    let run_edit = |args: &[&str]| {
+        let full = edit(args);
+        let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+        gos(&home, &refs)
+    };
+    let refuse_edit = |args: &[&str]| {
+        let full = edit(args);
+        let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+        refused(&home, &refs)
+    };
+    put(&home, "docs/a.md", "a\n");
+    gos(&home, &["v", "add", "--path", "docs"]);
+    gos(&home, &["v", "commit", "-m", "docs"]);
+    let edited = run_edit(&["--add-path", "docs/*"]);
+    assert!(
+        edited.contains("NOTE: the tracked working file docs/a.md matches a pattern of agent; it stays on each branch that records it"),
+        "{edited}"
+    );
+    // A default pattern claims .jlog/* again, so the working file is not freed.
+    put(&home, ".jlog/run.log", "log\n");
+    let kept = run_edit(&["--remove-path", ".jlog/*"]);
+    assert!(!kept.contains("NOTE: no pattern"), "{kept}");
+    run_edit(&["--add-path", "scratch/*"]);
+    put(&home, "scratch/s.txt", "s\n");
+    let freed = run_edit(&["--remove-path", "scratch/*"]);
+    assert!(
+        freed.contains(
+            "NOTE: no pattern of agent claims the untracked working file scratch/s.txt any more"
+        ),
+        "{freed}"
+    );
+    // A pending add leaves with rm, and the pattern can then go.
+    run_edit(&["--add-path", "draft/*"]);
+    put(&home, "draft/d.md", "d\n");
+    gos(&home, &["v", "add", "--path", "draft/d.md"]);
+    let (code, text) = refuse_edit(&["--remove-path", "draft/*"]);
+    assert_eq!(code, Some(78), "{text}");
+    assert!(
+        text.contains("first drop it with gos v rm --path draft/d.md"),
+        "{text}"
+    );
+    gos(&home, &["v", "rm", "--path", "draft/d.md"]);
+    run_edit(&["--remove-path", "draft/*"]);
+    // A committed working file of the compartment keeps its pattern for good.
+    put(&home, ".claude/notes.md", "n\n");
+    gos(&home, &["v", "add", "--path", ".claude/notes.md"]);
+    gos(&home, &["v", "commit", "-m", "notes"]);
+    gos(&home, &["v", "rm", "--path", ".claude/notes.md"]);
+    gos(&home, &["v", "commit", "-m", "drop notes"]);
+    let (code, text) = refuse_edit(&["--remove-path", ".claude/*"]);
+    assert_eq!(code, Some(78), "{text}");
+    assert!(
+        text.contains("a check-in of the branch of agent holds it for the compartment agent"),
+        "{text}"
+    );
+    verified(&home, &[]);
+}
+
+/// An edit may not free a path of an older check-in of the compartment, so `update` to that
+/// check-in cannot leave a working file that no pattern of the compartment claims.
+#[test]
+fn edit_keeps_the_paths_of_older_check_ins() {
+    let (_temp, home) = fixture(true);
+    gos(
+        &home,
+        &["v", "compartment", "edit", "agent", "--add-path", "notes/*"],
+    );
+    put(&home, "notes/a.txt", "a\n");
+    gos(&home, &["v", "add", "--path", "notes/a.txt"]);
+    let first = gos(&home, &["v", "commit", "-m", "one"]);
+    assert!(first.contains("compartment agent"), "{first}");
+    gos(&home, &["v", "rm", "--path", "notes/a.txt"]);
+    gos(
+        &home,
+        &["v", "commit", "-m", "two", "--compartment", "agent"],
+    );
+    let before = gos(&home, &["v", "compartment", "show", "agent", "--paths"]);
+    let (code, text) = refused(
+        &home,
+        &[
+            "v",
+            "compartment",
+            "edit",
+            "agent",
+            "--remove-path",
+            "notes/*",
+        ],
+    );
+    assert_eq!(code, Some(78), "{text}");
+    assert!(text.contains("\"notes/a.txt\""), "{text}");
+    // Neither may another compartment take the path.
+    let (code, _) = refused(
+        &home,
+        &["v", "compartment", "new", "bee", "--path", "notes/*"],
+    );
+    assert_eq!(code, Some(78));
+    assert_eq!(
+        gos(&home, &["v", "compartment", "show", "agent", "--paths"]),
+        before
+    );
+    verified(&home, &[]);
+}
+
+/// Stock Fossil reads a repository after an edit. Its integrity check passes, its ticket
+/// rebuild gives the rows that `verify` admits, a rebuild keeps the list after the change,
+/// an open works, and neither clone form nor a push holds the ticket, the change or a
+/// pattern.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn stock_fossil_reads_an_edit_and_no_clone_holds_one() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let pushed = home.join("pushed");
+    fossil(
+        &home,
+        &home,
+        &["clone", repo.to_str().unwrap(), pushed.to_str().unwrap()],
+    );
+    let pattern = "zqeditpatternxv/*";
+    gos(
+        &home,
+        &["v", "compartment", "edit", "agent", "--add-path", pattern],
+    );
+    let ticket = field_of(&home, "agent", "ticket");
+    put(&home, "a.txt", "code\n");
+    gos(&home, &["v", "add", "--path", "a.txt"]);
+    gos(&home, &["v", "commit", "-m", "code"]);
+    let integrity = home.join("integrity");
+    std::fs::copy(&repo, &integrity).unwrap();
+    let checked = fossil(
+        &home,
+        &home,
+        &["test-integrity", "-R", integrity.to_str().unwrap()],
+    );
+    assert!(checked.contains("0 errors"), "{checked}");
+    // A stock ticket rebuild writes the rows again, and verify admits them.
+    let replayed = home.join("replayed");
+    std::fs::copy(&repo, &replayed).unwrap();
+    fossil(
+        &home,
+        &home,
+        &[
+            "test-ticket-rebuild",
+            "all",
+            "-R",
+            replayed.to_str().unwrap(),
+        ],
+    );
+    let out = gos_with(
+        &home,
+        &home,
+        &["v", "verify", "--repository", replayed.to_str().unwrap()],
+        b"",
+    );
+    assert!(out.status.success(), "{out:?}");
+    let rebuilt = home.join("rebuilt");
+    std::fs::copy(&repo, &rebuilt).unwrap();
+    fossil(&home, &home, &["rebuild", "-R", rebuilt.to_str().unwrap()]);
+    let rows = fossil(
+        &home,
+        &home,
+        &[
+            "sql",
+            "-R",
+            rebuilt.to_str().unwrap(),
+            &format!(
+                "SELECT gossil_paths FROM ticket WHERE tkt_uuid='{ticket}'; SELECT count(*) FROM ticketchng t JOIN private p ON p.rid=t.tkt_rid WHERE t.tkt_id=(SELECT tkt_id FROM ticket WHERE tkt_uuid='{ticket}')"
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        format!("[\".agents/*\",\".claude/*\",\".jlog/*\",\".agent/*\",\"{pattern}\"]\n2\n"),
+        "{rows}"
+    );
+    let opened = home.join("opened");
+    std::fs::create_dir(&opened).unwrap();
+    fossil(
+        &home,
+        &opened,
+        &["open", rebuilt.to_str().unwrap(), "trunk", "--force"],
+    );
+    assert_eq!(
+        std::fs::read_to_string(opened.join("a.txt")).unwrap(),
+        "code\n"
+    );
+    let secrets = [pattern, ticket.as_str()];
+    let url = format!("file://{}", repo.display());
+    for (source, clone) in [
+        (repo.to_str().unwrap(), "clone-file"),
+        (url.as_str(), "clone-url"),
+    ] {
+        let clone = home.join(clone);
+        fossil(&home, &home, &["clone", source, clone.to_str().unwrap()]);
+        for secret in secrets {
+            assert!(
+                !holds(&home, &clone, secret),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        assert!(holds(&home, &clone, "code"), "{}", clone.display());
+    }
+    fossil(
+        &home,
+        &home,
+        &[
+            "push",
+            pushed.to_str().unwrap(),
+            "-R",
+            repo.to_str().unwrap(),
+        ],
+    );
+    for secret in secrets {
+        assert!(
+            !holds(&home, &pushed, secret),
+            "the pushed clone holds {secret}"
+        );
+    }
+    assert!(holds(&home, &pushed, "code"));
+    verified(&home, &[]);
+}
+
+/// Run one statement batch on a SQLite file with libSQL, as a stock edit would.
+fn sql_edit(repo: &Path, sql: &str) {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            database
+                .connect()
+                .unwrap()
+                .execute_batch(sql)
+                .await
+                .unwrap();
+        });
+}
+
+/// `verify` and a write refuse each row of a ticket change that differs from its replay,
+/// and a change that is no longer private.
+#[test]
+fn the_proof_refuses_each_edited_row_of_a_ticket_change() {
+    let (_temp, home) = fixture(true);
+    gos(
+        &home,
+        &["v", "compartment", "edit", "agent", "--add-path", "notes/*"],
+    );
+    let ticket = field_of(&home, "agent", "ticket");
+    let change = format!(
+        "(SELECT max(x.rid) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='tkt-{ticket}')"
+    );
+    let repo = home.join("repo");
+    for (case, sql) in [
+        (
+            "the ticket row",
+            format!("UPDATE ticket SET gossil_paths='[\".agents/*\"]' WHERE tkt_uuid='{ticket}'"),
+        ),
+        (
+            "the change row",
+            format!("UPDATE ticketchng SET gossil_paths='[]' WHERE tkt_rid={change}"),
+        ),
+        (
+            "a missing change row",
+            format!("DELETE FROM ticketchng WHERE tkt_rid={change}"),
+        ),
+        (
+            "the event comment",
+            format!("UPDATE event SET comment='x' WHERE objid={change}"),
+        ),
+        (
+            "the event date",
+            format!("UPDATE event SET mtime=mtime-1 WHERE objid={change}"),
+        ),
+        (
+            "the tag row",
+            format!("UPDATE tagxref SET mtime=mtime-1 WHERE rid={change}"),
+        ),
+        (
+            "the typed row",
+            "UPDATE g_gest_artifacts SET updated_at='2020-01-01T00:00:00+00:00' WHERE title='agent'".to_owned(),
+        ),
+        (
+            "a public change",
+            format!("DELETE FROM private WHERE rid={change}"),
+        ),
+        (
+            "a missing ledger row",
+            format!("DELETE FROM g_private_ledger WHERE rid={change}"),
+        ),
+    ] {
+        let copy = home.join("tampered");
+        std::fs::copy(&repo, &copy).unwrap();
+        sql_edit(&copy, &sql);
+        let out = gos_with(
+            &home,
+            &home,
+            &["v", "verify", "--repository", copy.to_str().unwrap()],
+            b"",
+        );
+        assert!(!out.status.success(), "{case}: {out:?}");
+        std::fs::remove_file(&copy).unwrap();
+    }
+    verified(&home, &[]);
+}
+
+/// An edit refuses to give a path of a check-in of the compartment to another compartment,
+/// and to free a path that a working copy keeps for an undo.
+#[test]
+fn edit_refuses_to_give_a_path_away_or_drop_an_undo_state() {
+    let (_temp, home) = fixture(true);
+    gos(
+        &home,
+        &["v", "compartment", "edit", "agent", "--add-path", "k/*"],
+    );
+    put(&home, "k/a", "a\n");
+    gos(&home, &["v", "add", "--path", "k/a"]);
+    gos(&home, &["v", "commit", "-m", "one"]);
+    gos(&home, &["v", "rm", "--path", "k/a"]);
+    gos(
+        &home,
+        &["v", "commit", "-m", "two", "--compartment", "agent"],
+    );
+    std::fs::remove_file(home.join("root/k/a")).unwrap();
+    // The compartment of the lower registry ID claims a path that two compartments match,
+    // so take a compartment whose ID sorts after that of agent.
+    let id = |name: &str| field_of(&home, name, "id");
+    let agent = id("agent");
+    let bee = (0..64)
+        .map(|at| format!("bee{at}"))
+        .find(|name| {
+            let made = gos_with(
+                &home,
+                &home.join("root"),
+                &["v", "compartment", "new", name, "--paths-from", "-"],
+                b"",
+            );
+            assert!(made.status.success(), "{made:?}");
+            id(name) > agent
+        })
+        .unwrap();
+    gos(
+        &home,
+        &["v", "compartment", "edit", &bee, "--add-path", "k/a"],
+    );
+    let (code, text) = refused(
+        &home,
+        &["v", "compartment", "edit", "agent", "--remove-path", "k/*"],
+    );
+    assert_eq!(code, Some(78), "{text}");
+    assert!(
+        text.contains(&format!("the new list would give \"k/a\" to the compartment {bee}, but a check-in of the branch of agent holds it")),
+        "{text}"
+    );
+    // A revert of a pending add keeps the add for an undo.
+    gos(
+        &home,
+        &["v", "compartment", "edit", "agent", "--add-path", "d/*"],
+    );
+    put(&home, "d/x", "x\n");
+    gos(&home, &["v", "add", "--path", "d/x"]);
+    gos(&home, &["v", "revert"]);
+    let (code, text) = refused(
+        &home,
+        &["v", "compartment", "edit", "agent", "--remove-path", "d/*"],
+    );
+    assert_eq!(code, Some(78), "{text}");
+    assert!(
+        text.contains("a working copy can undo to it for the compartment agent")
+            && text.contains("first clear the saved state with a commit or a gos v checkout"),
+        "{text}"
+    );
+    verified(&home, &[]);
+}

@@ -1359,7 +1359,8 @@ impl WriteTransaction<'_> {
         let issues = admitted.facts.as_slice();
         let shared = Value::Integer(tables.shared_rid);
         let n = tables.replay.checkins.len();
-        let extra = issues.len();
+        // Each issue and each ticket change has one `event` row and one `tagxref` row.
+        let extra = issues.len().saturating_add(admitted.changes.len());
         // Each record carrier has one `event` row, and no tag.
         let carriers = admitted.records.len();
         let mut checkins: Vec<i64> = tables.replay.checkins.iter().map(|(rid, _)| *rid).collect();
@@ -1436,7 +1437,7 @@ impl WriteTransaction<'_> {
             self,
             "SELECT tagid,tagname FROM tag WHERE tagid>12 ORDER BY tagid",
             vec![],
-            tables.tags.len().max(extra.saturating_add(1)),
+            tables.tags.len().max(issues.len().saturating_add(1)),
             width,
             work,
         )

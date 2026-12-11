@@ -452,7 +452,7 @@ fn held(name: &str, folder: bool) -> String {
         ("working file", name.to_owned())
     };
     format!(
-        "add held back the new top-level {kind} {name:?}: on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path '{name}'. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path '{pattern}'\n"
+        "add held back the new top-level {kind} {name:?}: on the shared branch trunk, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path '{name}'. To keep it private, give its pattern to a compartment: gos v compartment edit NAME --add-path '{pattern}', or gos v compartment new NAME --path '{pattern}'\n"
     )
 }
 

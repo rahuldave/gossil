@@ -176,7 +176,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["compartment"],
         usage: crate::vcs_compartment::USAGE,
-        summary: "Make, list or show a compartment, a private set of path patterns",
+        summary: "Make, edit, list or show a compartment, a private set of path patterns; edit adds or removes patterns with a private ticket change",
         own_help: false,
     },
     VcsCommand {

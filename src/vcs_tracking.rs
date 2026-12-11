@@ -318,7 +318,7 @@ fn claimed_line(path: &crate::storage::ClaimedPath) -> String {
 /// * `below` - The folders from the root down to the current folder.
 /// # Returns
 /// The line, which names the path, the rule, the command that shares it and the
-/// command that gives the pattern to a new compartment, which keeps it out of every code
+/// commands that give the pattern to a compartment, which keeps it out of every code
 /// branch.
 fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) -> String {
     let name = &path.name;
@@ -328,7 +328,7 @@ fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) ->
         ("working file", glob_literal(name))
     };
     format!(
-        "add held back the new top-level {kind} {name:?}: on the shared branch {branch}, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path {}. To keep it private, give its pattern to a compartment: gos v compartment new NAME --path {}",
+        "add held back the new top-level {kind} {name:?}: on the shared branch {branch}, the walk of the root folder adds new working files only below the top-level folders that the working copy tracks. To share it, run gos v add --path {0}. To keep it private, give its pattern to a compartment: gos v compartment edit NAME --add-path {1}, or gos v compartment new NAME --path {1}",
         // `--path` is read from the current folder, so the share command names the
         // path from there, as status does. The pattern stays from the root.
         shell_quote(&crate::vcs_open::from_here(name, below)),
@@ -714,7 +714,7 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("gos v compartment new NAME --path 'x[[]1]'\\''s/*'"),
+            line.contains("gos v compartment edit NAME --add-path 'x[[]1]'\\''s/*', or gos v compartment new NAME --path 'x[[]1]'\\''s/*'"),
             "{line}"
         );
         let limits = crate::glob::Limits {

@@ -284,20 +284,144 @@ pub(super) struct Creation {
     pub(super) date: NativeDate,
     /// Each J card name and decoded value, in card order.
     fields: Vec<(String, String)>,
-    /// The validated record.
+    /// The validated record, after each change in [`Creation::changes`].
     pub(super) record: IssueRecord,
+    /// The ticket changes that follow the creation, in the order of their D cards. Only
+    /// the registry ticket of a native compartment has any (D4 of the compartment
+    /// addressing amendment).
+    pub(super) changes: Vec<Change>,
 }
+
+/// One ticket change of the registry ticket of a native compartment, after it was parsed
+/// and emitted again with the same bytes.
+///
+/// `gos v compartment edit` writes it. It sets the J fields `gossil_paths` and
+/// `updated_at`, and repeats `gossil_kind` and `gossil_schema` (GEST-01).
+pub(super) struct Change {
+    /// The RID of the artifact.
+    pub(super) rid: i64,
+    /// The full native name of the artifact.
+    pub(super) hash: String,
+    /// The receive record that the artifact owns.
+    pub(super) receipt: i64,
+    /// The decoded U card.
+    user: String,
+    /// The native Julian day of the D card, as Fossil stores it.
+    mtime: Value,
+    /// The D card.
+    date: NativeDate,
+    /// Each J card name and decoded value, in card order.
+    fields: Vec<(String, String)>,
+}
+
 impl Creation {
-    /// Return the decoded value of one J card.
+    /// Return the value of one field after every change.
     /// # Arguments
     /// * `name` - The J field name.
     /// # Returns
-    /// The decoded value, or `None` when the artifact has no such card.
+    /// The decoded value of the newest card of that name, or `None` when no artifact of
+    /// the ticket has one.
     fn field(&self, name: &str) -> Option<&str> {
-        self.fields
+        self.field_after(self.changes.len(), name)
+    }
+
+    /// Return the value of one field after the first `count` changes.
+    /// # Arguments
+    /// * `count` - How many changes apply, from 0 for the creation alone.
+    /// * `name` - The J field name.
+    /// # Returns
+    /// The decoded value of the newest card of that name, or `None`.
+    fn field_after(&self, count: usize, name: &str) -> Option<&str> {
+        self.changes[..count]
             .iter()
-            .find(|(field, _)| field == name)
-            .map(|(_, value)| value.as_str())
+            .rev()
+            .map(|change| change.fields.as_slice())
+            .chain(std::iter::once(self.fields.as_slice()))
+            .find_map(|fields| {
+                fields
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value.as_str())
+            })
+    }
+
+    /// Return the native date of the newest artifact of the ticket.
+    /// # Returns
+    /// The Julian day of the newest change, or of the creation.
+    fn latest_mtime(&self) -> &Value {
+        self.changes
+            .last()
+            .map_or(&self.mtime, |change| &change.mtime)
+    }
+
+    /// Return the D card of the newest artifact of the ticket.
+    /// # Returns
+    /// The D card of the newest change, or of the creation.
+    pub(super) fn latest_date(&self) -> NativeDate {
+        self.changes.last().map_or(self.date, |change| change.date)
+    }
+
+    /// Return the `comment` and `brief` of the native event of one change, as Fossil
+    /// `manifest_ticket_event` writes them for a change that sets no status.
+    ///
+    /// Fossil reads the title and the status from the `ticket` row after the change, with
+    /// the default settings `ticket-title-expr` and `ticket-status-column`. A NULL status
+    /// reads as the empty text.
+    /// # Arguments
+    /// * `index` - The index of the change.
+    /// # Returns
+    /// The comment and the brief.
+    fn change_event_text(&self, index: usize) -> (String, String) {
+        let (long, short) = (&self.ticket_id[..16], &self.ticket_id[..10]);
+        let title = htmlize(self.field_after(index + 1, "title").unwrap_or(""));
+        let status = htmlize(self.field_after(index + 1, "status").unwrap_or(""));
+        let count = self.changes[index].fields.len();
+        let plural = if count == 1 { "" } else { "s" };
+        (
+            format!(
+                "Ticket [{long}|{short}] <i>{title}</i> status still {status} with {count} other change{plural}"
+            ),
+            format!("Ticket [{long}|{short}]: {count} change{plural}"),
+        )
+    }
+
+    /// Return the expected `event` and `tagxref` rows of one change.
+    /// # Arguments
+    /// * `index` - The index of the change.
+    /// * `tagid` - The ID of the `tkt-K` tag.
+    /// # Returns
+    /// The `event` row and the `tagxref` row, in the column orders of
+    /// [`AdmittedIssue`].
+    fn change_rows(&self, index: usize, tagid: i64) -> (Vec<Value>, Vec<Value>) {
+        let change = &self.changes[index];
+        let (comment, brief) = self.change_event_text(index);
+        native_issue_rows(
+            change.rid,
+            tagid,
+            &change.mtime,
+            &change.user,
+            comment,
+            brief,
+        )
+    }
+
+    /// Apply one change that [`derive_change`] admitted.
+    /// # Arguments
+    /// * `change` - The change.
+    /// * `record` - The record after the change.
+    /// # Returns
+    /// Success when the change comes after the newest artifact of the ticket.
+    /// # Errors
+    /// Refuses a change whose D card or native date does not follow those of the newest
+    /// artifact, since Fossil replays a ticket in the order of the native dates.
+    fn apply(&mut self, change: Change, record: IssueRecord) -> Result<(), StorageError> {
+        let later = |held: &Value, next: &Value| matches!((julian_day(held), julian_day(next)), (Some(held), Some(next)) if next > held);
+        if change.date <= self.latest_date() || !later(self.latest_mtime(), &change.mtime) {
+            return Err(StorageError::state(DIFFERS));
+        }
+        self.changes.push(change);
+        self.record = record;
+        Ok(())
     }
     /// Return the values of the typed row, after `scope_key`, in column order.
     /// # Returns
@@ -359,10 +483,19 @@ impl Creation {
         self.field("gossil_declaration")
             .and_then(|raw| serde_json::from_str::<String>(raw).ok())
     }
-    /// Return the path patterns that the J card `gossil_paths` holds, for a registry entry
-    /// that is a native compartment.
+    /// Return the Gest artifact of the ticket, after each change.
     /// # Returns
-    /// The patterns, or `None` when the creation has no such card. Only a creation that
+    /// The artifact, or `None` for a task or a project.
+    pub(super) fn artifact(&self) -> Option<&crate::gest_artifact_values::ArtifactValues> {
+        match &self.record {
+            IssueRecord::Artifact(artifact) => Some(artifact),
+            _ => None,
+        }
+    }
+    /// Return the path patterns that the J card `gossil_paths` holds, for a registry entry
+    /// that is a native compartment, after each change.
+    /// # Returns
+    /// The patterns, or `None` when the ticket has no such card. Only an artifact that
     /// re-emits to its own bytes reaches this method, so the value is a valid list.
     pub(super) fn paths(&self) -> Option<Vec<String>> {
         self.field("gossil_paths")
@@ -373,7 +506,7 @@ impl Creation {
     /// The comment with the HTML-escaped `title` column, which is empty for a project, and the brief.
     fn event_text(&self) -> (String, String) {
         let (long, short) = (&self.ticket_id[..16], &self.ticket_id[..10]);
-        let title = htmlize(self.field("title").unwrap_or(""));
+        let title = htmlize(self.field_after(0, "title").unwrap_or(""));
         (
             format!("New ticket [{long}|{short}] <i>{title}</i>."),
             format!("New ticket [{long}|{short}]."),
@@ -652,7 +785,106 @@ pub(super) async fn derive_creation(
         date,
         fields,
         record,
+        changes: Vec::new(),
     })
+}
+
+/// The artifact of one ticket change before the replay applies it.
+pub(super) struct Stored {
+    /// The RID of the artifact.
+    pub(super) rid: i64,
+    /// Its full native name.
+    pub(super) hash: String,
+    /// Its receive record.
+    pub(super) receipt: i64,
+}
+
+/// Parse one ticket change and accept it only when its emitter writes the same bytes
+/// again, then apply it to the ticket.
+///
+/// The only change that this build reads is the J patch that `gos v compartment edit`
+/// writes on the registry ticket of a native compartment (D4 of the compartment addressing
+/// amendment). It sets `gossil_paths` and `updated_at`, and repeats the discriminators
+/// `gossil_kind` and `gossil_schema`. Its D card and its native date must come after those
+/// of the newest artifact of the ticket.
+/// # Arguments
+/// * `tx` - The reserved transaction, which also supplies the native date of the D card.
+/// * `bytes` - The complete artifact.
+/// * `stored` - The RID, the name and the receipt of the artifact.
+/// * `creation` - The ticket, with the changes before this one.
+/// * `parse` - The call's parser ledger.
+/// * `budget` - The call's content ledger.
+/// # Returns
+/// Success when the change applies.
+/// # Errors
+/// Refuses every other artifact, and a change of another ticket or of a ticket that is
+/// not a native compartment, with [`UNSUPPORTED`], and a change out of order with
+/// [`DIFFERS`].
+pub(super) async fn derive_change(
+    tx: &mut WriteTransaction<'_>,
+    bytes: &[u8],
+    stored: Stored,
+    creation: &mut Creation,
+    parse: &mut ParseWork,
+    budget: &mut Budget,
+) -> Result<(), StorageError> {
+    let unsupported = || StorageError::state(UNSUPPORTED);
+    let parsed = parse_recording_budgeted(tx, bytes, parse, budget).await?;
+    let artifact = creation.artifact().ok_or_else(unsupported)?;
+    if parsed.artifact_type() != ArtifactType::Ticket
+        || parsed.ticket_id() != Some(creation.ticket_id.as_bytes())
+        || creation.paths().is_none()
+    {
+        return Err(unsupported());
+    }
+    let actor = parsed
+        .user()
+        .map(|user| user.bytes.clone())
+        .unwrap_or_default();
+    let date =
+        NativeDate::parse(parsed.date_token().unwrap_or_default()).map_err(|_| unsupported())?;
+    let paths = raw_field(&parsed, "gossil_paths")
+        .and_then(|raw| std::str::from_utf8(raw).ok())
+        .and_then(crate::compartment_paths::from_json)
+        .ok_or_else(unsupported)?;
+    let updated = raw_field(&parsed, "updated_at")
+        .and_then(|raw| serde_json::from_slice(raw).ok())
+        .ok_or_else(unsupported)?;
+    let mut inputs = crate::gest_artifact_values::artifact_to_values(artifact);
+    inputs.updated_at = updated;
+    let next = artifact_from_values(inputs).map_err(|_| unsupported())?;
+    let emitted = crate::gest_ticket::compartment_paths_change_bytes(
+        &next,
+        &paths,
+        creation.ticket_id.as_bytes(),
+        &actor,
+        date,
+        bytes.len(),
+    );
+    let user = String::from_utf8(actor).map_err(|_| unsupported())?;
+    if emitted.ok().as_deref() != Some(bytes) || user.contains('\0') {
+        return Err(unsupported());
+    }
+    let fields = parsed
+        .ticket_fields()
+        .iter()
+        .map(|field| {
+            (
+                String::from_utf8_lossy(field.name()).into_owned(),
+                String::from_utf8_lossy(&field.value().bytes).into_owned(),
+            )
+        })
+        .collect();
+    let change = Change {
+        rid: stored.rid,
+        hash: stored.hash,
+        receipt: stored.receipt,
+        user,
+        mtime: super::native_stored_date(parsed.date().unwrap_or_default()),
+        date,
+        fields,
+    };
+    creation.apply(change, IssueRecord::Artifact(next))
 }
 
 /// Find the decoded value of one J card of a parsed artifact.
@@ -768,11 +1000,14 @@ pub(super) struct AdmittedIssues {
     pub(super) rows: Option<StorageError>,
     /// The facts of each record carrier, in RID order.
     pub(super) records: Vec<super::change_store::RecordFact>,
+    /// The RID, the native name and the receipt of each ticket change, which has one
+    /// `event` row and one `tagxref` row of the tag of its ticket.
+    pub(super) changes: Vec<(i64, String, i64)>,
 }
 
 impl AdmittedIssues {
     /// Give the RID of every artifact that an issue or a record owns, which is each
-    /// creation, each carrier and each payload.
+    /// creation, each ticket change, each carrier and each payload.
     /// # Returns
     /// The RIDs, sorted and without duplicates.
     pub(super) fn owned_rids(&self) -> Vec<i64> {
@@ -780,6 +1015,7 @@ impl AdmittedIssues {
             .facts
             .iter()
             .map(|issue| issue.rid)
+            .chain(self.changes.iter().map(|(rid, _, _)| *rid))
             .chain(
                 self.records
                     .iter()
@@ -798,6 +1034,11 @@ impl AdmittedIssues {
         self.facts
             .iter()
             .map(|issue| (issue.rid, (issue.hash.as_str(), issue.receipt)))
+            .chain(
+                self.changes
+                    .iter()
+                    .map(|(rid, hash, receipt)| (*rid, (hash.as_str(), *receipt))),
+            )
             .chain(self.records.iter().flat_map(|record| {
                 [
                     (
@@ -818,8 +1059,9 @@ impl AdmittedIssues {
     /// One write of the private record store stores its entities, payloads and carriers
     /// under one receive record, so a receipt that an artifact entity or a record owns
     /// counts once. A task or a project has a receipt of its own, so its receipt counts
-    /// each time. Two of them, or one of them and a record, may share a receipt. The check
-    /// of the receipts refuses such a receipt, because it has a second owner.
+    /// each time, and so does the receipt of each ticket change. Two of them, or one of
+    /// them and a record, may share a receipt. The check of the receipts refuses such a
+    /// receipt, because it has a second owner.
     /// # Returns
     /// The receipts, in any order.
     pub(super) fn receipts(&self) -> Vec<i64> {
@@ -838,6 +1080,7 @@ impl AdmittedIssues {
             .iter()
             .filter(|issue| !issue.artifact)
             .map(|issue| issue.receipt)
+            .chain(self.changes.iter().map(|(_, _, receipt)| *receipt))
             .chain(shared)
             .collect()
     }
@@ -1079,6 +1322,122 @@ impl WriteTransaction<'_> {
         Ok(rid)
     }
 
+    /// Write one ticket change of a proven ticket, with the rows that its replay gives,
+    /// under the newest receive record.
+    ///
+    /// The caller wrote that receive record. The call stores the artifact as private
+    /// content, with its row of the private ledger, and writes its `tagxref` and `event`
+    /// rows and its `ticketchng` row. It writes the `ticket` row and the typed row again
+    /// with the values after the change, as Fossil's `ticket_rebuild_entry` would. Every
+    /// row comes from the replay of the proof, so the writer and the proof hold one rule.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `creation` - The proven ticket, which takes the change.
+    /// * `origin` - The RID of the creation artifact, and the ID of the `tkt-K` tag.
+    /// * `bytes` - The complete change artifact.
+    /// * `budget` - The call's content ledger.
+    /// * `sql` - The call's SQL ledger.
+    /// * `parse` - The call's parser ledger.
+    /// # Returns
+    /// The RID of the stored artifact.
+    /// # Errors
+    /// Refuses a change that [`derive_change`] refuses, exhausted ceilings and SQL
+    /// failures.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the write of one change reads the ticket, its tag and three ledgers"
+    )]
+    pub(super) async fn store_change(
+        &mut self,
+        principal: &Principal,
+        creation: &mut Creation,
+        origin: (i64, i64),
+        bytes: &[u8],
+        budget: &mut Budget,
+        sql: &mut SqlWork,
+        parse: &mut ParseWork,
+    ) -> Result<i64, StorageError> {
+        let (creation_rid, tagid) = origin;
+        let name = native_name(bytes, budget)?;
+        let rid = self
+            .put_private_file_content_budget_with_sql(principal, &name, bytes, budget, sql)
+            .await?;
+        self.execute_bound(
+            "UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1",
+            vec![Value::Integer(rid)],
+        )
+        .await?;
+        let receipt = bounded_scalar(
+            self,
+            "SELECT rcvid FROM blob WHERE rid=?1",
+            vec![Value::Integer(rid)],
+            budget,
+        )
+        .await?;
+        let stored = Stored {
+            rid,
+            hash: name,
+            receipt,
+        };
+        derive_change(self, bytes, stored, creation, parse, budget).await?;
+        let (event, tagxref) = creation.change_rows(creation.changes.len() - 1, tagid);
+        self.execute_bound("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,?2,?3,?4,?5,?6,?7)", tagxref).await?;
+        self.execute_bound("INSERT INTO event(type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)", event).await?;
+        let ticket_columns = column_names(self, "ticket", budget).await?;
+        let change_columns = column_names(self, "ticketchng", budget).await?;
+        let tkt_id = Value::Integer(
+            bounded_scalar(
+                self,
+                "SELECT tkt_id FROM ticket WHERE tkt_uuid=?1",
+                vec![Value::Text(creation.ticket_id.clone())],
+                budget,
+            )
+            .await?,
+        );
+        let (ticket, mut changes) = native_rows(
+            &ticket_columns,
+            &change_columns,
+            creation,
+            creation_rid,
+            &tkt_id,
+        );
+        let quoted = |name: &String| format!("\"{}\"", name.replace('"', "\"\""));
+        // The column names come from the schema that admission checked, so the SQL holds
+        // no caller text.
+        let set: Vec<String> = ticket_columns
+            .iter()
+            .enumerate()
+            .map(|(at, name)| format!("{}=?{}", quoted(name), at + 1))
+            .collect();
+        let mut values = ticket;
+        values.push(tkt_id);
+        let update = format!(
+            "UPDATE ticket SET {} WHERE tkt_id=?{}",
+            set.join(","),
+            values.len()
+        );
+        self.query_bound(&update, values).await?;
+        // The rows are in RID order, and the new artifact has the highest RID.
+        let row = changes.pop().unwrap_or_default();
+        let names: Vec<String> = change_columns.iter().map(quoted).collect();
+        let marks: Vec<String> = (1..=names.len()).map(|at| format!("?{at}")).collect();
+        let insert = format!(
+            "INSERT INTO ticketchng({}) VALUES({})",
+            names.join(","),
+            marks.join(",")
+        );
+        self.query_bound(&insert, row).await?;
+        let gest_id = creation.typed_values().remove(0);
+        let delete = format!(
+            "DELETE FROM {} WHERE scope_key='combined' AND id=?1",
+            creation.kind.table
+        );
+        self.query_bound(&delete, vec![gest_id]).await?;
+        self.execute_bound(creation.kind.typed, creation.typed_values())
+            .await?;
+        Ok(rid)
+    }
+
     /// Admit every private issue creation that the repository holds, with each row it gives.
     ///
     /// Each `tkt-` tag names one artifact, which must be one canonical task or project
@@ -1127,6 +1486,10 @@ impl WriteTransaction<'_> {
         let mut project_ids = Vec::new();
         // The artifact entities, by their K, for the carriers that target them.
         let mut entities = std::collections::BTreeMap::new();
+        // The ticket changes that the replay of a creation read, which a later page skips,
+        // and the facts of each change.
+        let mut replayed = BTreeSet::new();
+        let mut changes = Vec::new();
         let mut after = (i64::MIN, i64::MIN, i64::MIN);
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -1139,9 +1502,19 @@ impl WriteTransaction<'_> {
             for row in &page {
                 let (rid, hash, receipt, tagid, tag) = issue_row(row)?;
                 after = (*receipt, *rid, *tagid);
+                // The replay of its creation read each ticket change already.
+                if replayed.remove(rid) {
+                    continue;
+                }
                 let (_, _, bytes) = self.recorded_content(principal, hash, work).await?;
-                let creation = derive_creation(self, &bytes, parse, work).await?;
+                let mut creation = derive_creation(self, &bytes, parse, work).await?;
                 drop(bytes);
+                self.replay_changes(principal, &mut creation, *tagid, *rid, n, work, parse)
+                    .await?;
+                for change in &creation.changes {
+                    replayed.insert(change.rid);
+                    changes.push((change.rid, change.hash.clone(), change.receipt));
+                }
                 let gest_id = creation.field("gest_id").unwrap_or_default();
                 if *tag != format!("tkt-{}", creation.ticket_id)
                     || !gest_ids.insert(gest_id.to_owned())
@@ -1180,13 +1553,9 @@ impl WriteTransaction<'_> {
                     tables = self.deferred(result, DIFFERS)?;
                 }
                 if rows.is_none() {
-                    let issue = admitted(*rid, hash, *tagid, &creation);
-                    let result = async {
-                        let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
-                        let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(*rid)], 2, row_bytes, work).await?;
-                        Ok(matches!(event.as_slice(), [event] if event_matches(event, &issue.event)) && tagxref == [issue.tagxref])
-                    }
-                    .await;
+                    let result = self
+                        .issue_events(&creation, *rid, hash, *tagid, row_bytes, work)
+                        .await;
                     rows = self.deferred(result, "recording native projection differs")?;
                 }
                 facts.push(IssueFact {
@@ -1199,7 +1568,7 @@ impl WriteTransaction<'_> {
             }
         }
         // A row that the page skips, such as one without an integer receipt, is foreign.
-        if facts.len() as i64 != total {
+        if facts.len().saturating_add(changes.len()) as i64 != total || !replayed.is_empty() {
             return Err(StorageError::state(DIFFERS));
         }
         if let Some(error) = tables {
@@ -1208,7 +1577,10 @@ impl WriteTransaction<'_> {
         let issues = facts.len() as i64;
         for (sql, expected) in [
             ("SELECT count(*) FROM ticket NOT INDEXED", issues),
-            ("SELECT count(*) FROM ticketchng NOT INDEXED", issues),
+            (
+                "SELECT count(*) FROM ticketchng NOT INDEXED",
+                issues.saturating_add(changes.len() as i64),
+            ),
             ("SELECT count(*) FROM g_gest_tasks NOT INDEXED", tasks),
             ("SELECT count(*) FROM g_gest_projects NOT INDEXED", projects),
         ] {
@@ -1253,6 +1625,7 @@ impl WriteTransaction<'_> {
             facts,
             rows,
             records: records.facts,
+            changes,
         })
     }
 
@@ -1347,7 +1720,7 @@ impl WriteTransaction<'_> {
         let Some(tkt_id) = ticket_key(ticket_columns, &held) else {
             return Ok(false);
         };
-        let (ticket, change) = native_rows(ticket_columns, change_columns, creation, rid, &tkt_id);
+        let (ticket, changes) = native_rows(ticket_columns, change_columns, creation, rid, &tkt_id);
         if held != [ticket] {
             return Ok(false);
         }
@@ -1355,12 +1728,12 @@ impl WriteTransaction<'_> {
             self,
             "SELECT * FROM ticketchng WHERE tkt_id=?1 ORDER BY tkt_rid",
             vec![tkt_id],
-            2,
+            changes.len().saturating_add(1),
             row_bytes,
             work,
         )
         .await?;
-        if held != [change] {
+        if held != changes {
             return Ok(false);
         }
         let gest_id = creation.typed_values().remove(0);
@@ -1374,6 +1747,88 @@ impl WriteTransaction<'_> {
         )
         .await?;
         Ok(held == [typed_row(creation)])
+    }
+
+    /// Say whether the `event` and `tagxref` rows of a creation and of each of its changes
+    /// are the rows that the replay gives.
+    /// # Arguments
+    /// * `creation` - The derived creation, with its changes.
+    /// * `rid` - The RID of the creation artifact.
+    /// * `hash` - Its native name.
+    /// * `tagid` - The ID of the `tkt-K` tag.
+    /// * `row_bytes` - The ceiling of the bytes of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// True when each row matches.
+    /// # Errors
+    /// Refuses a key with more rows than its ceiling, a row over `row_bytes`, exhausted
+    /// work and SQL failures.
+    async fn issue_events(
+        &mut self,
+        creation: &Creation,
+        rid: i64,
+        hash: &str,
+        tagid: i64,
+        row_bytes: usize,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        let issue = admitted(rid, hash, tagid, creation);
+        let expected = std::iter::once((rid, issue.event, issue.tagxref)).chain(
+            (0..creation.changes.len()).map(|index| {
+                let (event, tagxref) = creation.change_rows(index, tagid);
+                (creation.changes[index].rid, event, tagxref)
+            }),
+        );
+        for (rid, expected_event, expected_tagxref) in expected.collect::<Vec<_>>() {
+            let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
+            let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
+            let same_event =
+                matches!(event.as_slice(), [event] if event_matches(event, &expected_event));
+            if !same_event || tagxref != [expected_tagxref] {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Read each ticket change of one ticket after its creation, in the order of the native
+    /// dates, and apply it through [`derive_change`].
+    /// # Arguments
+    /// * `principal` - The authenticated owner, who may read private content.
+    /// * `creation` - The derived creation, which takes the changes.
+    /// * `tagid` - The ID of the `tkt-K` tag.
+    /// * `rid` - The RID of the creation artifact.
+    /// * `entries` - The most changes that the call reads.
+    /// * `work` - The operation's content ledger.
+    /// * `parse` - The operation's parser ledger.
+    /// # Returns
+    /// Success when each change applies.
+    /// # Errors
+    /// Refuses a `tagxref` row whose blob differs from the stored content, the refusals of
+    /// [`derive_change`], exhausted ceilings and SQL failures.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the replay of one ticket reads its tag, its creation and both ledgers"
+    )]
+    pub(super) async fn replay_changes(
+        &mut self,
+        principal: &Principal,
+        creation: &mut Creation,
+        tagid: i64,
+        rid: i64,
+        entries: usize,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(), StorageError> {
+        let rows = bounded_rows(self, "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=?1 AND x.rid<>?2 ORDER BY x.mtime,x.rid", vec![Value::Integer(tagid), Value::Integer(rid)], entries.max(1), 256, work).await?;
+        for row in rows {
+            let hash = super::compartment_branch::text_cell(&row)?;
+            // The content read gives the RID and the receive record of the blob.
+            let (rid, receipt, bytes) = self.recorded_content(principal, &hash, work).await?;
+            let stored = Stored { rid, hash, receipt };
+            derive_change(self, &bytes, stored, creation, parse, work).await?;
+        }
+        Ok(())
     }
 
     /// Keep the first difference of an issue until the proof reaches its comparison.
@@ -1484,6 +1939,38 @@ impl WriteTransaction<'_> {
         work: &mut Budget,
         parse: &mut ParseWork,
     ) -> Result<(IssueTicket, RegistryFields), StorageError> {
+        let (creation, issue) = self
+            .prove_ticket(principal, ticket_id, limits, work, parse)
+            .await?;
+        Ok((
+            issue,
+            RegistryFields {
+                declaration: creation.declaration(),
+                paths: creation.paths(),
+            },
+        ))
+    }
+
+    /// Prove one ticket as [`Self::prove_issue`] does, and give its creation with each
+    /// change.
+    /// # Arguments
+    /// * `principal` - The authenticated owner, who may read private content.
+    /// * `ticket_id` - The K card of the ticket.
+    /// * `limits` - The ceilings of the artifact and of each row.
+    /// * `work` - The operation's content ledger.
+    /// * `parse` - The operation's parser ledger.
+    /// # Returns
+    /// The replayed creation, and the issue.
+    /// # Errors
+    /// Gives the refusals of [`Self::prove_issue`].
+    pub(super) async fn prove_ticket(
+        &mut self,
+        principal: &Principal,
+        ticket_id: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(Creation, IssueTicket), StorageError> {
         self.require_recording_empty_tables().await?;
         let differs = || StorageError::state(DIFFERS);
         let row_bytes = limits
@@ -1492,70 +1979,104 @@ impl WriteTransaction<'_> {
             .saturating_mul(2)
             .saturating_add(512);
         let tag = format!("tkt-{ticket_id}");
-        let found = bounded_rows(self, "SELECT t.tagid,x.rid,b.uuid,b.rcvid FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname=?1", vec![Value::Text(tag.clone())], 2, 256, work).await?;
-        let row = match found.as_slice() {
-            [] => return Err(StorageError::state("issue ticket not found")),
-            [row] => row,
-            _ => return Err(differs()),
-        };
-        let [
-            Value::Integer(tagid),
-            Value::Integer(rid),
-            Value::Text(hash),
-            Value::Integer(receipt),
-        ] = row.as_slice()
-        else {
-            return Err(differs());
-        };
-        let (tagid, rid, hash, receipt) = (*tagid, *rid, hash.clone(), *receipt);
-        let counts = bounded_rows(
-            self,
-            ISSUE_ROWS,
-            vec![
-                Value::Text(tag.clone()),
+        // The creation is the oldest artifact of the ticket. Each later one is a change.
+        let found = bounded_rows(self, "SELECT t.tagid,x.rid,b.uuid,b.rcvid FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname=?1 ORDER BY x.mtime,x.rid", vec![Value::Text(tag.clone())], limits.parser.entries.max(1), 256, work).await?;
+        let mut artifacts = Vec::new();
+        for row in &found {
+            let [
                 Value::Integer(tagid),
                 Value::Integer(rid),
-                Value::Text(ticket_id.into()),
-            ],
-            1,
-            128,
-            work,
-        )
-        .await?;
-        let one = Value::Integer(1);
-        if counts != vec![vec![one.clone(), one.clone(), one, Value::Integer(0)]] {
-            return Err(differs());
+                Value::Text(hash),
+                Value::Integer(receipt),
+            ] = row.as_slice()
+            else {
+                return Err(differs());
+            };
+            artifacts.push((*tagid, *rid, hash.clone(), *receipt));
         }
-        let local = bounded_rows(
-            self,
-            "SELECT uid,nonce,ipaddr,typeof(mtime) FROM rcvfrom WHERE rcvid=?1 AND rcvid>1",
-            vec![Value::Integer(receipt)],
-            1,
-            128,
-            work,
-        )
-        .await?;
-        if local
-            != vec![vec![
-                Value::Integer(0),
-                Value::Null,
-                Value::Null,
-                Value::Text("real".into()),
-            ]]
-        {
-            return Err(differs());
+        let Some((tagid, rid, hash, receipt)) = artifacts.first().cloned() else {
+            return Err(StorageError::state("issue ticket not found"));
+        };
+        let one = Value::Integer(1);
+        let all = Value::Integer(artifacts.len() as i64);
+        for (other, rid, _, receipt) in &artifacts {
+            let counts = bounded_rows(
+                self,
+                ISSUE_ROWS,
+                vec![
+                    Value::Text(tag.clone()),
+                    Value::Integer(tagid),
+                    Value::Integer(*rid),
+                    Value::Text(ticket_id.into()),
+                ],
+                1,
+                128,
+                work,
+            )
+            .await?;
+            if *other != tagid
+                || counts
+                    != vec![vec![
+                        one.clone(),
+                        all.clone(),
+                        one.clone(),
+                        Value::Integer(0),
+                    ]]
+            {
+                return Err(differs());
+            }
+            let local = bounded_rows(
+                self,
+                "SELECT uid,nonce,ipaddr,typeof(mtime) FROM rcvfrom WHERE rcvid=?1 AND rcvid>1",
+                vec![Value::Integer(*receipt)],
+                1,
+                128,
+                work,
+            )
+            .await?;
+            if local
+                != vec![vec![
+                    Value::Integer(0),
+                    Value::Null,
+                    Value::Null,
+                    Value::Text("real".into()),
+                ]]
+            {
+                return Err(differs());
+            }
         }
         let (content_rid, content_receipt, bytes) =
             self.recorded_content(principal, &hash, work).await?;
-        let creation = derive_creation(self, &bytes, parse, work).await?;
+        let mut creation = derive_creation(self, &bytes, parse, work).await?;
+        drop(bytes);
         if (content_rid, content_receipt) != (rid, receipt) || creation.ticket_id != ticket_id {
             return Err(differs());
         }
+        self.replay_changes(
+            principal,
+            &mut creation,
+            tagid,
+            rid,
+            limits.parser.entries,
+            work,
+            parse,
+        )
+        .await?;
+        // Each change has its own receive record, as each write of Gossil does.
+        let receipts: BTreeSet<i64> = artifacts
+            .iter()
+            .map(|(_, _, _, receipt)| *receipt)
+            .collect();
+        if creation.changes.len().saturating_add(1) != artifacts.len()
+            || receipts.len() != artifacts.len()
+        {
+            return Err(differs());
+        }
         let issue = admitted(rid, &hash, tagid, &creation);
-        let event = bounded_rows(self, "SELECT type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime FROM event WHERE objid=?1", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
-        let tagxref = bounded_rows(self, "SELECT tagid,tagtype,srcid,origid,value,mtime,rid FROM tagxref WHERE rid=?1 ORDER BY tagid", vec![Value::Integer(rid)], 2, row_bytes, work).await?;
-        let same_event = matches!(event.as_slice(), [event] if event_matches(event, &issue.event));
-        if !same_event || tagxref != vec![issue.tagxref.clone()] {
+        if !self
+            .issue_events(&creation, rid, &hash, tagid, row_bytes, work)
+            .await?
+        {
             return Err(StorageError::state("recording native projection differs"));
         }
         work.count_comparison();
@@ -1575,13 +2096,13 @@ impl WriteTransaction<'_> {
             return Err(differs());
         };
         let tkt_id = Value::Integer(scalar_i64(&[ticket.iter().take(1).cloned().collect()])?);
-        let (expected_ticket, expected_change) =
+        let (expected_ticket, expected_changes) =
             native_rows(&ticket_columns, &change_columns, &creation, rid, &tkt_id);
         let changes = bounded_rows(
             self,
             "SELECT * FROM ticketchng WHERE tkt_id=?1 ORDER BY tkt_rid",
             vec![tkt_id.clone()],
-            2,
+            expected_changes.len().saturating_add(1),
             row_bytes,
             work,
         )
@@ -1612,7 +2133,7 @@ impl WriteTransaction<'_> {
             }
         }
         if *ticket != expected_ticket
-            || changes != vec![expected_change]
+            || changes != expected_changes
             || typed != vec![typed_row(&creation)]
             || others
         {
@@ -1640,13 +2161,7 @@ impl WriteTransaction<'_> {
                 return Err(StorageError::state(NO_PROJECT));
             }
         }
-        Ok((
-            issue.ticket,
-            RegistryFields {
-                declaration: creation.declaration(),
-                paths: creation.paths(),
-            },
-        ))
+        Ok((creation, issue.ticket))
     }
 }
 
@@ -2021,9 +2536,41 @@ impl LocalOwnerRepository {
 /// The issue with its expected native rows and its ticket.
 fn admitted(rid: i64, hash: &str, tagid: i64, creation: &Creation) -> AdmittedIssue {
     let (comment, brief) = creation.event_text();
-    let (rid_value, mtime, null) = (Value::Integer(rid), creation.mtime.clone(), Value::Null);
+    let (event, tagxref) =
+        native_issue_rows(rid, tagid, &creation.mtime, &creation.user, comment, brief);
     AdmittedIssue {
-        event: vec![
+        event,
+        tagxref,
+        ticket: IssueTicket {
+            ticket_id: creation.ticket_id.clone(),
+            native_name: hash.into(),
+            record: creation.record.clone(),
+        },
+    }
+}
+
+/// Give the `event` and `tagxref` rows of one ticket artifact, as Fossil's crosslink
+/// writes them.
+/// # Arguments
+/// * `rid` - The RID of the artifact.
+/// * `tagid` - The ID of the `tkt-K` tag.
+/// * `mtime` - The native date of its D card.
+/// * `user` - Its U card.
+/// * `comment` - The comment of the event.
+/// * `brief` - The brief of the event.
+/// # Returns
+/// The `event` row and the `tagxref` row, in the column orders of [`AdmittedIssue`].
+fn native_issue_rows(
+    rid: i64,
+    tagid: i64,
+    mtime: &Value,
+    user: &str,
+    comment: String,
+    brief: String,
+) -> (Vec<Value>, Vec<Value>) {
+    let (rid_value, null) = (Value::Integer(rid), Value::Null);
+    (
+        vec![
             Value::Text("t".into()),
             mtime.clone(),
             rid_value.clone(),
@@ -2031,27 +2578,22 @@ fn admitted(rid: i64, hash: &str, tagid: i64, creation: &Creation) -> AdmittedIs
             null.clone(),
             null.clone(),
             null.clone(),
-            Value::Text(creation.user.clone()),
+            Value::Text(user.into()),
             null.clone(),
             Value::Text(comment),
             Value::Text(brief),
             null.clone(),
         ],
-        tagxref: vec![
+        vec![
             Value::Integer(tagid),
             Value::Integer(1),
             rid_value.clone(),
             rid_value.clone(),
             null,
-            mtime,
+            mtime.clone(),
             rid_value,
         ],
-        ticket: IssueTicket {
-            ticket_id: creation.ticket_id.clone(),
-            native_name: hash.into(),
-            record: creation.record.clone(),
-        },
-    }
+    )
 }
 
 /// Give the `tkt_id` of the one `ticket` row of an issue.
@@ -2112,36 +2654,101 @@ fn same_date(held: &Value, expected: &Value) -> bool {
     super::recorded_history::near_date(held, julian)
 }
 
-/// Build the `ticket` and `ticketchng` rows that one creation gives.
+/// Build the `ticket` row and the `ticketchng` rows that a creation and its changes give.
+///
+/// Fossil's `ticket_rebuild_entry` replays the artifacts of a ticket in the order of their
+/// native dates. The `ticket` row holds the newest value of each field, the date of the
+/// newest artifact in `tkt_mtime` and the date of the creation in `tkt_ctime`. Each
+/// artifact adds one `ticketchng` row. Its columns that the `ticket` table also has hold
+/// the values of the `ticket` row after that artifact, since `ticket_insert` copies each
+/// such column that the artifact does not set. Its other columns hold the cards of the
+/// artifact.
 /// # Arguments
 /// * `ticket_columns` - The `ticket` column names, in column order.
 /// * `change_columns` - The `ticketchng` column names, in column order.
-/// * `creation` - The derived creation.
-/// * `rid` - The RID of the artifact.
+/// * `creation` - The derived creation, with its changes.
+/// * `rid` - The RID of the creation artifact.
 /// * `tkt_id` - The `tkt_id` of the ticket row.
 /// # Returns
-/// The expected `ticket` row and `ticketchng` row.
+/// The expected `ticket` row, and the `ticketchng` rows in the order of their `tkt_rid`.
 fn native_rows(
     ticket_columns: &[String],
     change_columns: &[String],
     creation: &Creation,
     rid: i64,
     tkt_id: &Value,
-) -> (Vec<Value>, Vec<Value>) {
-    let ticket = expected_row(ticket_columns, creation, |column| match column {
-        "tkt_id" => Some(tkt_id.clone()),
-        "tkt_uuid" => Some(Value::Text(creation.ticket_id.clone())),
-        "tkt_mtime" | "tkt_ctime" => Some(creation.mtime.clone()),
+) -> (Vec<Value>, Vec<Vec<Value>>) {
+    let ticket = expected_row(
+        ticket_columns,
+        |name| creation.field(name),
+        |column| match column {
+            "tkt_id" => Some(tkt_id.clone()),
+            "tkt_uuid" => Some(Value::Text(creation.ticket_id.clone())),
+            "tkt_mtime" => Some(creation.latest_mtime().clone()),
+            "tkt_ctime" => Some(creation.mtime.clone()),
+            _ => None,
+        },
+    );
+    let artifacts = std::iter::once((rid, &creation.mtime, &creation.user, &creation.fields))
+        .chain(
+            creation
+                .changes
+                .iter()
+                .map(|change| (change.rid, &change.mtime, &change.user, &change.fields)),
+        );
+    let mut changes: Vec<Vec<Value>> = artifacts
+        .enumerate()
+        .map(|(count, (rid, mtime, user, own))| {
+            let value = |name: &str| {
+                if ticket_columns.iter().any(|column| column == name) {
+                    creation.field_after(count, name)
+                } else {
+                    own.iter()
+                        .find_map(|(field, value)| (field == name).then_some(value.as_str()))
+                }
+            };
+            expected_row(change_columns, value, |column| match column {
+                "tkt_id" => Some(tkt_id.clone()),
+                "tkt_rid" => Some(Value::Integer(rid)),
+                "tkt_mtime" => Some(mtime.clone()),
+                "tkt_user" => Some(Value::Text(user.clone())),
+                _ => None,
+            })
+        })
+        .collect();
+    let at = change_columns.iter().position(|name| name == "tkt_rid");
+    changes.sort_by_key(|row| rid_key(row, at));
+    (ticket, changes)
+}
+
+/// Give the RID of a row of `ticketchng`, the key of its order.
+/// # Arguments
+/// * `row` - The row.
+/// * `at` - The place of the column `tkt_rid`.
+/// # Returns
+/// The RID, or 0 when the row holds none.
+fn rid_key(row: &[Value], at: Option<usize>) -> i64 {
+    match at.and_then(|at| row.get(at)) {
+        Some(Value::Integer(rid)) => *rid,
+        _ => 0,
+    }
+}
+
+/// Read a native date as a Julian day, as Fossil stores it in `mtime`.
+/// # Arguments
+/// * `value` - The stored value.
+/// # Returns
+/// The day, or `None` for a value that is not a number.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a Julian day as an integer is far below 2^53"
+)]
+fn julian_day(value: &Value) -> Option<f64> {
+    match value {
+        Value::Real(julian) => Some(*julian),
+        Value::Integer(julian) => Some(*julian as f64),
         _ => None,
-    });
-    let change = expected_row(change_columns, creation, |column| match column {
-        "tkt_id" => Some(tkt_id.clone()),
-        "tkt_rid" => Some(Value::Integer(rid)),
-        "tkt_mtime" => Some(creation.mtime.clone()),
-        "tkt_user" => Some(Value::Text(creation.user.clone())),
-        _ => None,
-    });
-    (ticket, change)
+    }
 }
 
 /// Build the typed row that one creation gives, `scope_key` first.
@@ -2185,25 +2792,23 @@ async fn column_names(
         .collect())
 }
 
-/// Build the row that one creation gives a native ticket table.
+/// Build the row that a ticket gives a native ticket table.
 /// # Arguments
 /// * `columns` - The column names, in column order.
-/// * `creation` - The derived creation.
+/// * `field` - The decoded value of a field column, or `None`.
 /// * `special` - The value of a bookkeeping column, or `None` for a field column.
 /// # Returns
 /// The special value, else the decoded J value as TEXT, else NULL.
-fn expected_row(
+fn expected_row<'a>(
     columns: &[String],
-    creation: &Creation,
+    field: impl Fn(&str) -> Option<&'a str>,
     special: impl Fn(&str) -> Option<Value>,
 ) -> Vec<Value> {
     columns
         .iter()
         .map(|column| {
             special(column).unwrap_or_else(|| {
-                creation
-                    .field(column)
-                    .map_or(Value::Null, |value| Value::Text(value.into()))
+                field(column).map_or(Value::Null, |value| Value::Text(value.into()))
             })
         })
         .collect()

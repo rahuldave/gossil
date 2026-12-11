@@ -267,6 +267,79 @@ pub fn compartment_creation_bytes(
     creation_bytes(b"artifact", &fields, ticket_id, actor, date, max_output)
 }
 
+/// Emit the ticket change that sets the path patterns of a native compartment.
+///
+/// `gos v compartment edit` writes it on the registry ticket of the compartment (D4 of the
+/// compartment addressing amendment). It is a J patch, as GEST-01 asks. It holds the
+/// fields that it changes, `gossil_paths` and `updated_at`, and repeats the raw
+/// discriminators `gossil_kind=artifact` and `gossil_schema=1`. The four J cards are
+/// sorted by name, and the K, U and D cards follow those of a creation. It holds no other
+/// field of the entity, so the patch changes nothing else.
+/// # Arguments
+/// * `artifact` - The entity after the change, validated by
+///   [`crate::gest_artifact_values::artifact_from_values`]. Only its `updated_at` is
+///   written.
+/// * `paths` - The new patterns, which [`crate::compartment_paths::check_list`] accepts.
+/// * `ticket_id` - The 40-character lowercase hexadecimal K card of the registry ticket.
+/// * `actor` - Actor bytes for the U card.
+/// * `date` - The instant of the D card.
+/// * `max_output` - Maximum complete encoded artifact length in bytes.
+/// # Returns
+/// Complete uncompressed ticket change bytes.
+/// # Errors
+/// Refuses a list that `check_list` refuses, and gives the errors of the shared ticket emitter.
+/// # Examples
+/// ```
+/// use gossil::gest_artifact_values::{ArtifactValueInputs, artifact_from_values};
+/// use gossil::gest_ticket::compartment_paths_change_bytes;
+/// use gossil::native_date::NativeDate;
+/// use serde_json::json;
+///
+/// let artifact = artifact_from_values(ArtifactValueInputs {
+///     gest_id: json!("zyxwvutsrqponmlkzyxwvutsrqponmlk"),
+///     project_id: json!("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"),
+///     title: json!("agent"),
+///     body: json!(""),
+///     metadata: json!({}),
+///     archived_at: json!(null),
+///     created_at: json!("2026-12-09T12:00:00Z"),
+///     updated_at: json!("2026-12-11T12:00:00Z"),
+/// })
+/// .unwrap();
+/// let date = NativeDate::parse(b"2026-12-11T12:00:00Z").unwrap();
+/// let k = b"0123456789abcdef0123456789abcdef01234567";
+/// let bytes = compartment_paths_change_bytes(&artifact, &["notes/*".to_owned()], k,
+///     b"actor", date, 65_536).unwrap();
+/// assert!(bytes.starts_with(b"D 2026-12-11T12:00:00.000000000\nJ gossil_kind artifact\nJ gossil_paths [\"notes/*\"]\nJ gossil_schema 1\nJ updated_at \"2026-12-11T12:00:00Z\"\nK "));
+/// ```
+pub fn compartment_paths_change_bytes(
+    artifact: &ArtifactValues,
+    paths: &[String],
+    ticket_id: &[u8],
+    actor: &[u8],
+    date: NativeDate,
+    max_output: usize,
+) -> Result<Vec<u8>, TicketError> {
+    if crate::compartment_paths::check_list(paths).is_err() {
+        return Err(TicketError::Size);
+    }
+    let list = crate::compartment_paths::to_json(paths);
+    let updated = canonical_artifact_fields(artifact)
+        .into_iter()
+        .filter(|(name, _)| *name == "updated_at");
+    let mut fields: Vec<_> = updated.collect();
+    fields.push(("gossil_paths", CanonicalValue::Json(&list)));
+    ticket_bytes(
+        b"artifact",
+        &fields,
+        false,
+        ticket_id,
+        actor,
+        date,
+        max_output,
+    )
+}
+
 /// Emit complete uncompressed Fossil ticket artifact bytes for a validated project creation.
 ///
 /// The four model fields are `archived_at`, `created_at`, `gest_id` and
@@ -356,6 +429,35 @@ pub(crate) fn creation_bytes(
     date: NativeDate,
     max_output: usize,
 ) -> Result<Vec<u8>, TicketError> {
+    ticket_bytes(kind, fields, true, ticket_id, actor, date, max_output)
+}
+
+/// Emit one ticket artifact from fields and the fixed fields.
+///
+/// A creation also holds `gossil_deleted=false`. A change holds only the two raw
+/// discriminators beside its fields, as GEST-01 asks of each patch.
+/// # Arguments
+/// * `kind` - Raw `gossil_kind` value, such as `task`.
+/// * `fields` - The fields of the artifact, with unique names.
+/// * `creation` - Whether the artifact is a creation, which holds `gossil_deleted`.
+/// * `ticket_id` - Independent ticket identity bytes for the K card.
+/// * `actor` - Actor bytes for the U card.
+/// * `date` - Validated instant for the D card.
+/// * `max_output` - Maximum complete encoded artifact length in bytes.
+/// # Returns
+/// Complete uncompressed artifact bytes, with the J cards sorted by name.
+/// # Errors
+/// Returns an error for malformed K, byte limits, allocation, token encoding
+/// or JSON serialization failure.
+fn ticket_bytes(
+    kind: &'static [u8],
+    fields: &[(&'static str, CanonicalValue<'_>)],
+    creation: bool,
+    ticket_id: &[u8],
+    actor: &[u8],
+    date: NativeDate,
+    max_output: usize,
+) -> Result<Vec<u8>, TicketError> {
     if ticket_id.len() != 40
         || !ticket_id
             .iter()
@@ -373,7 +475,9 @@ pub(crate) fn creation_bytes(
     for (name, value) in fields {
         values.push((*name, FieldValue::Json(value)));
     }
-    values.push(("gossil_deleted", FieldValue::Json(&deleted)));
+    if creation {
+        values.push(("gossil_deleted", FieldValue::Json(&deleted)));
+    }
     values.push(("gossil_kind", FieldValue::Raw(kind)));
     values.push(("gossil_schema", FieldValue::Raw(b"1")));
     values.sort_unstable_by_key(|v| v.0);
@@ -680,6 +784,18 @@ mod tests {
         assert!(
             registry_creation_bytes(&artifact, &"0".repeat(64), k, b"actor", date, 65_536).is_ok()
         );
+        // A change refuses a list that a compartment may not hold.
+        assert!(matches!(
+            compartment_paths_change_bytes(
+                &artifact,
+                &[".gossil/*".to_owned()],
+                k,
+                b"actor",
+                date,
+                65_536
+            ),
+            Err(TicketError::Size)
+        ));
         let paths = vec!["a/*".to_owned()];
         assert!(matches!(
             compartment_creation_bytes(&artifact, "x", &paths, k, b"actor", date, 65_536),

@@ -113,7 +113,13 @@ pub use change_store::{
     SourceLocation,
 };
 pub(crate) use change_store::{FIXED_COMPARTMENT_NAMES, to_hex};
+/// Change the path patterns of a native compartment with a ticket change.
+///
+/// The module is a child of this one so that it shares the owner's admission.
+#[path = "paths_edit.rs"]
+mod paths_edit;
 pub(crate) use path_roles::{next_words as claim_next_words, owner_words as claim_owner_words};
+pub use paths_edit::{PathsChange, PathsEdit, PathsEdited};
 /// Read tasks and projects from their typed rows, without a replay.
 mod issue_rows;
 /// Run the full proof of the repository, or of one issue, on demand.

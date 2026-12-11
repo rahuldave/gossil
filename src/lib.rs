@@ -827,7 +827,7 @@ mod vcs_branch;
 mod vcs_cat;
 /// Close a checkout with `close`.
 mod vcs_close;
-/// Make, list and show compartments with `compartment new`, `list` and `show`.
+/// Make, edit, list and show compartments with `compartment new`, `edit`, `list` and `show`.
 mod vcs_compartment;
 /// Show the changes of tracked files with `diff`.
 mod vcs_diff;

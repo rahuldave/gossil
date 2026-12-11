@@ -1427,3 +1427,15 @@ fn a_row_counts_text_and_blob_bytes_and_9_for_a_number() {
     assert_eq!(value_bytes(&Value::Real(1.5)), 9);
     assert_eq!(value_bytes(&Value::Null), 9);
 }
+
+/// A Julian day reads from a real or an integer, and the order of a change row from its
+/// RID, with 0 for a row that holds none.
+#[test]
+fn a_julian_day_and_a_rid_read_from_their_values() {
+    assert_eq!(julian_day(&Value::Real(2.5)), Some(2.5));
+    assert_eq!(julian_day(&Value::Integer(2)), Some(2.0));
+    assert_eq!(julian_day(&Value::Null), None);
+    assert_eq!(rid_key(&[Value::Integer(7)], Some(0)), 7);
+    assert_eq!(rid_key(&[Value::Null], Some(0)), 0);
+    assert_eq!(rid_key(&[], None), 0);
+}

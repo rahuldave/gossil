@@ -48,8 +48,8 @@ Read and follow @.agents/instructions/prose.md
   `issue init` the row `issues`. This build writes only the kind `compartment`, and
   each other table of catalog 16 stays required-empty. `just record-oracle` checks an
   entry with stock Fossil.
-- Compartments: `gos v compartment new NAME`, `list` and `show NAME [--paths]`, in
-  `src/vcs_compartment.rs`, build slice 1 of step 6 of the compartment addressing
+- Compartments: `gos v compartment new NAME`, `edit NAME`, `list` and `show NAME [--paths]`,
+  in `src/vcs_compartment.rs`, build slices 1 and 2 of step 6 of the compartment addressing
   amendment. `new` writes a native registry entry with the role `agentic`, through
   `write_private_records`. Its ticket holds the path patterns in the J field and ticket
   column `gossil_paths`, a JSON array. `src/compartment_paths.rs` checks a list, reads
@@ -68,6 +68,15 @@ Read and follow @.agents/instructions/prose.md
   holds in any case, and skips when a compartment is named `agent` in any case. `tests/vcs_compartment_cli.rs` holds the cases, and its
   ignored oracle, which `just tutorial-fossil` runs, checks that no clone of the SQLite
   file holds a private compartment.
+- Ticket changes: `edit` adds or removes patterns, or replaces the list with `--paths-from`,
+  through `edit_compartment_paths` in `src/storage/paths_edit.rs`. It writes one private ticket
+  change, a J patch of `gossil_paths` and `updated_at`, which
+  `compartment_paths_change_bytes` in `src/gest_ticket.rs` emits. Its D card is the clock, or 1 ms
+  after the newest D card of the ticket. `store_change` in `src/storage/issue_ticket.rs` writes its rows from
+  the replay of the proof. `derive_change` and `replay_changes` replay each change of a ticket in
+  `admit_issues` and `prove_ticket`, so `verify` and each write admit only such a change. An edit
+  keeps each rule of `new`. It refuses a list that would take a path from a compartment when a
+  working copy tracks the path for it or keeps it for an undo, or when a check-in of its branch holds it.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
   and `task show` through `find_task` and `verify_issue`. The text output is
@@ -1049,7 +1058,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.67.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.68.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
