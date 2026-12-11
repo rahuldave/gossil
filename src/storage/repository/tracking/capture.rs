@@ -117,7 +117,8 @@ pub(in crate::storage::repository) fn checked_path(
 
 /// Check a name that a read of a version takes: the path of a working file, as
 /// [`checked_path`] checks it, or a captured path `.gossil/capture/NAME/REL`, whose part
-/// `NAME/REL` [`checked_path`] checks. A manifest may hold such a name, so the folder
+/// `NAME/REL` [`checked_path`] checks. Only the manifest of a check-in C of a compartment
+/// may hold such a name, as `may_hold_captures` of `recorded_history.rs` rules. The folder
 /// `.gossil/capture` itself is refused here, and only the filter of a diff takes it.
 /// # Arguments
 /// * `path` - The name, from the root.

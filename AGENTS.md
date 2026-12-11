@@ -262,9 +262,14 @@ out of each map of a C to a working copy, such as the rows, the take-in, update,
 the working files and rule 5 of purge. `with_captured` makes each commit keep the captured paths of the
 parent C.
 
-`checked_name` in `tracking/capture.rs` admits a captured path in a manifest, `cat`, `diff` and `purge`. Capture writes
-no working file. It moves the working copy to the new C only when the working part of the tip is the
-part that the working copy shows, and then also moves the `vid` of its saved undo rows, unless the
+`checked_name` in `tracking/capture.rs` admits a captured path in `cat`, `diff` and `purge`, and in
+the manifest of a check-in C. `may_hold_captures` in `recorded_history.rs` is the one rule of which
+check-in may hold a captured path. Only a private check-in on a branch `gossil-compartment/ID` may hold
+one. `manifest_files` refuses it in each other manifest as an invalid tracking path, as Gossil 0.69.0
+did. So `verify` and each write refuse a stock commit of such a path, and name the arrivals.
+
+Capture writes no working file. It moves the working copy to the new C only when the working part of the tip is the
+part that the working copy shows. It then also moves the `vid` of its saved undo rows, unless the
 `undo_compartments` row of `g_vvar` names the compartment.
 `tests/capture_cli.rs` holds the cases, and the ignored
 `stock_fossil_reads_a_capture_and_no_clone_holds_one` of `tests/vcs_compartment_cli.rs` checks a
@@ -1095,7 +1100,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.69.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.70.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -754,7 +754,8 @@ mod tests {
         let file = dir.path().join("t");
         std::fs::write(&file, b"abc").unwrap();
         let source = walk(&file, &open_fence()).unwrap();
-        std::fs::remove_file(&file).unwrap();
+        // Keep the old inode alive, so that the new file cannot reuse it.
+        std::fs::rename(&file, dir.path().join("kept")).unwrap();
         std::fs::write(dir.path().join("u"), b"zzzz").unwrap();
         std::fs::rename(dir.path().join("u"), &file).unwrap();
         let error = source.read(&source.files[0], 10).unwrap_err().to_string();

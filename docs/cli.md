@@ -3772,6 +3772,11 @@ No command shows a captured path as a working file. `status`, `diff` with the wo
 `update`, `checkout`, `revert`, `undo` and `redo` leave it out, and never call it missing. A commit
 keeps each captured path of the C that it follows.
 
+Only a private check-in C on the branch of a compartment may hold a captured path. A stock `fossil
+commit` of a path below `.gossil/capture/`, for example on `trunk`, makes the SQLite file invalid.
+`verify` then exits 74 with `invalid tracking path`, and each write command refuses the SQLite file
+too. Both messages name the new artifacts, and tell you to restore a backup.
+
 `cat --path .gossil/capture/NAME/REL` prints a captured path from any folder. Like each read, it reads
 the C that the working copy shows. So after a `NOTE:` line, it prints the version before the capture.
 To read the capture, give `cat -r HASH` with the hash of the new C. `diff --from V1 --to V2` shows a

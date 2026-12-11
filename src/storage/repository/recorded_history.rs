@@ -683,6 +683,25 @@ async fn unique_row(
     Ok(rows)
 }
 
+/// Say whether a check-in may hold a captured path, a path below `.gossil/capture/`.
+///
+/// The function is the one rule of captured paths in a manifest. Only a private check-in on the
+/// branch `gossil-compartment/ID` of a compartment, a check-in C, may hold one. A public
+/// check-in, a check-in of a private branch and a stock commit hold only tracking paths.
+/// # Arguments
+/// * `private` - Whether Fossil's table `private` holds the check-in.
+/// * `branch` - Its value of the tag `branch`, if any.
+/// # Returns
+/// True for a check-in C.
+pub(super) fn may_hold_captures(private: bool, branch: Option<&[u8]>) -> bool {
+    private
+        && branch.is_some_and(|branch| {
+            branch
+                .strip_prefix(super::compartment_branch::PREFIX.as_bytes())
+                .is_some_and(|id| !id.is_empty())
+        })
+}
+
 /// Read exactly one native integer through [`bounded_rows`].
 /// # Arguments
 /// * `tx` - The transaction of the operation.
@@ -1707,10 +1726,40 @@ impl WriteTransaction<'_> {
         }
     }
 
+    /// Say whether a check-in may hold a captured path, by [`may_hold_captures`] on its
+    /// row of Fossil's table `private` and its value of the tag `branch`.
+    /// # Arguments
+    /// * `rid` - The RID of the check-in.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True for a private check-in on the branch of a compartment.
+    /// # Errors
+    /// Refuses SQL failures and exhausted work.
+    async fn holds_captures(&mut self, rid: i64, work: &mut Budget) -> Result<bool, StorageError> {
+        // The query always gives one row. A check-in with no branch gives the empty name.
+        let rows = bounded_rows(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM private WHERE rid=?1),CAST(coalesce((SELECT x.value FROM tagxref x JOIN tag t ON t.tagid=x.tagid AND t.tagname='branch' WHERE x.rid=?1 AND x.tagtype>0),'') AS BLOB)",
+            vec![Value::Integer(rid)],
+            1,
+            4096,
+            work,
+        )
+        .await?;
+        let message = "recording branch of a check-in";
+        let row = rows.first().map_or(&[][..], Vec::as_slice);
+        let [private, branch] = columns::<2>(row, message)?;
+        let private = super::update::integer_value(private, message)? != 0;
+        let branch = super::update::blob_value(branch, message)?;
+        let branch = Some(branch.as_slice()).filter(|branch| !branch.is_empty());
+        Ok(may_hold_captures(private, branch))
+    }
+
     /// Read the F cards of a parsed manifest, with the row of each file.
     ///
     /// The method reads the identity of each file and no file content.
     /// # Arguments
+    /// * `rid` - The RID of the manifest.
     /// * `artifact` - The parsed manifest.
     /// * `limits` - The path ceilings.
     /// * `work` - The operation ledger.
@@ -1719,10 +1768,12 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a path that is not a tracking path, a mode other than plain or
     /// executable, a renamed or deleted file, a missing file row and exhausted work. It
+    /// refuses a captured path in a check-in for which [`may_hold_captures`] gives false. It
     /// refuses a symlink, mode `l`, as unsupported, because no command of Gossil
     /// writes or records one.
     pub(super) async fn manifest_files(
         &mut self,
+        rid: i64,
         artifact: &crate::artifact::ParsedArtifact,
         limits: AdmissionLimits,
         work: &mut Budget,
@@ -1731,6 +1782,7 @@ impl WriteTransaction<'_> {
         let width = limits.parser.input_bytes;
         let mut files = Vec::new();
         let mut receipts = Vec::new();
+        let mut captures = None;
         for file in artifact.files() {
             let path = std::str::from_utf8(&file.name().bytes)
                 .map_err(because("recording file path UTF-8"))?
@@ -1742,9 +1794,17 @@ impl WriteTransaction<'_> {
                 retained_bytes: limits.content.max_total_decoded_bytes,
                 io_buffer_bytes: 4096,
             };
-            // A check-in C of a compartment may hold a captured path, below
-            // `.gossil/capture/`, which no working copy shows.
-            super::tracking::capture::checked_name(&path, bounds)?;
+            // Only a check-in C of a compartment may hold a captured path, below
+            // `.gossil/capture/`, which no working copy shows. Each other check-in
+            // holds only tracking paths, as each check-in did before captures.
+            if super::compartment_branch::captured(&path) && captures.is_none() {
+                captures = Some(self.holds_captures(rid, work).await?);
+            }
+            if captures == Some(true) {
+                super::tracking::capture::checked_name(&path, bounds)?;
+            } else {
+                super::tracking::capture::checked_path(&path, bounds)?;
+            }
             let mode = file_mode(file.permissions(), &path)?;
             let name = std::str::from_utf8(
                 file.hash()
@@ -1796,7 +1856,7 @@ impl WriteTransaction<'_> {
         let (rid, receipt, bytes) = self.recorded_content(principal, hash, work).await?;
         charge_manifest_retention(&bytes, work)?;
         let artifact = parse_owned_recording_budgeted(self, bytes, parse, work).await?;
-        let (files, _) = self.manifest_files(&artifact, limits, work).await?;
+        let (files, _) = self.manifest_files(rid, &artifact, limits, work).await?;
         Ok(RecordedCommit {
             rid,
             hash: hash.to_owned(),
@@ -2129,7 +2189,7 @@ impl WriteTransaction<'_> {
         let parents = manifest_parents(&artifact)?;
         // A timeline prints no file, so it reads no file row.
         let (files, receipts) = if check {
-            self.manifest_files(&artifact, limits, work).await?
+            self.manifest_files(rid, &artifact, limits, work).await?
         } else {
             (Vec::new(), Vec::new())
         };
@@ -4682,6 +4742,29 @@ fn origin_of(rows: &[Vec<Value>]) -> Option<(i64, f64)> {
 mod controls {
     use super::*;
     use crate::storage::{InitializeOptions, Limits, LocalOwnerRepository};
+
+    /// Only a private check-in on the branch of a compartment, a C, may hold a captured
+    /// path. A check-in W of a private branch, a public check-in S, a public check-in on
+    /// a branch named as a compartment branch and a check-in with no branch may not.
+    /// # Panics
+    /// Panics if the rule judges a check-in wrongly.
+    #[test]
+    fn only_a_check_in_of_a_compartment_holds_a_captured_path() {
+        assert!(may_hold_captures(
+            true,
+            Some(b"gossil-compartment/0123abcd")
+        ));
+        for (private, branch) in [
+            (true, Some(&b"notes"[..])),
+            (true, Some(&b"gossil-private/x"[..])),
+            (false, Some(&b"trunk"[..])),
+            (false, Some(&b"gossil-compartment/0123abcd"[..])),
+            (true, Some(&b"gossil-compartment/"[..])),
+            (true, None),
+        ] {
+            assert!(!may_hold_captures(private, branch), "{private} {branch:?}");
+        }
+    }
 
     /// The origin of a branch row is its RID and its date, and a query with no row
     /// gives none.

@@ -1732,3 +1732,62 @@ fn stock_fossil_reads_a_capture_and_no_clone_holds_one() {
         &["v", "verify", "--repository", repo.to_str().unwrap()],
     );
 }
+
+/// A stock commit on `trunk` of a path below `.gossil/capture/` is refused, as Gossil
+/// 0.69.0 refused it. Only a private check-in C of a compartment may hold a captured
+/// path. `verify` exits 74, and a write refuses too. Each message names the arrived
+/// artifacts and the recovery by a restore. Before the stock commit, the capture of
+/// Gossil passes `verify`.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn a_stock_commit_of_a_captured_path_on_trunk_is_refused() {
+    let (_temp, home) = fixture(true);
+    let repo = home.join("repo");
+    let repo_text = repo.to_str().unwrap();
+    put(&home, "a.txt", "code\n");
+    gos(&home, &["v", "add", "--path", "a.txt"]);
+    gos(&home, &["v", "commit", "-m", "code"]);
+    let source = home.join("source");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("t.txt"), "captured\n").unwrap();
+    gos(
+        &home,
+        &[
+            "v",
+            "capture",
+            "--from",
+            source.to_str().unwrap(),
+            "--as",
+            "s",
+        ],
+    );
+    gos(&home, &["v", "verify", "--repository", repo_text]);
+    let stock = home.join("stock");
+    std::fs::create_dir(&stock).unwrap();
+    fossil(&home, &stock, &["open", repo_text]);
+    std::fs::create_dir_all(stock.join(".gossil/capture/x")).unwrap();
+    std::fs::write(stock.join(".gossil/capture/x/e.txt"), "e\n").unwrap();
+    fossil(
+        &home,
+        &stock,
+        &["add", "--dotfiles", ".gossil/capture/x/e.txt"],
+    );
+    let committed = fossil(&home, &stock, &["commit", "-m", "stock", "--no-warnings"]);
+    let new = committed
+        .lines()
+        .find_map(|line| line.strip_prefix("New_Version: "))
+        .unwrap()
+        .to_owned();
+    fossil(&home, &stock, &["close", "--force"]);
+    let recovery = "Restore a backup that gos v verify accepts with gos v backup --repository REPO --restore BACKUP";
+    let (status, error) = refused(&home, &["v", "verify", "--repository", repo_text]);
+    assert_eq!(status, Some(74), "{error}");
+    for refusal in [error, {
+        put(&home, "b.txt", "b\n");
+        refused(&home, &["v", "add", "--path", "b.txt"]).1
+    }] {
+        assert!(refusal.starts_with("invalid tracking path. "), "{refusal}");
+        assert!(refusal.contains(&new), "{refusal}");
+        assert!(refusal.contains(recovery), "{refusal}");
+    }
+}
