@@ -348,6 +348,12 @@ fn denied_mode(
 /// read command does.
 ///
 /// `gos v backup` opens its source this way.
+///
+/// The check opens and closes the file with the file system. A close drops every
+/// POSIX lock of the process on the file, those of SQLite included. So call it only
+/// while the process has no open connection of SQLite to the file. A restore has one
+/// open, so it copies the repository with [`super::FileMode::ReadWrite`] and does not
+/// call this function.
 /// # Arguments
 /// * `path` - The repository file.
 /// # Returns

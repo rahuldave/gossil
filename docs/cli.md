@@ -4408,6 +4408,10 @@ each commit is in the copy from before the restore, or comes after the restore. 
 the WAL of the repository first, if it is off, so that the copy can read the repository while the
 lock is held.
 
+While it holds the lock, the restore opens the repository file only through SQLite. If the restore
+opened the file in another way, the close of that file would drop the locks that SQLite holds on it.
+A commit of another process could then go into a WAL that the restore discards.
+
 When SQLite cannot write the pages, the message names its failure, such as `database is locked`. The
 restore refuses a `-wal` or `-shm` file that you may only read before it copies, and the message names
 the file, as the section [a read-only repository file](#a-read-only-repository-file) says. In each case

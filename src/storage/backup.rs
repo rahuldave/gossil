@@ -19,7 +19,10 @@
 //! ## Recommendations
 //! Keep every write of a backup to a new file of the target folder. Keep the restore
 //! inside SQLite, and never copy bytes over a repository file that a connection may
-//! hold open.
+//! hold open. Never open the repository file with the file system while this process
+//! has an open connection of SQLite to it. The close of that file drops the locks of
+//! SQLite, and a write of another process can then go into a log that the restore
+//! discards.
 use super::{
     AdmissionLimits, LocalOwnerRepository, StorageError,
     repository::{MARK_UNWIPED, UNWIPED},
@@ -394,7 +397,8 @@ impl Scratch {
     /// # Returns
     /// The copy, which is removed on drop.
     /// # Errors
-    /// Gives the failure of the new file or of SQLite. Removes the file after a failure.
+    /// Gives the failure of the new file or of SQLite, and refuses a backup file that no
+    /// mode reads safely. Removes the file after a failure.
     fn copy(source: &Path, folder: &Path) -> Result<Self, StorageError> {
         let path = folder.join(format!(
             ".restore-{}-{}",
@@ -413,7 +417,8 @@ impl Scratch {
                 folder.display()
             )))?;
         let scratch = Self { path };
-        snapshot(source, &scratch.path, &scratch.path)?;
+        let (source, mode) = super::repository::read_open(source)?;
+        snapshot(&source, mode, &scratch.path, &scratch.path)?;
         Ok(scratch)
     }
 }
@@ -552,7 +557,10 @@ pub(crate) async fn backup(
             file.display()
         )));
     }
-    let repository_id = copy_to(repository, &file, overwrite, Some(limits)).await?;
+    // `read_open` opens the file with the file system, so it runs while this process has
+    // no open connection of SQLite to the file. [`snapshot`] gives the reason.
+    let (source, mode) = super::repository::read_open(repository)?;
+    let repository_id = copy_to(&source, mode, &file, overwrite, Some(limits)).await?;
     let bytes = std::fs::metadata(&file)
         .map_err(caused("backup file unavailable"))?
         .len();
@@ -570,6 +578,7 @@ pub(crate) async fn backup(
 /// a rename with `overwrite`, give it its name. The folder is synced last.
 /// # Arguments
 /// * `repository` - The database file.
+/// * `mode` - How SQLite opens the database file.
 /// * `file` - The backup file, in a folder that exists.
 /// * `overwrite` - Replace an existing file.
 /// * `check` - The admission limits of the open checks of the copy, or `None` for no check.
@@ -581,6 +590,7 @@ pub(crate) async fn backup(
 /// failure.
 async fn copy_to(
     repository: &Path,
+    mode: super::FileMode,
     file: &Path,
     overwrite: bool,
     check: Option<AdmissionLimits>,
@@ -603,7 +613,7 @@ async fn copy_to(
         .open(&temporary)
         .map_err(caused(format!("unable to write backup {}", file.display())))?;
     let written = async {
-        let repository_id = snapshot(repository, &temporary, file)?;
+        let repository_id = snapshot(repository, mode, &temporary, file)?;
         if let Some(limits) = check {
             drop(LocalOwnerRepository::open_read_only(&temporary, limits).await?);
         }
@@ -621,30 +631,37 @@ async fn copy_to(
 
 /// Copy one snapshot of the repository into the new empty file, and sync it.
 ///
-/// If the process may only read the repository file, the file opens as a read command
-/// opens it, through [`super::repository::read_open`], so SQLite makes no log beside it.
+/// The caller chooses the mode. For a file that the process may only read,
+/// [`super::repository::read_open`] gives the mode of a read command, so SQLite makes no
+/// log beside it. `read_open` opens and closes the file with the file system. A close
+/// drops every POSIX lock of the process on the file, those of SQLite included. So the
+/// caller calls it only while the process has no open connection of SQLite to the file. A
+/// restore copies the repository under its write lock, and passes
+/// [`super::FileMode::ReadWrite`] instead.
 /// # Arguments
-/// * `repository` - The repository file.
+/// * `path` - The repository file.
+/// * `mode` - How SQLite opens the repository file.
 /// * `temporary` - The new empty file beside the target.
 /// * `file` - The backup file, for the messages.
 /// # Returns
 /// The project code of the copy.
 /// # Errors
-/// Gives the failure of SQLite or of the sync, and refuses a path that is not UTF-8
-/// and a repository file that no mode reads safely.
-fn snapshot(repository: &Path, temporary: &Path, file: &Path) -> Result<String, StorageError> {
+/// Gives the failure of SQLite or of the sync, and refuses a path that is not UTF-8.
+fn snapshot(
+    path: &Path,
+    mode: super::FileMode,
+    temporary: &Path,
+    file: &Path,
+) -> Result<String, StorageError> {
     let into = temporary.to_str().ok_or(StorageError::state(format!(
         "backup path {} must be UTF-8",
         file.display()
     )))?;
-    // A file that the process may only read opens as a read command opens it, so
-    // SQLite makes no log beside it that would block the next writer.
-    let (path, mode) = super::repository::read_open(repository)?;
     let source = match mode {
-        super::FileMode::ReadWrite => Raw::open(&path, ffi::SQLITE_OPEN_READWRITE)?,
-        super::FileMode::ReadOnly => Raw::open(&path, ffi::SQLITE_OPEN_READONLY)?,
+        super::FileMode::ReadWrite => Raw::open(path, ffi::SQLITE_OPEN_READWRITE)?,
+        super::FileMode::ReadOnly => Raw::open(path, ffi::SQLITE_OPEN_READONLY)?,
         super::FileMode::Immutable => Raw::open(
-            Path::new(&super::immutable_uri(&path)),
+            Path::new(&super::immutable_uri(path)),
             ffi::SQLITE_OPEN_READONLY | ffi::SQLITE_OPEN_URI,
         )?,
     };
@@ -829,6 +846,33 @@ async fn finish(
     repository: &Path,
     limits: AdmissionLimits,
 ) -> Result<RestoreSummary, StorageError> {
+    finish_with(prepared, source, repository, limits, || {}).await
+}
+
+/// Write a checked copy of a backup over the repository, as [`finish`] does, and run
+/// `inside` under the write lock.
+///
+/// `inside` runs after the restore keeps its copy of the repository from before the
+/// restore, and before it writes the pages of the backup. A test runs another process
+/// there.
+/// # Arguments
+/// * `prepared` - The checked copy of the backup.
+/// * `source` - The backup file, which must not be the repository.
+/// * `repository` - The repository file.
+/// * `limits` - The admission limits of the open checks.
+/// * `inside` - Runs once in that window under the write lock, and only when the
+///   repository exists.
+/// # Returns
+/// What the restore wrote.
+/// # Errors
+/// As [`restore`].
+async fn finish_with(
+    prepared: Prepared,
+    source: &Path,
+    repository: &Path,
+    limits: AdmissionLimits,
+    inside: impl FnOnce(),
+) -> Result<RestoreSummary, StorageError> {
     let Prepared {
         scratch,
         repository_id,
@@ -938,6 +982,7 @@ async fn finish(
             backup.rows(MARK_UNWIPED, &[UNWIPED])?;
             unwiped = true;
         }
+        inside();
     }
     pages.copy()?;
     drop(target);
@@ -968,7 +1013,8 @@ const UNWIPED_ROW: &str = "SELECT name FROM config WHERE name=?1";
 /// of the restore to the second, such as `work.gossil.before-restore-20261207T101500Z`.
 /// A later restore in the same second adds a counter, such as `-2`.
 /// # Arguments
-/// * `repository` - The repository file, which SQLite can read.
+/// * `repository` - The repository file, which the process may write. SQLite opens
+///   it for reading and writing, so the copy keeps the locks of the restore.
 /// # Returns
 /// The copy.
 /// # Errors
@@ -1001,7 +1047,10 @@ async fn before_restore(repository: &Path) -> Result<PathBuf, StorageError> {
         next.push(format!("-{counter}"));
         file = repository.with_file_name(next);
     }
-    copy_to(repository, &file, false, None).await?;
+    // The restore holds its connection of SQLite to the repository, and has proved that
+    // the process may write the file. So the copy does not open the file with the file
+    // system.
+    copy_to(repository, super::FileMode::ReadWrite, &file, false, None).await?;
     Ok(file)
 }
 
@@ -1344,6 +1393,119 @@ mod tests {
         assert!(Scratch::copy(&temp.path().join("empty.db"), &folder).is_err());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         assert!(Scratch::copy(&source, &temp.path().join("none")).is_err());
+    }
+
+    /// The environment variable that names the action of [`restore_child`], which is
+    /// `read` or `write`.
+    const CHILD_ACTION: &str = "GOSSIL_RESTORE_CHILD_ACTION";
+    /// The environment variable that names the repository of [`restore_child`].
+    const CHILD_FILE: &str = "GOSSIL_RESTORE_CHILD_FILE";
+
+    /// Run [`restore_child`] in a new process of this test binary, as another program
+    /// beside a restore. A POSIX lock belongs to a process, so only another process
+    /// sees the locks that the restore holds in the kernel.
+    /// # Arguments
+    /// * `action` - `read`, which opens the repository, reads a row and closes it, or
+    ///   `write`, which commits one config row with a busy timeout of 300 ms.
+    /// * `file` - The repository.
+    /// # Returns
+    /// The last line of the child, which is `ok` or the failure of SQLite.
+    fn child(action: &str, file: &Path) -> String {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::backup::tests::restore_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_ACTION, action)
+            .env(CHILD_FILE, file)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        // The harness prints the name of the test on the same line, before the result.
+        let (_, result) = text.rsplit_once("CHILD: ").unwrap_or_default();
+        result.lines().next().unwrap_or_default().to_owned()
+    }
+
+    /// The other process of [`a_restore_keeps_its_locks_while_it_copies_the_repository`].
+    /// When the test binary runs it as a test of its own, with no variables, it changes
+    /// no file and prints the failure of its write.
+    #[test]
+    #[ignore = "runs only as the child process of another test"]
+    fn restore_child() {
+        // With no variables, as when the harness runs the ignored tests, the child opens
+        // the private temporary database of SQLite. That database has no table `config`,
+        // so the child prints the failure of the write.
+        let action = std::env::var(CHILD_ACTION).unwrap_or_default();
+        let file = std::env::var(CHILD_FILE).unwrap_or_default();
+        let raw = Raw::open(Path::new(&file), ffi::SQLITE_OPEN_READWRITE).unwrap();
+        let statements: &[&str] = if action == "read" {
+            &["SELECT count(*) FROM config"]
+        } else {
+            // SAFETY: the handle is open.
+            unsafe { ffi::sqlite3_busy_timeout(raw.db, 300) };
+            &[
+                "BEGIN IMMEDIATE",
+                "INSERT INTO config(name, value, mtime) VALUES('restore-child', 'x', 0)",
+                "COMMIT",
+            ]
+        };
+        let result = statements
+            .iter()
+            .try_for_each(|sql| raw.rows(sql, &[]).map(drop));
+        drop(raw);
+        let text = result.map_or_else(|error| error.to_string(), |()| "ok".to_owned());
+        println!("CHILD: {text}");
+    }
+
+    /// A restore holds the locks of SQLite on the repository from the start of the copy
+    /// that it keeps to the end of the restore. Another process may close the repository
+    /// inside that window. Its connection must not be the last one then, because the last
+    /// connection moves the log into the file and deletes the log and its index. So a write
+    /// of another process waits for the restore, and never goes into a log that the
+    /// restore discards. No write that succeeds is lost.
+    /// # Panics
+    /// Panics if the write of the other process succeeds inside the window, or the
+    /// restore fails.
+    #[test]
+    fn a_restore_keeps_its_locks_while_it_copies_the_repository() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let (live, source) = (dir.join("live.gossil"), dir.join("source.gossil"));
+            let limits = repository(&live, "0123456789abcdef0123456789abcdef01234567").await;
+            backup(&live, &source, false, limits).await.unwrap();
+            let prepared = Prepared::copy(&source, dir, limits).await.unwrap();
+            let mut seen = None;
+            let summary = finish_with(prepared, &source, &live, limits, || {
+                // The first child closes as if it were the last connection. The second
+                // tries a write in the window.
+                let read = child("read", &live);
+                seen = Some((read, child("write", &live)));
+            })
+            .await;
+            let (read, write) = seen.unwrap();
+            assert_eq!(read, "ok");
+            let kept = summary.unwrap().kept.unwrap();
+            let has_row = |file: &Path| {
+                let raw = Raw::open(file, ffi::SQLITE_OPEN_READONLY).unwrap();
+                !raw.rows(UNWIPED_ROW, &["restore-child"])
+                    .unwrap()
+                    .is_empty()
+            };
+            // Before the fix the write succeeded in a new log, and the restore then
+            // discarded it, so it was in neither file.
+            assert!(
+                write.contains("database is locked"),
+                "a write beside the restore was not refused, and is lost: {write}"
+            );
+            assert!(!has_row(&kept) && !has_row(&live));
+        });
     }
 
     /// A folder that cannot be read gives no stale copy to remove.
