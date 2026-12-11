@@ -881,6 +881,15 @@ its index at the resolved path, and opens the file there.</p>
 <code>src/storage/repository.rs</code>. So a backup of a file that the user may not write makes
 no log beside it. <code>gos v backup --restore</code> calls <code>write_open</code> in the same file, which refuses
 such a file by name before SQLite opens it.</p>
+<p><code>read_open</code> opens and closes the file to test it. A close drops each POSIX lock that the
+process holds on the file, those of SQLite included. So a backup calls <code>read_open</code> before
+it opens the file with SQLite. A restore holds the write lock while it copies the
+repository to <code>REPO.before-restore-TIME</code>. So that copy opens the file for reading and
+writing, and never calls <code>read_open</code>.</p>
+<p>A call of <code>read_open</code> in that copy would drop the locks of the restore. A commit of another
+process could then go into a log that the restore discards. The test
+<code>a_restore_keeps_its_locks_while_it_copies_the_repository</code> in <code>src/storage/backup.rs</code>
+checks that the restore keeps its locks.</p>
 <p>A <code>commit</code>, <code>branch</code> or <code>tag</code> command with no date takes its date after it holds the
 write lock. The date is the time of the clock, or one millisecond after the newest
 check-in or control artifact when the clock does not pass it. While the command holds
