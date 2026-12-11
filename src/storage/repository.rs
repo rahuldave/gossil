@@ -83,7 +83,7 @@ mod default_user;
 pub use default_user::UserSource;
 mod fossil_lock;
 mod purge;
-pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgedEntry};
+pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope, PurgedEntry};
 /// The branch of each private compartment, and its working files in a working copy.
 mod compartment_branch;
 /// Read the code and each compartment of a working copy, for the read commands.

@@ -2955,7 +2955,8 @@ the compartment, update prints `no check-in` in place of the hash, and a commit 
 `Kept the compartment NAME at no check-in:`.
 
 A commit refuses a change of such a compartment, because its C must follow the tip. The same holds for
-a tip with a working file that `gos v purge` removed.
+a tip with a working file that `gos v purge` removed. A purge refuses while the tip of a compartment
+holds the path, so Gossil never writes such a tip.
 
 `gos v revert` takes a working file of a compartment back to the C that the working copy shows.
 `gos v undo` after an update takes each compartment back to the C that it showed before, and
@@ -4027,7 +4028,7 @@ Remove every version of a path from the private commits, print the record of the
 wipe that another process blocked:
 
 ```sh
-gos v purge files PATH... [--branch NAME] [--dry-run | --yes] [--repository REPO]
+gos v purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes] [--repository REPO]
 gos v purge list [--repository REPO]
 gos v purge --finish [--repository REPO]
 ```
@@ -4037,18 +4038,39 @@ command. Without `--repository`, it takes the repository of the working copy of 
 Each PATH is a path from the root of the working copy, as `purge list` prints it, and not from the
 current folder. A purge may name several paths.
 
-`-n` is a short name of `--dry-run`. Each option may appear once. `--dry-run` with `--yes`, and
-`files` with no PATH, exit with 1 and print the usage lines.
+`-n` is a short name of `--dry-run`. Each option but `--compartment` may appear once. `--dry-run` with
+`--yes`, `--branch` with `--compartment`, and `files` with no PATH exit with 1 and print the usage
+lines.
 
 The design is slice 1 of the purge amendment of the specification. That page gives the reasons for
 each rule below, and the forms of later slices.
 
+### The commits that a purge takes
+
+The history has parts. The code is one part, with `trunk` and each other branch of the code. Each private
+compartment is a part of its own, and its check-ins are on its private branch
+`gossil-compartment/ID`. A purge takes the private commits of the part that the options select:
+
+- With no option, the commits that name a path must all be of one part, and the purge takes each
+  private commit of that part that names it. When commits of two parts name a path, the purge refuses
+  and names both parts. For example, a private branch of the code and the compartment `agent` can both
+  name a path. A public commit counts as a commit of the code.
+- `--compartment NAME` takes the check-ins of the compartment NAME, and `--compartment main` takes the
+  private commits of the code. Give the option once for each part, such as
+  `--compartment main --compartment agent`. `--compartment=NAME` works too. The name must match the
+  name that `gos v compartment list` prints, letter case included. `issues`, a Git source, an unknown
+  name and a name given twice exit with 1.
+- `--branch NAME` takes the private commits of one branch of the code. It refuses the branch of a
+  compartment, `gossil-compartment/ID`, and names `--compartment`.
+
+A purge of the code refuses a path that a public commit names, because the bytes are public. A purge
+of a compartment alone does not check the public commits of the code by path. It still refuses each
+version whose bytes a public artifact holds, so it removes only bytes that no public commit has.
+
 ### What a purge removes and keeps
 
 A purge keeps each commit, its hash, its comment, its user and its date. Each manifest still names the
-path and the hash of each version. Only the bytes of each version go. `--branch NAME` limits the purge
-to the private commits of one branch. Without it, the purge takes every private commit that names the
-path.
+path and the hash of each version. Only the bytes of each version go.
 
 In one write transaction with the SQLite setting `secure_delete` on, `gos v purge files PATH --yes`
 does these things:
@@ -4060,11 +4082,16 @@ does these things:
    `fossil rebuild` of a shunned hash writes the same value.
 4. It writes one row of Fossil's table `shun` for each removed hash, with the fixed comment
    `gossil purge`, and one row of `g_purged` with the hash, the path and the time.
-5. It clears the saved undo state of each working copy that names the path. A later `gos v undo` then
-   prints `nothing to undo`.
+5. It clears the saved undo state of each working copy that holds a removed version, by its row or by
+   its bytes. It also clears the saved undo state of each working copy that would show again a commit
+   that the purge took. A later `gos v undo` there prints `nothing to undo`. A saved state that names
+   the path only at other bytes stays.
 
 It prints one block for each path. The block names each removed version and each private commit that
-keeps its hash. The last line of the block says that each backup made before the purge still holds the bytes:
+keeps its hash. After the count of the commits, the first line names each compartment that the purge
+took the path from, such as `of the compartment agent` or `of the code and the compartment agent`. A
+purge of the code alone names no part. The last line of the block says that each backup made before
+the purge still holds the bytes:
 
 ```text
 purge token.txt: removed 1 versions from 1 private commits, which keep their hashes
@@ -4083,7 +4110,9 @@ has no undo. Only a backup brings the bytes back.
 `gos v cat` of the path at a commit that the purge kept prints `PATH: purged on DATE` on stderr, and
 exits with 1. `gos v diff` of two such commits does the same. Each other path of the commit reads as
 before. `gos v update` and `gos v checkout` to such a commit refuse before any write, and name the path
-and the date of the purge.
+and the date of the purge. So do `update --compartment NAME HASH` and `checkout --compartment NAME HASH`
+to such a check-in of a compartment. `gos v open` of a new working copy and a plain `gos v update`
+show each compartment at the tip of its branch, which no longer holds the path.
 
 A commit of the same bytes is refused. The message names the path and the date of the purge, and asks
 to change the working file or remove it. A stock pull from a copy made before the purge does not bring
@@ -4103,25 +4132,57 @@ refuses the same cases:
 
 | Case | Message starts with |
 |---|---|
-| No private commit names the path, or none of the branch of `--branch` | `purge refuses: no private commit` |
+| No private commit names the path, or none of the branch of `--branch` or of the parts of `--compartment` | `purge refuses: no private commit` |
+| Commits of two parts name the path, and no option names a part | `purge refuses: commits of more than one part name PATH` |
+| `--compartment` names `issues`, a Git source, no compartment, or a name twice | `purge --compartment:` |
+| `--branch` names the branch of a compartment | `purge refuses --branch NAME: it is the branch of a compartment` |
 | Every version in the selected commits is empty or purged already | `purge refuses: no version of PATH in the selected commits holds bytes to purge; each one is empty or already purged, as gos v purge list shows` |
 | The tip of a branch still holds the path | `purge refuses: the tip HASH of the branch NAME still holds PATH` |
+| The tip of a compartment still holds the path | `purge refuses: the tip HASH of the compartment NAME still holds PATH` |
 | A public commit names the path, or a version is a public artifact | `purge refuses: the bytes are public` |
 | An unversioned file of `fossil uv add` holds a version | `purge refuses: the bytes are public, because the unversioned file NAME holds the version` |
 | Another path of a kept commit has the same bytes | `purge refuses: the bytes of PATH at HASH are also the file` |
 | The same bytes are another artifact, such as a check-in or a tag | `purge refuses: the bytes of PATH at HASH are also another artifact` |
-| A working copy tracks the path or shows a commit that holds it | `purge refuses: a working copy still shows PATH` |
+| A working copy shows a commit that the purge takes, tracks a removed version, or has a pending add of the path in a part that the purge takes | `purge refuses: a working copy still shows PATH` |
 | An update journal is open in a working copy | `purge refuses: an update journal is open in the working copy ID` |
 | A kept artifact is a delta of a removed version, and is too large to store in full | `purge refuses: a kept artifact is too large to store in full` |
 
-For the tip, remove the path with `gos v rm --path PATH`, delete the working file and commit. For
-bytes that two paths share, name both paths in one purge. The message about a working copy lists each
-one with the command to run there, `gos v update` in its folder. For a working copy whose folder is
-gone, it names `gos v close --force`. A purge writes only in its own working copy, so it does not move
-another one.
+For the tip of a branch, remove the path with `gos v rm --path PATH`, delete the working file and
+commit. For the tip of a compartment, remove the path with `gos v rm --path PATH`, delete the working
+file and commit with `gos v commit --compartment NAME`. `gos v rm` keeps the working file, and a
+pattern of the compartment still matches it. So a later `gos v add` would track it again.
+
+For bytes that two paths share, name both paths in one purge. When the other path is in another
+part, also give `--compartment` for each part. The message names the part.
+
+A purge writes only in its own working copy, so it does not move another one. The message about a
+working copy lists each one with the command to run there:
+
+- `gos v update --compartment NAME` in its folder, for a working copy that shows an older check-in of
+  the compartment NAME. The update takes in the tip of the compartment, which deletes the working file
+  of the path, and keeps each edit of the code. When the tip changed a working file that the working
+  copy also changed or removed, the take-in refuses it. In that case, copy each such edit out of the
+  working copy, then run `gos v revert --path PATH` there and the update again. The update replaces the
+  saved state of the revert, so `gos v undo` cannot bring the edit back, and the message says so.
+- `gos v update` in its folder, for a working copy whose code is at a commit that the purge takes.
+- `gos v rm --path PATH` in its folder, for a pending add of the path. The remove keeps the working
+  file.
+- `gos v close` of that working copy, with the reason, for a working copy that keeps a compartment at an older
+  check-in. The tip of the compartment holds a path that this working copy tracks as code. So an update
+  does not move the compartment to its tip, as
+  [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says.
+- `gos v close --force`, for a working copy whose folder is gone.
+
+An update replaces the saved undo state of its working copy, such as the state of a revert. When a
+working copy that must update has a saved state, the message says so. Run `gos v undo` there first
+when you want that state back.
+
+A purge goes on when a working copy tracks the path with other bytes, in a part that the purge does
+not take.
 
 This slice purges only private commits. A path of `trunk` or of another shared branch is refused, before
-and after a push.
+and after a push. It removes a path from the check-ins of a compartment, and keeps each check-in. It
+cannot remove every check-in of a compartment, as `fossil purge checkins` does.
 
 ### The wipe of free pages and the write-ahead log
 
@@ -4203,12 +4264,16 @@ rows of `g_purged` and `shun`, and the state of each working copy, by the first 
 - Each `mlink` row of a purged version has `fid` 0, as a stock rebuild writes it.
 - No state of a working copy, such as `g_vfile`, the update journal or the saved undo state, names a
   purged hash.
+- No working copy shows a commit of the code, or a check-in of a compartment, from which a purge
+  removed a version.
 - No public commit names a purged hash.
 
 A stock `fossil rebuild` keeps the `shun` rows and drops the `g_` tables, and then each command exits
 with 78, as after each stock rebuild. `just purge-oracle` checks the stock reads, a stock rebuild of a
 copy, a stock pull from an old copy and a stock `fossil purge artifacts` of another blob, with the
-pinned Fossil.
+pinned Fossil. It also purges a path of a compartment, and checks a stock rebuild of a copy, a stock
+open at the tip of the compartment, both clone forms, `FILE` and `file://`, and a push to a stock
+clone. None of them holds the bytes, the path or a check-in of the compartment.
 
 ### Exit statuses of purge
 

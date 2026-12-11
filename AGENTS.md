@@ -752,9 +752,16 @@ checks the `CHECK` of catalog 13, and `purged_rows_are_keyed_by_the_hash_and_the
 checks its key. `the_catalog_10_of_0_56_is_refused_with_exit_78`
 applies `tests/fixtures/catalog10-from-11.sql` after it.
 
-Purge: `gos v purge files PATH... [--branch NAME] [--dry-run | --yes]`, `purge list` and
-`purge --finish`, in `src/vcs_purge.rs`, build slice 1 of `purge-amendment.md` of the
-specification. `purge_files` in `src/storage/repository/purge.rs` removes the bytes of each
+Purge: `gos v purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes]`,
+`purge list` and `purge --finish`, in `src/vcs_purge.rs`, build slice 1 of `purge-amendment.md` of
+the specification, and its purge of a path of a compartment. A part is the code or one native
+compartment, by the branch `gossil-compartment/ID` of a check-in (`part_of` in `purge.rs`). With no
+option, the commits of one part must name each path, else the purge refuses and names the parts.
+`--compartment NAME`, `main` for the code, may be repeated, and `--branch` refuses a compartment
+branch. `refuse_shown` names, for each working copy that shows a selected commit, tracks a removed
+version or has a pending add in a selected part, the command to run there. For a compartment that the
+take-in holds back, it gives the reason of `held_back` in `take_in.rs`. `validate_compartment_rows`
+refuses a working copy that shows a C with a purged file (rule 5). `purge_files` in `src/storage/repository/purge.rs` removes the bytes of each
 version of a path from the private commits, and keeps each commit and its hash. It sets `fid`
 and `pid` of the `mlink` rows of the path to 0. It writes one `shun` row and one `g_purged` row
 for each hash, under `secure_delete`. `finish_purge` then runs `VACUUM` and a WAL checkpoint, and
@@ -782,8 +789,8 @@ accepts a `shun` row only when `g_purged` names its hash. The walk of `recorded_
 `expected_links` of `history_proof.rs` admit a missing blob of an F card only when `g_purged`
 names it with that path.
 
-`tests/purge_cli.rs` holds PRG-T01 to PRG-T11, and `just purge-oracle` runs its ignored tests with
-the pinned Fossil. The guide is the section "Remove a path from the private commits" of
+`tests/purge_cli.rs` holds PRG-T01 to PRG-T11, and `tests/purge_compartment_cli.rs` the purge of a
+path of a compartment. `just purge-oracle` runs the ignored tests of both with the pinned Fossil. The guide is the section "Remove a path from the private commits" of
 `docs/cli.md`, with a walk in `docs/vcs.md` and `docs/tutorial.md`. The masker of
 `tests/support/guide_transcript.rs` hides the time of a purge.
 
@@ -1068,7 +1075,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.68.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.69.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

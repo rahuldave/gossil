@@ -200,7 +200,7 @@ update-oracle:
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_update_cli stock_fossil_matches_updates -- --ignored --exact
 
-# Purge a path from a private branch with gos v purge, and check with the pinned Fossil reference that stock Fossil still reads the SQLite file with timeline, artifact and test-integrity, that a stock rebuild of a copy writes the same rows of mlink, blob and shun (PRG-T03), that a stock pull from a copy made before the purge brings no purged byte back (PRG-T10), and that gos v verify refuses a stock fossil purge artifacts of another blob (PRG-T11); exit 5 means not-run.
+# Purge a path from a private branch with gos v purge, and check with the pinned Fossil reference that stock Fossil still reads the SQLite file with timeline, artifact and test-integrity, that a stock rebuild of a copy writes the same rows of mlink, blob and shun (PRG-T03), that a stock pull from a copy made before the purge brings no purged byte back (PRG-T10), and that gos v verify refuses a stock fossil purge artifacts of another blob (PRG-T11). Then purge a path of a compartment, and check a stock rebuild, a stock open at the tip of the compartment, both clone forms and a push; exit 5 means not-run.
 purge-oracle:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -210,6 +210,7 @@ purge-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test purge_cli -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test purge_compartment_cli -- --ignored
 
 # Run two checkouts of one repository in gos and two fossil open of one repository in the pinned Fossil reference, and check that a new checkout gets the tree of the tip, that a commit behind the tip is refused as a fork in both, and that close refuses an edit in both and keeps the files with --force. Then check that stock Fossil opens a copy of the Gossil file at the version of each checkout with the same tree, and that fossil test-integrity passes; exit 5 means not-run.
 checkout-oracle:
