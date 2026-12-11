@@ -129,6 +129,65 @@ impl WriteTransaction<'_> {
         }
     }
 
+    /// Name a path of `--path` that only another part holds, when `--compartment` limits a
+    /// command to one part.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `scope` - The part that the command covers.
+    /// * `states` - The tracked paths of that part.
+    /// * `named` - The paths of `--path`, or none.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The refusal of the first named path that a tracked path of another part is at or
+    /// below, when no tracked path of the part is at or below it, or `None`.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn outside_scope(
+        &mut self,
+        checkout: &str,
+        scope: &ReadScope,
+        states: &[TrackedChange],
+        named: &[String],
+        work: &mut Budget,
+    ) -> Result<Option<String>, StorageError> {
+        const SHAPE: &str = "tracked part shape";
+        let part = match scope {
+            ReadScope::Every => return Ok(None),
+            ReadScope::Code => "main",
+            ReadScope::One { name, .. } => name.as_str(),
+        };
+        for name in named.iter().filter(|name| *name != ".") {
+            let below = format!("{name}/");
+            if states
+                .iter()
+                .any(|change| change.path == *name || change.path.starts_with(&below))
+            {
+                continue;
+            }
+            let rows = bounded_rows(
+                self,
+                "SELECT CAST(coalesce((SELECT c.name FROM g_compartment c WHERE c.compartment_id=v.compartment LIMIT 1),'main') AS BLOB) FROM g_vfile v WHERE v.checkout_id=?1 AND (v.pathname=?2 OR substr(v.pathname,1,length(?3))=?3) ORDER BY v.pathname LIMIT 1",
+                vec![
+                    Value::Text(checkout.into()),
+                    Value::Text(name.clone()),
+                    Value::Text(below),
+                ],
+                1,
+                4096,
+                work,
+            )
+            .await?;
+            if let Some(row) = rows.first() {
+                let [other] = columns(row, SHAPE)?;
+                let other = text_value(other, SHAPE)?;
+                return Ok(Some(format!(
+                    "{name:?} is a working file of {other}, and --compartment {part} covers only the working files of {part}; nothing was changed"
+                )));
+            }
+        }
+        Ok(None)
+    }
+
     /// Give the paths that a working copy tracks as code, pending adds and removals
     /// included.
     /// # Arguments
@@ -325,6 +384,81 @@ pub(super) async fn read_version(
         commit,
         owner: None,
     })
+}
+
+/// Find each check-in C of one branch whose hash starts with a prefix.
+const C_OF_BRANCH: &str = "SELECT CAST(b.uuid AS BLOB) FROM blob b JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE substr(b.uuid,1,length(?1))=?1 AND x.value=?2 ORDER BY b.rid LIMIT 2";
+
+/// Resolve the version of `update --compartment NAME` or `checkout --compartment NAME`,
+/// a check-in C of the branch of that compartment (point l of the compartment addressing
+/// amendment).
+///
+/// No name, and `tip`, give the tip of its branch. `current` gives the C that the working
+/// copy shows. A full hash or a unique prefix gives a C of its branch.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `command` - The command, for the refusals.
+/// * `compartment` - What the working copy shows of the compartment.
+/// * `name` - The name, or `None`.
+/// * `read` - The ceilings and ledgers.
+/// # Returns
+/// The C, or `None` when the branch has no C yet, or the working copy shows none and the
+/// name is `current`.
+/// # Errors
+/// Refuses a name of another kind, and a prefix that matches no C of the branch or two.
+pub(super) async fn part_version(
+    tx: &mut WriteTransaction<'_>,
+    command: &str,
+    compartment: &ShownCompartment,
+    name: Option<&str>,
+    read: &mut ReadWork<'_>,
+) -> Result<Option<RecordedCommit>, StorageError> {
+    const SHAPE: &str = "compartment version shape";
+    let part = compartment.name.as_str();
+    let hash = match name {
+        None | Some("tip") => compartment.tip.clone(),
+        Some("current") => return Ok(compartment.shown.clone()),
+        Some(name) => {
+            let Ok(Name::Hash(prefix)) = version_name::parse(name) else {
+                return Err(StorageError::state(format!(
+                    "{command} --compartment {part} takes the hash of a check-in of the compartment {part}, tip or current, not {name:?}; gos v timeline --compartment {part} lists its check-ins. Nothing was changed"
+                )));
+            };
+            let rows = bounded_rows(
+                tx,
+                C_OF_BRANCH,
+                vec![
+                    Value::Text(prefix),
+                    Value::Text(branch_name(&compartment.id)),
+                ],
+                2,
+                read.limits.parser.input_bytes,
+                read.work,
+            )
+            .await?;
+            // A prefix that matches two check-ins of the branch names no single C.
+            let [row] = rows.as_slice() else {
+                return Err(StorageError::state(format!(
+                    "{command} --compartment {part}: {name:?} names no single check-in of the compartment {part}; give more of its hash, and gos v timeline --compartment {part} lists them. Nothing was changed"
+                )));
+            };
+            let [hash] = columns(row, SHAPE)?;
+            Some(text_value(hash, SHAPE)?)
+        }
+    };
+    let Some(hash) = hash else {
+        return Ok(None);
+    };
+    if let Some(shown) = compartment
+        .shown
+        .as_ref()
+        .filter(|shown| shown.hash == hash)
+    {
+        return Ok(Some(shown.clone()));
+    }
+    tx.recorded_version(read.principal, &hash, read.limits, read.work, read.parse)
+        .await
+        .map(Some)
 }
 
 /// Say whether a hash prefix names a check-in C of a compartment.

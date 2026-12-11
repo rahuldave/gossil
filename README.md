@@ -190,6 +190,8 @@ or `forget`, stops tracking a file at the next commit and leaves it on disk.
 Status, `diff`, `cat`, `timeline` and `log` read the code and each compartment. Each of
 them takes `--compartment NAME` to read only the code or one compartment, as
 [the section on reads of the compartments](docs/cli.md#read-the-code-and-the-compartments) says.
+`commit`, `revert`, `undo`, `redo`, `update` and `checkout` take `--compartment NAME` too, and then
+act on one part, as [the section on writes of one part](docs/cli.md#write-one-part) says.
 
 Use [`vcs commit`](docs/cli.md#commit-the-working-files) in a working copy. It
 records the tracked working files on the branch of the working copy. On `trunk` or a

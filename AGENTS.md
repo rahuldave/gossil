@@ -253,6 +253,20 @@ or one branch of a compartment for `recorded_timeline_part` of `reading.rs`. The
 in one read transaction. `tests/compartment_read_cli.rs` holds the cases, and its ignored
 oracle, which `just tutorial-fossil` runs, compares cat, diff and timeline with the pinned Fossil.
 
+Compartment writes: `commit`, `revert`, `undo`, `redo`, `update` and `checkout` take
+`--compartment NAME` too. `compartment_option` in `src/vcs_open.rs` parses the option and
+`--compartment=NAME` for every command, and the write resolves the name through `read_scope`.
+`CommitOptions.compartment` limits `record_tracked_files` to one part, and a partial commit
+runs `forget_racy_times` first. `outside_scope` in `compartment_read.rs` refuses a path of
+another part in revert. Undo and redo with the option take back the saved state only when
+`saved_parts` in `undo.rs` finds that part alone, and `swap_part` swaps its rows. `update` and
+`checkout` move one compartment through `plan_move` in `take_in.rs` and `part_version` in
+`compartment_read.rs`, and keep the code rows.
+
+`tests/compartment_write_cli.rs` holds the
+cases. Its ignored oracle, which `just tutorial-fossil` runs, checks that a commit of one
+compartment writes no public artifact.
+
 The recording library requires the complete tracked set and all six fields of the
 expected `CheckoutView`. Like Git, it does not read a
 file whose size, time, inode and change time match its checkout record, unless the record is
@@ -1035,7 +1049,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.66.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.67.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -25,6 +25,7 @@
 //! ## Recommendations
 //! Save the old state of every path in the transaction that stores the plan, before the
 //! first write to the file.
+use super::compartment_read::ReadScope;
 use super::recorded_history::{
     RecordedCommit, RecordedFile, bounded_rows, bounded_scalar, native_name,
 };
@@ -82,6 +83,10 @@ pub struct RevertRequest<'a> {
     pub paths: &'a [String],
     /// `-r VERSION`: write the files of this version, and leave them as edits.
     pub revision: Option<&'a str>,
+    /// The value of `--compartment NAME`. `main` reverts the working files of the code
+    /// only, and the name of a compartment reverts those of that compartment only. `None`
+    /// reverts every part.
+    pub compartment: Option<&'a str>,
     /// The command line after the group name, which `undo -n` prints.
     pub command: &'a str,
     /// Holds the outcome once the plan is stored, so that a retry after a locked
@@ -169,6 +174,10 @@ pub struct UndoRequest<'a> {
     pub direction: UndoDirection,
     /// `-n`/`--dry-run`: say what is available, and change nothing.
     pub dry_run: bool,
+    /// The value of `--compartment NAME`, where `main` names the code. The command takes
+    /// the saved state back only when it changes that part alone, and swaps only the
+    /// tracked rows of that part. `None` swaps the whole saved state.
+    pub compartment: Option<&'a str>,
     /// Holds the outcome once the plan is stored, so that a retry after a locked
     /// database prints it and does not swap again.
     pub planned: &'a Mutex<Option<UndoOutcome>>,
@@ -381,7 +390,16 @@ impl LocalOwnerRepository {
                 None => None,
             };
             let read_limit = tracking.retained_bytes.min(u64::from(limits.content.max_output_bytes));
-            let states = tx.classify_tracked(checkout, &before.registered_root, false, read_limit, tracking, &mut work).await?.openable()?;
+            // `--compartment` limits the revert to the working files of one part (D1 of the
+            // compartment addressing amendment), and the revert reads no other.
+            let scope = tx.read_scope("revert", request.compartment, &mut work).await?;
+            if let (Some(_), super::compartment_read::ReadScope::One { name, .. }) = (request.revision, &scope) {
+                return Err(StorageError::state(format!("revert -r takes a version of the code, and a working file of the compartment {name} goes back only to the check-in that the working copy shows of it. Run gos v revert --compartment {name} without -r, or give --compartment main; nothing was changed")));
+            }
+            let states = tx.classify_scoped(checkout, &before.registered_root, (false, read_limit), tracking, &mut work, &|owner| scope.covers(owner)).await?.openable()?;
+            if let Some(refusal) = tx.outside_scope(checkout, &scope, &states, request.paths, &mut work).await? {
+                return Err(StorageError::state(refusal));
+            }
             let chosen = choose(&states, request.paths, request.revision.is_some())?;
             let files = |version: &RecordedCommit| -> BTreeMap<String, RecordedFile> {
                 version.files.iter().map(|file| (file.path.clone(), file.clone())).collect()
@@ -584,6 +602,14 @@ impl LocalOwnerRepository {
             ensure(&before == request.expected, "undo checkout changed")?;
             let keys = tx.undo_keys(checkout, width, &mut work).await?;
             let rows = tx.undo_rows(checkout, tracking, &mut work).await?;
+            // `--compartment` takes the saved state back only when it changes that part
+            // alone (point k of the compartment addressing amendment). The saved state has
+            // one direction, so it cannot be taken back in part.
+            let scope = tx.read_scope(request.direction.name(), request.compartment, &mut work).await?;
+            if let Some(keys) = &keys && scope != ReadScope::Every {
+                let parts = tx.saved_parts(checkout, keys, tracking, width, &mut work).await?;
+                tx.refuse_other_parts(request.direction, &keys.command, &scope, parts, &mut work).await?;
+            }
             if request.dry_run {
                 // Fossil's dry run names whichever of undo or redo is available.
                 let available = keys.as_ref().map(|keys| if keys.available == 2 { UndoDirection::Redo } else { UndoDirection::Undo });
@@ -727,15 +753,20 @@ impl LocalOwnerRepository {
             tx.forget_racy_times(checkout, &mut work).await?;
             // Fossil's undo_all swaps vfile and undo_vfile. The rows of the checkout go
             // to the saved table with negative IDs first, since the saved table has no key.
-            for sql in [
-                "UPDATE g_file_undo SET redoflag=NOT redoflag WHERE checkout_id=?1",
-                "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT v.checkout_id,-v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,v.compartment FROM g_vfile v WHERE v.checkout_id=?1",
-                "DELETE FROM g_vfile WHERE checkout_id=?1",
-                "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
-                "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
-                "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
-            ] {
-                tx.recording_execute(sql, id(), &mut work).await?;
+            match &scope {
+                ReadScope::Every => {
+                    for sql in [
+                        "UPDATE g_file_undo SET redoflag=NOT redoflag WHERE checkout_id=?1",
+                        "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT v.checkout_id,-v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,v.compartment FROM g_vfile v WHERE v.checkout_id=?1",
+                        "DELETE FROM g_vfile WHERE checkout_id=?1",
+                        "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
+                        "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
+                        "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
+                    ] {
+                        tx.recording_execute(sql, id(), &mut work).await?;
+                    }
+                }
+                part => tx.swap_part(checkout, part, &mut work).await?,
             }
             // Each compartment that the saved state shows at another C goes back to it, and
             // the saved state takes the C that the working copy shows now.
@@ -1428,6 +1459,207 @@ impl WriteTransaction<'_> {
             ensure(other == 0, STATE)?;
         }
         Ok(())
+    }
+
+    /// Give each part where a saved state differs from the working copy.
+    ///
+    /// These parts are:
+    /// - the part of each saved working file
+    /// - the part of each saved row that no tracked row equals
+    /// - the part of each tracked row whose path a saved row of another part holds
+    /// - each compartment that the saved state shows at another C
+    /// - the code, when the saved state is at another version.
+    ///
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// * `keys` - The keys of the saved state.
+    /// * `tracking` - The path ceilings.
+    /// * `width` - The ceiling of one value.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The registry ID of each compartment, and `None` for the code.
+    /// # Errors
+    /// Refuses a malformed key and SQL failures.
+    async fn saved_parts(
+        &mut self,
+        checkout: &str,
+        keys: &Keys,
+        tracking: TrackingLimits,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<BTreeSet<Option<String>>, StorageError> {
+        const PART: &str = "saved part shape";
+        // The parts come from the saved state: each saved working file, each saved row
+        // that no tracked row equals, each saved C and the saved version. A row that a
+        // later add made in another part is no part of it, and the swap of one part keeps
+        // it. A row equals its saved row when it names the same version, with the same
+        // flags, in the same part; its time and identity may differ. A path that moved to
+        // another part counts in both parts, since the swap of one part would give it two
+        // rows.
+        const SQL: &str = "SELECT DISTINCT CAST(coalesce(part,'') AS BLOB) FROM (\
+             SELECT u.compartment AS part FROM g_file_undo f JOIN g_undo_vfile u ON u.checkout_id=f.checkout_id AND u.pathname=f.pathname WHERE f.checkout_id=?1 \
+             UNION ALL SELECT v.compartment FROM g_file_undo f JOIN g_vfile v ON v.checkout_id=f.checkout_id AND v.pathname=f.pathname WHERE f.checkout_id=?1 \
+             UNION ALL SELECT NULL FROM g_file_undo f WHERE f.checkout_id=?1 AND NOT EXISTS(SELECT 1 FROM g_undo_vfile u WHERE u.checkout_id=f.checkout_id AND u.pathname=f.pathname) AND NOT EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=f.checkout_id AND v.pathname=f.pathname) \
+             UNION ALL SELECT r.compartment FROM g_undo_vfile r WHERE r.checkout_id=?1 AND NOT EXISTS(SELECT 1 FROM g_vfile o WHERE o.checkout_id=r.checkout_id AND o.pathname=r.pathname AND o.rid=r.rid AND o.deleted=r.deleted AND o.isexe=r.isexe AND o.vid=r.vid AND o.compartment IS r.compartment) \
+             UNION ALL SELECT o.compartment FROM g_undo_vfile r JOIN g_vfile o ON o.checkout_id=r.checkout_id AND o.pathname=r.pathname WHERE r.checkout_id=?1 AND o.compartment IS NOT r.compartment \
+             UNION ALL SELECT NULL WHERE ?2<>(SELECT CAST(value AS INTEGER) FROM g_vvar WHERE checkout_id=?1 AND name='checkout'))";
+        let rows = bounded_rows(
+            self,
+            SQL,
+            vec![Value::Text(checkout.into()), Value::Integer(keys.version)],
+            tracking.paths.max(1),
+            width,
+            work,
+        )
+        .await?;
+        let mut parts = BTreeSet::new();
+        for row in &rows {
+            let [part] = columns(row, PART)?;
+            let part = text_value(part, PART)?;
+            parts.insert((!part.is_empty()).then_some(part));
+        }
+        let shown = bounded_rows(
+            self,
+            "SELECT value FROM g_vvar WHERE checkout_id=?1 AND name=?2",
+            vec![Value::Text(checkout.into()), Value::Text(SHOWN.into())],
+            1,
+            width,
+            work,
+        )
+        .await?;
+        if let Some(row) = at_most_one(&shown, PART)? {
+            let [value] = columns(row, PART)?;
+            let heads = decode_heads(&text_value(value, PART)?).ok_or(StorageError::state(PART))?;
+            parts.extend(heads.into_iter().map(|(id, _)| Some(id)));
+        }
+        Ok(parts)
+    }
+
+    /// Refuse to take back a saved state that changes a part that `--compartment` leaves
+    /// out.
+    /// # Arguments
+    /// * `direction` - Undo or redo.
+    /// * `command` - The command line that the saved state takes back.
+    /// * `scope` - The part that `--compartment` names.
+    /// * `parts` - Each part that the saved state changes.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success when the scope covers each part.
+    /// # Errors
+    /// Refuses each other saved state, and names its parts.
+    async fn refuse_other_parts(
+        &mut self,
+        direction: UndoDirection,
+        command: &str,
+        scope: &ReadScope,
+        parts: BTreeSet<Option<String>>,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let outside: Vec<Option<String>> = parts
+            .into_iter()
+            .filter(|part| !scope.covers(part.as_deref()))
+            .collect();
+        if outside.is_empty() {
+            return Ok(());
+        }
+        let mut names = Vec::with_capacity(outside.len());
+        for part in &outside {
+            names.push(match part {
+                None => "main".to_owned(),
+                Some(id) => self.compartment_name_of(id, work).await?,
+            });
+        }
+        let part = match scope {
+            ReadScope::Every | ReadScope::Code => "main",
+            ReadScope::One { name, .. } => name.as_str(),
+        };
+        let name = direction.name();
+        Err(StorageError::state(format!(
+            "{name} --compartment {part} refuses: the saved state of gos v {command} differs from the working copy in {}, which --compartment {part} leaves out, and {name} takes a saved state back whole. Run gos v {name} without --compartment to take all of it back; nothing was changed",
+            names.join(", ")
+        )))
+    }
+
+    /// Give the name of a compartment, or its registry ID when the registry names none.
+    /// # Arguments
+    /// * `id` - The registry ID.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The name.
+    /// # Errors
+    /// Refuses SQL failures.
+    async fn compartment_name_of(
+        &mut self,
+        id: &str,
+        work: &mut Budget,
+    ) -> Result<String, StorageError> {
+        const NAME: &str = "compartment name shape";
+        let rows = bounded_rows(
+            self,
+            "SELECT CAST(coalesce((SELECT name FROM g_compartment WHERE compartment_id=?1 AND name IS NOT NULL ORDER BY scope_key LIMIT 1),?1) AS BLOB)",
+            vec![Value::Text(id.into())],
+            1,
+            4096,
+            work,
+        )
+        .await?;
+        let row = exactly_one(&rows, NAME)?;
+        let [name] = columns(row, NAME)?;
+        text_value(name, NAME)
+    }
+
+    /// Swap the tracked rows of one part with its saved rows, and keep the rows of each
+    /// other part.
+    ///
+    /// The saved table then holds every row of the working copy before the swap, so a
+    /// later undo or redo of the whole saved state takes the swap back exactly.
+    /// # Arguments
+    /// * `checkout` - The checkout.
+    /// * `part` - The code or one compartment.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success.
+    /// # Errors
+    /// Refuses SQL failures.
+    async fn swap_part(
+        &mut self,
+        checkout: &str,
+        part: &ReadScope,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let owner = match part {
+            ReadScope::One { id, .. } => Value::Text(id.clone()),
+            ReadScope::Every | ReadScope::Code => Value::Null,
+        };
+        // The saved rows of the part take numbers after every tracked row, and the
+        // numbers close up after the swap.
+        let offset = bounded_scalar(
+            self,
+            "SELECT coalesce(max(id),0) FROM g_vfile WHERE checkout_id=?1",
+            vec![Value::Text(checkout.into())],
+            work,
+        )
+        .await?;
+        for sql in [
+            "UPDATE g_file_undo SET redoflag=NOT redoflag WHERE checkout_id=?1",
+            "INSERT INTO g_undo_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT v.checkout_id,-v.id,v.vid,v.chnged,v.deleted,v.isexe,v.islink,v.rid,v.mrid,v.mtime,v.pathname,v.origname,v.mhash,v.inode,v.ctime,v.compartment FROM g_vfile v WHERE v.checkout_id=?1",
+            "DELETE FROM g_vfile WHERE checkout_id=?1 AND compartment IS ?2",
+            "INSERT INTO g_vfile(checkout_id,id,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment) SELECT checkout_id,id+?3,vid,chnged,deleted,isexe,islink,rid,mrid,mtime,pathname,origname,mhash,inode,ctime,compartment FROM g_undo_vfile WHERE checkout_id=?1 AND id>0 AND compartment IS ?2",
+            "DELETE FROM g_undo_vfile WHERE checkout_id=?1 AND id>0",
+            "UPDATE g_undo_vfile SET id=-id WHERE checkout_id=?1",
+        ] {
+            self.recording_execute(
+                sql,
+                vec![
+                    Value::Text(checkout.into()),
+                    owner.clone(),
+                    Value::Integer(offset),
+                ],
+                work,
+            )
+            .await?;
+        }
+        self.compact_tracking_ids(checkout).await
     }
 
     /// Swap the C that the working copy shows of each compartment that the saved state

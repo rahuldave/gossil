@@ -76,11 +76,11 @@ fn options(args: &[OsString], verb: Verb, limits: TrackingLimits) -> Result<Opti
             hash = true;
             continue;
         }
-        if arg == "--compartment" && verb == Verb::Status && compartment.is_none() {
-            compartment = Some(crate::vcs_open::compartment_name(
-                "status",
-                args.next().map(OsString::as_os_str),
-            )?);
+        if verb == Verb::Status
+            && let Some(name) =
+                crate::vcs_open::compartment_option("status", arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
             continue;
         }
         // `--dotfiles` alone takes no value, as in `fossil add`.

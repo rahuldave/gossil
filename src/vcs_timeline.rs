@@ -90,6 +90,12 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
     let mut compartment = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if let Some(name) =
+            crate::vcs_open::compartment_option("timeline", arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
+            continue;
+        }
         let Some(name) = arg.to_str().filter(|name| {
             [
                 "--repository",
@@ -98,22 +104,11 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
                 "--limit",
                 "--offset",
                 "--format",
-                "--compartment",
             ]
             .contains(name)
         }) else {
             return Err(USAGE.into());
         };
-        if name == "--compartment" {
-            if compartment.is_some() {
-                return Err(USAGE.into());
-            }
-            compartment = Some(crate::vcs_open::compartment_name(
-                "timeline",
-                args.next().map(OsString::as_os_str),
-            )?);
-            continue;
-        }
         let value = args.next().ok_or("timeline option requires a value")?;
         let text = value.to_str().ok_or("timeline selector must be UTF-8")?;
         if name == "--repository" || name == "--checkout" {

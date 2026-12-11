@@ -418,6 +418,19 @@ A version of `diff -r` or `cat -r` may be the hash of a check-in of a compartmen
 reads the code and each other compartment at the check-in that it had at that time. The
 [command reference](cli.md#read-the-code-and-the-compartments) gives the rules.
 
+`commit`, `revert`, `undo`, `redo`, `update` and `checkout` take `--compartment NAME` too, and then act
+on that part only. Each other part keeps its working files and their edits:
+
+```sh
+gos v commit -m "Log the session" --compartment agent
+gos v revert --compartment main
+gos v update --compartment agent HASH
+```
+
+`update --compartment agent HASH` moves the compartment to its check-in `HASH`, and leaves the code
+where it is. `undo --compartment NAME` takes back a revert or an update only when it changed that part
+alone. The [command reference](cli.md#write-one-part) gives the rules.
+
 Three rules of `gos v add` come from the patterns:
 
 - **The patterns guard add.** A pattern also claims a path when the match differs only in letter case.

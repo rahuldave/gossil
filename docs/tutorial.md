@@ -795,6 +795,24 @@ $ gos v log --compartment agent --format text
 `gos v diff` and `gos v cat` read the compartments too. The
 [command reference](cli.md#read-the-code-and-the-compartments) gives the rules.
 
+`revert`, `undo`, `redo`, `commit`, `update` and `checkout` take `--compartment NAME` too, and then act on one
+part. Here revert drops the line of text that `printf` added to the log, undo brings it back, and the
+commit records the log alone. The code keeps any edit that it has:
+
+```text
+$ printf 'Ran hello.py\n' >> .agents/session.log
+$ gos v revert --compartment agent
+REVERT   .agents/session.log
+ "gos v undo" is available to undo changes to the working checkout.
+$ gos v undo --compartment agent
+UNDO   .agents/session.log
+$ gos v commit --compartment agent --comment "Log the run" --date-override 2026-12-01T09:14:45
+Recorded private check-in of the compartment agent: 2b8e6f1d4c3a5978e0f2d1c4b6a8e9f0d3c5b7a9e1f2d4c6b8a0e3f5d7c9b1a2
+User: me (from USER)
+```
+
+The [command reference](cli.md#write-one-part) gives the rules of each command.
+
 A stock clone gets no working file of the agent, because each check-in of the compartment is private:
 
 ```text
@@ -994,13 +1012,13 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 13 check-ins, 3 issues, 15 tables compared
+verified: 14 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 13 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
-three of `trunk`, the two of the shared branch `docs` and the one of the compartment `agent`. The two check-ins of `agent` keep their
+The 14 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
+three of `trunk`, the two of the shared branch `docs` and the two of the compartment `agent`. The two check-ins of `agent` keep their
 hashes after the purge, and the proof accepts the purged token. The count leaves out the empty
 check-in of `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
@@ -1077,7 +1095,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 13 check-ins, 3 issues, 15 tables compared
+verified: 14 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of

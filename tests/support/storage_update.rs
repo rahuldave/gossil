@@ -288,6 +288,7 @@ impl Fixture {
             .update_checkout(
                 "work",
                 UpdateRequest {
+                    compartment: None,
                     expected: &view,
                     version,
                     kind,
@@ -625,6 +626,7 @@ async fn a_retry_after_the_plan_names_the_planned_version() {
         .update_checkout(
             "work",
             UpdateRequest {
+                compartment: None,
                 expected: &view,
                 version: Some("prev"),
                 kind: MaterializeKind::Update,
@@ -1270,6 +1272,7 @@ async fn a_version_never_writes_a_sidecar_of_a_database_in_the_checkout() {
             .update_checkout(
                 "work",
                 UpdateRequest {
+                    compartment: None,
                     expected: &view,
                     version: Some(&tip),
                     kind: MaterializeKind::Update,
@@ -1778,6 +1781,7 @@ async fn a_head_that_is_no_checkin_is_refused() {
                 .update_checkout(
                     "work",
                     UpdateRequest {
+                        compartment: None,
                         expected: &view,
                         version: Some("tip"),
                         kind: MaterializeKind::Update,

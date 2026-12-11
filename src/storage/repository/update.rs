@@ -64,6 +64,10 @@ pub struct UpdateRequest<'a> {
     pub dry_run: bool,
     /// The command line after the group name, which `undo -n` prints.
     pub command: &'a str,
+    /// The value of `--compartment NAME`. `main` moves the code only, and the name of a
+    /// compartment moves that compartment only, to the tip of its branch or to the check-in
+    /// that `version` names. `None` moves every part, as the module documentation says.
+    pub compartment: Option<&'a str>,
     /// Holds the full hash of the target, which the update writes once the plan is
     /// stored. A later failure leaves the journal, so a retry must name this version
     /// and not `prev` or `next` again. Those names would then count from the version
@@ -351,6 +355,7 @@ pub(super) struct Step {
 /// Status's rule finds the edits of the tracked files, so they have no hint.
 pub(super) type Hints = BTreeMap<String, (Seen, String)>;
 
+use super::compartment_read::ReadScope;
 use super::version_name::{self, NAMES, Name, NameScope};
 
 /// The way out of a checkout with an edit.
@@ -634,12 +639,24 @@ impl LocalOwnerRepository {
             let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse)
                 .await?;
             let width = limits.parser.input_bytes;
+            let command = match request.kind {
+                MaterializeKind::Checkout => "checkout",
+                MaterializeKind::Update | MaterializeKind::Open => "update",
+            };
+            // `--compartment` limits the move to one part (D1 of the compartment
+            // addressing amendment). A compartment moves alone, and the code stays.
+            let scope = tx.read_scope(command, request.compartment, &mut work).await?;
+            let part = match &scope {
+                ReadScope::One { id, .. } => Some(id.clone()),
+                ReadScope::Every | ReadScope::Code => None,
+            };
             // Fossil's update takes "current" as if no version were given.
             let name = match (request.kind, request.version) {
-                (MaterializeKind::Update, Some("current")) => None,
+                (MaterializeKind::Update, Some("current")) if part.is_none() => None,
                 (_, name) => name,
             };
             let target_index = match name {
+                _ if part.is_some() => line.current,
                 None if request.kind == MaterializeKind::Open => line.trunk,
                 None => line.plain_target(),
                 Some(name) => line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?,
@@ -717,18 +734,39 @@ impl LocalOwnerRepository {
             // and so does the first update of open (D1 of the compartment addressing
             // amendment). Checkout and a version of the code move the code only, also in
             // open, since an older version of the code may lack a path that a compartment
-            // holds and a later version records as code.
-            let moves = matches!(request.kind, MaterializeKind::Open | MaterializeKind::Update)
-                && name.is_none();
-            let shown = if moves {
+            // holds and a later version records as code. `--compartment main` moves the
+            // code only too.
+            let moves = (matches!(request.kind, MaterializeKind::Open | MaterializeKind::Update)
+                && name.is_none()
+                && scope == ReadScope::Every)
+                || part.is_some();
+            let mut shown = if moves {
                 tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
                     .await?
             } else {
                 Vec::new()
             };
-            let behind = tx
-                .behind_tips(&self.principal, &shown, limits, &mut work, &mut parse)
-                .await?;
+            let behind = match &part {
+                None => {
+                    tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse)
+                        .await?
+                }
+                // `--compartment NAME` moves that compartment to the C that the version
+                // names, or to the tip of its branch.
+                Some(id) => {
+                    shown.retain(|compartment| compartment.id == *id);
+                    let compartment = shown.first().ok_or(StorageError::state("update compartment missing"))?;
+                    let mut read = super::compartment_read::ReadWork { principal: &self.principal, limits, work: &mut work, parse: &mut parse };
+                    let version = super::compartment_read::part_version(&mut tx, command, compartment, name, &mut read).await?;
+                    match version {
+                        Some(version) if compartment.shown.as_ref().map(|commit| &commit.hash) != Some(&version.hash) => vec![(compartment, version)],
+                        _ => Vec::new(),
+                    }
+                }
+            };
+            // A version that `--compartment NAME` names is a move that the user asked for,
+            // so a C that the working copy cannot show refuses it.
+            let explicit = part.is_some() && !matches!(name, None | Some("tip"));
             let root = tx
                 .open_tracking_root(checkout, &before.registered_root, &mut work)
                 .await?;
@@ -736,30 +774,32 @@ impl LocalOwnerRepository {
             let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
             let guard = tx.tracking_guard(&root)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
-            let plan = build_plan(&pass, &current.files, &target.files, &states, tracking, &unsaved)?;
+            // A move of one compartment leaves the code, its edits included.
+            let plan = if part.is_some() {
+                Plan { changes: Vec::new(), steps: Vec::new(), hints: Hints::new() }
+            } else {
+                build_plan(&pass, &current.files, &target.files, &states, tracking, &unsaved)?
+            };
             // The paths of the code before and after the move, which no compartment may
             // write.
             let mut code: BTreeSet<String> =
                 rows.keys().filter(|path| !owned.contains(*path)).cloned().collect();
             code.extend(target.files.iter().map(|file| file.path.clone()));
-            let command = if request.kind == MaterializeKind::Open { "open" } else { "update" };
+            let command = if request.kind == MaterializeKind::Open { "open" } else { command };
             let mut takes = Vec::new();
             // A compartment whose tip the working copy cannot show stays at its C.
             let mut held = Vec::new();
             for (compartment, tip) in behind {
-                if let Some(stays) = super::take_in::held_back(compartment, &tip, &code) {
+                if !explicit && let Some(stays) = super::take_in::held_back(compartment, &tip, &code) {
                     held.push(stays);
                     continue;
                 }
-                takes.push(super::take_in::plan_take_in(
-                    &pass,
-                    compartment,
-                    tip,
-                    &owned_states,
-                    &code,
-                    command,
-                    tracking,
-                )?);
+                takes.push(if part.is_some() {
+                    let refusal = |edits: &[String]| format!("{command} --compartment {} refuses: {}", compartment.name, unsaved(edits));
+                    super::take_in::plan_move(&pass, compartment, tip, (&owned_states, &code), command, tracking, &refusal)?
+                } else {
+                    super::take_in::plan_take_in(&pass, compartment, tip, &owned_states, &code, command, tracking)?
+                });
             }
             let take_steps = takes.iter().flat_map(|take| take.steps.iter());
             // When the repository is inside the checkout, a file that the move writes
@@ -848,7 +888,7 @@ impl LocalOwnerRepository {
                 &mut tx,
                 checkout,
                 &before,
-                &target,
+                (&target, part.is_none()),
                 &rows,
                 &steps,
                 &takes,
@@ -894,10 +934,20 @@ impl LocalOwnerRepository {
             Planned::Done(outcome) => return Ok(outcome),
             Planned::Journal(outcome, hints) => (outcome, hints),
         };
+        // A move of one compartment names the C that it moves to, so that a retry
+        // names it too and moves nothing more. A move that takes nothing names the C that
+        // the working copy shows, as `current`.
+        let planned = match request.compartment {
+            Some(name) if name != "main" => outcome
+                .taken
+                .first()
+                .map_or_else(|| "current".to_owned(), |taken| taken.to.clone()),
+            _ => outcome.to.hash.clone(),
+        };
         *request
             .planned
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome.to.hash.clone());
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(planned);
         write::hook("planned", "")?;
         self.finish_journal(checkout, Some(&hints), limits, tracking)
             .await?;
@@ -1930,10 +1980,13 @@ pub(super) fn build_plan(
 /// * `tx` - The plan transaction.
 /// * `checkout` - The checkout.
 /// * `before` - The checkout before the move.
-/// * `target` - The target version.
+/// * `move_to` - The target version, and whether the move rewrites the rows of
+///   the code. A move of one compartment keeps them, and its target is the version of
+///   the working copy.
 /// * `rows` - The tracked rows before the move.
 /// * `steps` - The journal rows.
-/// * `takes` - The take-in of each compartment that the move brings to its tip.
+/// * `takes` - The move of each compartment, to the tip of its branch or to the C that
+///   `--compartment NAME VERSION` names.
 /// * `operation` - The operation ID.
 /// * `generation` - The generation before the move.
 /// * `pending` - The pending version before the move.
@@ -1951,7 +2004,7 @@ async fn write_plan(
     tx: &mut WriteTransaction<'_>,
     checkout: &str,
     before: &CheckoutView,
-    target: &RecordedCommit,
+    move_to: (&RecordedCommit, bool),
     rows: &BTreeMap<String, Tracked>,
     steps: &[Step],
     takes: &[super::take_in::TakeIn],
@@ -1961,6 +2014,7 @@ async fn write_plan(
     width: usize,
     work: &mut Budget,
 ) -> Result<(), StorageError> {
+    let (target, code) = move_to;
     let id = || Value::Text(checkout.into());
     write_journal(
         tx,
@@ -1981,6 +2035,11 @@ async fn write_plan(
     for take in takes {
         tx.take_in_rows(checkout, take, take.tip.rid, &take.tip.hash, work)
             .await?;
+    }
+    // A move of one compartment keeps every row of the code, edits, adds and removals
+    // included, and the version of the working copy.
+    if !code {
+        return tx.compact_tracking_ids(checkout).await;
     }
     // The move rewrites the rows of the code. The rows of the working files of the
     // compartments stay, and take the numbers after those of the code.
