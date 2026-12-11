@@ -633,6 +633,12 @@ person who guesses the whole content of the working file can check the guess aga
 <p>A purge also writes one row of Fossil’s table <code>shun</code> for each removed version. The row holds the hash
 of the version and the fixed comment <code>gossil purge</code>. A <code>fossil clone</code>, a <code>fossil configuration push all</code> and a <code>fossil configuration pull shun</code> copy these rows, so a public clone gets the hash, but not
 the path. The path stays only in the Gossil table <code>g_purged</code>, which no stock command sends.</p>
+<p>Purge a working file of a compartment the same way. The purge takes it from the check-ins of the
+compartment, which are all private. First commit its removal with <code>gos v rm --path PATH</code> and
+<code>gos v commit --compartment NAME</code>. Then delete the working file, because a pattern of the compartment
+still matches it. When private commits of the code and of a compartment both name a path, the purge
+refuses and names both parts. Then give <code>--compartment NAME</code> for each part to purge, with <code>main</code> for
+the code.</p>
 <p>The <a href="cli.html#remove-a-path-from-the-private-commits">command reference</a> gives the refusals and
 the rest of the rules.</p>
 </section>
