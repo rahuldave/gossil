@@ -3228,15 +3228,26 @@ the command name also returns status 2, with two lines on stderr.
 top-level path, as the section [Rules of add for compartments](#rules-of-add-for-compartments)
 says.
 
-The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 and 14. When the catalog
-marker of a repository names one of them, the command returns status 78 before any
+The older Gossil catalogs are 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16. When the
+catalog marker of a repository names one of them, the command returns status 78 before any
 effect. The three lines on stderr name the repository, the catalog found and catalog
-15, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
+17, and say to create a new repository with `gos v init`. A repository at catalog 7 of any release, including one of
 Gossil 0.42.0 or earlier that lacks the column `scope` of `g_undo_vfile`, gives
 the same message.
 
-Gossil 0.56.0 to 0.56.3 wrote catalog 10, Gossil 0.57.0 wrote catalog 11, Gossil
-0.58.0 wrote catalog 12 and Gossil 0.59.0 to 0.61.1 wrote catalog 13. A repository at one of these catalogs gives the same message,
+This table gives the catalog that each older release wrote:
+
+| Gossil | Catalog |
+| --- | --- |
+| 0.56.0 to 0.56.3 | 10 |
+| 0.57.0 | 11 |
+| 0.58.0 | 12 |
+| 0.59.0 to 0.61.1 | 13 |
+| 0.62.0 | 14 |
+| 0.63.0 | 15 |
+| 0.64.0 to 0.67.0 | 16 |
+
+A repository at one of these catalogs gives the same message,
 with or without the lock of `gos v lock`. The check uses the fingerprint of its schema.
 
 The CAT-07 message of the specification also names `gos i init`.
@@ -3700,8 +3711,9 @@ prints a `NOTE:` line and the list, and exits 0.
 
 ### Older SQLite files and the config rows
 
-Each command refuses a SQLite file of Gossil 0.62.0, which is at catalog 14, with status 78.
-Gossil 0.62.0 refuses a SQLite file of this build. Each command also refuses the config row
+Each command refuses a SQLite file of Gossil 0.67.0 or older, which is at catalog 16 or older,
+with status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment. So
+0.67.0 and each older build refuse a SQLite file of this build by its marker. Each command also refuses the config row
 `gossil-agentic-glob`, where 0.62.0 kept the agentic paths. The message names the row and the
 way to remove it.
 

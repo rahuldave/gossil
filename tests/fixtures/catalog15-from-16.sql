@@ -1,8 +1,8 @@
--- Turn the schema of a new catalog 16 repository into the schema of catalog 15, of
+-- Turn the schema of a catalog 16 repository, which catalog16-from-17.sql gives, into the schema of catalog 15, of
 -- Gossil 0.63.0, so that a test can check that every command refuses it. Catalog 16
 -- adds the column compartment to g_vfile and g_undo_vfile, and names catalog 16 in the
 -- check of the marker of g_storage. A new repository has no row in either table. The
--- marker of g_storage stays 16, so that the fingerprint alone names the catalog. The
+-- marker of g_storage stays 17, so that the fingerprint alone names the catalog. The
 -- test of the fixture checks that the result has the registered fingerprints of catalog 15.
 PRAGMA writable_schema=ON;
 UPDATE sqlite_schema SET sql=replace(sql,'storage_version=16','storage_version=15') WHERE name='g_storage';

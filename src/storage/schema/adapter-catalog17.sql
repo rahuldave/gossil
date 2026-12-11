@@ -1,3 +1,7 @@
+-- Catalog 17: catalog 16 with catalog 17 in the check of the marker of g_storage, and no
+-- other change. Gossil 0.68.0 writes private ticket changes of the path patterns of a
+-- compartment, which 0.67.0 does not read: it would claim a path by the old patterns and
+-- could add it as code. So each refuses the SQLite file of the other by its marker.
 -- Catalog 16: catalog 15 with catalog 16 in the check of the marker of g_storage, and the
 -- column compartment of g_vfile and g_undo_vfile in the checkout tables. Gossil 0.64.0 records
 -- the working files of a native compartment on its private branch gossil-compartment/ID, and
@@ -23,7 +27,7 @@
 -- Catalog 11 is catalog 10 with one head for each working copy. It drops the scope of each
 -- path (g_path_scope, g_checkin_scope, g_pending_path), the selectors (g_selector*), the
 -- second head of g_checkout and of g_journal, and the undo head of g_checkout_compartment,
--- and names the one head of a working copy `head`. New repositories start at catalog 16,
+-- and names the one head of a working copy `head`. New repositories start at catalog 17,
 -- and no migration reaches it. Catalog 10 added the tables of the compartment addressing
 -- amendment: the change records, the compartments, the source registry locations, the
 -- current change of each location, the compartments of each working copy, the purged
@@ -36,7 +40,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=16),
+ storage_version INTEGER NOT NULL CHECK(storage_version=17),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
